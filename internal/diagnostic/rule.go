@@ -92,6 +92,7 @@ var (
 	DocAgentEntry     = Rule{"doc-agent-entry", tooling, authors, apps}
 	DocInputs         = Rule{"doc-inputs", tooling, authors, apps}
 	DocWorkedExample  = Rule{"doc-worked-example", tooling, apps, ""}
+	DocPresentState   = Rule{"doc-present-state", tooling, apps, ""}
 	DocLink           = Rule{"doc-link", tooling, authors, ""}
 	DocMilestone      = Rule{"doc-milestone", tooling, authors, ""}
 	DocModelExample   = Rule{"doc-model-example", "model-declarations", "recipe-declare-table", ""}
@@ -108,7 +109,7 @@ func Rules() []Rule {
 		EnumList, MigrationUnregistered,
 		GuidesDeclaration, AnchorInvalid, AnchorDuplicate, AnchorMissing, GuideName, GuideMissing,
 		RetiredCommand, RetiredAPI, AmbiguousAPI, LedgerShape, RemovalUnledgered, LedgerEntryLost, SurfaceStale, DocLimit, DocFile, DocComment, APIComment,
-		DocRendered, DocMarker, DocRegion, DocBinding, DocSectionAnchor, DocAgentEntry, DocInputs, DocWorkedExample,
+		DocRendered, DocMarker, DocRegion, DocBinding, DocSectionAnchor, DocAgentEntry, DocInputs, DocWorkedExample, DocPresentState,
 		DocLink, DocMilestone, DocModelExample, FixtureGoVersion, BlueprintNumbered, RuleCatalogue,
 	}
 }

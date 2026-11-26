@@ -22,6 +22,9 @@ type Policy interface {
 	hostsTSX() bool
 	// requiresWorkedExample reports whether a worked-example region is checked.
 	requiresWorkedExample() bool
+	// refusesPresentState reports whether prose that describes the moment of
+	// writing is a finding; it is a rule of application documents.
+	refusesPresentState() bool
 	words() policyWords
 }
 
@@ -55,6 +58,7 @@ func FrameworkPolicy() Policy { return frameworkPolicy{} }
 
 func (frameworkPolicy) hostsTSX() bool              { return false }
 func (frameworkPolicy) requiresWorkedExample() bool { return false }
+func (frameworkPolicy) refusesPresentState() bool   { return false }
 func (frameworkPolicy) words() policyWords {
 	return policyWords{
 		bindHint:  "move the code into a fixture file and bind it with <!-- compiled-source: path#region -->.",
@@ -92,6 +96,7 @@ func ApplicationPolicy() Policy { return applicationPolicy{} }
 
 func (applicationPolicy) hostsTSX() bool              { return true }
 func (applicationPolicy) requiresWorkedExample() bool { return true }
+func (applicationPolicy) refusesPresentState() bool   { return true }
 func (applicationPolicy) words() policyWords {
 	return policyWords{
 		application: true,

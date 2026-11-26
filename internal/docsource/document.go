@@ -548,6 +548,9 @@ func parseDocument(policy Policy, cache *markdown.Cache, name string, data []byt
 		}
 	}
 	example.finish(&result, name)
+	if policy.refusesPresentState() {
+		result.BindingErrors = append(result.BindingErrors, presentStateFindings(policy, name, parsed)...)
+	}
 	if pendingAnchor != "" {
 		return Document{}, diagnostic.DocSectionAnchor.At(name, anchorLine, 0).Text("", fmt.Sprintf("anchor %s must be followed by a # heading before the document ends; add the heading or remove the anchor", pendingAnchor)).Err()
 	}

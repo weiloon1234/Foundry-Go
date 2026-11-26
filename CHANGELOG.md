@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Breaking (gate): `go tool foundry docs check` refuses prose that describes the moment of
+  writing, with the new rule `doc-present-state`. In the prose of an application's active
+  documents (`AGENTS.md` and `.claude/skills`; not fenced blocks, code spans, link
+  destinations, HTML comments or front matter) each use of `today`, `currently`,
+  `at present`, `right now`, `so far`, `for now`, `at the moment`, `as of now`, `newest`,
+  `most recent` or `most recently` is a finding, matched without regard to case on word
+  boundaries. Such a sentence ("the last entry today") became false when the code changed and
+  the block beside it was re-rendered, and nothing noticed. There is no exemption syntax:
+  rephrase the sentence to say what to do, or bind the fact to its source with a
+  `compiled-source` block. `docs render` reports it as it reports any prose it cannot fix.
+  The framework's own guides are not checked for it.
+
 ## v0.53.0 — 2026-11-26
 
 - Breaking: a guarded route's access rule is a required argument, and a guarded

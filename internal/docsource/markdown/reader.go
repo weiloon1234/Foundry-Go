@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -491,4 +492,95 @@ func (d Document) AnchorLines(visit func(int, string)) {
 			}
 		})
 	}
+}
+
+// Run is the prose of one block as running text: inline text joined across
+// emphasis, links and line breaks, with each whitespace run collapsed to one
+// space. Code spans and HTML never enter a run, and one never spans two blocks.
+type Run struct {
+	// Text is the joined prose.
+	Text string
+	// starts holds the offset in Text where each segment begins, and lines the
+	// source line of that segment.
+	starts, lines []int
+}
+
+// Line returns the one-based source line of the byte at offset in Text.
+func (r Run) Line(offset int) int {
+	i := sort.Search(len(r.starts), func(i int) bool { return r.starts[i] > offset })
+	return r.lines[max(0, i-1)]
+}
+
+// ProseRuns visits the prose of the document in source order: paragraph, list,
+// heading and table-cell text. It leaves out fenced and indented code, code
+// spans, HTML and comments, link destinations and a leading front matter block.
+func (d Document) ProseRuns(visit func(Run)) {
+	skipTo := frontMatterEnd(d.Source)
+	var run Run
+	var text strings.Builder
+	var owner ast.Node
+	pending := false
+	flush := func() {
+		if text.Len() > 0 {
+			run.Text = text.String()
+			visit(run)
+		}
+		run, pending = Run{}, false
+		text.Reset()
+	}
+	for _, node := range d.Inlines {
+		switch node.Kind {
+		case CodeSpan, HTML, Comment:
+			flush()
+			continue
+		case Text:
+		default:
+			continue
+		}
+		if node.First <= skipTo {
+			continue
+		}
+		block := node.syntax.Parent()
+		for block != nil && block.Type() != ast.TypeBlock {
+			block = block.Parent()
+		}
+		if block != owner {
+			flush()
+			owner = block
+		}
+		run.starts, run.lines = append(run.starts, text.Len()), append(run.lines, node.First)
+		for _, r := range node.Text {
+			if unicode.IsSpace(r) {
+				pending = text.Len() > 0
+				continue
+			}
+			if pending {
+				text.WriteByte(' ')
+				pending = false
+			}
+			text.WriteRune(r)
+		}
+		if t, ok := node.syntax.(*ast.Text); ok && (t.SoftLineBreak() || t.HardLineBreak()) {
+			pending = text.Len() > 0
+		}
+	}
+	flush()
+}
+
+// frontMatterEnd returns the line of the "---" that closes a front matter block
+// opened by "---" on the first line, or 0 when the document has none.
+func frontMatterEnd(source []byte) int {
+	for number, line := range strings.Split(string(source), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if number == 0 {
+			if line != "---" {
+				return 0
+			}
+			continue
+		}
+		if line == "---" {
+			return number + 1
+		}
+	}
+	return 0
 }

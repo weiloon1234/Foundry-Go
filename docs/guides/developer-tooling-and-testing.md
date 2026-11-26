@@ -507,7 +507,7 @@ and that the gate that runs those programs is part of the application's verifica
 A bound file that no program loads would otherwise show code the compiler never saw.
 
 Findings use the rules `doc-binding`, `doc-marker`, `doc-region`, `doc-rendered`,
-`doc-inputs`, `doc-worked-example`, `doc-section-anchor` and `doc-agent-entry` of
+`doc-inputs`, `doc-worked-example`, `doc-present-state`, `doc-section-anchor` and `doc-agent-entry` of
 [Read a check finding](#diagnostic-rules). A
 finding raised for an application's documents points at this recipe; the same rule
 raised for the framework's own guides points at the framework-author recipe. Each
@@ -545,6 +545,16 @@ finding and its fix:
 - `doc-worked-example`: the `worked-example` region is empty, holds a bound block with
   no code, holds text other than the explicit statement, or holds a fence beside the
   statement. Fix it to one of the two states above.
+- `doc-present-state`, "describes what is true at the time of writing": prose of an active
+  application document (not fences, code spans, link destinations, HTML comments or front
+  matter) uses `today`, `currently`, `at present`, `right now`, `so far`, `for now`, `at the
+  moment`, `as of now`, `newest`, `most recent` or `most recently`, matched without regard to
+  case on word boundaries (`today's` matches, `todays` does not). A sentence such as "the
+  last entry today" stops being true when the code changes and the bound block beside it is
+  re-rendered, and nothing notices. There is no exemption: rephrase the sentence to say what
+  to do ("add yours as the last line"), or bind the fact to its source with a
+  `compiled-source` block. `latest`, `current` and `now` alone are not refused. The framework's
+  own guides are not checked for it.
 - `doc-agent-entry`, "Agent entry permits task labels and links only": a section titled
   `Agent entry` (or anchored `agent-entry`) in an `AGENTS.md` or a skill is a menu, so
   every line in it is a task label followed by a Markdown link
@@ -933,6 +943,7 @@ mismatch:
 | `doc-agent-entry` | `developer-tooling-and-testing#recipe-author-examples` | `developer-tooling-and-testing#recipe-application-documents` |
 | `doc-inputs` | `developer-tooling-and-testing#recipe-author-examples` | `developer-tooling-and-testing#recipe-application-documents` |
 | `doc-worked-example` | `developer-tooling-and-testing#recipe-application-documents` |  |
+| `doc-present-state` | `developer-tooling-and-testing#recipe-application-documents` |  |
 | `doc-link` | `developer-tooling-and-testing#recipe-author-examples` |  |
 | `doc-milestone` | `developer-tooling-and-testing#recipe-author-examples` |  |
 | `doc-model-example` | `model-declarations#recipe-declare-table` |  |
