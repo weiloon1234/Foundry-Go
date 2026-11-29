@@ -549,11 +549,17 @@ finding and its fix:
   application document (not fences, code spans, link destinations, HTML comments or front
   matter) uses `today`, `currently`, `at present`, `right now`, `so far`, `for now`, `at the
   moment`, `as of now`, `newest`, `most recent` or `most recently`, matched without regard to
-  case on word boundaries (`today's` matches, `todays` does not). A sentence such as "the
+  case on word boundaries (`today's` matches, `todays` does not; a word joined by a hyphen to
+  another word, as in `newest-first` or `so-far`, is a compound and does not match, while a
+  hyphen between spaces, an en dash or an em dash separates words as usual; a non-breaking
+  space or `&nbsp;` inside a phrase counts as a space). A sentence such as "the
   last entry today" stops being true when the code changes and the bound block beside it is
   re-rendered, and nothing notices. There is no exemption: rephrase the sentence to say what
   to do ("add yours as the last line"), or bind the fact to its source with a
-  `compiled-source` block. `latest`, `current` and `now` alone are not refused. The framework's
+  `compiled-source` block; a quoted interface string that must contain a listed word goes in
+  a code span. `latest`, `current` and `now` alone are deliberately not refused. The finding
+  stops `docs render` (without `--check`) from writing anything and fails `docs bindings`
+  until the prose is fixed, as the neighbouring binding findings do. The framework's
   own guides are not checked for it.
 - `doc-agent-entry`, "Agent entry permits task labels and links only": a section titled
   `Agent entry` (or anchored `agent-entry`) in an `AGENTS.md` or a skill is a menu, so

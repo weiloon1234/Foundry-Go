@@ -549,7 +549,7 @@ func (d Document) ProseRuns(visit func(Run)) {
 			owner = block
 		}
 		run.starts, run.lines = append(run.starts, text.Len()), append(run.lines, node.First)
-		for _, r := range node.Text {
+		for _, r := range string(util.ResolveNumericReferences(util.ResolveEntityNames([]byte(node.Text)))) {
 			if unicode.IsSpace(r) {
 				pending = text.Len() > 0
 				continue
@@ -570,16 +570,15 @@ func (d Document) ProseRuns(visit func(Run)) {
 // frontMatterEnd returns the line of the "---" that closes a front matter block
 // opened by "---" on the first line, or 0 when the document has none.
 func frontMatterEnd(source []byte) int {
-	for number, line := range strings.Split(string(source), "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		if number == 0 {
-			if line != "---" {
-				return 0
-			}
-			continue
-		}
-		if line == "---" {
-			return number + 1
+	first, rest, _ := bytes.Cut(source, []byte("\n"))
+	if string(bytes.TrimSuffix(first, []byte("\r"))) != "---" {
+		return 0
+	}
+	for number := 2; len(rest) > 0; number++ {
+		var line []byte
+		line, rest, _ = bytes.Cut(rest, []byte("\n"))
+		if string(bytes.TrimSuffix(line, []byte("\r"))) == "---" {
+			return number
 		}
 	}
 	return 0

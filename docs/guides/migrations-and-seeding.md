@@ -303,6 +303,9 @@ Other findings and what is not one:
 - A column that no CHECK constraint mentions is not a finding.
 - A migration whose SQL is built at run time (not written as string constants) is a
   finding when the text it does show names a table of a model.
+  To clear the finding, rewrite each statement the code assembles with string functions as
+  a literal constant whose text is byte-identical to what the code built. The migration's
+  recorded checksum does not change, so applied databases are unaffected.
 - Lists inside functions and triggers, `DO` blocks that do not name the table, constraint
   or column, constraints on other tables, and a database enum type or domain nothing in the
   history uses for an enum column are not read. The check reads `CREATE TABLE`,

@@ -107,7 +107,7 @@ func checkEnumLists(root string, all []*generate.AnalysisPackage, analyses map[*
 			continue
 		}
 		result = append(result, diagnostic.EnumList.At(problem.path, problem.line, 0).Say("migration", "cannot be read by the enum list check: "+problem.why).
-			To("write the key and the SQL as constants, and a constraint as literal ALTER TABLE DROP CONSTRAINT and ADD CONSTRAINT statements"))
+			To("write the key and the SQL as constants, and a constraint as literal ALTER TABLE DROP CONSTRAINT and ADD CONSTRAINT statements; keep the SQL text byte-identical so the migration checksum does not change"))
 	}
 	for _, definition := range set.unregistered {
 		result = append(result, diagnostic.MigrationUnregistered.At(definition.declPath, definition.declLine, definition.declCol).

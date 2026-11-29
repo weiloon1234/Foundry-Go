@@ -11,8 +11,15 @@
   boundaries. Such a sentence ("the last entry today") became false when the code changed and
   the block beside it was re-rendered, and nothing noticed. There is no exemption syntax:
   rephrase the sentence to say what to do, or bind the fact to its source with a
-  `compiled-source` block. `docs render` reports it as it reports any prose it cannot fix.
+  `compiled-source` block.
+  `docs render` (without `--check`) writes nothing, and `docs bindings` fails, while such a
+  finding exists, as for the neighbouring binding findings. A word joined by a hyphen to
+  another word (`newest-first`) is a compound and does not match; a non-breaking space or
+  `&nbsp;` inside a phrase counts as a space.
   The framework's own guides are not checked for it.
+- `foundry models check` and the migrations guide now say how to clear "a SQL statement is
+  built at run time": rewrite the statement as a literal constant byte-identical to what the
+  code built; the migration's checksum does not change.
 
 ## v0.53.0 — 2026-11-26
 

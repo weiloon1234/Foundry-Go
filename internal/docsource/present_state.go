@@ -55,21 +55,43 @@ func startsWord(text string, i int, r rune) bool {
 		return false
 	}
 	previous, _ := utf8.DecodeLastRuneInString(text[:i])
-	return i == 0 || !isWordRune(previous)
+	if i == 0 {
+		return true
+	}
+	if previous == '-' {
+		before, _ := utf8.DecodeLastRuneInString(text[:i-1])
+		return !isWordRune(before)
+	}
+	return !isWordRune(previous)
 }
 
 // listedPhraseAt returns the listed phrase that text begins with and that ends on a
-// word boundary, or "". An apostrophe ends a word, so "today's" matches "today".
+// word boundary, or "". An apostrophe ends a word, so "today's" matches "today";
+// a hyphen between two words joins them, so "newest-first" does not match.
 func listedPhraseAt(text string) string {
 	for _, phrase := range presentStatePhrases {
 		if len(text) < len(phrase) || !strings.EqualFold(text[:len(phrase)], phrase) {
 			continue
 		}
-		if next, _ := utf8.DecodeRuneInString(text[len(phrase):]); len(text) == len(phrase) || !isWordRune(next) {
+		if endsWord(text[len(phrase):]) {
 			return phrase
 		}
 	}
 	return ""
+}
+
+// endsWord reports whether a word ends where rest begins: the next rune is not a
+// word rune and is not a hyphen that joins the next word.
+func endsWord(rest string) bool {
+	if rest == "" {
+		return true
+	}
+	next, width := utf8.DecodeRuneInString(rest)
+	if next == '-' {
+		after, _ := utf8.DecodeRuneInString(rest[width:])
+		return rest[width:] == "" || !isWordRune(after)
+	}
+	return !isWordRune(next)
 }
 
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
