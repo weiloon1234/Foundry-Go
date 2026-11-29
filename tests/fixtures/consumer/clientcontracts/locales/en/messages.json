@@ -1,5 +1,30 @@
 {
-  "fields": {"amount": "Amount", "country": "Country", "search": "Search"},
+  "fields": {
+    "amount": "Amount",
+    "asset_key": "Asset key",
+    "contact": "Contact",
+    "country": "Country",
+    "currency": "Currency",
+    "forced_optional_id": "Required optional ID",
+    "item_id": "Item ID",
+    "lines": "Lines",
+    "nullable_ids": "Nullable IDs",
+    "nullable_owner_id": "Nullable owner ID",
+    "omitzero_id": "Omit-zero ID",
+    "opaque_note": "Opaque note",
+    "optional_amount": "Optional amount",
+    "optional_owner_id": "Optional owner ID",
+    "optional_sku": "Optional SKU",
+    "owner_id": "Owner ID",
+    "password": "Password",
+    "pointer_owner_id": "Pointer owner ID",
+    "recovery": "Recovery code",
+    "required_ids": "Required IDs",
+    "reset_token": "Reset token",
+    "search": "Search",
+    "sku": "SKU",
+    "totp": "Authentication code"
+  },
   "help": {"amount": "Enter the amount"},
   "http": {"pagination": {"page": "Page", "size": "Page size"}}
 }

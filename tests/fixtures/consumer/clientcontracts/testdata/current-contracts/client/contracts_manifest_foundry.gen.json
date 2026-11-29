@@ -6692,13 +6692,76 @@
         "key": "fields.amount"
       },
       {
+        "key": "fields.asset_key"
+      },
+      {
+        "key": "fields.contact"
+      },
+      {
         "key": "fields.country"
+      },
+      {
+        "key": "fields.currency"
+      },
+      {
+        "key": "fields.forced_optional_id"
+      },
+      {
+        "key": "fields.item_id"
+      },
+      {
+        "key": "fields.lines"
       },
       {
         "key": "fields.name"
       },
       {
+        "key": "fields.nullable_ids"
+      },
+      {
+        "key": "fields.nullable_owner_id"
+      },
+      {
+        "key": "fields.omitzero_id"
+      },
+      {
+        "key": "fields.opaque_note"
+      },
+      {
+        "key": "fields.optional_amount"
+      },
+      {
+        "key": "fields.optional_owner_id"
+      },
+      {
+        "key": "fields.optional_sku"
+      },
+      {
+        "key": "fields.owner_id"
+      },
+      {
+        "key": "fields.password"
+      },
+      {
+        "key": "fields.pointer_owner_id"
+      },
+      {
+        "key": "fields.recovery"
+      },
+      {
+        "key": "fields.required_ids"
+      },
+      {
+        "key": "fields.reset_token"
+      },
+      {
         "key": "fields.search"
+      },
+      {
+        "key": "fields.sku"
+      },
+      {
+        "key": "fields.totp"
       },
       {
         "key": "help.amount"

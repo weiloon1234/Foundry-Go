@@ -1,5 +1,30 @@
 {
-  "fields": {"amount": "Amaun", "country": "Negara", "search": "Cari"},
+  "fields": {
+    "amount": "Amaun",
+    "asset_key": "Kunci aset",
+    "contact": "Kenalan",
+    "country": "Negara",
+    "currency": "Mata wang",
+    "forced_optional_id": "ID pilihan wajib",
+    "item_id": "ID item",
+    "lines": "Baris",
+    "nullable_ids": "ID boleh kosong",
+    "nullable_owner_id": "ID pemilik boleh kosong",
+    "omitzero_id": "ID abaikan sifar",
+    "opaque_note": "Nota legap",
+    "optional_amount": "Amaun pilihan",
+    "optional_owner_id": "ID pemilik pilihan",
+    "optional_sku": "SKU pilihan",
+    "owner_id": "ID pemilik",
+    "password": "Kata laluan",
+    "pointer_owner_id": "ID pemilik penuding",
+    "recovery": "Kod pemulihan",
+    "required_ids": "ID wajib",
+    "reset_token": "Token tetapan semula",
+    "search": "Cari",
+    "sku": "SKU",
+    "totp": "Kod pengesahan"
+  },
   "help": {"amount": "Masukkan amaun"},
   "http": {"pagination": {"page": "Halaman", "size": "Saiz halaman"}}
 }

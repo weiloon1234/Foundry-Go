@@ -1,5 +1,30 @@
 {
-  "fields": {"amount": "المبلغ", "country": "البلد", "search": "بحث"},
+  "fields": {
+    "amount": "المبلغ",
+    "asset_key": "مفتاح الأصل",
+    "contact": "جهة الاتصال",
+    "country": "البلد",
+    "currency": "العملة",
+    "forced_optional_id": "المعرّف الاختياري المطلوب",
+    "item_id": "معرّف العنصر",
+    "lines": "البنود",
+    "nullable_ids": "المعرّفات القابلة للفراغ",
+    "nullable_owner_id": "معرّف المالك القابل للفراغ",
+    "omitzero_id": "معرّف اختياري عند الصفر",
+    "opaque_note": "ملاحظة عامة",
+    "optional_amount": "المبلغ الاختياري",
+    "optional_owner_id": "معرّف المالك الاختياري",
+    "optional_sku": "رمز SKU اختياري",
+    "owner_id": "معرّف المالك",
+    "password": "كلمة المرور",
+    "pointer_owner_id": "معرّف المالك المؤشّر",
+    "recovery": "رمز الاسترداد",
+    "required_ids": "المعرّفات المطلوبة",
+    "reset_token": "رمز إعادة التعيين",
+    "search": "بحث",
+    "sku": "رمز SKU",
+    "totp": "رمز المصادقة"
+  },
   "help": {"amount": "أدخل المبلغ"},
   "http": {"pagination": {"page": "الصفحة", "size": "حجم الصفحة"}}
 }

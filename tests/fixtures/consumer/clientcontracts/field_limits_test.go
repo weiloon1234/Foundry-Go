@@ -513,7 +513,11 @@ func TestClientNonEmptyContractEndToEnd(t *testing.T) {
 		t.Fatalf("PATCH missing forced_optional_id status = %d, want 422", code)
 	}
 
-	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router})
+	catalog, err := clientcontracts.Catalog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router, Catalog: catalog})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -51,7 +51,31 @@ func Catalog(ctx context.Context) (*i18n.Catalog, error) {
 		return nil, err
 	}
 	definitions := slices.Concat(base.Definitions(), pagination.MessageDefinitions(), reporting.LabelDefinitions(), []i18n.MessageDefinition{
-		{Key: "fields.amount"}, {Key: "fields.country"}, {Key: "fields.search"}, {Key: "help.amount"},
+		{Key: "fields.amount"},
+		{Key: "fields.asset_key"},
+		{Key: "fields.contact"},
+		{Key: "fields.country"},
+		{Key: "fields.currency"},
+		{Key: "fields.forced_optional_id"},
+		{Key: "fields.item_id"},
+		{Key: "fields.lines"},
+		{Key: "fields.nullable_ids"},
+		{Key: "fields.nullable_owner_id"},
+		{Key: "fields.omitzero_id"},
+		{Key: "fields.opaque_note"},
+		{Key: "fields.optional_amount"},
+		{Key: "fields.optional_owner_id"},
+		{Key: "fields.optional_sku"},
+		{Key: "fields.owner_id"},
+		{Key: "fields.password"},
+		{Key: "fields.pointer_owner_id"},
+		{Key: "fields.recovery"},
+		{Key: "fields.required_ids"},
+		{Key: "fields.reset_token"},
+		{Key: "fields.search"},
+		{Key: "fields.sku"},
+		{Key: "fields.totp"},
+		{Key: "help.amount"},
 	})
 	return i18n.NewCatalog(ctx, locales, i18n.CatalogOptions{}, definitions, templates)
 }
