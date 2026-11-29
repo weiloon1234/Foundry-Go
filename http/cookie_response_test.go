@@ -79,7 +79,7 @@ func TestCookieAuthenticationPreventsPersonalizedCaching(t *testing.T) {
 	}
 	// Origin rejection happens before credential/handler work and needs the same policy.
 	write := http.DefineEndpoint(http.DefineRoute(http.RouteSpec{ID: "change", Method: http.POST, Access: http.Guarded}, http.StaticPath("/profile")), http.EmptyQuery(), http.EmptyBody(), http.EmptyResponse(204))
-	router := newAuthRouter(t, http.Authenticated(write, binding, binding.AnyActor()).Handle(func(context.Context, authAccount, authInput) (http.NoContent, error) {
+	router := newAuthRouter(t, http.Authenticated(write, binding, http.AllOf(http.Scopes(alternativeScopes(t, "profile.write")))).Handle(func(context.Context, authAccount, authInput) (http.NoContent, error) {
 		t.Fatal("cross-origin handler ran")
 		return http.NoContent{}, nil
 	}))

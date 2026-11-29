@@ -5,6 +5,19 @@ This policy accompanies the first complete Foundry-Go implementation and its
 reference; Go source names and diagnostics schemas are native contracts, not
 byte-for-byte Rust API compatibility. Public releases follow the rollout rules below.
 
+## Open state-changing routes
+
+On a token guard (credentials that carry scope grants), registration refuses
+`binding.AnyActor()` on POST, PUT, PATCH and DELETE. For logout that only ends the
+caller's own session, replace it with `binding.AnyActorSigningOut()`. A session guard
+carries no scope grants: it keeps `binding.AnyActor()` on every method and registration
+refuses `binding.AnyActorSigningOut()` on it.
+Every other application write names a scope through `http.AllOf(http.Scopes(...))`
+or a scoped `http.AnyOf(...)` alternative. Every other method retains `AnyActor()` for
+open reads and refuses `AnyActorSigningOut()`. Framework-owned datatable queries and export
+tickets retain their open-read exception and refuse `AnyActorSigningOut()`; applications
+cannot opt their own POST into it.
+
 <a id="access-rule"></a>
 ## Access rule on guarded routes — v0.53.0
 
@@ -19,7 +32,7 @@ before and after.
 | `http.Authenticated(e, b, http.Scopes(s), http.Permissions(p))` | `http.Authenticated(e, b, http.AllOf(http.Scopes(s), http.Permissions(p)))` |
 | `http.Authenticated(e, b, http.AnyOf(...))` | unchanged spelling; `AnyOf` now returns an `http.AccessRule` |
 | `v := http.Authenticated(e, b)` then `http.ConfigureAuthenticated(v, http.Scopes(s))` | `v := http.Authenticated(e, b, http.AllOf(http.Scopes(s)))` |
-| `http.Authenticated(e, b)` (open to any authenticated actor) | `http.Authenticated(e, b, b.AnyActor())` |
+| `http.Authenticated(e, b)` (read open to any authenticated actor) | `http.Authenticated(e, b, b.AnyActor())` |
 | `http.RequireAuthentication(e, a, g, ...)` | `b, err := http.BindGuard(a, g)` once, then `http.Authenticated(e, b, rule)` |
 | `http.RequireRouteAuthentication(r, a, g, ...)` | `b, err := http.BindGuard(a, g)` once, then `http.RouteAuthenticated(r, b, rule)` |
 | `http.OptionalAuthentication(e, a, g, ...)` | `http.OptionallyAuthenticated(e, b, ...)` with `b` from `http.BindGuard(a, g)` |
@@ -64,14 +77,16 @@ both the declaration and each use are listed. Those lines are
 `left declaration:` or `rewritten declaration:` and are counted apart from calls. It
 never writes `AnyActor`. It leaves, and the developer decides, each with its recipe:
 
-- **A route with no scopes and no permissions** (`http.Authenticated(e, b)`): open to any
-  authenticated actor, or a missing rule. Where it is open (a sign-out route, a "who am I"
-  route, a route whose resource policy decides) write
-  `http.Authenticated(e, b, b.AnyActor())`; otherwise
-  `http.Authenticated(e, b, http.AllOf(http.Scopes(s), http.Permissions(p)))`.
+- **A route with no scopes and no permissions** (`http.Authenticated(e, b)`): on a token
+  guard, use `http.Authenticated(e, b, b.AnyActor())` for an open read or
+  `http.Authenticated(e, b, b.AnyActorSigningOut())` for own-session logout, and name a
+  scope with `http.Authenticated(e, b, http.AllOf(http.Scopes(s)))` on any other POST,
+  PUT, PATCH or DELETE route (adding permissions as required). On a session guard
+  (credentials carry no scopes), use `http.Authenticated(e, b, b.AnyActor())` or a
+  permission-only `http.AllOf`/`http.AnyOf` rule on every method.
 - **A helper that wraps a constructor and returns its result**: give the helper an
-  `http.AccessRule[M]` parameter and pass it to the constructor, or write `AnyActor()` in
-  the helper where it is open.
+  `http.AccessRule[M]` parameter and pass it to the constructor, or declare the rule
+  there using the same read, logout and scoped-write decisions.
 - **A helper returning `[]http.GuardOption[M]` with a `nil` or empty path** (for
   example `tableGuardOptions` returning `nil, nil` for "no capability"): `nil` meant "open
   to every admin", which is now a written decision. Before:
@@ -87,7 +102,9 @@ never writes `AnyActor`. It leaves, and the developer decides, each with its rec
   `http.AllOf(...)`; the `http.ActorMiddleware[M](...)` part stays an argument after the
   rule: `http.Authenticated(e, b, rule, http.ActorMiddleware[M](m))`.
 - **An empty options slice** (`[]http.GuardOption[M]{}`): the open case, a decision for a
-  person: `b.AnyActor()` or a real rule.
+  person: on a token guard, `b.AnyActor()` for an open read, `b.AnyActorSigningOut()`
+  for own-session logout, or a named scope for a write; on a session guard,
+  `b.AnyActor()` (or permission-only `AllOf`/`AnyOf`) on every method.
 - **A constructor and a later configure call that both declare access**
   (`Authenticated(e, b, http.Scopes(s))` then `ConfigureAuthenticated(e, member...)`):
   merge them into one `http.AllOf(...)` on the constructor.

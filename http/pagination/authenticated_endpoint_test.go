@@ -10,6 +10,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/auth"
 	"github.com/weiloon1234/Foundry-Go/database/codec"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
+	"github.com/weiloon1234/Foundry-Go/fault"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/http/pagination"
 	"github.com/weiloon1234/Foundry-Go/model"
@@ -260,5 +261,27 @@ func TestAuthenticatedPageCompletionKeepsErrorsCancellationAndInvalidDeclaration
 	}
 	if pagination.ValidateAuthenticated(pagination.AuthorizeActor(endpoint, nil)) == nil || pagination.ValidateAuthenticated(endpoint) != nil {
 		t.Fatal("authorization mutation changed original")
+	}
+}
+
+func TestAuthenticatedPagesRefuseOpenPost(t *testing.T) {
+	binding, _, _ := pageBinding(t)
+	route := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "items.query", Method: foundryhttp.POST, Access: foundryhttp.Guarded}, foundryhttp.StaticPath("/items"))
+	registrations := map[string]foundryhttp.RouteRegistration{
+		"numbered": pagination.HandleAuthenticated(pagination.Authenticated(pagination.DefineNumbered(route, filterQuery(), itemJSON(), pagination.DefaultConfig()), binding, binding.AnyActor()), func(context.Context, pageActor, pageInput) (orm.PageResult[Item], error) {
+			return orm.PageResult[Item]{}, nil
+		}),
+		"simple": pagination.HandleAuthenticated(pagination.Authenticated(pagination.DefineSimple(route, filterQuery(), itemJSON(), pagination.DefaultConfig()), binding, binding.AnyActor()), func(context.Context, pageActor, pageInput) (orm.SimplePage[Item], error) {
+			return orm.SimplePage[Item]{}, nil
+		}),
+		"cursor": pagination.HandleAuthenticated(pagination.Authenticated(pagination.DefineCursor[cursorSource](route, filterQuery(), itemJSON(), pagination.DefaultCursorConfig()), binding, binding.AnyActor()), func(context.Context, pageActor, cursorInput) (pagination.CursorResult[cursorSource, Item], error) {
+			return pagination.CursorResult[cursorSource, Item]{}, nil
+		}),
+	}
+	for name, registration := range registrations {
+		_, err := foundryhttp.NewRouter(registration)
+		if !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "POST /items (items.query): invalid: binding.AnyActor() opens a state-changing route") {
+			t.Fatalf("%s: %v", name, err)
+		}
 	}
 }

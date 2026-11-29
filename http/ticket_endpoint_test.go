@@ -140,7 +140,7 @@ func TestTicketEndpointDeclarationAndMetadata(t *testing.T) {
 	binding, redeemer := ticketEndpointSetup(t)
 	for _, method := range []h.Method{h.POST, h.HEAD, h.PUT} {
 		endpoint := h.DefineEndpoint(h.DefineRoute(h.RouteSpec{ID: "ticket", Method: method, Access: h.Guarded}, h.StaticPath("/ticket")), h.EmptyQuery(), h.EmptyBody(), h.EmptyResponse(204))
-		if h.ValidateTicketAuthenticated(h.TicketAuthenticated(endpoint, binding, redeemer, binding.AnyActor())) == nil {
+		if h.ValidateTicketAuthenticated(h.TicketAuthenticated(endpoint, binding, redeemer, h.AllOf(h.Scopes(alternativeScopes(t, "download.read"))))) == nil {
 			t.Fatal("non-GET ticket route accepted")
 		}
 	}

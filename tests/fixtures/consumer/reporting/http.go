@@ -38,16 +38,23 @@ func DownloadRoute(manager *datatable.Manager, binding foundryhttp.GuardBinding[
 	})
 }
 
+// ReportsRead is the scope a credential carries to query the members report.
+var ReportsRead = auth.DefineAccessScope[Operator]("reports.read")
+
 // QueryRoute returns table errors unchanged; the framework owns client rejection
 // classification and current guard/policy checks.
 func QueryRoute(manager *datatable.Manager, binding foundryhttp.GuardBinding[Operator]) foundryhttp.RouteRegistration {
+	scopes, err := auth.NewAccessScopes(ReportsRead)
+	if err != nil {
+		return foundryhttp.InvalidRouteRegistration(err)
+	}
 	reportsMembersQueryRoute := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "reports.members.query", Method: foundryhttp.POST, Access: foundryhttp.Guarded}, foundryhttp.StaticPath("/reports/members/query"))
 	endpoint := datatable.QueryEndpoint(Members,
 		reportsMembersQueryRoute,
 		foundryhttp.EmptyQuery(),
 	)
 
-	return foundryhttp.Authenticated(endpoint, binding, binding.AnyActor()).Handle(func(ctx context.Context, _ Operator, in foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, datatable.Request]) (pagination.NumberedResponse[MemberRow], error) {
+	return foundryhttp.Authenticated(endpoint, binding, foundryhttp.AllOf(foundryhttp.Scopes(scopes))).Handle(func(ctx context.Context, _ Operator, in foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, datatable.Request]) (pagination.NumberedResponse[MemberRow], error) {
 		page, err := ListMembers(ctx, manager, binding.Guard(), in.Body)
 		if err != nil {
 			return pagination.NumberedResponse[MemberRow]{}, err

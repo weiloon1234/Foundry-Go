@@ -22,6 +22,20 @@ and request lifecycle details.
 
 ## Authority, effects and transport ownership
 
+- Every guarded route declares an access rule: `AllOf`/`AnyOf` for named access,
+  `AnyActor()` for an open read, or `AnyActorSigningOut()` for a route that only
+  ends the caller's own session. A token guard (credentials that carry scope grants)
+  names a scope on POST, PUT, PATCH and DELETE except for own-session logout, because
+  token scopes are the credential's ceiling. A session guard carries no scopes: it
+  uses `AnyActor()` on every method and refuses `AnyActorSigningOut()`.
+  Framework-owned datatable reads retain their private POST-read exception.
+  Open routes of any other method, and those datatable reads, use `AnyActor()`, never
+  `AnyActorSigningOut()`. Whether a
+  guard's credentials can carry scopes is fixed where its strategy is built
+  (`internal/authscope`); a new framework credential family whose proofs can never be
+  scoped marks its strategy there, and every strategy built from an application
+  callback counts as scope-carrying.
+
 - Guarded handlers receive concrete actors. Nested binding resolves the child through
   its declared parent scope; alternate keys must not bypass tenant/resource policy.
 - Idempotency claims and replay retain current authorization, caller/operation scope,

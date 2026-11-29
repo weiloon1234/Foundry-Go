@@ -14,6 +14,7 @@ import (
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/http/pagination"
 	"github.com/weiloon1234/Foundry-Go/i18n"
+	"github.com/weiloon1234/Foundry-Go/internal/httpaccess"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
@@ -77,6 +78,18 @@ type ReadOption[M any] struct{ rule foundryhttp.AccessRule[M] }
 // Example: datatable.ExportAccess(http.AllOf(http.Permissions(exportPermission)))
 type ExportOption[M any] struct{ rule foundryhttp.AccessRule[M] }
 
+type readAccessRule[M any] struct {
+	foundryhttp.AccessRule[M]
+	httpaccess.Read
+}
+
+func frameworkRead[M any](rule foundryhttp.AccessRule[M]) foundryhttp.AccessRule[M] {
+	if rule == nil {
+		return nil
+	}
+	return readAccessRule[M]{AccessRule: rule}
+}
+
 // ReadAccess is the access rule applied before query request decoding. Routes
 // requires it for every table, so who may read is always written out: AllOf or
 // AnyOf, or guard.AnyActor() for a table every authenticated actor may read.
@@ -129,7 +142,7 @@ func Routes[S, R, M, A any](group foundryhttp.Scope, table Table[S, R, A], confi
 	}
 	queryRoute := route(foundryhttp.POST, "", "query", foundryhttp.Guarded)
 	queryEndpoint := QueryEndpoint(table, queryRoute, foundryhttp.EmptyQuery())
-	query := foundryhttp.Authenticated(queryEndpoint, config.Guard, read.rule)
+	query := foundryhttp.Authenticated(queryEndpoint, config.Guard, frameworkRead(read.rule))
 	if err := foundryhttp.ValidateAuthenticated(query); err != nil {
 		return nil, err
 	}
@@ -151,7 +164,7 @@ func Routes[S, R, M, A any](group foundryhttp.Scope, table Table[S, R, A], confi
 	}
 	downloadRoute := route(foundryhttp.GET, "/download", "download", foundryhttp.Guarded)
 	downloadEndpoint := DownloadEndpoint(table, downloadRoute, DownloadQueryDescriptor(), foundryhttp.DownloadResponse("text/csv; charset=utf-8", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), foundryhttp.Timeout(config.Manager.DownloadTimeout()))
-	download := foundryhttp.TicketAuthenticated(downloadEndpoint, config.Guard, config.Tickets.redeemer, export[0].rule)
+	download := foundryhttp.TicketAuthenticated(downloadEndpoint, config.Guard, config.Tickets.redeemer, frameworkRead(export[0].rule))
 	if err := foundryhttp.ValidateTicketAuthenticated(download); err != nil {
 		return nil, err
 	}
@@ -159,7 +172,7 @@ func Routes[S, R, M, A any](group foundryhttp.Scope, table Table[S, R, A], confi
 	issueRoute = foundryhttp.ConfigureRoute(issueRoute, foundryhttp.Use(foundryhttp.CredentialRequests(), config.Quota))
 	issueEndpoint := foundryhttp.DefineEndpoint(issueRoute, foundryhttp.EmptyQuery(), foundryhttp.JSONBody(ExportRequestJSON()), foundryhttp.JSONResponse(200, ExportTicketJSON()))
 	issueEndpoint = BindTicketExport(table, issueEndpoint, ExportRequestValidationFields().Request)
-	issue := foundryhttp.Authenticated(issueEndpoint, config.Guard, export[0].rule)
+	issue := foundryhttp.Authenticated(issueEndpoint, config.Guard, frameworkRead(export[0].rule))
 	if err := foundryhttp.ValidateAuthenticated(issue); err != nil {
 		return nil, err
 	}

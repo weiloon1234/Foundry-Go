@@ -17,6 +17,11 @@ type Actor struct {
 	Tenant string
 }
 
+// OrdersCreate and WorkflowWrite are the scopes of the state-changing fixture
+// routes; "alice", "bob" and "tenant" carry both, while "readonly" carries none.
+var OrdersCreate = auth.DefineAccessScope[Actor]("orders.create")
+var WorkflowWrite = auth.DefineAccessScope[Actor]("workflow.write")
+
 func (a Actor) reference() model.Reference[Actor, int64] {
 	return model.NewReference[Actor]("idempotent_actors", a.ID, codec.Signed[int64]())
 }
@@ -32,8 +37,13 @@ func Authentication(extra ...auth.Registration) (*http.Authentication, auth.Guar
 		}
 		return value.Set(Actor{id, tenant}), nil
 	}, func(context.Context, Actor) (bool, error) { return true, nil })
+	granted, err := auth.NewAccessScopes(OrdersCreate, WorkflowWrite)
+	if err != nil {
+		return nil, auth.Guard[Actor]{}, err
+	}
 	strategy := auth.DefineStrategy("bearer", func(_ context.Context, token secret.String) (value.Optional[auth.Proof[Actor, int64]], error) {
 		id := int64(0)
+		scopes := granted
 		switch token.Reveal() {
 		case "alice":
 			id = 1
@@ -41,10 +51,13 @@ func Authentication(extra ...auth.Registration) (*http.Authentication, auth.Guar
 			id = 2
 		case "tenant":
 			id = 3
+		case "readonly":
+			id = 1
+			scopes = auth.AccessScopes[Actor]{}
 		default:
 			return value.Optional[auth.Proof[Actor, int64]]{}, nil
 		}
-		proof, err := auth.NewProof((Actor{ID: id}).reference(), auth.Authenticated)
+		proof, err := auth.NewScopedProof((Actor{ID: id}).reference(), auth.Authenticated, scopes)
 		return value.Set(proof), err
 	})
 	guard := auth.DefineGuard("idempotent", provider, strategy)

@@ -19,6 +19,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/codec"
 	"github.com/weiloon1234/Foundry-Go/database/orm/rows"
+	"github.com/weiloon1234/Foundry-Go/fault"
 	h "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/i18n"
 	"github.com/weiloon1234/Foundry-Go/model"
@@ -178,6 +179,26 @@ func TestRoutesValidateDeclarationsAndSnapshotAccess(t *testing.T) {
 		})
 	}
 	openRead, openExport := allActors(config)
+	openRouter := routeRouterWith(t, table, config, openRead, openExport)
+	for _, suffix := range []string{"", "/export"} {
+		routeRequest(t, openRouter, "POST", "https://example.test/tables/reports.members"+suffix, `{`, "scope-denied", 400)
+	}
+	// QueryEndpoint accepts an application route; only Routes owns the private read exception.
+	applicationRoute := h.DefineRoute(h.RouteSpec{ID: "application.query", Method: h.POST, Access: h.Guarded}, h.StaticPath("/query"))
+	applicationQuery := QueryEndpoint(table, applicationRoute, h.EmptyQuery())
+	openApplicationQuery := h.Authenticated(applicationQuery, config.Guard, config.Guard.AnyActor())
+	if err := h.ValidateAuthenticated(openApplicationQuery); !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "POST /query (application.query): invalid: binding.AnyActor() opens a state-changing route") {
+		t.Fatal("application query bypassed the scope requirement", err)
+	}
+	_, readSigningOut := Routes(h.Scope{}, table, config, ReadAccess(config.Guard.AnyActorSigningOut()), openExport)
+	if !errors.Is(readSigningOut, fault.Invalid) || !strings.Contains(readSigningOut.Error(), "POST /reports.members (reports.members.query): invalid: binding.AnyActorSigningOut()") {
+		t.Fatal("query read accepted signing-out access", readSigningOut)
+	}
+	_, signingOut := Routes(h.Scope{}, table, config, openRead, ExportAccess(config.Guard.AnyActorSigningOut()))
+	if !errors.Is(signingOut, fault.Invalid) || !strings.Contains(signingOut.Error(), "GET /reports.members/download (reports.members.download): invalid: binding.AnyActorSigningOut()") {
+		t.Fatal("export download accepted signing-out access", signingOut)
+	}
+
 	for name, invalid := range map[string]func() ([]h.RouteRegistration, error){
 		"export twice": func() ([]h.RouteRegistration, error) {
 			return Routes(h.Scope{}, table, config, openRead, openExport, openExport)
@@ -504,4 +525,25 @@ func TestPostgresRoutesCancellationRetainsCallbackOwnership(t *testing.T) {
 	}
 	assertExportCapacity(t, manager)
 	noReportFiles(t, manager)
+}
+
+func TestPostgresOpenTableReadsServeQueriesTicketsAndDownloads(t *testing.T) {
+	fixture := reportPostgres(t)
+	manager, table := reportManager(t, fixture, reportSpec(), nil)
+	config, _ := routeConfig(t, manager)
+	router := routeRouter(t, table, config)
+	base := "https://example.test/tables/reports.members"
+	page := routeRequest(t, router, "POST", base, `{}`, "scope-denied", 200)
+	if !strings.Contains(page.Body.String(), `"total":4`) {
+		t.Fatal("open query lost rows", page.Body.String())
+	}
+	response := routeRequest(t, router, "POST", base+"/export", `{"format":"csv","request":{}}`, "scope-denied", 200)
+	var ticket ExportTicket
+	if err := json.Unmarshal(response.Body.Bytes(), &ticket); err != nil {
+		t.Fatal(err)
+	}
+	download := routeRequest(t, router, "GET", "https://example.test"+ticket.URL, "", "scope-denied", 200)
+	if download.Body.Len() == 0 {
+		t.Fatal("open download returned no data")
+	}
 }

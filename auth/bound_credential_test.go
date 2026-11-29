@@ -8,6 +8,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/auth"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/authscope"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -97,5 +98,56 @@ func TestBoundCredentialsVerifyOnlyThroughTheirOwnStrategy(t *testing.T) {
 	}), nil)
 	if err := broken.Validate(); !errors.Is(err, fault.Invalid) {
 		t.Fatal("bindable strategy without a verifier validated")
+	}
+}
+
+func TestBindStrategyCountsAsScopeCarrying(t *testing.T) {
+	accounts := provider(func(_ context.Context, id accountKey) (value.Optional[account], error) {
+		return value.Set(account{ID: id, Enabled: true}), nil
+	})
+	required, err := auth.NewAccessScopes(auth.DefineAccessScope[account]("orders.create"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unscoped := authscope.Unscoped(auth.DefineStrategy("session.cookie", func(context.Context, secret.String) (value.Optional[auth.Proof[account, accountKey]], error) {
+		return value.Optional[auth.Proof[account, accountKey]]{}, nil
+	}))
+	unscopedGuard := auth.DefineGuard("web", accounts, unscoped)
+	if defined, carries := authscope.Carries(unscopedGuard); !defined || carries {
+		t.Fatalf("unscoped strategy guard reported defined=%t carries=%t", defined, carries)
+	}
+
+	boundStrategy, binder := auth.BindStrategy(unscoped, func(_ context.Context, id accountKey) (value.Optional[auth.Proof[account, accountKey]], error) {
+		proof, err := auth.NewScopedProof(account{ID: id}.FoundryReference(), auth.Authenticated, required)
+		return value.Set(proof), err
+	})
+	boundGuard := auth.DefineGuard("web.bound", accounts, boundStrategy)
+	if defined, carries := authscope.Carries(boundGuard); !defined || !carries {
+		t.Fatalf("BindStrategy did not reset unscoped marker: defined=%t carries=%t", defined, carries)
+	}
+	// Guards remain comparable and distinct from the zero guard.
+	if boundGuard == (auth.Guard[account]{}) || boundGuard == unscopedGuard {
+		t.Fatal("guard comparability changed")
+	}
+
+	registry, err := auth.NewRegistry(auth.DefaultConfig(), boundGuard.Registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, err := binder.Bind(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentials, err := auth.Credentials{}.WithBound("session.cookie", bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := registry.NewScope(t.Context(), credentials)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scope.Close()
+	if user, err := boundGuard.RequireScopes(scope.Context(), required); err != nil || user.ID != 1 {
+		t.Fatal("bound strategy did not admit its scoped proof", user, err)
 	}
 }

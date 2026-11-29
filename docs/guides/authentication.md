@@ -308,15 +308,28 @@ become an automatic JSON response. Use explicit custom getters when mapping DTOs
 <a id="recipe-access-rule"></a>
 ### State who may call a guarded route
 
-A guarded route also states who may call it. Every guarded declaration starts from a
-binding, the one `http.BindGuard(authentication, guard)` returns, and takes the access
-rule as its required third argument: `http.AllOf(http.Scopes(...), http.Permissions(...))`
-requires every listed scope and permission, `http.AnyOf(...)` accepts one complete
-alternative, and `binding.AnyActor()` admits every authenticated actor of the guard.
-`AnyActor()` is the only spelling of "no scope and no permission". Write it only where
-being signed in is the whole decision, such as a sign-out route, a "who am I" route or a
-route whose resource policy decides; every other route names a scope and a permission,
-so a forgotten rule never reads as an open one. `openProfile` writes the open case:
+Every guarded route takes an access rule alongside its binding from
+`http.BindGuard(authentication, guard)`. Choose one of three decisions:
+
+- A named rule: `http.AllOf(http.Scopes(...), http.Permissions(...))` requires every
+  listed scope and permission; `http.AnyOf(...)` accepts one complete alternative.
+- `binding.AnyActor()` for a read that every signed-in actor of the guard may make.
+- `binding.AnyActorSigningOut()` for logout that only ends the caller's own session.
+
+The rule follows the guard's credential kind. A token guard (bearer tokens, refresh-cookie
+tokens, any strategy built from your own callback) carries scope grants, so a state-changing
+route always names a scope, except that own-session logout case: a token's scopes are its
+ceiling, and a resource permission alone does not express that ceiling. Registration
+refuses `AnyActor()` on POST, PUT, PATCH and DELETE of a token guard, and refuses
+`AnyActorSigningOut()` on every other method, where `AnyActor()` is the spelling. A session
+guard (`session.New`, browser sessions, impersonation sessions) carries no scope grants, so
+no scope rule can admit it: it uses `AnyActor()` on every method and registration refuses
+`AnyActorSigningOut()` on it. Framework-owned datatable queries and export tickets travel over POST but remain
+reads; `datatable.ReadAccess` and `datatable.ExportAccess` accept `AnyActor()` and refuse
+`AnyActorSigningOut()`.
+Applications cannot mark their own POST as a read: an application POST names a scope.
+
+`openProfile` declares the open read case:
 
 <!-- compiled-source: tests/fixtures/consumer/authenticating/guide_routes.go#open-profile -->
 ```go
@@ -325,8 +338,22 @@ func openProfile(endpoint foundryhttp.Endpoint[foundryhttp.NoPath, foundryhttp.N
 }
 ```
 
+For token logout, declare the narrower purpose explicitly (a session guard ends its own session with `AnyActor()`):
+
+<!-- compiled-source: tests/fixtures/consumer/authenticating/guide_routes.go#signing-out -->
+```go
+func signingOut(tokens *UserTokens, binding foundryhttp.GuardBinding[models.User]) foundryhttp.RouteRegistration {
+	route := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "session.logout", Method: foundryhttp.POST, Access: foundryhttp.Guarded}, foundryhttp.StaticPath("/session/logout"))
+	endpoint := foundryhttp.DefineEndpoint(route, foundryhttp.EmptyQuery(), foundryhttp.EmptyBody(), foundryhttp.EmptyResponse(204))
+	return foundryhttp.Authenticated(endpoint, binding, binding.AnyActorSigningOut()).Handle(func(ctx context.Context, _ models.User, _ ProfileInput) (foundryhttp.NoContent, error) {
+		_, err := tokens.RevokeCurrent(ctx)
+		return foundryhttp.NoContent{}, err
+	})
+}
+```
+
 Two mistakes fail to compile. Leaving the rule out is refused with this message; write
-one of the three rules (the `have` line shows your own types):
+an access rule (the `have` line shows your own types):
 
 ```text
 not enough arguments in call to http.Authenticated
@@ -355,7 +382,7 @@ capture viewers, and the single argument of `datatable.ReadAccess` and
 instead of a binding does not exist. A rule that none of those constructors produced (a
 nil value or the zero `GuardAlternative`) is refused when the route registers, and the
 message names the route and the fix, for example
-`GET /profile (profile): invalid: a guarded route requires an access rule: http.AllOf, http.AnyOf or binding.AnyActor()`.
+`GET /profile (profile): invalid: a guarded route requires an access rule: http.AllOf, http.AnyOf, binding.AnyActor() or binding.AnyActorSigningOut()`.
 
 An unbound `Guarded` route cannot register a handler, including a raw handler.
 Required authentication runs before path/query/body decoding. Use

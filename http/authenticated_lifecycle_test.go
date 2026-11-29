@@ -64,7 +64,7 @@ func TestTypedActorRequestLifecycle(t *testing.T) {
 				})
 			} else {
 				binding := authBinding(t, transport, guard)
-				endpoint := foundryhttp.PrepareAuthenticated(foundryhttp.Authenticated(base, binding, binding.AnyActor()), prepare)
+				endpoint := foundryhttp.PrepareAuthenticated(foundryhttp.Authenticated(base, binding, foundryhttp.AllOf(foundryhttp.Scopes(alternativeScopes(t, "forms.submit")))), prepare)
 				if foundryhttp.ValidateAuthenticated(foundryhttp.AuthorizeActor(endpoint, nil)) == nil {
 					t.Fatal("nil actor callback accepted")
 				}

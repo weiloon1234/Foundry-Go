@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Guarded route registration refuses `AnyActor()` on POST, PUT, PATCH and DELETE of a
+  token guard (credentials that carry scope grants), preserving token scope ceilings.
+  A session guard carries no scope grants, keeps `AnyActor()` on every method and
+  refuses `AnyActorSigningOut()`. Framework-owned datatable queries and export
+  tickets retain open read access. `GuardBinding.AnyActorSigningOut()` admits every
+  authenticated actor for a route that only ends the caller's own session; every
+  method other than POST, PUT, PATCH and DELETE, and the datatable read and export
+  routes, refuse that rule and use `AnyActor()` for open reads.
+- Consumer migration: token-guard logout routes change `AnyActor()` to
+  `AnyActorSigningOut()`; any other token-guard POST, PUT, PATCH or DELETE route
+  declared with `AnyActor()` names a scope
+  with `http.AllOf(http.Scopes(...))`.
+
 ## v0.54.0 — 2026-11-29
 
 - Breaking (gate): `go tool foundry docs check` refuses prose that describes the moment of

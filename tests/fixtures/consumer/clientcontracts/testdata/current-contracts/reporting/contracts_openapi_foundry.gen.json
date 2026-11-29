@@ -1730,7 +1730,10 @@
             "source": "report.contract",
             "kind": "bearer",
             "name": "Authorization"
-          }
+          },
+          "required_scopes": [
+            "reports.read"
+          ]
         },
         "x-foundry-client-name": "reportsMembersQuery",
         "x-foundry-limits": {

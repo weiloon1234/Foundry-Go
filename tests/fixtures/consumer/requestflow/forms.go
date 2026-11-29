@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/weiloon1234/Foundry-Go/auth"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/validation"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -100,9 +101,15 @@ type Account struct {
 
 // doc-example:end submission-actor
 
+var SubmissionWrite = auth.DefineAccessScope[Account]("forms.submit")
+
 func AccountEndpoint(binding foundryhttp.GuardBinding[Account]) foundryhttp.AuthenticatedEndpoint[foundryhttp.NoPath, Search, Submission, Account, Reply] {
 	formsSubmitEndpoint := submissionEndpoint(foundryhttp.Guarded)
-	guardFormsSubmit := foundryhttp.Authenticated(formsSubmitEndpoint, binding, binding.AnyActor())
+	scopes, err := auth.NewAccessScopes(SubmissionWrite)
+	if err != nil {
+		formsSubmitEndpoint = foundryhttp.ConfigureEndpoint(formsSubmitEndpoint, foundryhttp.InvalidEndpointOption(err))
+	}
+	guardFormsSubmit := foundryhttp.Authenticated(formsSubmitEndpoint, binding, foundryhttp.AllOf(foundryhttp.Scopes(scopes)))
 
 	guardFormsSubmit = foundryhttp.PrepareAuthenticated(guardFormsSubmit, Prepare)
 

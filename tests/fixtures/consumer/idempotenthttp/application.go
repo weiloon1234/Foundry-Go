@@ -6,7 +6,9 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"foundry.test/consumer/internal/authfixture"
 	"github.com/weiloon1234/Foundry-Go/application"
+	"github.com/weiloon1234/Foundry-Go/auth"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/migrate"
 	"github.com/weiloon1234/Foundry-Go/events"
@@ -106,8 +108,12 @@ func Build(ctx context.Context, settings application.Settings, hooks Hooks, opti
 			return nil, err
 		}
 
+		scopes, err := auth.NewAccessScopes(authfixture.OrdersCreate)
+		if err != nil {
+			return nil, err
+		}
 		ordersCreateEndpoint := Endpoint()
-		required := foundryhttp.Authenticated(ordersCreateEndpoint, binding, binding.AnyActor())
+		required := foundryhttp.Authenticated(ordersCreateEndpoint, binding, foundryhttp.AllOf(foundryhttp.Scopes(scopes)))
 
 		required = foundryhttp.AuthorizeActor(required, func(_ context.Context, _ Actor, in Request) error {
 			if in.Body.Name == "request-denied" || hooks.Deny != nil && hooks.Deny.Load() {

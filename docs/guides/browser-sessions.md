@@ -49,7 +49,9 @@ The blocks in this section continue one scope: an `Inputs:` line names only what
 Public login/logout endpoints add `web.Middleware()` using ordinary
 `http.ConfigureEndpoint(endpoint, http.Use(web.Middleware()))`. Guarded endpoints use
 `http.Authenticated(endpoint, binding, rule)` with `binding` from
-`http.BindGuard(web.Authentication(), web.Guard())`, where `rule` is an `http.AllOf`, `http.AnyOf` or `binding.AnyActor()`; that
+`http.BindGuard(web.Authentication(), web.Guard())`, where `rule` is `binding.AnyActor()` on every method (a session carries no scope grants,
+so a scope rule can never admit it and `binding.AnyActorSigningOut()` is refused), or an
+`http.AllOf` or `http.AnyOf` rule that names permissions only; that
 transport automatically establishes browser-session policy before authentication.
 A scope-level browser middleware and its matching authenticated routes safely reuse
 one request binding. A different browser adapter cannot reuse that binding.

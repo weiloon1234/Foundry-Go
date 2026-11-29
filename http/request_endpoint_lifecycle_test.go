@@ -114,7 +114,7 @@ func TestRequestEndpointKindsPreserveLifecycleAndResponse(t *testing.T) {
 					t.Fatal(err)
 				}
 				binding := authBinding(t, transport, guard)
-				guarded := foundryhttp.AuthorizeActor(foundryhttp.Authenticated(endpoint, binding, binding.AnyActor()), func(_ context.Context, actor authAccount, _ pipelineInput) error {
+				guarded := foundryhttp.AuthorizeActor(foundryhttp.Authenticated(endpoint, binding, foundryhttp.AllOf(foundryhttp.Scopes(alternativeScopes(t, "pipeline.write")))), func(_ context.Context, actor authAccount, _ pipelineInput) error {
 					stages = append(stages, "actor")
 					if actor.ID != 1 {
 						t.Error("wrong authorized actor")

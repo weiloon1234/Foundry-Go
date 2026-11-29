@@ -8,6 +8,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/auth"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/authscope"
 	credentialcore "github.com/weiloon1234/Foundry-Go/internal/credential"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/model"
@@ -41,7 +42,8 @@ func New[M model.Identifiable, K any](store *Store, name auth.GuardName, provide
 		return nil, err
 	}
 	sessions := &Sessions[M, K]{store: store, provider: provider, address: address, current: auth.NewCredentialSlot[Info[M, K]]()}
-	strategy := auth.DefineStrategy(source, sessions.verify)
+	// A session record holds no scope grants and verify only builds unscoped proofs.
+	strategy := authscope.Unscoped(auth.DefineStrategy(source, sessions.verify))
 	sessions.guard = auth.DefineGuard(name, provider, strategy)
 	if err := sessions.guard.Validate(); err != nil {
 		return nil, err

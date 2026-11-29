@@ -76,6 +76,8 @@ func TestNestedPatchPresenceAndNamedIsolation(t *testing.T) {
 			send(t, app, "PATCH", path, "invalid", "", `{}`, 401)
 			send(t, app, "PATCH", "/teams/1/projects/foreign", "alice", "", `{}`, 404)
 			send(t, app, "PATCH", "/teams/2/projects/shared", "alice", "", `{}`, 403)
+			send(t, app, "PATCH", path, "readonly", "", `{}`, 403)
+			send(t, app, "GET", path, "readonly", "", "", 200)
 			send(t, app, "GET", path, "alice", "", "", 200)
 			other, err := orm.Require(t.Context(), db, Projects.Query().Where(orm.Eq(Projects.TeamID, 2), orm.Eq(Projects.Slug, "shared")))
 			if err != nil || other.Budget != 99 {

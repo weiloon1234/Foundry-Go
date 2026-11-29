@@ -44,11 +44,17 @@ func authSetup(t *testing.T, source auth.CredentialName, loads *atomic.Int32) (*
 		}
 		return value.Set(authAccount{ID: id, Enabled: id != 4}), nil
 	}, func(_ context.Context, a authAccount) (bool, error) { return a.Enabled, nil })
+	// Named credentials carry the scopes the state-changing test routes name;
+	// "unscoped" issues an unscoped proof (no grants) for token ceiling checks.
+	granted := alternativeScopes(t, "forms.submit", "profile.write", "pipeline.write")
 	strategy := auth.DefineStrategy(source, func(_ context.Context, credential secret.String) (value.Optional[auth.Proof[authAccount, int64]], error) {
 		state := auth.Authenticated
 		id := int64(1)
 		switch credential.Reveal() {
 		case "valid":
+		case "unscoped":
+			p, err := auth.NewProof(authAccount{ID: id}.reference(), state)
+			return value.Set(p), err
 		case "other":
 			id = 2
 		case "deleted":
@@ -60,7 +66,7 @@ func authSetup(t *testing.T, source auth.CredentialName, loads *atomic.Int32) (*
 		default:
 			return value.Optional[auth.Proof[authAccount, int64]]{}, nil
 		}
-		p, err := auth.NewProof(authAccount{ID: id}.reference(), state)
+		p, err := auth.NewScopedProof(authAccount{ID: id}.reference(), state, granted)
 		return value.Set(p), err
 	})
 	guard := auth.DefineGuard("api", p, strategy)

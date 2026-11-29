@@ -14,6 +14,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/auth"
 	"github.com/weiloon1234/Foundry-Go/database/codec"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/authscope"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
@@ -391,5 +392,12 @@ func TestTokenIssuanceRejectsCorruptBackendMetadata(t *testing.T) {
 				t.Fatal("corrupt issuance published", err)
 			}
 		})
+	}
+}
+
+func TestTokenGuardCredentialsCarryScopes(t *testing.T) {
+	guard := binding(t, &fakeBackend{}, settings()).Guard()
+	if defined, carries := authscope.Carries(guard); !defined || !carries {
+		t.Fatal("a token guard must be defined and scope-carrying", defined, carries)
 	}
 }

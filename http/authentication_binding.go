@@ -18,6 +18,9 @@ type authenticationBinding[M any] struct {
 	guard            auth.Guard[M]
 	alternatives     []GuardAlternative[M]
 	accessDeclared   bool
+	openAccess       bool
+	signingOut       bool
+	frameworkRead    bool
 	actorMiddleware  []Middleware
 	requirementError error
 	accessError      error
@@ -84,8 +87,10 @@ func authenticationWithPermissions[M any](b authenticationBinding[M], required .
 	return b
 }
 func authenticationValidate[M any](b authenticationBinding[M], access Access, optional bool, method Method, pattern string, id RouteID) error {
-	if !optional && (b.accessError != nil || !b.accessDeclared) {
-		return b.accessRefusal(method, pattern, id)
+	if !optional {
+		if err := b.accessRefusal(method, pattern, id); err != nil {
+			return err
+		}
 	}
 	if b.requirementError != nil {
 		return b.requirementError

@@ -5,6 +5,7 @@ import (
 	"image/color"
 
 	"github.com/weiloon1234/Foundry-Go/application"
+	"github.com/weiloon1234/Foundry-Go/auth"
 	"github.com/weiloon1234/Foundry-Go/cache"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/imaging"
@@ -32,6 +33,9 @@ type UploadResult struct {
 	Bytes int64             `json:"bytes"`
 	Width int               `json:"width"`
 }
+
+var OperatorRead = auth.DefineAccessScope[Operator]("operator.read")
+var AvatarWrite = auth.DefineAccessScope[Member]("avatar.write")
 
 var profiles = cache.Define("bootstrap.profiles", keyspace.StringKeys[string](), cache.JSON[Profile]())
 
@@ -82,9 +86,17 @@ func Routes(settings Settings, services application.Services) ([]foundryhttp.Rou
 		})
 	})
 
+	operatorScopes, err := auth.NewAccessScopes(OperatorRead)
+	if err != nil {
+		return nil, err
+	}
+	avatarScopes, err := auth.NewAccessScopes(AvatarWrite)
+	if err != nil {
+		return nil, err
+	}
 	bootstrapOperatorEndpoint := profileEndpoint("bootstrap.operator", "/api/operator", foundryhttp.POST)
 
-	operator := foundryhttp.Authenticated(bootstrapOperatorEndpoint, operators, operators.AnyActor()).Handle(func(_ context.Context, actor Operator, _ MemberProfileInput) (Profile, error) {
+	operator := foundryhttp.Authenticated(bootstrapOperatorEndpoint, operators, foundryhttp.AllOf(foundryhttp.Scopes(operatorScopes))).Handle(func(_ context.Context, actor Operator, _ MemberProfileInput) (Profile, error) {
 		return Profile{Name: actor.Department, Kind: "operator"}, nil
 	})
 
@@ -92,7 +104,7 @@ func Routes(settings Settings, services application.Services) ([]foundryhttp.Rou
 	upload := foundryhttp.DefineEndpoint(bootstrapAvatarRoute, foundryhttp.EmptyQuery(), UploadInputBody(""), UploadResultResponse(201))
 	upload = foundryhttp.ValidateBody(upload, validation.Rules(UploadInputValidationFields().Image, validation.FileMaxSize[foundryhttp.UploadedFile](1<<20), validation.FileContentTypes[foundryhttp.UploadedFile]("image/png")))
 
-	saved := foundryhttp.Authenticated(upload, members, members.AnyActor()).Handle(func(ctx context.Context, actor Member, input foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, UploadInput]) (UploadResult, error) {
+	saved := foundryhttp.Authenticated(upload, members, foundryhttp.AllOf(foundryhttp.Scopes(avatarScopes))).Handle(func(ctx context.Context, actor Member, input foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, UploadInput]) (UploadResult, error) {
 		reader, err := input.Body.Image.Open(ctx)
 		if err != nil {
 			return UploadResult{}, err

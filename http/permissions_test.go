@@ -81,18 +81,21 @@ func TestHTTPPermissionsRunBeforeDecodingWithVerifiedAttribution(t *testing.T) {
 		t.Fatal("pending credentials met permissions")
 	}
 	// A domain permission cannot grant missing token scopes. Scope admission
-	// precedes permission callbacks even when the model would otherwise pass.
+	// precedes permission callbacks for both unscoped and differently scoped
+	// credentials, even when the model would otherwise pass.
 	required, err := auth.NewAccessScopes(auth.DefineAccessScope[authAccount]("profile.read"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	restricted := newAuthRouter(t, foundryhttp.Authenticated(authEndpoint(foundryhttp.Guarded), binding, foundryhttp.AllOf(foundryhttp.Scopes(required), foundryhttp.Permissions(view, feature))).Handle(func(context.Context, authAccount, authInput) (foundryhttp.NoContent, error) {
-		t.Error("unscoped credential reached handler")
+		t.Error("unscoped or differently scoped credential reached handler")
 		return foundryhttp.NoContent{}, nil
 	}))
 	before := firstCalls
-	if response := authServe(restricted, []string{"Bearer valid"}); response.Code != 403 {
-		t.Fatal("permission expanded unscoped credential", response.Code)
+	for _, token := range []string{"Bearer unscoped", "Bearer valid"} {
+		if response := authServe(restricted, []string{token}); response.Code != 403 {
+			t.Fatalf("permission expanded %s credential: %d", token, response.Code)
+		}
 	}
 	if firstCalls != before {
 		t.Fatal("permission ran before token ceiling")

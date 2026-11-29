@@ -108,7 +108,7 @@ func (w *fileWalk) literalRule(e ast.Expr) (string, string) {
 		}
 	}
 	if !parts.hasAccess() {
-		return "", "is empty, which is the open case: decide AnyActor() or a capability"
+		return "", "is empty: choose AnyActor() for an open read, AnyActorSigningOut() for token logout, or a named scope for a token write"
 	}
 	text, why := w.ruleText(parts)
 	return text, why
@@ -243,7 +243,7 @@ func (w *fileWalk) findShapes() {
 							text = text[:40] + "..."
 						}
 						if id, ok := m.Results[0].(*ast.Ident); ok && id.Name == "nil" {
-							it.refuse("it returns nil at " + w.line(m) + ": returning no options is the open case, a decision for a person (AnyActor() or a capability)")
+							it.refuse("it returns nil at " + w.line(m) + ": returning no options needs a decision: AnyActor() for an open read, AnyActorSigningOut() for token logout, or a named scope for a token write")
 						} else {
 							it.refuse("the value it returns at " + w.line(m) + " (" + text + ") " + why)
 						}
@@ -559,10 +559,10 @@ func (e *engine) reportShapes() {
 			continue
 		}
 		kind := "the options slice "
-		recipe := "; build it with http.AllOf(...), http.AnyOf(...) or the binding's AnyActor() as an http.AccessRule"
+		recipe := "; build an http.AccessRule with http.AllOf(...) or http.AnyOf(...), naming a scope for token writes; use binding.AnyActor() for an open read or binding.AnyActorSigningOut() for token logout"
 		if it.isFunc {
 			kind = "the helper "
-			recipe = "; make it return an http.AccessRule: http.AllOf(...) for one rule, the binding's AnyActor() for the open case"
+			recipe = "; make it return an http.AccessRule: http.AllOf(...) naming a scope for token writes, binding.AnyActor() for an open read, or binding.AnyActorSigningOut() for token logout"
 		}
 		e.findings[finding{p.Filename, p.Line, p.Column, false, true, kind + it.name + " was not converted: " + it.reason + recipe}] = true
 	}

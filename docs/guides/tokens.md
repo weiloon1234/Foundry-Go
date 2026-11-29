@@ -463,20 +463,25 @@ single-use ticket for the token family that authenticated it:
 <!-- compiled-source: tests/fixtures/consumer/authenticating/guide_routes.go#token-ticket -->
 ```go
 func TicketRoute(tokens *UserTokens, binding foundryhttp.GuardBinding[models.User]) (foundryhttp.RouteRegistration, error) {
+	scopes, err := auth.NewAccessScopes(auth.DefineAccessScope[models.User]("realtime.connect"))
+	if err != nil {
+		return foundryhttp.RouteRegistration{}, err
+	}
 	realtimeTicketRoute := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "realtime.ticket", Method: foundryhttp.POST, Access: foundryhttp.Guarded}, foundryhttp.StaticPath("/realtime/ticket"))
 	endpoint := foundryhttp.DefineEndpoint(
 		realtimeTicketRoute,
 		foundryhttp.EmptyQuery(), foundryhttp.EmptyBody(), foundryhttp.TicketResponse[models.User, model.ID[models.User]](200, clock.System{}),
 	)
 
-	return foundryhttp.Authenticated(endpoint, binding, binding.AnyActor()).Handle(func(ctx context.Context, _ models.User, _ foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody]) (token.Ticket[models.User, model.ID[models.User]], error) {
+	return foundryhttp.Authenticated(endpoint, binding, foundryhttp.AllOf(foundryhttp.Scopes(scopes))).Handle(func(ctx context.Context, _ models.User, _ foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody]) (token.Ticket[models.User, model.ID[models.User]], error) {
 		return tokens.IssueTicket(ctx)
 	}), nil
 }
 ```
 
-The route is open to any actor of the guard (`AnyActor()`) because a ticket carries only
-the identity that asked for it. `TicketResponse` uses the same credential boundary as `TokenResponse` (POST, TLS
+A token guard names a scope on every state-changing route and ends the caller's own
+session with `binding.AnyActorSigningOut()`. The application POST names the `realtime.connect` scope with `AllOf(Scopes(scopes))`,
+so a token with an unrelated scope cannot issue a ticket. `TicketResponse` uses the same credential boundary as `TokenResponse` (POST, TLS
 or `TrustedProxy`, `no-store`, never delivered after the request ended) and writes
 `{"ticket": "...", "expires_in": 30}`. Only the ticket's hash is stored, in
 `foundry_token_tickets` (migration `000004_create_tickets`). A ticket expires

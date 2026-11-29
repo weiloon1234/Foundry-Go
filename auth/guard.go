@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/authscope"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/model"
@@ -13,9 +14,14 @@ import (
 // GuardName identifies an authentication guard declaration.
 type GuardName string
 
+type guardScope = authscope.Guard
+
 // Guard retains the concrete authenticated model while its strategy/provider
 // preserve the key type at construction. A model may have multiple guards.
-type Guard[M any] struct{ definition *guardDefinition[M] }
+type Guard[M any] struct {
+	definition *guardDefinition[M]
+	guardScope
+}
 type guardResult[M any] struct {
 	identity   model.Identity
 	subject    value.Optional[M]
@@ -87,7 +93,7 @@ func DefineGuard[M model.Identifiable, K any](name GuardName, provider Provider[
 		}
 		return guardResult[M]{identity: proof.identity, subject: value.Set(subject), grants: proof.grants, credential: proof.credential}, nil
 	}
-	return Guard[M]{definition: d}
+	return Guard[M]{definition: d, guardScope: authscope.NewGuard(strategy)}
 }
 
 // Validate checks the guard name and its provider and strategy declarations.

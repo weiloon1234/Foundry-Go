@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/authscope"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/model"
@@ -68,6 +69,8 @@ func (p Proof[M, K]) Identity() model.Identity { return p.identity }
 // Assurance returns the proof's authentication assurance.
 func (p Proof[M, K]) Assurance() Assurance { return p.assurance }
 
+type strategyScope = authscope.Strategy
+
 // Strategy verifies one explicitly selected credential source. Each guard owns
 // its strategy invocation; no implicit fallback from an invalid credential to
 // another strategy occurs. Missing inputs do not call Verify. Omitted results
@@ -79,6 +82,10 @@ type Strategy[M, K any] struct {
 	// records that call so a missing verifier fails validation.
 	bound    func(context.Context, BoundCredential) (value.Optional[Proof[M, K]], error)
 	bindable bool
+	// strategyScope carries whether proofs can hold access-scope grants. Its
+	// zero value counts as scope-carrying; only framework session strategies
+	// mark it unscoped.
+	strategyScope
 }
 
 // DefineStrategy declares a verifier for one credential source; missing inputs do not

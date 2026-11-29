@@ -149,7 +149,7 @@ func TestConfiguredPersistentActorsAndModelFeatures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	allowed, err := auth.NewAccessScopes[Operator]()
+	allowed, err := auth.NewAccessScopes(OperatorRead)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestConfiguredPersistentActorsAndModelFeatures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bearer, err := operators.Tokens.Issue(t.Context(), operatorProof, token.IssueOptions[Operator]{Name: "fixture"})
+	bearer, err := operators.Tokens.Issue(t.Context(), operatorProof, token.IssueOptions[Operator]{Name: "fixture", Scopes: allowed})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestConfiguredPersistentActorsAndModelFeatures(t *testing.T) {
 
 	configuredOperatorEndpoint := profileEndpoint("configured.operator", "/operator", http.POST)
 
-	operatorRoute := http.Authenticated(configuredOperatorEndpoint, operators.Binding, operators.Binding.AnyActor()).Handle(func(_ context.Context, actor Operator, _ MemberProfileInput) (Profile, error) {
+	operatorRoute := http.Authenticated(configuredOperatorEndpoint, operators.Binding, http.AllOf(http.Scopes(allowed))).Handle(func(_ context.Context, actor Operator, _ MemberProfileInput) (Profile, error) {
 		return Profile{Name: actor.Department, Kind: "operator"}, nil
 	})
 

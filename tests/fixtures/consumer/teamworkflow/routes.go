@@ -6,6 +6,7 @@ import (
 
 	"foundry.test/consumer/genericdto"
 	"foundry.test/consumer/internal/authfixture"
+	"github.com/weiloon1234/Foundry-Go/auth"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/http"
@@ -15,6 +16,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/validation"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
+
+var WorkflowWrite = authfixture.WorkflowWrite
 
 var Rejected = http.DefineError("workflow_rejected", 422, "The submission was rejected.")
 var NameRules = validation.All(validation.NonBlank[string](), validation.MinLength[string](2), validation.MaxLength[string](40))
@@ -69,8 +72,12 @@ func (s *Service) Routes() ([]http.RouteRegistration, error) {
 	}
 	resolver := projectResolver(s.db, func(p ProjectPath) int64 { return p.Team }, func(p ProjectPath) Slug { return p.Project })
 
+	scopes, err := auth.NewAccessScopes(WorkflowWrite)
+	if err != nil {
+		return nil, err
+	}
 	workflowPatchEndpoint := PatchEndpoint()
-	guardWorkflowPatch := http.Authenticated(workflowPatchEndpoint, binding, binding.AnyActor())
+	guardWorkflowPatch := http.Authenticated(workflowPatchEndpoint, binding, http.AllOf(http.Scopes(scopes)))
 
 	workflowPatchBinding := http.ForAuthenticatedBinding(guardWorkflowPatch)
 	patch := modelbinding.BindAuthenticated(workflowPatchBinding, resolver)
@@ -91,7 +98,7 @@ func (s *Service) Routes() ([]http.RouteRegistration, error) {
 	submissions := projectResolver(s.db, func(p SubmissionPath) int64 { return p.Team }, func(p SubmissionPath) Slug { return p.Project })
 
 	workflowSubmitEndpoint := SubmitEndpoint()
-	required := http.Authenticated(workflowSubmitEndpoint, binding, binding.AnyActor())
+	required := http.Authenticated(workflowSubmitEndpoint, binding, http.AllOf(http.Scopes(scopes)))
 
 	required = http.AuthorizeActor(required, func(_ context.Context, _ Actor, in http.Input[SubmissionPath, http.NoQuery, SubmissionInput]) error {
 		if in.Body.Name == "request-denied" {

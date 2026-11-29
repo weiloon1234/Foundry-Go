@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/authscope"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -51,6 +52,8 @@ func (b Binder[B]) Bind(bound B) (BoundCredential, error) {
 func BindStrategy[M, K, B any](strategy Strategy[M, K], verify func(context.Context, B) (value.Optional[Proof[M, K]], error)) (Strategy[M, K], Binder[B]) {
 	id := &binderID{}
 	strategy.bindable = true
+	// The bound verifier may return scoped proofs, so a bound strategy always counts as scope-carrying.
+	strategy.strategyScope = authscope.Strategy{}
 	if verify != nil {
 		strategy.bound = func(ctx context.Context, credential BoundCredential) (value.Optional[Proof[M, K]], error) {
 			bound, ok := credential.value.(B)

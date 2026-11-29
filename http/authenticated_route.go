@@ -17,7 +17,7 @@ type AuthenticatedRoute[P, M any] struct {
 }
 
 // RouteAuthenticated binds a raw route to the binding's guard and the access rule
-// that says who may call it: AllOf, AnyOf or binding.AnyActor(). Authentication runs
+// that says who may call it: AllOf, AnyOf, binding.AnyActor() or binding.AnyActorSigningOut(). Authentication runs
 // before path decoding.
 //
 // Example: http.RouteAuthenticated(downloadRoute, users, http.AllOf(http.Scopes(read)))

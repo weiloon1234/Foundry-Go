@@ -81,7 +81,11 @@ func openFixture(t *testing.T) *fixture {
 		})
 		return found, err
 	})
-	proof, err := auth.NewProof(reporting.OperatorIdentity.Reference(f.operator), auth.Authenticated)
+	scopes, err := auth.NewAccessScopes(reporting.ReportsRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := auth.NewScopedProof(reporting.OperatorIdentity.Reference(f.operator), auth.Authenticated, scopes)
 	if err != nil {
 		t.Fatal(err)
 	}

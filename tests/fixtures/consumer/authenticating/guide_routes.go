@@ -82,13 +82,17 @@ func ShortLivedTokens(store *token.Store, provider auth.Provider[models.User, mo
 
 // doc-example:begin token-ticket
 func TicketRoute(tokens *UserTokens, binding foundryhttp.GuardBinding[models.User]) (foundryhttp.RouteRegistration, error) {
+	scopes, err := auth.NewAccessScopes(auth.DefineAccessScope[models.User]("realtime.connect"))
+	if err != nil {
+		return foundryhttp.RouteRegistration{}, err
+	}
 	realtimeTicketRoute := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "realtime.ticket", Method: foundryhttp.POST, Access: foundryhttp.Guarded}, foundryhttp.StaticPath("/realtime/ticket"))
 	endpoint := foundryhttp.DefineEndpoint(
 		realtimeTicketRoute,
 		foundryhttp.EmptyQuery(), foundryhttp.EmptyBody(), foundryhttp.TicketResponse[models.User, model.ID[models.User]](200, clock.System{}),
 	)
 
-	return foundryhttp.Authenticated(endpoint, binding, binding.AnyActor()).Handle(func(ctx context.Context, _ models.User, _ foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody]) (token.Ticket[models.User, model.ID[models.User]], error) {
+	return foundryhttp.Authenticated(endpoint, binding, foundryhttp.AllOf(foundryhttp.Scopes(scopes))).Handle(func(ctx context.Context, _ models.User, _ foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody]) (token.Ticket[models.User, model.ID[models.User]], error) {
 		return tokens.IssueTicket(ctx)
 	}), nil
 }
@@ -108,3 +112,15 @@ func SecuredOrder(binding foundryhttp.GuardBinding[models.User]) (OrderEndpoint,
 	}
 	return foundryhttp.Authenticated(showOrder, binding, foundryhttp.AllOf(foundryhttp.Scopes(scopes), foundryhttp.Permissions(ViewAccount))), nil
 }
+
+// doc-example:begin signing-out
+func signingOut(tokens *UserTokens, binding foundryhttp.GuardBinding[models.User]) foundryhttp.RouteRegistration {
+	route := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "session.logout", Method: foundryhttp.POST, Access: foundryhttp.Guarded}, foundryhttp.StaticPath("/session/logout"))
+	endpoint := foundryhttp.DefineEndpoint(route, foundryhttp.EmptyQuery(), foundryhttp.EmptyBody(), foundryhttp.EmptyResponse(204))
+	return foundryhttp.Authenticated(endpoint, binding, binding.AnyActorSigningOut()).Handle(func(ctx context.Context, _ models.User, _ ProfileInput) (foundryhttp.NoContent, error) {
+		_, err := tokens.RevokeCurrent(ctx)
+		return foundryhttp.NoContent{}, err
+	})
+}
+
+// doc-example:end signing-out

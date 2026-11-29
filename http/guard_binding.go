@@ -43,8 +43,8 @@ func (b GuardBinding[M]) Select(guard auth.Guard[M]) (GuardBinding[M], error) {
 func (b GuardBinding[M]) Guard() auth.Guard[M] { return b.guard }
 
 // Authenticated binds a Guarded transport declaration to the bound guard's concrete
-// subject and the access rule that says who may call endpoint: AllOf, AnyOf or
-// binding.AnyActor(). Authentication runs before parameter/body decoding; its model
+// subject and the access rule that says who may call endpoint: AllOf, AnyOf,
+// binding.AnyActor() or binding.AnyActorSigningOut(). Authentication runs before parameter/body decoding; its model
 // is reused by the handler and policies within this request. Actor options run after
 // the rule passes. A nil or zero rule cannot register.
 //

@@ -42,6 +42,10 @@ func TestWorkspaceTenantScopeBeforeExecutionAndReplay(t *testing.T) {
 	if scalar(t, db, `SELECT count(*) FROM foundry_idempotency`) != 0 || scalar(t, db, `SELECT count(*) FROM idem_orders`) != 0 {
 		t.Fatal("missing workspace retained a claim or business write")
 	}
+	assertResponse(t, app.send(t.Context(), "/workspaces/1/orders", "readonly", key, body), 403)
+	if calls.Load() != 0 || scalar(t, db, `SELECT count(*) FROM foundry_idempotency`) != 0 || scalar(t, db, `SELECT count(*) FROM idem_orders`) != 0 {
+		t.Fatal("credential lacking orders.create reached the handler or retained a claim")
+	}
 	original := app.send(t.Context(), "/workspaces/1/orders", "alice", key, body)
 	assertResponse(t, original, 201)
 	replay := app.send(t.Context(), "/workspaces/1/orders", "alice", key, body)

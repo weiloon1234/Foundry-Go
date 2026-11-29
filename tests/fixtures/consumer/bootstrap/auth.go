@@ -16,7 +16,7 @@ import (
 
 // StaticProof is an acceptance-only credential verifier, supplied explicitly by
 // the test/operator. Production applications use persistent session/token services.
-func staticProof[M model.Identifiable, K any](expected secret.String, reference model.Reference[M, K]) func(context.Context, secret.String) (value.Optional[auth.Proof[M, K]], error) {
+func staticProof[M model.Identifiable, K any](expected secret.String, reference model.Reference[M, K], scopes auth.AccessScopes[M]) func(context.Context, secret.String) (value.Optional[auth.Proof[M, K]], error) {
 	return func(ctx context.Context, actual secret.String) (value.Optional[auth.Proof[M, K]], error) {
 		if err := ctx.Err(); err != nil {
 			return value.Optional[auth.Proof[M, K]]{}, err
@@ -24,7 +24,7 @@ func staticProof[M model.Identifiable, K any](expected secret.String, reference 
 		if subtle.ConstantTimeCompare([]byte(expected.Reveal()), []byte(actual.Reveal())) != 1 {
 			return value.Optional[auth.Proof[M, K]]{}, nil
 		}
-		proof, err := auth.NewProof(reference, auth.Authenticated)
+		proof, err := auth.NewScopedProof(reference, auth.Authenticated, scopes)
 		if err != nil {
 			return value.Optional[auth.Proof[M, K]]{}, err
 		}
@@ -48,8 +48,16 @@ func actors(settings Settings, db *database.DB) (http.GuardBinding[Member], http
 		err = withinSchema(ctx, db, settings.Schema, func(tx *database.Tx) error { result, err = orm.Find(ctx, tx, Operators.Table, id); return err })
 		return
 	}, func(context.Context, Operator) (bool, error) { return true, nil })
-	member := auth.DefineGuard("bootstrap.member", memberProvider, auth.DefineStrategy("member.cookie", staticProof(settings.MemberToken, MemberIdentity.ReferenceOf(Member{ID: settings.MemberID}))))
-	operator := auth.DefineGuard("bootstrap.operator", operatorProvider, auth.DefineStrategy("operator.bearer", staticProof(settings.OperatorToken, OperatorIdentity.ReferenceOf(Operator{ID: settings.OperatorID}))))
+	memberScopes, err := auth.NewAccessScopes(AvatarWrite)
+	if err != nil {
+		return http.GuardBinding[Member]{}, http.GuardBinding[Operator]{}, err
+	}
+	operatorScopes, err := auth.NewAccessScopes(OperatorRead)
+	if err != nil {
+		return http.GuardBinding[Member]{}, http.GuardBinding[Operator]{}, err
+	}
+	member := auth.DefineGuard("bootstrap.member", memberProvider, auth.DefineStrategy("member.cookie", staticProof(settings.MemberToken, MemberIdentity.ReferenceOf(Member{ID: settings.MemberID}), memberScopes)))
+	operator := auth.DefineGuard("bootstrap.operator", operatorProvider, auth.DefineStrategy("operator.bearer", staticProof(settings.OperatorToken, OperatorIdentity.ReferenceOf(Operator{ID: settings.OperatorID}), operatorScopes)))
 	registry, err := auth.NewRegistry(auth.DefaultConfig(), member.Registration(), operator.Registration())
 	if err != nil {
 		return http.GuardBinding[Member]{}, http.GuardBinding[Operator]{}, err

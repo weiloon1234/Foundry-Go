@@ -384,9 +384,9 @@ func (w *fileWalk) constructor(c *ast.CallExpr, fn callee, fixed int) {
 		case reason != "":
 			w.left(c, fn.name+": no access rule and the later configure call could not be folded: "+reason)
 		case w.returned(c):
-			w.left(c, fn.name+": the result is returned from a helper, so the helper decides access; give it a rule parameter or write AnyActor() where it is open")
+			w.left(c, fn.name+": the result is returned from a helper, so the helper decides access; give it a rule parameter or write AnyActor() for an open read, AnyActorSigningOut() for token logout, or a named scope for a token write")
 		default:
-			w.left(c, fn.name+": no scopes or permissions; open to any authenticated actor? write binding.AnyActor(), or add the rule")
+			w.left(c, fn.name+": no scopes or permissions; use binding.AnyActor() for an open read, binding.AnyActorSigningOut() for token logout, or http.AllOf(http.Scopes(...)) for a token write")
 		}
 		return
 	}
@@ -442,7 +442,7 @@ func (w *fileWalk) calleeName(c *ast.CallExpr) string {
 // ticket constructors and the datatable and capture mounts.
 func (w *fileWalk) plainConstructor(c *ast.CallExpr, fn callee, fixed int, parts optionParts) {
 	if !parts.hasAccess() {
-		w.left(c, fn.name+": no scopes or permissions; open to any authenticated actor? write binding.AnyActor(), or add the rule")
+		w.left(c, fn.name+": no scopes or permissions; use binding.AnyActor() for an open read, or http.AllOf(...)")
 		return
 	}
 	rule, why := w.ruleText(parts)

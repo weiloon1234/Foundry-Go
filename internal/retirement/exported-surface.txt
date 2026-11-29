@@ -9011,6 +9011,7 @@ http	method	FileResponseInfo.TransferBytes
 http	method	FileResponseLimits.Validate
 http	method	FramePolicy.Validate
 http	method	GuardBinding.AnyActor
+http	method	GuardBinding.AnyActorSigningOut
 http	method	GuardBinding.Guard
 http	method	GuardBinding.Select
 http	method	HSTSPolicy.Validate
