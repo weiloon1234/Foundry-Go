@@ -8,6 +8,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/application"
 	"github.com/weiloon1234/Foundry-Go/contract/manifest"
 	"github.com/weiloon1234/Foundry-Go/foundation"
+	"github.com/weiloon1234/Foundry-Go/http/pagination"
+	"github.com/weiloon1234/Foundry-Go/i18n"
 	"github.com/weiloon1234/Foundry-Go/openapi"
 	pgtest "github.com/weiloon1234/Foundry-Go/testkit/postgres"
 	"testing"
@@ -20,7 +22,7 @@ func TestGeneratedWorkflowClientAgainstCompleteApplication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router})
+	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router, Catalog: paginationCatalogue(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,4 +75,23 @@ func TestGeneratedWorkflowClientAgainstCompleteApplication(t *testing.T) {
 	waitFor(t, func() bool {
 		return scalar(t, receiver, `SELECT total FROM workflow_delivery_totals WHERE name='submissions'`) == 1
 	})
+}
+
+// paginationCatalogue renders the two pagination labels the workflow's paged
+// routes declare: the contract export refuses a label no enabled locale renders.
+func paginationCatalogue(t testing.TB) *i18n.Catalog {
+	t.Helper()
+	locales, err := i18n.NewLocaleSet("en", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	templates := map[i18n.MessageKey]i18n.Template{
+		pagination.NumberLabelKey: {Text: "Page"},
+		pagination.SizeLabelKey:   {Text: "Page size"},
+	}
+	catalog, err := i18n.NewCatalog(t.Context(), locales, i18n.CatalogOptions{}, pagination.MessageDefinitions(), map[i18n.LocaleID]map[i18n.MessageKey]i18n.Template{"en": templates})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return catalog
 }
