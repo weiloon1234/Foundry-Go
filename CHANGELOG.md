@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.54.0 — 2026-11-29
 
 - Breaking (gate): `go tool foundry docs check` refuses prose that describes the moment of
   writing, with the new rule `doc-present-state`. In the prose of an application's active
