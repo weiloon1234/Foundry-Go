@@ -1,0 +1,5 @@
+{
+  "fields": {"amount": "المبلغ", "country": "البلد", "search": "بحث"},
+  "help": {"amount": "أدخل المبلغ"},
+  "http": {"pagination": {"page": "الصفحة", "size": "حجم الصفحة"}}
+}

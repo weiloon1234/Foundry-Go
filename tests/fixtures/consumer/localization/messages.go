@@ -71,6 +71,12 @@ func FrontendFS() (fs.FS, error) {
 	return fs.Sub(frontendCatalogs, "frontend")
 }
 
+// LocalesFS exposes the embedded locale directory, for an application that
+// composes these messages with its own.
+func LocalesFS() (fs.FS, error) {
+	return fs.Sub(catalogs, "locales")
+}
+
 func Catalog(ctx context.Context) (*i18n.Catalog, error) {
 	definitions, err := message.Definitions(WelcomeArgsMessage().Registration(), CartArgsMessage().Registration(), PositionArgsMessage().Registration(), LiteralArgsMessage().Registration(), NameLabelMessage().Registration(), ManageLabelMessage().Registration())
 	if err != nil {
@@ -85,7 +91,7 @@ func Catalog(ctx context.Context) (*i18n.Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	source, err := fs.Sub(catalogs, "locales")
+	source, err := LocalesFS()
 	if err != nil {
 		return nil, err
 	}

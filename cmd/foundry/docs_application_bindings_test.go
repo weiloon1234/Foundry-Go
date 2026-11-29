@@ -312,6 +312,7 @@ func TestDocsRenderIsAllOrNothing(t *testing.T) {
 		{"vague worked-example", ".claude/skills/other/SKILL.md", "# Other\n\n" + exampleBegin + "Soon.\n" + exampleEnd, "[doc-worked-example] worked-example region neither binds a block"},
 		{"path outside the policy", ".claude/skills/other/SKILL.md", "<!-- compiled-source: portals.go#x -->\n```go\n```\n", "[doc-marker] source \"portals.go\" is not bindable"},
 		{"missing source", ".claude/skills/other/SKILL.md", "<!-- compiled-source: internal/missing.go#x -->\n```go\n```\n", "[doc-marker] compiled source cannot be read"},
+		{"unbound source region", "internal/pages/unused.go", "package pages\n// doc-example:begin unused\nfunc Unused() {}\n// doc-example:end unused\n", "unused.go:2: [doc-example-unbound]"},
 		{"present-state prose", ".claude/skills/other/SKILL.md", "# Other\n\nThe newest entry is last.\n", `other/SKILL.md:3: [doc-present-state] "newest" describes what is true at the time of writing`},
 	} {
 		t.Run(test.name, func(t *testing.T) {

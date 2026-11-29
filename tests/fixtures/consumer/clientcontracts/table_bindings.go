@@ -102,5 +102,9 @@ func TableBindingsManifest(ctx context.Context) (*manifest.Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	return manifest.Build(ctx, manifest.Sources{HTTP: router, Tables: registry, Schemas: []contract.Schema{identity}})
+	catalog, err := reporting.EnglishCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return manifest.Build(ctx, manifest.Sources{HTTP: router, Tables: registry, Catalog: catalog, Schemas: []contract.Schema{identity}})
 }

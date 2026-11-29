@@ -75,6 +75,8 @@ a parameter-free catalog message with that static name as fallback. Unlabeled
 fields use their wire name in message text. Comparisons carry both field labels;
 scalar collection items keep their parent label and original index paths.
 
+Contract export and its check mode refuse label keys missing from an enabled locale and its supported parents. See [contract label findings](developer-tooling-and-testing.md#contract-labels) for the fix.
+
 Explicit request locale wins, followed by `Accept-Language` and the configured
 default. Catalog lookup tries that locale, then configured fallback, then the
 rule's English text, even when English is not enabled. Error responses include

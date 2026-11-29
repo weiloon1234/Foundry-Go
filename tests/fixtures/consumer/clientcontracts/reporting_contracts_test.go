@@ -112,15 +112,7 @@ func reportingContracts(t *testing.T) (*manifest.Manifest, *foundryhttp.Router) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	levelLabels, err := reporting.MemberLevel.EnumDescriptor().LabelDefinitions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	wideLabels, err := reporting.WideMemberLevel.EnumDescriptor().LabelDefinitions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	catalog, err := i18n.NewCatalog(t.Context(), locales, i18n.CatalogOptions{}, append(levelLabels, wideLabels...), nil)
+	catalog, err := reporting.EnglishCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

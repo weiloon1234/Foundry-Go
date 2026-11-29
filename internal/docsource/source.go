@@ -35,6 +35,11 @@ func loadSource(policy Policy, root, name, language string) (source, error) {
 	if err != nil {
 		return source{}, err
 	}
+	return sourceFromData(policy, name, language, data)
+}
+
+// sourceFromData parses the bytes of an approved file already read within the source bound.
+func sourceFromData(policy Policy, name, language string, data []byte) (source, error) {
 	if policy.words().application && (language == "typescript" || language == "tsx") && bytes.Contains(data, []byte("@ts-nocheck")) {
 		return source{}, safeerror.New(fmt.Sprintf("source %q is not bindable: it contains @ts-nocheck, which would hide the file from the application's type-check; remove it or bind another file", name))
 	}

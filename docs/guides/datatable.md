@@ -1063,6 +1063,8 @@ Separate `DoneQueries`/`DoneExports` signals report actual exit. Self-shutdown
 from an active table callback or export delivery fails before either group is
 partially canceled.
 
+Contract export and its check mode refuse label keys missing from an enabled locale and its supported parents. See [contract label findings](developer-tooling-and-testing.md#contract-labels) for the fix.
+
 `Registry.Descriptions()` contributes row/request schemas, labels, capability
 allowlists and typed scalar metadata to the shared manifest. The [TypeScript emitter](client-contracts.md) consumes that shared manifest;
 this package does not infer a second client schema.

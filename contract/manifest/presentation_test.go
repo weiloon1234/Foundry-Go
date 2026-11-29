@@ -39,7 +39,7 @@ func credentialManifest(t testing.TB) *manifest.Manifest {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router})
+	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router, Catalog: englishCatalogue(t, "fields.password")})
 	if err != nil {
 		t.Fatal(err)
 	}

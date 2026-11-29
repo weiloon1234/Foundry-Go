@@ -113,10 +113,24 @@ const testingSkill = ".claude/skills/testing/"
 var applicationGoRoots = []string{"internal/", "cmd/", "examples/"}
 var applicationTypeScriptRoots = []string{"web/", "client/tests/"}
 
-// Directory names an application never binds: dependencies, build output,
-// test data, deployment and configuration trees.
-var applicationRefusedDirectories = map[string]bool{
-	"node_modules": true, "dist": true, "testdata": true, "deploy": true, "config": true,
+// applicationExcludedDirectories are the directory names an application never
+// binds and the unbound-region scan never enters, each with what the directory
+// holds. The two checks share this one definition, so what may be bound is what is
+// scanned. Names compare without regard to case.
+var applicationExcludedDirectories = map[string]string{
+	"node_modules": "dependencies", "vendor": "vendored code",
+	"dist": "build output", "build": "build output", "generated": "generated output",
+	"testdata": "test data", "deploy": "deployment files", "config": "configuration",
+}
+
+// applicationExclusion reports what an excluded directory holds. Every directory
+// whose name starts with a dot holds tool state.
+func applicationExclusion(name string) (holds string, excluded bool) {
+	if strings.HasPrefix(name, ".") {
+		return "tool state", true
+	}
+	holds, excluded = applicationExcludedDirectories[strings.ToLower(name)]
+	return holds, excluded
 }
 
 func (applicationPolicy) approve(root, document, name string) (string, error) {
@@ -154,8 +168,8 @@ func (applicationPolicy) approve(root, document, name string) (string, error) {
 		return refuse("generated output is not handwritten; bind the declaration it is generated from")
 	}
 	for _, segment := range segments[:len(segments)-1] {
-		if applicationRefusedDirectories[segment] {
-			return refuse("files under " + segment + " are not bindable")
+		if holds, excluded := applicationExclusion(segment); excluded {
+			return refuse("files under " + segment + " hold " + holds + ", not handwritten application code")
 		}
 	}
 	inRoot := false

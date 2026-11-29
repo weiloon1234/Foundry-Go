@@ -1,0 +1,5 @@
+{
+  "fields": {"amount": "Amaun", "country": "Negara", "search": "Cari"},
+  "help": {"amount": "Masukkan amaun"},
+  "http": {"pagination": {"page": "Halaman", "size": "Saiz halaman"}}
+}

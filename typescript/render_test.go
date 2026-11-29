@@ -234,10 +234,24 @@ func TestRenderEnumDeclarationMerging(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	locales, err := i18n.NewLocaleSet("en", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := i18n.NewCatalog(t.Context(), locales, i18n.CatalogOptions{}, []i18n.MessageDefinition{
+		{Key: "status.draft"}, {Key: "status.ready"}, {Key: "role.admin"}, {Key: "wide.first"},
+	}, map[i18n.LocaleID]map[i18n.MessageKey]i18n.Template{
+		"en": {"status.draft": {Text: "Draft"}, "status.ready": {Text: "Ready"}, "role.admin": {Text: "Admin"}, "wide.first": {Text: "First"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	source, err := manifest.Build(t.Context(), manifest.Sources{
 		HTTP:    router,
 		Schemas: schemas,
 		Enums:   []enum.Definition{statusDef, roleDef, priorityDef, wideDef},
+		Catalog: catalog,
 	})
 	if err != nil {
 		t.Fatal(err)

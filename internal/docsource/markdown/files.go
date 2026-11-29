@@ -109,6 +109,25 @@ func ReadFile(root, name string, limit int64) ([]byte, error) {
 	return ReadAll(name, f, limit)
 }
 
+// ReadPrefix reads at most limit bytes of a regular file confined to the supplied
+// root, and reports whether that was the whole file. A longer file is not an
+// error: data is its first limit bytes.
+func ReadPrefix(root, name string, limit int64) (data []byte, whole bool, err error) {
+	f, err := OpenRegular(root, name, os.O_RDONLY)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	data, err = io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, false, diagnostic.DocFile.At(name, 0, 0).Say("input", "cannot be read").To("restore read access").Caused(err)
+	}
+	if int64(len(data)) > limit {
+		return data[:limit], false, nil
+	}
+	return data, true, nil
+}
+
 // ReadPath is for standalone inputs whose parent is the caller's trust root.
 // Repository inputs should use ReadFile with the repository root instead.
 func ReadPath(name string, limit int64) ([]byte, error) {
