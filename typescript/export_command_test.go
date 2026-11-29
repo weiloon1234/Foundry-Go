@@ -15,6 +15,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/i18n"
+	"github.com/weiloon1234/Foundry-Go/internal/diagnostic"
 	"github.com/weiloon1234/Foundry-Go/openapi"
 	"github.com/weiloon1234/Foundry-Go/typescript"
 )
@@ -73,6 +75,55 @@ func TestExportCommandPublishesFromApplicationSources(t *testing.T) {
 	for _, flag := range []string{"--react", "--vue"} {
 		if _, err := run("--dir", dir, flag); err == nil {
 			t.Fatalf("export accepted the removed %s flag", flag)
+		}
+	}
+}
+
+func TestExportAndCheckRefuseUntranslatedLabelsBeforeWriting(t *testing.T) {
+	locales, err := i18n.NewLocaleSet("en", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := i18n.NewCatalog(t.Context(), locales, i18n.CatalogOptions{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := contract.Schema{Root: "Input", Types: []contract.Type{
+		{ID: "Input", Kind: contract.ObjectKind, Properties: []contract.Property{{Name: "updated_at", Type: "label-string", Presentation: contract.Presentation{LabelKey: "identity.fields.updated_at"}}}},
+		{ID: "label-string", Kind: contract.StringKind},
+	}}
+	declaration, err := typescript.ExportCommand("contracts:export", openapi.Options{Title: "Labels", APIVersion: "1"}, func(context.Context, foundation.Resolver) (manifest.Sources, error) {
+		return manifest.Sources{Catalog: catalog, Schemas: []contract.Schema{schema}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := cli.New(declaration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []bool{false, true} {
+		dir := t.TempDir()
+		args := []string{"contracts:export", "--dir", dir}
+		if check {
+			args = append(args, "--check")
+		}
+		invocation, err := registry.Parse(args, &bytes.Buffer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = invocation.Run(t.Context(), nil, cli.Streams{In: strings.NewReader(""), Out: &bytes.Buffer{}, Err: &bytes.Buffer{}})
+		findings, other := diagnostic.Findings(err)
+		if len(findings) != 1 || len(other) != 0 {
+			t.Fatalf("check=%v: findings=%v, other=%v", check, findings, other)
+		}
+		want := "contracts: [label-untranslated] DTO Input field updated_at: label key \"identity.fields.updated_at\" is not declared in the message catalogue; declare `identity.fields.updated_at` in the catalogue with a template for each enabled locale, or use a declared key. Foundry guide: developer-tooling-and-testing#contract-labels"
+		if findings[0].String() != want {
+			t.Fatal(findings[0].String())
+		}
+		files, err := os.ReadDir(dir)
+		if err != nil || len(files) != 0 {
+			t.Fatalf("refused export wrote files: %v, %v", files, err)
 		}
 	}
 }

@@ -138,6 +138,11 @@ func LoadDocuments(policy Policy, root string, names []string, cache *markdown.C
 		}
 		documents = append(documents, document)
 	}
+	if policy.words().application && len(failures) == 0 {
+		if err := checkUnboundRegions(policy, root, documents, sources, total); err != nil {
+			failures = append(failures, err)
+		}
+	}
 	return documents, safeerror.Join("documentation check failed", failures...)
 }
 

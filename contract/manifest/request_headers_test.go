@@ -35,7 +35,7 @@ func headerManifest(t *testing.T) *manifest.Manifest {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router})
+	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router, Catalog: englishCatalogue(t, "fields.version")})
 	if err != nil {
 		t.Fatal(err)
 	}

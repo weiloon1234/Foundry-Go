@@ -317,7 +317,14 @@ func Build(ctx context.Context, sources Sources) (*Manifest, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return freeze(document)
+	frozen, err := freeze(document)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkLabels(ctx, document, sources.Catalog); err != nil {
+		return nil, err
+	}
+	return frozen, nil
 }
 
 // IDs are semantic source identities. Target names are derived deterministically

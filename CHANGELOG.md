@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Guarded route registration refuses `AnyActor()` on POST, PUT, PATCH and DELETE of a
+- Breaking: guarded route registration refuses `AnyActor()` on POST, PUT, PATCH and DELETE of a
   token guard (credentials that carry scope grants), preserving token scope ceilings.
   A session guard carries no scope grants, keeps `AnyActor()` on every method and
   refuses `AnyActorSigningOut()`. Framework-owned datatable queries and export
@@ -14,6 +14,20 @@
   `AnyActorSigningOut()`; any other token-guard POST, PUT, PATCH or DELETE route
   declared with `AnyActor()` names a scope
   with `http.AllOf(http.Scopes(...))`.
+- Application `docs check` and `docs render` refuse a `doc-example` source region that no document binds, with
+  `doc-example-unbound` at the opening marker. The scan reads only the bindable source files of the
+  application's binding roots, at most 4096 files and 8 MiB of each, and parses only a file whose text contains
+  `doc-example:`. The framework's own documents keep their policy.
+- Behaviour change: an application can no longer bind a source file below a `vendor`, `build` or `generated`
+  directory or below a directory whose name starts with `.`, besides the `node_modules`, `dist`, `testdata`,
+  `deploy` and `config` directories it already could not bind. The refusal says what the directory holds. The
+  unbound-region scan skips the same directories.
+- Contract export and `--check` refuse a label or help key that no enabled locale can render, with
+  `label-untranslated` findings. A key counts as translated in a locale when the locale or a supported parent
+  has a template; a fallback in another language does not count. A finding names at most three uses of the key
+  and counts the rest, and says whether the key is undeclared, needs parameters or lacks a template in a
+  locale. Label keys with no catalogue, or no enabled locale, in the contract sources are refused with one
+  finding that counts the keys and names three of them.
 
 ## v0.54.0 — 2026-11-29
 

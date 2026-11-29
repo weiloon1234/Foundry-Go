@@ -709,6 +709,8 @@ case.
 <a id="recipe-field-labels"></a>
 ## Field display names
 
+Contract export and its check mode refuse label keys missing from an enabled locale and its supported parents. See [contract label findings](developer-tooling-and-testing.md#contract-labels) for the fix.
+
 Declare the shared label key and presentation kind on the DTO field. Generated
 validation selectors and client descriptors inherit this metadata:
 

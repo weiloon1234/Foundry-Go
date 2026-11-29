@@ -62,7 +62,7 @@ func bindingSources(t *testing.T) Sources {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Sources{HTTP: router, Tables: registry}
+	return Sources{HTTP: router, Tables: registry, Catalog: labelCatalog(t, true)}
 }
 func bindingManifest(t *testing.T) *Manifest {
 	t.Helper()

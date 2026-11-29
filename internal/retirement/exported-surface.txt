@@ -9994,6 +9994,10 @@ i18n	const	ContextSource
 i18n	const	DefaultLocale
 i18n	const	DefaultSource
 i18n	const	Few
+i18n	const	LabelParameterized
+i18n	const	LabelResolved
+i18n	const	LabelUndeclared
+i18n	const	LabelUntranslated
 i18n	const	Many
 i18n	const	MaxAcceptLanguageBytes
 i18n	const	MaxAcceptLanguageCandidates
@@ -10082,6 +10086,7 @@ i18n	method*	Catalog.Definition
 i18n	method*	Catalog.Definitions
 i18n	method*	Catalog.FormatDynamic
 i18n	method*	Catalog.Label
+i18n	method*	Catalog.LabelStateOf
 i18n	method*	Catalog.Resolve
 i18n	method*	Catalog.Snapshot
 i18n	method*	Catalog.Validate
@@ -10090,6 +10095,7 @@ i18n	method*	LocaleResolver.WithResolvedLocale
 i18n	type	Argument
 i18n	type	Catalog
 i18n	type	CatalogOptions
+i18n	type	LabelState
 i18n	type	LocaleCatalog
 i18n	type	LocaleID
 i18n	type	LocaleRequirement

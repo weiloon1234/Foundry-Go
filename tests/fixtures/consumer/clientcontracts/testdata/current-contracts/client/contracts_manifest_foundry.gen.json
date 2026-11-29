@@ -6689,7 +6689,25 @@
         "key": "enum.localization.status.ready"
       },
       {
+        "key": "fields.amount"
+      },
+      {
+        "key": "fields.country"
+      },
+      {
         "key": "fields.name"
+      },
+      {
+        "key": "fields.search"
+      },
+      {
+        "key": "help.amount"
+      },
+      {
+        "key": "http.pagination.page"
+      },
+      {
+        "key": "http.pagination.size"
       },
       {
         "key": "permissions.manage"
@@ -6704,6 +6722,54 @@
         ],
         "plural": "position",
         "plural_kind": "ordinal"
+      },
+      {
+        "key": "reports.agent_level.leader_level"
+      },
+      {
+        "key": "reports.agent_level.member_level"
+      },
+      {
+        "key": "reports.member.balance"
+      },
+      {
+        "key": "reports.member.id"
+      },
+      {
+        "key": "reports.member.name"
+      },
+      {
+        "key": "reports.member.nickname"
+      },
+      {
+        "key": "reports.member.state"
+      },
+      {
+        "key": "reports.numeric_levels.level"
+      },
+      {
+        "key": "reports.numeric_levels.wide_level"
+      },
+      {
+        "key": "reports.order.amount"
+      },
+      {
+        "key": "reports.order.id"
+      },
+      {
+        "key": "reports.order.label"
+      },
+      {
+        "key": "reports.total.amount"
+      },
+      {
+        "key": "reports.total.count"
+      },
+      {
+        "key": "reports.wide_level.wide_leader_level"
+      },
+      {
+        "key": "reports.wide_level.wide_member_level"
       },
       {
         "key": "welcome",

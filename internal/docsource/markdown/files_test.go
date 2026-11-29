@@ -64,3 +64,30 @@ func TestOpenRegularRefusesAFileReplacedAfterInspection(t *testing.T) {
 		t.Fatalf("a replaced file was opened: %v", err)
 	}
 }
+
+func TestReadPrefixReturnsTheBoundedPrefixOfALongerFile(t *testing.T) {
+	root := t.TempDir()
+	for name, text := range map[string]string{"short.go": "abc", "exact.go": "abcd", "long.go": "abcdef"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		name, data string
+		whole      bool
+	}{{"short.go", "abc", true}, {"exact.go", "abcd", true}, {"long.go", "abcd", false}} {
+		data, whole, err := ReadPrefix(root, test.name, 4)
+		if err != nil || string(data) != test.data || whole != test.whole {
+			t.Errorf("%s: %q, %v, %v; want %q, %v", test.name, data, whole, err, test.data, test.whole)
+		}
+	}
+	if _, _, err := ReadPrefix(root, "absent.go", 4); err == nil || !strings.Contains(err.Error(), "cannot be inspected") {
+		t.Fatalf("missing file: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("SECRET=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadPrefix(root, ".env", 4); err == nil || !strings.Contains(err.Error(), "names a secret input") {
+		t.Fatalf("secret input read: %v", err)
+	}
+}

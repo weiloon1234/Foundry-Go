@@ -1,0 +1,5 @@
+{
+  "fields": {"amount": "Amount", "country": "Country", "search": "Search"},
+  "help": {"amount": "Enter the amount"},
+  "http": {"pagination": {"page": "Page", "size": "Page size"}}
+}

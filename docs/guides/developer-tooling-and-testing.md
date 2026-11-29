@@ -390,7 +390,8 @@ An application binds only its own handwritten code:
 | TSX | `web/`, `client/tests/` | `tsx` |
 
 Refused: generated files (`*_foundry.gen.*`, `client/generated`), `*.d.ts`, anything
-below a `node_modules`, `dist`, `testdata`, `deploy` or `config` directory, a file of
+below a `node_modules`, `vendor`, `dist`, `build`, `generated`, `testdata`, `deploy` or
+`config` directory or a directory whose name starts with `.`, a file of
 a nested Go module, a path that is or passes through a symlink, a path segment starting
 `.env`, a TypeScript or TSX file that contains `@ts-nocheck`, and any path outside the
 application root. Directory and `.env` names compare without regard to case, because
@@ -545,6 +546,13 @@ finding and its fix:
 - `doc-worked-example`: the `worked-example` region is empty, holds a bound block with
   no code, holds text other than the explicit statement, or holds a fence beside the
   statement. Fix it to one of the two states above.
+- `doc-example-unbound`: check and render refuse a `doc-example` region in bindable
+  application source unless a document references it with `compiled-source: path#region`,
+  including bindings in `.claude/skills/**`. Add the binding above a fenced block or
+  remove both source marker lines; render writes nothing while the finding exists. The
+  scan opens at most 4096 bindable source files and reads at most 8 MiB of each; it
+  parses only a file whose text contains `doc-example:`, so an unmarked file never fails
+  the check, and it never enters a directory an application cannot bind.
 - `doc-present-state`, "describes what is true at the time of writing": prose of an active
   application document (not fences, code spans, link destinations, HTML comments or front
   matter) uses `today`, `currently`, `at present`, `right now`, `so far`, `for now`, `at the
@@ -879,6 +887,27 @@ or `all`) and compact JSON or readable indented text. The development binary
 cannot import an arbitrary application's bootstrap: register this command in the
 application that owns those declarations.
 
+<a id="contract-labels"></a>
+## Resolve contract labels
+
+Contract export and its `--check` mode refuse a declared label or help key that has
+no parameter-free template in an enabled locale or one of its supported parent
+locales. A default or configured fallback in another language does not count.
+Each `label-untranslated` finding names at most three declarations that use the key
+and counts the rest, and says which of four causes applies:
+
+- the contract sources have no catalogue or no enabled locale: one finding counts the
+  label keys and names three of them. Set `Catalog` in the contract sources to a
+  catalogue with an enabled locale;
+- the key is not declared in the catalogue: declare it, with a template for each
+  enabled locale, or use a declared key;
+- the key names a message that needs parameters, so it cannot be a label: use a
+  message without parameters;
+- the key is declared but an enabled locale has no template: add it to the catalogue
+  of the locale the finding names.
+
+Fix the catalogue, then rerun the command.
+
 <a id="diagnostic-rules"></a>
 ## Read a check finding
 
@@ -919,6 +948,7 @@ mismatch:
 | `route-helper` | `flat-routes#generated-helpers` |  |
 | `route-helper-missing` | `flat-routes#generated-helpers` |  |
 | `model-table` | `model-declarations#recipe-declare-table` |  |
+| `label-untranslated` | `developer-tooling-and-testing#contract-labels` |  |
 | `enum-list` | `migrations-and-seeding#recipe-enum-lists` |  |
 | `migration-unregistered` | `migrations-and-seeding#recipe-register-migration` |  |
 | `raw-sql` | `database-runtime#no-raw-policy` |  |
@@ -949,6 +979,7 @@ mismatch:
 | `doc-agent-entry` | `developer-tooling-and-testing#recipe-author-examples` | `developer-tooling-and-testing#recipe-application-documents` |
 | `doc-inputs` | `developer-tooling-and-testing#recipe-author-examples` | `developer-tooling-and-testing#recipe-application-documents` |
 | `doc-worked-example` | `developer-tooling-and-testing#recipe-application-documents` |  |
+| `doc-example-unbound` | `developer-tooling-and-testing#recipe-application-documents` |  |
 | `doc-present-state` | `developer-tooling-and-testing#recipe-application-documents` |  |
 | `doc-link` | `developer-tooling-and-testing#recipe-author-examples` |  |
 | `doc-milestone` | `developer-tooling-and-testing#recipe-author-examples` |  |

@@ -227,7 +227,7 @@ func (f Fixture) Manifest(ctx context.Context) (*manifest.Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := localization.Catalog(ctx)
+	catalog, err := Catalog(ctx)
 	if err != nil {
 		return nil, err
 	}

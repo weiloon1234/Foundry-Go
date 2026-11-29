@@ -63,6 +63,8 @@ var (
 	GeneratedStale     = Rule{"generated-stale", "model-declarations", "recipe-stale-declarations", ""}
 	GenerateDecl       = Rule{"generate-declaration", "model-declarations", "diagnose-declarations", ""}
 
+	LabelUntranslated = Rule{"label-untranslated", tooling, "contract-labels", ""}
+
 	EnumList              = Rule{"enum-list", "migrations-and-seeding", "recipe-enum-lists", ""}
 	MigrationUnregistered = Rule{"migration-unregistered", "migrations-and-seeding", "recipe-register-migration", ""}
 
@@ -92,6 +94,7 @@ var (
 	DocAgentEntry     = Rule{"doc-agent-entry", tooling, authors, apps}
 	DocInputs         = Rule{"doc-inputs", tooling, authors, apps}
 	DocWorkedExample  = Rule{"doc-worked-example", tooling, apps, ""}
+	DocExampleUnbound = Rule{"doc-example-unbound", tooling, apps, ""}
 	DocPresentState   = Rule{"doc-present-state", tooling, apps, ""}
 	DocLink           = Rule{"doc-link", tooling, authors, ""}
 	DocMilestone      = Rule{"doc-milestone", tooling, authors, ""}
@@ -106,10 +109,10 @@ var (
 func Rules() []Rule {
 	return []Rule{
 		RouteNesting, RouteHelper, RouteHelperMissing, ModelTable, RawSQL, GeneratedStale, GenerateDecl,
-		EnumList, MigrationUnregistered,
+		EnumList, MigrationUnregistered, LabelUntranslated,
 		GuidesDeclaration, AnchorInvalid, AnchorDuplicate, AnchorMissing, GuideName, GuideMissing,
 		RetiredCommand, RetiredAPI, AmbiguousAPI, LedgerShape, RemovalUnledgered, LedgerEntryLost, SurfaceStale, DocLimit, DocFile, DocComment, APIComment,
-		DocRendered, DocMarker, DocRegion, DocBinding, DocSectionAnchor, DocAgentEntry, DocInputs, DocWorkedExample, DocPresentState,
+		DocRendered, DocMarker, DocRegion, DocBinding, DocSectionAnchor, DocAgentEntry, DocInputs, DocWorkedExample, DocPresentState, DocExampleUnbound,
 		DocLink, DocMilestone, DocModelExample, FixtureGoVersion, BlueprintNumbered, RuleCatalogue,
 	}
 }
