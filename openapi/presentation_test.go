@@ -52,7 +52,7 @@ func TestOpenAPIPresentsURLFormAndMultipartInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router})
+	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router, Catalog: englishCatalogue(t, "fields.slug")})
 	if err != nil {
 		t.Fatal(err)
 	}
