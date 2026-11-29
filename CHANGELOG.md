@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.55.0 — 2026-11-30
 
 - Breaking: guarded route registration refuses `AnyActor()` on POST, PUT, PATCH and DELETE of a
   token guard (credentials that carry scope grants), preserving token scope ceilings.
