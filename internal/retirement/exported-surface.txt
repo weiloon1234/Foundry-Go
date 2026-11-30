@@ -12749,6 +12749,7 @@ openapi	field	Options.Servers
 openapi	field	Options.Title
 openapi	field	Server.Description
 openapi	field	Server.URL
+openapi	func	JSONSchema
 openapi	func	Render
 openapi	method	Options.Validate
 openapi	type	Options

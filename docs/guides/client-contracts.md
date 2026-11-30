@@ -3,7 +3,7 @@
 <a id="agent-entry"></a>
 ## Agent entry
 
-- Export: [Registered contracts](#recipe-export-contracts)
+- Export: [Registered contracts](#recipe-export-contracts), [Standalone JSON Schema](#recipe-type-json-schema)
 - Inspect access: [Guard alternatives and OpenAPI](#recipe-guard-contracts)
 - Select: [Portal surfaces](#recipe-select-surfaces)
 - Decode: [Received values](#recipe-received-values), [Schema handles](#recipe-schema-handles)
@@ -176,6 +176,38 @@ module with the runtime inlined.
 Client JSON limits count containers, values and object names, matching Go. For
 example, `{"key":"value"}` uses three nodes; a two-node budget rejects it on
 both encode and decode. Byte, depth and schema-work limits remain independent.
+
+<a id="recipe-type-json-schema"></a>
+### Standalone JSON Schema for one contract
+
+When a tool definition (such as an MCP tool), a form builder or an external
+validator needs a JSON Schema for one Go contract type without building a full
+client manifest, call `openapi.JSONSchema`:
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/guide_export.go#type-json-schema -->
+```go
+func PayloadJSONSchema(ctx context.Context, catalog *i18n.Catalog) ([]byte, error) {
+	schema, err := PayloadJSON().Description()
+	if err != nil {
+		return nil, err
+	}
+	return openapi.JSONSchema(ctx, schema, catalog)
+}
+```
+
+`openapi.JSONSchema` renders a deterministic Draft 2020-12 JSON Schema document
+(`"$schema": "https://json-schema.org/draft/2020-12/schema"`). The root type's
+schema members appear at the top level (matching its OpenAPI component,
+including `x-foundry-type-id` and presentation extensions), and `"$defs"` holds
+only the definitions reachable from the root through `#/$defs/<name>`
+references; the root itself appears in `"$defs"` only when a reachable type
+refers back to it.
+
+Pass `nil` for `catalog` when the schema declares no label or help keys. When
+any field declares a label or help key, pass the application's `*i18n.Catalog`;
+`JSONSchema` checks those keys with the same `label-untranslated` rule as
+`manifest.Build` without embedding or copying the catalog's message
+definitions.
 
 <a id="recipe-select-surfaces"></a>
 ## Portal surfaces

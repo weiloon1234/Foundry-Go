@@ -75,7 +75,7 @@ func (r renderer) schema(typ contract.Type) object {
 		oneOf := make([]any, 0, len(typ.Variants))
 		mapping := object{}
 		for i, variant := range typ.Variants {
-			reference := "#/components/schemas/" + r.variants[typ.ID][i]
+			reference := r.refName(r.variants[typ.ID][i])
 			oneOf = append(oneOf, object{"$ref": reference})
 			mapping[variant.Tag] = reference
 		}
