@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.58.0 — 2026-11-30
 
 - Breaking: guarded route registration refuses `http.Scopes(...)` on every method of a session guard
   (credentials that carry no scope grants): `http.AllOf(http.Scopes(...))` and any `http.AnyOf`
