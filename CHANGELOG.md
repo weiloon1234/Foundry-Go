@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.57.0 — 2026-11-30
 
 - Breaking: private realtime channel registration (`websocket.Private`, `websocket.OwnedRooms`, and
   `notifications.DefineRealtime`) now enforces token scope ceilings. Registration refuses: a private
