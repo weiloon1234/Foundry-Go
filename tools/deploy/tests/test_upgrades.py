@@ -549,7 +549,7 @@ class UpgradeTests(unittest.TestCase):
     def assert_upgrade_to_current(self):
         actual = Path(__file__).resolve().parents[1]
         metadata = upgrades.protocol(actual)
-        self.assertEqual(metadata["generation"], 19)
+        self.assertEqual(metadata["generation"], 20)
         self.assertEqual(19, metadata["minimum_host_generation"])
         self.assertEqual(19, metadata["minimum_client_generation"])
         _, files, _ = upgrades.tool_bundle(actual)
@@ -609,7 +609,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(expected, {path.relative_to(source).as_posix() for path in files if path.suffix == '.py'})
 
     def test_supported_bundles_require_the_complete_inventory(self):
-        for generation in (19,):
+        for generation in (19, 20):
             with self.subTest(generation=generation):
                 (self.source / "protocol.json").write_text(json.dumps({**self.metadata, "generation": generation}))
                 _, files, _ = upgrades.tool_bundle(self.source)
@@ -1118,7 +1118,7 @@ class UpgradeTests(unittest.TestCase):
         entry['provisioning']['state'] = 'ready'
         self.host.registry['instances'][profile['instance_id']] = entry
         (self.source / 'lib/new_module.py').write_text('# candidate change\n')
-        self.metadata["generation"] = 19
+        self.metadata["generation"] = 20
         (self.source / "protocol.json").write_text(json.dumps(self.metadata))
         plan = upgrades.plan_upgrade(self.host, self.source)
         original_run = self.host.run
@@ -1135,7 +1135,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.host.paths.tools / 'tools' / result['bundle_sha256'], reinstall.call_args.args[3])
         self.assertIn(['systemctl', 'daemon-reload'], [call.args[0] for call in run.call_args_list])
         self.assertEqual(3, self.host.read_registry()['instances'][profile['instance_id']]['client_generation'])
-        for generation in (19,):
+        for generation in (19, 20):
             upgrades.check_client(self.host, {"protocol": self.metadata["protocol"], "client": {"generation": generation}}, "activate")
         with self.assertRaises(DeployError) as caught:
             upgrades.check_client(self.host, {"protocol": self.metadata["protocol"], "client": {"generation": 18}}, "activate")

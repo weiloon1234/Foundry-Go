@@ -373,6 +373,56 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(self.item(result)["recorded_status"], "healthy")
         self.assertIn({"code": "instance_state_inconsistent", "instance_id": INSTANCE_ID}, result["problems"])
 
+    def test_migration_status_readable_and_unavailable_detail_never_leaks_application_output(self):
+        self.host.paths.instance_config("abc-production").mkdir(parents=True)
+        (self.host.paths.instance_config("abc-production") / "app.env").write_text("")
+        self.host.paths.data("abc-production").mkdir(parents=True)
+        release_dir = self.host.paths.opt("abc-production") / "releases" / "v1"
+        release_dir.mkdir(parents=True)
+        (self.host.paths.opt("abc-production") / "current").symlink_to(release_dir)
+        self.host.states[INSTANCE_ID].update(status="healthy", current={"version": "v1"})
+        self.service.return_value = {"load": "loaded", "active": "active", "substate": "running",
+                                     "main_pid": 42, "exe": str(release_dir / "artisan")}
+        with patch.object(report.os, "geteuid", return_value=0), \
+                patch.object(report.maintenance, "status", return_value={"down": False}):
+            readable = report.collect_report(self.host)
+        self.assertEqual({
+            "pending": False,
+            "targets": [{"schema": "public", "disabled_pending": [
+                {"key": {"origin": "feature", "id": "001"}, "state": "pending_feature_disabled"}]}],
+        }, self.item(readable)["migrations"])
+        self.assertNotIn("migration_status_unavailable", [p["code"] for p in readable["problems"]])
+
+        original_run = self.host.run
+        def failing_migrations(args, **kwargs):
+            if "migrate:status" in [str(item) for item in args]:
+                return subprocess.CompletedProcess(args, 1, "stdout " + SECRET, "stderr " + SECRET)
+            return original_run(args, **kwargs)
+
+        with patch.object(report.os, "geteuid", return_value=0), \
+                patch.object(report.maintenance, "status", return_value={"down": False}), \
+                patch.object(self.host, "run", side_effect=failing_migrations):
+            failed = report.collect_report(self.host)
+        self.assertIsNone(self.item(failed)["migrations"])
+        self.assertIn({
+            "code": "migration_status_unavailable",
+            "instance_id": INSTANCE_ID,
+            "detail": "Run ACTION=migrate-status to see why.",
+        }, failed["problems"])
+        self.assertNotIn(SECRET, json.dumps(failed))
+
+        def budget_exceeded(args, **kwargs):
+            if "migrate:status" in [str(item) for item in args]:
+                raise report.ReportBudgetExceeded("report budget exhausted")
+            return original_run(args, **kwargs)
+
+        with patch.object(report.os, "geteuid", return_value=0), \
+                patch.object(report.maintenance, "status", return_value={"down": False}), \
+                patch.object(self.host, "run", side_effect=budget_exceeded):
+            timed_out = report.collect_report(self.host)
+        self.assertIn({"code": "report_budget_exhausted"}, timed_out["problems"])
+        self.assertNotIn("migration_status_unavailable", [p["code"] for p in timed_out["problems"]])
+
     def test_live_maintenance_explains_not_ready_without_hiding_service_failure(self):
         self.host.paths.instance_config("abc-production").mkdir(parents=True)
         (self.host.paths.instance_config("abc-production") / "app.env").write_text("")

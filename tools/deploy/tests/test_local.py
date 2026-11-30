@@ -218,6 +218,106 @@ class LocalDeploymentTests(unittest.TestCase):
                 if path.is_file():
                     self.assertNotIn(secret.encode(), path.read_bytes())
 
+    def test_migrate_status_prints_json_and_exits_nonzero_only_when_unavailable(self):
+        project, profile = fixture()
+        for available in (True, False):
+            response = (
+                {"instance": "abc-prod", "live_version": "20261130T000000Z-abcdef123456",
+                 "available": True, "pending": False, "targets": [{"schema": "public", "applied": 2, "pending": 0, "disabled_pending": []}]}
+                if available else
+                {"instance": "abc-prod", "live_version": "20261130T000000Z-abcdef123456",
+                 "available": False, "reason": "command_failed", "code": "command_failed", "detail": "Host operation failed.",
+                 "exit_code": 1, "seconds": 0.1, "stderr": "connection refused\n", "stdout": ""}
+            )
+            remote = MagicMock()
+            remote.request.return_value = response
+            output = io.StringIO()
+            with self.subTest(available=available), \
+                    patch.dict(os.environ, {"ACTION": "migrate-status"}, clear=True), \
+                    patch.object(cli, "SSH", return_value=remote), \
+                    patch.object(cli, "confirm") as confirm, \
+                    contextlib.redirect_stdout(output):
+                if available:
+                    cli.deploy(project, profile, {})
+                else:
+                    with self.assertRaisesRegex(cli.LocalError, "migration status is unavailable"):
+                        cli.deploy(project, profile, {})
+            confirm.assert_not_called()
+            remote.request.assert_called_once_with("migrate-status", {"project": project, "profile": profile})
+            self.assertEqual(response, json.loads(output.getvalue()))
+            # Verify the CLI entrypoint exit status matches availability.
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                remote_main = MagicMock()
+                remote_main.request.return_value = response
+                main_output, main_err = io.StringIO(), io.StringIO()
+                with patch.object(cli.sys, "argv", ["cli.py", "--app-root", str(root), "deploy"]), \
+                        patch.dict(os.environ, {"ACTION": "migrate-status"}, clear=True), \
+                        patch.object(cli, "resolve_app_root", return_value=root), \
+                        patch.object(cli, "ROOT", root), \
+                        patch.object(cli, "local_settings", return_value={}), \
+                        patch.object(cli, "project_config", return_value=project), \
+                        patch.object(cli, "select_environment", return_value=profile["environment"]), \
+                        patch.object(cli, "profile_config", return_value=(profile, False)), \
+                        patch.object(cli, "SSH", return_value=remote_main), \
+                        contextlib.redirect_stdout(main_output), contextlib.redirect_stderr(main_err):
+                    if available:
+                        self.assertIsNone(cli.main())
+                    else:
+                        with self.assertRaises(cli.LocalError):
+                            cli.main()
+                self.assertEqual(response, json.loads(main_output.getvalue()))
+
+    def test_migrate_status_rejects_role_copy_lines_and_follow_before_ssh(self):
+        project, profile = fixture()
+        for env in ({"ROLE": "http"}, {"COPY": "1", "ROLE": "http"}, {"LINES": "10"}, {"FOLLOW": "yes"}):
+            with self.subTest(env=env), \
+                    patch.dict(os.environ, {"ACTION": "migrate-status", **env}, clear=True), \
+                    patch.object(cli, "SSH") as ssh:
+                with self.assertRaises(cli.LocalError):
+                    cli.deploy(project, profile, {})
+                ssh.assert_not_called()
+
+    def test_older_host_unknown_action_instructs_tools_plan_and_tools_apply(self):
+        _, profile = fixture()
+        ssh = object.__new__(cli.SSH)
+        ssh.base = ["ssh", "fixture-host"]
+        hello_gen19 = subprocess.CompletedProcess([], 0, json.dumps({"tools": {"generation": 19}}).encode(), b"")
+        hello_gen20 = subprocess.CompletedProcess([], 0, json.dumps({"tools": {"generation": 20}}).encode(), b"")
+        argparse_reject = subprocess.CompletedProcess(
+            [], 2, b"", b"usage: manage.py ... error: argument action: invalid choice: 'migrate-status'\n")
+        invalid_action = subprocess.CompletedProcess(
+            [], 1, json.dumps({"error": {"code": "invalid_action", "detail": "Unknown deployment action."}}).encode(), b"")
+        for label, failure in (("argparse", argparse_reject), ("invalid_action", invalid_action)):
+            with self.subTest(case="older_host_" + label), \
+                    patch.object(cli.subprocess, "run", side_effect=[failure, hello_gen19]) as run:
+                with self.assertRaisesRegex(
+                        cli.LocalError,
+                        r"host_upgrade_required:.*generation 19.*migrate-status.*ACTION=tools-plan.*ACTION=tools-apply"):
+                    ssh.request("migrate-status", {"profile": profile})
+                self.assertEqual(2, run.call_count)
+        for label, failure, expected in (
+            ("exit1_non_json", subprocess.CompletedProcess([], 1, b"", b"Traceback (most recent call last):\n"), "server returned no valid JSON"),
+            ("exit2_without_invalid_choice", subprocess.CompletedProcess([], 2, b"", b"sudo: a password is required\n"), "server returned no valid JSON"),
+            ("exit2_non_empty_stdout", subprocess.CompletedProcess([], 2, b"not-json", b"invalid choice: 'migrate-status'\n"), "server returned no valid JSON"),
+            ("different_json_code", subprocess.CompletedProcess([], 1, json.dumps({"error": {"code": "root_required", "detail": "Use root."}}).encode(), b""), r"root_required: Use root\."),
+        ):
+            with self.subTest(case="older_host_" + label), \
+                    patch.object(cli.subprocess, "run", side_effect=[failure, hello_gen19]) as run:
+                with self.assertRaisesRegex(cli.LocalError, expected):
+                    ssh.request("migrate-status", {"profile": profile})
+                # Non-unknown-action failures must not trigger an extra hello probe.
+                self.assertEqual(1, run.call_count)
+        for label, failure, expected in (
+            ("argparse", argparse_reject, "server returned no valid JSON"),
+            ("invalid_action", invalid_action, r"invalid_action: Unknown deployment action\."),
+        ):
+            with self.subTest(case="same_gen_" + label), \
+                    patch.object(cli.subprocess, "run", side_effect=[failure, hello_gen20]) as run:
+                with self.assertRaisesRegex(cli.LocalError, expected):
+                    ssh.request("migrate-status", {"profile": profile})
+                self.assertEqual(2, run.call_count)
+
     def test_logs_rejects_explicit_empty_role(self):
         project, profile = fixture()
         for options in ({}, {"FOLLOW": "yes"}):

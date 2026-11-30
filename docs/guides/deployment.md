@@ -123,6 +123,7 @@ remain in the selected module, and local state remains in the application direct
 | `ACTION=shell make deploy` | Open an interactive server shell in the current release |
 | `ACTION=logs ROLE=http LINES=500 make deploy` | Read the selected role's recent journal entries |
 | `ACTION=logs ROLE=worker FOLLOW=yes make deploy` | Stream the selected role's journal until Ctrl-C |
+| `ACTION=migrate-status make deploy` | Read migration status or a bounded failure diagnosis for the selected instance |
 | `ACTION=deploy make deploy` | Select or build a release, then request activation |
 | `ACTION=config make deploy` | Submit up to 16 related configuration values together |
 | `ACTION=report make deploy` | Read the public host report without sudo |
@@ -342,6 +343,35 @@ needs no `CONFIRM`.
 v0.22.0; install the updated bundle with `tools-plan` and `tools-apply` to use
 `LINES` for snapshots.
 
+### Migration status
+
+`ACTION=migrate-status` runs the current release's `artisan migrate:status --database primary`
+as the instance user with a fixed 90-second timeout, independent of the host report
+budget. It does not change any release, state, journal attempt, lock, or service; on
+feature instances it writes the same idempotent console binding descriptor that the
+report's probe writes. It requires root or passwordless `sudo -n`, needs no `CONFIRM`,
+and rejects `ROLE`, `COPY`, `LINES`, and `FOLLOW`.
+
+```sh
+ENVIRONMENT=staging ACTION=migrate-status make deploy
+```
+
+When the status is readable, the action prints JSON with `instance`, `live_version`,
+`available: true`, `pending`, and per target the `schema`, counts of `applied` and
+`pending` migrations, and `disabled_pending`, then exits zero. When it is not
+readable, it prints JSON with `available: false`, a closed `reason`, the tool's
+`code` and `detail`, rounded `seconds`, `exit_code` when the command ran, bounded
+8 KiB tails of `stderr` and invalid `stdout` (decoded leniently with control
+characters other than newline and tab removed), and bounded per-target `problems`
+and unexpected-state `migrations` when history needs reconciliation (at most 64
+entries total across both, each at most 1 KiB), then exits non-zero. The failure text is the application's own console output and goes
+only to the operator who ran the action; the host report never includes application
+output or logs.
+
+This action requires generation-20 host tools. Upgrade a generation-19 host once
+with `ACTION=tools-plan` and `ACTION=tools-apply`. Like `config-keys` and `sync`,
+`migrate-status` is unavailable while a tools upgrade is pending.
+
 ### Server shell
 
 Upgrade the host to the current tool generation with `ACTION=tools-plan` and `ACTION=tools-apply`
@@ -500,12 +530,14 @@ match both content and metadata.
 [`tools/deploy/protocol.json`](../../tools/deploy/protocol.json) owns the current protocol and tool generation. The stable
 launcher dispatches to the active immutable bundle. `hello` reports host metadata
 without a mutation. Requests include the client's protocol, framework version,
-generation, and bundle digest. The current tool generation is 19. Hosts and clients
+generation, and bundle digest. The current tool generation is 20. Hosts and clients
 must run generation 19 or later. Every manager-protocol action except `hello`,
 including reads, negotiates the actual client generation. `ACTION=report` uses the
 standalone report command, and `ACTION=logs FOLLOW=yes` runs `journalctl` directly;
 neither uses manager-protocol negotiation. An older bootstrap registration value
-does not block a current client.
+does not block a current client. When a generation-20 client invokes an action that
+a generation-19 host does not know, the client reports `host_upgrade_required` and
+instructs the operator to run `ACTION=tools-plan` then `ACTION=tools-apply`.
 The retired-bundle ledger still prevents selecting an older retired bundle.
 
 Tool upgrades require an installed host generation of at least 19. `tools-plan`
@@ -1303,11 +1335,14 @@ values are `null`, never zero or false.
 | `host.resources` | Memory and disk | `memory_low` under 10% available; `disk_low` under 10% or 2 GiB available |
 | instance `certificate` | TLS handshake on 443 | `certificate_expiring` under 14 days; `certificate_invalid`, `certificate_renewal_unverified` |
 | instance `backup` | Backup receipts | `backup_missing`, `backup_stale`, `backup_failed` |
+| instance `migrations` | Live application `migrate:status`, root only | `migration_status_unavailable` (detail: `Run ACTION=migrate-status to see why.`) |
 | instance `maintenance` | Live application status, root only | `maintenance_probe_unavailable` |
 
 The root-only fields are `null` for a nonroot reader. Only maintenance adds a
 problem, and only when readiness is false, asking the operator to run the report
-as root to distinguish maintenance from an outage.
+as root to distinguish maintenance from an outage. The report never includes
+application output or logs; run `ACTION=migrate-status` to inspect why migration
+status is unavailable.
 
 The report runs only when someone asks for it, and nothing alerts on a failed or missing
 backup or certificate renewal. Alerts are deferred.

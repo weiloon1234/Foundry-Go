@@ -420,13 +420,13 @@ def _effective_renewal(host, entry, profile):
         return None
 
 
-def checked(problems, code, instance_id, function, *args):
+def checked(problems, code, instance_id, function, *args, detail=None):
     try:
         return function(*args)
     except ReportBudgetExceeded:
         raise
     except (DeployError, OSError, ValueError, KeyError):
-        problem(problems, code, instance_id)
+        problem(problems, code, instance_id, detail=detail)
         return None
 
 
@@ -534,11 +534,12 @@ def instance_report(host, entry, deadline, problems, *, host_claims=(), host_con
     live_maintenance = None
     migrations = None
     if os.geteuid() == 0:
-        current_path = host.paths.opt(name) / "current"
+        from release import current_release_link, migration_report
+        current_path = current_release_link(host, entry)
         if current_path.is_symlink():
-            from release import migration_report
             migrations = checked(problems, "migration_status_unavailable", instance_id,
-                                 migration_report, host, entry, current_path, None, remaining(deadline))
+                                 migration_report, host, entry, current_path, None, remaining(deadline),
+                                 detail="Run ACTION=migrate-status to see why.")
             live_maintenance = checked(problems, "maintenance_probe_unavailable", instance_id,
                                        maintenance.status, host, entry, current_path)
     elif ready is not None and not ready["ready"]:

@@ -18,10 +18,11 @@ import sys
 import tarfile
 import time
 import tomllib
+import unicodedata
 import urllib.request
 import uuid
 
-from contracts import (DeployError, HOST_PATHS, LAYOUT_VERSION, SCHEMA, VERSION_PATTERN,
+from contracts import (DeployError, HOST_PATHS, LAYOUT_VERSION, MAX_JSON, SCHEMA, VERSION_PATTERN,
                        check_path, digest, dump_env, is_feature, now,
                        parse_env, parse_json, read_json, require, valid_timestamp, valid_uuid, instance_paths,
                        reserve_runtime_storage, select_runtime_storage)
@@ -30,7 +31,7 @@ from runtime_config import (ENCRYPTION_KEYS, MAX_CONFIGURATION_CHANGES, PIPELINE
 from topology import instance_units, selected_units
 from contracts import unit_selection_identities, unit_selection_names
 from contracts import UnitIdentity
-from host import OperationTimeout, wall_clock_budget
+from host import CommandTimeout, OperationTimeout, wall_clock_budget
 from redis_acl import (granted_redis_patterns, granted_redis_channels, reconcile_redis_grants,
                        redis_grant_patterns, redis_channel_patterns)
 import backup
@@ -291,9 +292,14 @@ def verified_release(host, entry, manifest, *, reviewed=False):
     return path
 
 
+def current_release_link(host, entry):
+    """Return the current release symlink path probed by host reports and migrate-status."""
+    return host.paths.opt(entry["name"]) / "current"
+
+
 def current_version(host, entry):
     opt = check_path(host.paths.opt(entry["name"]), "directory")
-    link = opt / "current"
+    link = current_release_link(host, entry)
     if not link.exists() and not link.is_symlink():
         return None
     require(link.is_symlink(), "current_conflict", "Current release must be an owned release symlink.")
@@ -321,7 +327,7 @@ def switch_to(host, entry, version):
             temporary.unlink()
 
 
-def app(host, entry, release, command, env_file=None, extra=(), timeout=90, check=True):
+def app(host, entry, release, command, env_file=None, extra=(), timeout=90, check=True, errors=None):
     from rehearsal_storage import environment as rehearsal_environment
     environment = {"WEB__PUBLIC_DIR": str(release / "public"), **rehearsal_environment(entry)}
     if entry.get("topology", {}).get("schema") == 2 or "deployment_selection" in entry:
@@ -337,10 +343,13 @@ def app(host, entry, release, command, env_file=None, extra=(), timeout=90, chec
         environment["FOUNDRY_DEPLOY_RUNTIME_FILE"] = str(descriptor)
     config = env_file or host.paths.instance_config(entry["name"]) / "app.env"
     check_path(config, "file")
+    run_kwargs = {"env": environment, "timeout": timeout, "check": check,
+                  "cwd": check_path(host.paths.data(entry["name"]), "directory")}
+    if errors is not None:
+        run_kwargs["errors"] = errors
     return host.run(["runuser", "-u", entry["name"], "--", str(release / "artisan"), command,
                      "--config", str(release / "config/deploy.toml"), "--env-file", str(config), *extra],
-                    env=environment, timeout=timeout, check=check,
-                    cwd=check_path(host.paths.data(entry["name"]), "directory"))
+                    **run_kwargs)
 
 
 STORAGE_CONFIGURATION = ("APP__SERVICES__STORAGE__", "APP__SERVICES__CREDENTIALS")
@@ -515,33 +524,304 @@ def resume_terminal_obligations(host, registry, entry, state):
     return changed or pending
 
 
-def migration_report(host, entry, release, env_file=None, timeout=90):
-    report = parse_json(app(host, entry, release, "migrate:status", env_file=env_file, extra=("--database", "primary"), timeout=timeout).stdout)
-    require(isinstance(report, dict) and isinstance(report.get("targets"), list) and report["targets"], "migration_status", "Migration status did not return declared database targets.")
+MIGRATION_STATUS_TIMEOUT = 90
+MIGRATION_OUTPUT_BYTES = 8 * 1024
+MIGRATION_MAX_PROBLEMS = 64
+MIGRATION_PROBLEM_BYTES = 1024
+MIGRATION_FAILURE_REASONS = frozenset({
+    "missing_release",
+    "missing_environment",
+    "command_failed",
+    "timeout",
+    "command_unavailable",
+    "invalid_output",
+    "reconciliation_required",
+})
+
+
+def _sanitize_control_chars(text):
+    cleaned = []
+    for ch in text:
+        category = unicodedata.category(ch)
+        if category == "Cs":
+            cleaned.append("\ufffd")
+        elif ch in ("\n", "\t") or category != "Cc":
+            cleaned.append(ch)
+    return "".join(cleaned)
+
+
+def _bounded_tail(data, limit=MIGRATION_OUTPUT_BYTES):
+    if data is None:
+        return ""
+    if isinstance(data, (bytes, bytearray)):
+        text = bytes(data).decode("utf-8", errors="replace")
+    else:
+        text = str(data)
+    cleaned = _sanitize_control_chars(text)
+    encoded = cleaned.encode("utf-8", errors="replace")
+    if len(encoded) <= limit:
+        return cleaned
+    tail = encoded[-limit:]
+    start = 0
+    while start < len(tail) and (tail[start] & 0xC0) == 0x80:
+        start += 1
+    return tail[start:].decode("utf-8", errors="replace")
+
+
+def _bounded_head(text, limit=MIGRATION_PROBLEM_BYTES):
+    cleaned = _sanitize_control_chars(text)
+    encoded = cleaned.encode("utf-8", errors="replace")
+    if len(encoded) <= limit:
+        return cleaned
+    head = encoded[:limit]
+    while head:
+        try:
+            return head.decode("utf-8")
+        except UnicodeDecodeError:
+            head = head[:-1]
+    return ""
+
+
+def _sanitize_json_value(value):
+    if isinstance(value, str):
+        return _sanitize_control_chars(value)
+    if isinstance(value, list):
+        return [_sanitize_json_value(item) for item in value]
+    if isinstance(value, dict):
+        return {_sanitize_control_chars(str(k)): _sanitize_json_value(v) for k, v in value.items()}
+    return value
+
+
+def _bound_problem_entry(item, limit=MIGRATION_PROBLEM_BYTES):
+    sanitized = _sanitize_json_value(item)
+    encoded = json.dumps(sanitized, separators=(",", ":"), sort_keys=True).encode("utf-8", errors="replace")
+    if len(encoded) <= limit:
+        return sanitized
+    text = sanitized if isinstance(sanitized, str) else encoded.decode("utf-8", errors="replace")
+    bounded = _bounded_head(text, limit)
+    while bounded and len(json.dumps(bounded, separators=(",", ":")).encode("utf-8", errors="replace")) > limit:
+        bounded = bounded[:-1]
+    return bounded
+
+
+def _project_conflicting_migration(item):
+    if isinstance(item, dict):
+        selected = {key: item[key] for key in ("key", "origin", "id", "version", "name", "state") if key in item}
+        if selected:
+            return selected
+    return item
+
+
+def _extract_target_problems(targets):
+    projected = []
+    remaining = MIGRATION_MAX_PROBLEMS
+    for target in targets[:MIGRATION_MAX_PROBLEMS]:
+        if not isinstance(target, dict):
+            continue
+        schema = target.get("schema")
+        schema_name = schema if isinstance(schema, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", schema) else None
+        raw_problems = target.get("problems")
+        entries = []
+        if isinstance(raw_problems, list):
+            for item in raw_problems:
+                if remaining <= 0:
+                    break
+                entries.append(_bound_problem_entry(item))
+                remaining -= 1
+        raw_migrations = target.get("migrations")
+        conflicting = []
+        if isinstance(raw_migrations, list):
+            for migration in raw_migrations:
+                if isinstance(migration, dict) and migration.get("state") in ("pending", "applied"):
+                    continue
+                if remaining <= 0:
+                    break
+                conflicting.append(_bound_problem_entry(_project_conflicting_migration(migration)))
+                remaining -= 1
+        projected.append({"schema": schema_name, "problems": entries, "migrations": conflicting})
+    return projected
+
+
+def _check_migration_json_limit(response):
+    require(len(json.dumps(response, separators=(",", ":")).encode("utf-8", errors="replace")) + 1 <= MAX_JSON,
+            "migration_status_too_large", "Migration status response exceeds the JSON size limit.")
+
+
+def _validate_migration_document(stdout, *, collect_failure=False):
+    """Single owner of migrate:status output validation.
+
+    Preserves the strict per-target validation order and DeployError codes.
+    """
+    try:
+        report = parse_json(stdout)
+    except (DeployError, TypeError) as error:
+        if not isinstance(error, DeployError):
+            error = DeployError("migration_status", "Migration status output is invalid.")
+        if collect_failure:
+            return None, "invalid_output", error, None
+        raise error from None
+    if not (isinstance(report, dict) and isinstance(report.get("targets"), list) and report["targets"]):
+        error = DeployError("migration_status", "Migration status did not return declared database targets.")
+        if collect_failure:
+            return None, "invalid_output", error, None
+        raise error
     pending, targets = False, []
     for target in report["targets"]:
-        require(isinstance(target, dict) and isinstance(target.get("migrations"), list) and not target.get("problems"), "migration_reconciliation", "Migration history needs reconciliation; inspect artisan migrate:status on the host.")
+        if not (isinstance(target, dict) and isinstance(target.get("migrations"), list) and not target.get("problems")):
+            error = DeployError(
+                "migration_reconciliation",
+                "Migration history needs reconciliation; inspect artisan migrate:status on the host.")
+            if not collect_failure:
+                raise error
+            structural_invalid = (
+                not isinstance(target, dict)
+                or not isinstance(target.get("migrations"), list)
+                or (target.get("problems") is not None and not isinstance(target.get("problems"), list))
+            )
+            reason = "invalid_output" if structural_invalid else "reconciliation_required"
+            return None, reason, error, None if structural_invalid else report["targets"]
+        applied_count, pending_count = 0, 0
         for migration in target["migrations"]:
-            require(isinstance(migration, dict) and migration.get("state") in ("pending", "applied"), "migration_reconciliation", "Migration history is incomplete or changed; administrator reconciliation required.")
-            pending |= migration["state"] == "pending"
+            if not (isinstance(migration, dict) and migration.get("state") in ("pending", "applied")):
+                error = DeployError(
+                    "migration_reconciliation",
+                    "Migration history is incomplete or changed; administrator reconciliation required.")
+                if not collect_failure:
+                    raise error
+                return None, "reconciliation_required", error, report["targets"]
+            if migration["state"] == "pending":
+                pending = True
+                pending_count += 1
+            else:
+                applied_count += 1
         disabled = target.get("disabled_pending", [])
-        require(isinstance(disabled, list), "migration_status", "Disabled migration status is invalid.")
+        if not isinstance(disabled, list):
+            error = DeployError("migration_status", "Disabled migration status is invalid.")
+            if collect_failure:
+                return None, "invalid_output", error, None
+            raise error
         rows = []
         for item in disabled:
-            require(isinstance(item, dict) and item.get("state") == "pending_feature_disabled"
+            if not (isinstance(item, dict) and item.get("state") == "pending_feature_disabled"
                     and isinstance(item.get("key"), dict)
                     and all(isinstance(item["key"].get(key), str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", item["key"][key])
-                            for key in ("origin", "id")), "migration_status", "Disabled migration status is invalid.")
+                            for key in ("origin", "id"))):
+                error = DeployError("migration_status", "Disabled migration status is invalid.")
+                if collect_failure:
+                    return None, "invalid_output", error, None
+                raise error
             rows.append({"key": {key: item["key"][key] for key in ("origin", "id")}, "state": item["state"]})
         schema = target.get("schema")
-        require(isinstance(schema, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", schema),
-                "migration_status", "Migration target schema is invalid.")
-        targets.append({"schema": schema, "disabled_pending": rows})
-    return {"pending": pending, "targets": targets}
+        if not (isinstance(schema, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", schema)):
+            error = DeployError("migration_status", "Migration target schema is invalid.")
+            if collect_failure:
+                return None, "invalid_output", error, None
+            raise error
+        targets.append({"schema": schema, "applied": applied_count, "pending": pending_count, "disabled_pending": rows})
+    status = {"pending": pending, "targets": targets}
+    if collect_failure:
+        return status, None, None, None
+    return status
+
+
+def migration_report(host, entry, release, env_file=None, timeout=MIGRATION_STATUS_TIMEOUT):
+    stdout = app(host, entry, release, "migrate:status", env_file=env_file,
+                 extra=("--database", "primary"), timeout=timeout).stdout
+    status = _validate_migration_document(stdout)
+    return {
+        "pending": status["pending"],
+        "targets": [{"schema": target["schema"], "disabled_pending": target["disabled_pending"]}
+                    for target in status["targets"]],
+    }
 
 
 def migration_status(host, entry, release, env_file=None):
     return migration_report(host, entry, release, env_file)["pending"]
+
+
+def _migration_failure(entry, version, reason, error, started, *, extra=None):
+    response = {
+        "instance": entry["name"],
+        "live_version": version,
+        "available": False,
+        "reason": reason,
+        "code": error.code,
+        "detail": error.detail,
+        "seconds": round(max(0.0, time.monotonic() - started), 3),
+    }
+    if extra:
+        response.update(extra)
+    _check_migration_json_limit(response)
+    return response
+
+
+def diagnose_migrations(host, entry, timeout=MIGRATION_STATUS_TIMEOUT):
+    """Run the report's migrate:status probe with a fixed timeout and return bounded diagnostics."""
+    started = time.monotonic()
+    version = None
+    try:
+        version = current_version(host, entry)
+        require(version is not None, "no_release", "No release has been deployed.")
+        release_link = current_release_link(host, entry)
+    except DeployError as error:
+        return _migration_failure(entry, version, "missing_release", error, started)
+    except OSError:
+        return _migration_failure(
+            entry, version, "missing_release",
+            DeployError("current_missing", "Current release directory cannot be inspected."), started)
+
+    try:
+        if not is_feature(entry):
+            config = check_path(host.paths.instance_config(entry["name"]) / "app.env", "file")
+            require(config.is_file(), "environment_missing", "The instance environment file is missing.")
+        result = app(host, entry, release_link, "migrate:status", env_file=None,
+                     extra=("--database", "primary"), timeout=timeout, check=False, errors="replace")
+    except CommandTimeout as error:
+        return _migration_failure(entry, version, "timeout", error, started)
+    except OperationTimeout:
+        return _migration_failure(
+            entry, version, "timeout",
+            CommandTimeout("command_unavailable", "Required host command failed to start or exceeded its deadline."), started)
+    except DeployError as error:
+        reason = "command_unavailable" if error.code == "command_unavailable" else "missing_environment"
+        return _migration_failure(entry, version, reason, error, started)
+    except OSError:
+        return _migration_failure(
+            entry, version, "command_unavailable",
+            DeployError("command_unavailable", "Required host command failed to start or exceeded its deadline."), started)
+
+    if result.returncode != 0:
+        command = Path(result.args[0]).name if getattr(result, "args", None) else "artisan"
+        error = DeployError("command_failed", f"Host operation failed ({command}); inspect it privately on the host.")
+        return _migration_failure(
+            entry, version, "command_failed", error, started,
+            extra={
+                "exit_code": result.returncode,
+                "stderr": _bounded_tail(result.stderr),
+                "stdout": _bounded_tail(result.stdout),
+            })
+
+    status, reason, error, raw_targets = _validate_migration_document(result.stdout, collect_failure=True)
+    if reason is None:
+        response = {
+            "instance": entry["name"],
+            "live_version": version,
+            "available": True,
+            "pending": status["pending"],
+            "targets": status["targets"],
+        }
+        _check_migration_json_limit(response)
+        return response
+
+    extra = {
+        "exit_code": result.returncode,
+        "stderr": _bounded_tail(result.stderr),
+    }
+    if reason == "invalid_output":
+        extra["stdout"] = _bounded_tail(result.stdout)
+    elif reason == "reconciliation_required":
+        extra["targets"] = _extract_target_problems(raw_targets or [])
+    return _migration_failure(entry, version, reason, error, started, extra=extra)
 
 
 def backup_database(host, entry, attempt_id):

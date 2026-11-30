@@ -13,7 +13,7 @@ confirmation rules, host prerequisites, and recovery procedures.
 | `lib/backup.py` | PostgreSQL and encrypted key/config backups |
 | `protocol.json` | Wire protocol and tool generation |
 
-The bundle uses protocol 2.0 and generation 19. Hosts and clients must run generation
+The bundle uses protocol 2.0 and generation 20. Hosts and clients must run generation
 19 or later. The local command checks the installed host's `hello` response before
 staging any bundle; the candidate checks again before planning or installation.
 Older hosts receive `tools_upgrade_floor`: the host must already run generation 19
@@ -77,7 +77,7 @@ IDs; apply and resume do not mistake them for unfinished upgrades. Names, paths 
 links are validated before deletion.
 
 Deployment actions include `deploy`, `status`, `rollback`, `restart`, `stop`,
-`down`, `up`, `logs`, `shell`, `config`, `keys rotate`, `reconcile`, `report`, `sync`,
+`down`, `up`, `logs`, `migrate-status`, `shell`, `config`, `keys rotate`, `reconcile`, `report`, `sync`,
 `capacity`, `tools-plan`, `tools-apply`, `upgrade-resume`, `backup-configure`,
 `backup-run`, `restore-drill`, `backup-keys-rotate`, `backup-recipients-rotate`,
 and `dns-token-rotate`.
@@ -101,6 +101,25 @@ remote terminal, including when stdout is a terminal. Ctrl-C ends the stream qui
 connection failures still fail. `FOLLOW` accepts only `yes` when supplied, and
 other actions reject both variables. These options are included in generation 8
 for v0.22.0; install the updated bundle for snapshot `LINES` support.
+
+`ACTION=migrate-status` runs the current release's `artisan migrate:status --database primary`
+as the instance user with a fixed 90-second timeout. It does not change any release,
+state, journal attempt, lock, or service; on feature instances it writes the same
+idempotent console binding descriptor that the report's probe writes.
+It requires root or passwordless `sudo -n`, needs no `CONFIRM`, and rejects `ROLE`,
+`COPY`, `LINES`, and `FOLLOW`. Like `config-keys` and `sync`, it is unavailable while
+a tools upgrade is pending. When the status is readable, it prints JSON with
+`available: true`, `pending`, and per-target `schema`, `applied`, `pending`, and
+`disabled_pending`. When it is not readable, it prints JSON with `available: false`,
+a closed `reason`, the tool's `code` and `detail`, `seconds`, `exit_code` when the
+command ran, bounded 8 KiB tails of `stderr` and `stdout` (on non-zero exit or invalid
+output; decoded leniently with control characters other than newline and tab removed),
+and bounded per-target reconciliation `problems` and unexpected-state `migrations`
+(at most 64 entries total across both, each at most 1 KiB), then exits non-zero. The failure text is the application's own console output
+and goes only to the operator who ran the action; the host report never includes
+application output or logs, and its `migration_status_unavailable` problem carries the
+fixed detail `Run ACTION=migrate-status to see why.`. Install generation 20 on
+generation-19 hosts once with `ACTION=tools-plan` and `ACTION=tools-apply`.
 
 ## Public TCP listeners
 
