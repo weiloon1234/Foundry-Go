@@ -27,6 +27,10 @@ class OperationTimeout(TimeoutError):
     """Interrupt blocking reads as well as checks between probes."""
 
 
+class CommandTimeout(DeployError):
+    """Host subprocess exceeded its timeout while preserving the DeployError contract."""
+
+
 _observation = threading.local()
 
 
@@ -205,7 +209,7 @@ class Host:
         self.host_lock_fd = None
         self._command_journal_lock = threading.Lock()
 
-    def run(self, args, input=None, env=None, timeout=30, check=True, cwd=None, pass_fds=()):
+    def run(self, args, input=None, env=None, timeout=30, check=True, cwd=None, pass_fds=(), errors=None):
         # No inherited application settings, sudo/session variables or proxy.
         environment = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
         if env:
@@ -217,10 +221,13 @@ class Host:
             with budget.inspection(args) if budget else nullcontext():
                 result = None
                 try:
-                    process = subprocess.Popen([str(a) for a in args], text=True,
-                                               stdin=subprocess.PIPE if input is not None else None,
-                                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                               env=environment, cwd=cwd, start_new_session=True, pass_fds=pass_fds)
+                    popen_kwargs = {"text": True,
+                                    "stdin": subprocess.PIPE if input is not None else None,
+                                    "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
+                                    "env": environment, "cwd": cwd, "start_new_session": True, "pass_fds": pass_fds}
+                    if errors is not None:
+                        popen_kwargs["errors"] = errors
+                    process = subprocess.Popen([str(a) for a in args], **popen_kwargs)
                     cancel_lock, cancelled = threading.Lock(), False
                     def cancel():
                         nonlocal cancelled
@@ -255,6 +262,8 @@ class Host:
                 except (OSError, subprocess.TimeoutExpired) as error:
                     if budget and isinstance(error, subprocess.TimeoutExpired):
                         budget.check()
+                    if isinstance(error, subprocess.TimeoutExpired):
+                        raise CommandTimeout("command_unavailable", "Required host command failed to start or exceeded its deadline.") from None
                     raise DeployError("command_unavailable", "Required host command failed to start or exceeded its deadline.") from None
             return self.check_result(result, check=check)
 

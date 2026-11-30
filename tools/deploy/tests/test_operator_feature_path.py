@@ -98,7 +98,7 @@ class OperatorFeaturePathTests(FeatureWiringFixture):
 
     def test_every_server_action_has_an_explicit_feature_gate_disposition(self):
         supported = {"hello", "inspect", "bootstrap-plan", "bootstrap-apply", "release-plan", "activate",
-                     "reconcile", "rollback", "restart", "stop", "down", "up", "status", "logs", "report", "sync",
+                     "reconcile", "rollback", "restart", "stop", "down", "up", "status", "logs", "migrate-status", "report", "sync",
                      "config-keys", "config-set", "backup-configure", "backup-run", "restore-drill",
                      "recover-plan", "recover-apply", "tools-plan", "tools-apply", "upgrade-resume"}
         refused = {"capacity-plan", "capacity-apply", "keys-rotate", "backup-keys-rotate",

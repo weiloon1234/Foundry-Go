@@ -5,6 +5,25 @@ This policy accompanies the first complete Foundry-Go implementation and its
 reference; Go source names and diagnostics schemas are native contracts, not
 byte-for-byte Rust API compatibility. Public releases follow the rollout rules below.
 
+## Migration status action — deploy generation 20
+
+Deploy tool generation advances from 19 to 20 for `ACTION=migrate-status` (server
+action `migrate-status`). Protocol 2.0, `minimum_host_generation` (19), and
+`minimum_client_generation` (19) remain unchanged, and there are no per-action
+generation gates.
+
+Upgrade a generation-19 host once through the reviewed `ACTION=tools-plan` and
+`ACTION=tools-apply` flow before calling `ACTION=migrate-status`. If a generation-20
+client invokes an action unknown to a generation-19 host, the client checks `hello`
+and reports `host_upgrade_required` naming `ACTION=tools-plan` then
+`ACTION=tools-apply`. The stable host launcher stays byte-identical, so
+`migrate-status` is unavailable while a tools upgrade is pending (like `config-keys`
+and `sync`).
+
+The host report's `migration_status_unavailable` problem carries the fixed `detail`
+`Run ACTION=migrate-status to see why.`, while continuing to omit application output
+and logs.
+
 ## Open state-changing routes
 
 On a token guard (credentials that carry scope grants), registration refuses

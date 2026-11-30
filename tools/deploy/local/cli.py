@@ -37,7 +37,7 @@ from contracts import (BACKUP_POLICY, DeployError, PREFIX, RENEWAL_WARNING, SCHE
                        validate_profile, validate_project)
 from release import MAX_CONFIGURATION_CHANGES, validate_manifest
 from topology import load_topology
-from upgrades import READ_ACTIONS, check_upgrade_generation, protocol_metadata, tool_bundle
+from upgrades import READ_ACTIONS, check_upgrade_generation, protocol, protocol_metadata, tool_bundle
 
 INSTALLED = f"/usr/local/sbin/{PREFIX}-host"
 COMMANDS = {
@@ -46,7 +46,7 @@ COMMANDS = {
     "release": "build a local Docker release without contacting a server",
     "rehearse": "exercise an acceptance archive in disposable local containers",
 }
-ACTIONS = ("validate", "capacity", "deploy", "status", "rollback", "restart", "stop", "down", "up", "logs", "shell", "config", "keys rotate", "reconcile",
+ACTIONS = ("validate", "capacity", "deploy", "status", "rollback", "restart", "stop", "down", "up", "logs", "migrate-status", "shell", "config", "keys rotate", "reconcile",
            "report", "sync", "tools-plan", "tools-apply", "upgrade-resume", "backup-configure", "backup-run",
            "restore-drill", "backup-keys-rotate", "backup-recipients-rotate", "dns-token-rotate")
 
@@ -405,6 +405,24 @@ class SSH:
         except KeyboardInterrupt:
             pass
 
+    @staticmethod
+    def _is_argparse_unknown_action(action, result):
+        return (result.returncode == 2
+                and not result.stdout
+                and f"invalid choice: {action!r}".encode("utf-8") in (result.stderr or b""))
+
+    def _check_older_host_action(self, action):
+        try:
+            installed = self.request("hello", {})
+        except LocalError:
+            return
+        host_generation = (installed.get("tools") or {}).get("generation") if isinstance(installed, dict) else None
+        client_generation = protocol(TOOLS_ROOT)["generation"]
+        if type(host_generation) is int and host_generation < client_generation:
+            raise LocalError(
+                f"host_upgrade_required: Host tools are generation {host_generation} and do not support "
+                f"{action} (client generation {client_generation}). Run ACTION=tools-plan then ACTION=tools-apply to upgrade the host tools.")
+
     def request(self, action, request, tools=None):
         request = {**request, **protocol_metadata(TOOLS_ROOT)}
         invocation = (f"python3 -B {shlex.quote(tools + '/server/manage.py')} {shlex.quote(action)}"
@@ -421,9 +439,13 @@ class SSH:
         try:
             value = json.loads(result.stdout)
         except (ValueError, UnicodeDecodeError) as error:
+            if tools is None and action != "hello" and self._is_argparse_unknown_action(action, result):
+                self._check_older_host_action(action)
             raise LocalError("server returned no valid JSON; verify Python 3, known SSH host keys and root or passwordless sudo access") from error
         if isinstance(value, dict) and "error" in value:
             detail = value["error"]
+            if tools is None and action != "hello" and detail.get("code") == "invalid_action":
+                self._check_older_host_action(action)
             raise LocalError(f"{detail.get('code', 'remote_error')}: {detail.get('detail', 'server operation failed')}")
         if result.returncode:
             raise LocalError("server operation failed; inspect status before retrying")
@@ -1202,6 +1224,8 @@ def deploy(project, profile, settings):
     ordinal = copy_parameter(action)
     if action == "validate":
         raise LocalError("validate must be dispatched before loading deployment state")
+    if action == "migrate-status" and "ROLE" in os.environ:
+        raise LocalError("ROLE is not supported for migrate-status")
     if ordinal is not None:
         import operation_selection
         try:
@@ -1237,6 +1261,12 @@ def deploy(project, profile, settings):
             display(result)
             if exit_code:
                 raise LocalError("host report is incomplete; review its structured problems")
+            return
+        if action == "migrate-status":
+            result = ssh.request("migrate-status", request)
+            display(result)
+            if result.get("available") is not True:
+                raise LocalError("migration status is unavailable; review the diagnosis above")
             return
         if action == "sync":
             canonical = ssh.request("sync", request)

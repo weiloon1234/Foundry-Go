@@ -596,7 +596,7 @@ class CapabilityCompatibilityTests(unittest.TestCase):
     def test_source_protocol_fixtures_preserve_upgrade_floors(self):
         # Captured 2.0 envelope shape of all supported source generations. These
         # are contract fixtures; installed source-bundle acceptance belongs to M6.
-        for source_generation in (19,):
+        for source_generation in (19, 20):
             source = {"protocol": {"major": 2, "minor": 0}, "generation": source_generation,
                       "minimum_host_generation": 9, "minimum_client_generation": 1, "framework_version": "development"}
             upgrades.check_upgrade_generation(source)

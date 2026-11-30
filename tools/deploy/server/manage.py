@@ -19,7 +19,7 @@ import operation_selection
 ACTIONS = ("capacity-plan", "capacity-apply", "hello", "sync", "tools-plan", "tools-apply", "upgrade-resume", "inspect",
            "bootstrap-plan", "bootstrap-apply", "recover-plan", "recover-apply", "release-plan", "activate", "status", "rollback", "restart",
            "stop", "down", "up", "backup-keys-rotate", "backup-recipients-rotate", "dns-token-rotate", "backup-configure", "backup-run",
-           "restore-drill", "logs", "config-keys", "config-set", "keys-rotate", "reconcile", "report")
+           "restore-drill", "logs", "migrate-status", "config-keys", "config-set", "keys-rotate", "reconcile", "report")
 
 
 def execute(host, action, request):
@@ -47,7 +47,7 @@ def execute(host, action, request):
                  "dns-token-rotate": {"secrets"}, "backup-configure": {"secrets"}, "backup-run": {"kind"},
                  "restore-drill": {"backup_id", "target_time", "target_inclusive", "retain"},
                  "capacity-apply": {"plan_token"}, "tools-apply": {"plan_token"}, "upgrade-resume": {"plan_token"}}
-    if action not in upgrades.READ_ACTIONS or action == "logs":
+    if action not in upgrades.READ_ACTIONS or action in ("logs", "migrate-status"):
         require(set(request) <= common | arguments.get(action, set()), "invalid_request", "Unknown deployment request field.")
     if action not in upgrades.READ_ACTIONS:
         require(os.geteuid() == 0 or host.paths.root != Path("/"), "root_required", "Host mutations require root.")
@@ -106,7 +106,7 @@ def execute(host, action, request):
         operation_selection.units(entry, request["role"], request["copy"])
     import feature_lifecycle
     if is_feature(entry):
-        if action not in ("down", "up", "activate", "rollback", "reconcile"):
+        if action not in ("down", "up", "activate", "rollback", "reconcile", "migrate-status"):
             import feature_maintenance
             feature_maintenance.reconcile(host, project, profile,
                 allow_start=action in ("status", "restart", "config-set", "keys-rotate"))
@@ -221,6 +221,9 @@ def execute(host, action, request):
         require(len(json.dumps(response, separators=(",", ":")).encode("utf-8")) + 1 <= MAX_JSON,
                 "logs_too_large", "Journal snapshot exceeds the JSON size limit; reduce LINES or use FOLLOW=yes.")
         return response
+    if action == "migrate-status":
+        # Explicit operator action. Application error output is never included in the host report.
+        return release.diagnose_migrations(host, entry)
     if action == "status":
         state = release.public_state(host.load_state(entry))
         version = release.current_version(host, entry)

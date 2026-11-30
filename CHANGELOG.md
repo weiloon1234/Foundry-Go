@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- Deployment tools add `ACTION=migrate-status` (server action `migrate-status`) to run the
+  current release's `artisan migrate:status --database primary` as the instance user with a fixed
+  90-second timeout and no `CONFIRM`. It does not change any release, state, journal attempt, lock,
+  or service, and on feature instances writes only the same idempotent console binding descriptor
+  as the report's probe. Readable status prints JSON with `available: true`,
+  `pending`, and per-target `schema`, `applied` and `pending` counts, and `disabled_pending`; unavailable
+  status prints `available: false` with a closed `reason`, the tool's `code` and `detail`, elapsed
+  `seconds`, `exit_code` when the command ran, bounded 8 KiB tails of `stderr` and `stdout`
+  (on non-zero exit or invalid output; decoded leniently with control characters other than newline
+  and tab removed), and bounded per-target reconciliation `problems` and unexpected-state
+  `migrations` (at most 64 entries total across both, each at most 1 KiB), and exits non-zero.
+- Host reports keep omitting application output and logs, and their `migration_status_unavailable`
+  problem carries the fixed `detail` `Run ACTION=migrate-status to see why.`.
+- Deploy tool generation advances to 20 while `minimum_host_generation` and `minimum_client_generation`
+  stay at 19. Upgrade generation-19 hosts once with `ACTION=tools-plan` and `ACTION=tools-apply`; when a
+  generation-20 client invokes an action unknown to a generation-19 host, it reports
+  `host_upgrade_required` naming those commands.
+
 ## v0.55.0 — 2026-11-30
 
 - Breaking: guarded route registration refuses `AnyActor()` on POST, PUT, PATCH and DELETE of a
