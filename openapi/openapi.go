@@ -79,9 +79,42 @@ type object = map[string]any
 
 type renderer struct {
 	document manifest.Document
+	refBase  string
+	onRef    func(string)
 	names    map[contract.TypeID]string
 	types    map[contract.TypeID]contract.Type
 	variants map[contract.TypeID][]string
+}
+
+func newSchemaRenderer(types []contract.Type, refBase string) (renderer, error) {
+	names, err := contractname.Schemas(types, nil)
+	if err != nil {
+		return renderer{}, err
+	}
+	r := renderer{
+		refBase:  refBase,
+		names:    names,
+		types:    make(map[contract.TypeID]contract.Type, len(types)),
+		variants: make(map[contract.TypeID][]string),
+	}
+	for _, typ := range types {
+		r.types[typ.ID] = typ
+	}
+	occupied := make(map[string]bool, len(names))
+	for _, name := range names {
+		occupied[name] = true
+	}
+	for _, typ := range types {
+		for i := range typ.Variants {
+			name := names[typ.ID] + "_variant_" + strconv.Itoa(i)
+			for occupied[name] {
+				name += "_"
+			}
+			occupied[name] = true
+			r.variants[typ.ID] = append(r.variants[typ.ID], name)
+		}
+	}
+	return r, nil
 }
 
 // Render returns deterministic JSON with named schemas and operation IDs from
@@ -95,35 +128,21 @@ func Render(source *manifest.Manifest, options Options) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	names, err := contractname.Schemas(document.Types, nil)
+	r, err := newSchemaRenderer(document.Types, "#/components/schemas/")
 	if err != nil {
 		return nil, err
 	}
-	r := renderer{document: document, names: names, types: make(map[contract.TypeID]contract.Type)}
-	for _, typ := range document.Types {
-		r.types[typ.ID] = typ
-	}
+	r.document = document
 	schemas, paths, security := object{}, object{}, object{}
 	tags := make(map[string]bool)
 	pathShapes := make(map[string]string)
-	r.variants = make(map[contract.TypeID][]string)
-	occupied := make(map[string]bool, len(names))
-	for _, name := range names {
-		occupied[name] = true
-	}
 	for _, typ := range document.Types {
 		for i, variant := range typ.Variants {
-			name := names[typ.ID] + "_variant_" + strconv.Itoa(i)
-			for occupied[name] {
-				name += "_"
-			}
-			occupied[name] = true
-			r.variants[typ.ID] = append(r.variants[typ.ID], name)
-			schemas[name] = r.taggedVariant(typ, variant)
+			schemas[r.variants[typ.ID][i]] = r.taggedVariant(typ, variant)
 		}
 	}
 	for _, typ := range document.Types {
-		schemas[names[typ.ID]] = r.schema(typ)
+		schemas[r.names[typ.ID]] = r.schema(typ)
 	}
 	for _, op := range document.HTTP {
 		path := openAPIPath(op.Route.Path)
@@ -380,8 +399,15 @@ func openAPIPath(pattern string) string {
 	return "/" + strings.Join(parts, "/")
 }
 
+func (r renderer) refName(name string) string {
+	if r.onRef != nil {
+		r.onRef(name)
+	}
+	return r.refBase + name
+}
+
 func (r renderer) ref(id contract.TypeID) object {
-	return object{"$ref": "#/components/schemas/" + r.names[id]}
+	return object{"$ref": r.refName(r.names[id])}
 }
 
 func (r renderer) parameter(p manifest.Parameter, location string) object {

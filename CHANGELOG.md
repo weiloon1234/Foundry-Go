@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added `openapi.JSONSchema(ctx, schema, catalog)` to render one `contract.Schema` as a standalone Draft 2020-12 JSON Schema document (`$schema`, root schema members at top level, and reachable referenced types under `$defs` with `#/$defs/<name>` references) using the shared OpenAPI schema renderer and `internal/contractname` naming, without building a full client manifest or embedding catalogue message definitions.
+- Shared `label-untranslated` validation (`internal/contractlabel`) between `contract/manifest` and `openapi.JSONSchema` so declared DTO label and help keys produce identical findings while accepting a nil catalogue for label-free schemas.
+
 ## v0.56.1 — 2026-11-30
 
 - The host report ran its `migrate:status` probe under the 1-second local-check timeout and its `maintenance:status` probe with no per-probe cap inside the 15-second report budget, so a slower console start failed `migration_status_unavailable` without naming the timeout or let `maintenance:status` consume the whole report budget.
