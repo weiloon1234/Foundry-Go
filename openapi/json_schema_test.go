@@ -810,7 +810,10 @@ func TestJSONSchemaCostIndependentOfUnrelatedCatalogMessages(t *testing.T) {
 		}
 	})
 	t.Logf("JSONSchema allocs/run: small(2 msgs)=%.0f, large(4002 msgs)=%.0f", smallAllocs, largeAllocs)
-	if largeAllocs > smallAllocs {
+	// The race detector and the runtime add a few allocations of their own between
+	// runs; copying the catalogue would add at least one per unrelated message.
+	const noise = 32
+	if largeAllocs > smallAllocs+noise {
 		t.Fatalf("allocations grew with unrelated catalog messages: small=%.0f large=%.0f", smallAllocs, largeAllocs)
 	}
 }
