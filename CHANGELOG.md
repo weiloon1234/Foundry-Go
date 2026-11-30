@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.56.0 — 2026-11-30
 
 - Breaking: guarded route registration refuses a named rule that has a conjunction naming no scope
   on a POST, PUT, PATCH or DELETE route of a token guard (credentials that carry scope grants):
