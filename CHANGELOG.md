@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.56.1 — 2026-11-30
 
 - The host report ran its `migrate:status` probe under the 1-second local-check timeout and its `maintenance:status` probe with no per-probe cap inside the 15-second report budget, so a slower console start failed `migration_status_unavailable` without naming the timeout or let `maintenance:status` consume the whole report budget.
 - `tools/deploy/lib/release.py` defines `MIGRATION_REPORT_TIMEOUT = 5.0` seconds, and `tools/deploy/lib/report.py` passes `min(MIGRATION_REPORT_TIMEOUT, remaining report budget)` to both `migrate:status` and `maintenance:status` while keeping `CHECK_TIMEOUT` (1 second) and every other probe unchanged.
