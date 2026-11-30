@@ -15,7 +15,8 @@ These instructions add to the [repository rules](../AGENTS.md). Read the relevan
   such a route holds an `http.Scopes(...)`, and a permission-only conjunction is refused at
   registration (a permission belongs to the actor and narrows who among the scope's holders
   may act). A session guard carries no scopes: it accepts `AnyActor()` and named
-  rules without a scope on every method and refuses `AnyActorSigningOut()`.
+  rules without a scope on every method, and refuses `AnyActorSigningOut()` and
+  `http.Scopes(...)`.
   Framework-owned datatable reads retain their private POST-read exception.
   Open routes of any other method, and those datatable reads, use `AnyActor()`, never
   `AnyActorSigningOut()`. Whether a

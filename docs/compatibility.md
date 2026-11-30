@@ -77,6 +77,12 @@ rule names only permissions adds `http.Scopes(...)` with the guard's scope that 
 every method of a session guard, and in the framework-owned datatable reads
 (`datatable.ReadAccess`, `datatable.ExportAccess`).
 
+On a session guard (credentials that carry no scope grants), registration refuses
+`http.Scopes(...)` on every method, in `http.AllOf` and in any `http.AnyOf` alternative
+(`METHOD pattern (id): invalid: http.Scopes(...) is for a guard whose credentials carry scopes: this guard's sessions carry none, name http.Permissions(...) or use binding.AnyActor()`).
+Migration: a route on a session guard drops `http.Scopes(...)` and names `http.Permissions(...)`
+or `binding.AnyActor()`.
+
 <a id="access-rule"></a>
 ## Access rule on guarded routes — v0.53.0
 

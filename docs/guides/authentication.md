@@ -324,7 +324,7 @@ refuses `AnyActor()` on POST, PUT, PATCH and DELETE of a token guard, and refuse
 `AnyActorSigningOut()` on every other method, where `AnyActor()` is the spelling. A session
 guard (`session.New`, browser sessions, impersonation sessions) carries no scope grants, so
 no scope rule can admit it: it accepts `AnyActor()` and named rules without a scope on
-every method and registration refuses `AnyActorSigningOut()` on it. Framework-owned datatable queries and export tickets travel over POST but remain
+every method, and registration refuses `AnyActorSigningOut()` and `http.Scopes(...)` on it. Framework-owned datatable queries and export tickets travel over POST but remain
 reads; `datatable.ReadAccess` and `datatable.ExportAccess` accept `AnyActor()` and refuse
 `AnyActorSigningOut()`.
 Applications cannot mark their own POST as a read: an application POST names a scope.

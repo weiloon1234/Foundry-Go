@@ -138,10 +138,10 @@ The endpoint's inspection metadata
 includes `Authentication.RequiredScopes`; returned metadata is a detached copy.
 This metadata is also available for later client-contract generation.
 
-Optional anonymous endpoints do not accept `Scopes`. Session routes normally
-use their model policies: an unscoped session proof cannot satisfy this token
-requirement. Likewise, session issuance rejects a scoped proof so it cannot discard
-credential restrictions while converting the proof to an unscoped browser session.
+Optional anonymous endpoints do not accept `Scopes`. A session guard's credentials
+carry no scopes, so registration refuses `http.Scopes(...)` on its routes: name
+`http.Permissions(...)` or use `binding.AnyActor()`. Likewise, session issuance rejects a scoped
+proof so it cannot discard credential restrictions while converting the proof to an unscoped browser session.
 The trusted password/MFA login flow will issue its own verified session proof.
 
 ## Delivery boundary

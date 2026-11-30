@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/auth"
+	"github.com/weiloon1234/Foundry-Go/auth/session"
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/codec"
@@ -22,11 +23,14 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	h "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/i18n"
+	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
+
+type tableSessionBackend struct{ session.Backend }
 
 type routeActor struct {
 	ID      int64
@@ -200,6 +204,47 @@ func TestRoutesValidateDeclarationsAndSnapshotAccess(t *testing.T) {
 	_, signingOut := Routes(h.Scope{}, table, config, openRead, ExportAccess(config.Guard.AnyActorSigningOut()))
 	if !errors.Is(signingOut, fault.Invalid) || !strings.Contains(signingOut.Error(), "GET /reports.members/download (reports.members.download): invalid: binding.AnyActorSigningOut()") {
 		t.Fatal("export download accepted signing-out access", signingOut)
+	}
+
+	// A session guard carries no scopes, so naming scopes in ReadAccess or ExportAccess is refused.
+	sessionConfig := config
+	sessionStore, err := session.NewStore(tableSessionBackend{}, session.DefaultConfig(keyspace.Namespace{Application: "datatable-test", Environment: "test"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionProvider := auth.DefineProvider("table.actors.session", routeReference(0), func(_ context.Context, id int64) (value.Optional[routeActor], error) {
+		return value.Set(routeActor{ID: id, Allowed: id != 2}), nil
+	}, func(context.Context, routeActor) (bool, error) { return true, nil })
+	sessions, err := session.New(sessionStore, "table.session", sessionProvider, "table.cookie")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionRegistry, err := auth.NewRegistry(auth.DefaultConfig(), sessions.Guard().Registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionTransport, err := h.NewAuthentication(sessionRegistry, h.BearerCredential("table.cookie"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionBinding, err := h.BindGuard(sessionTransport, sessions.Guard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionConfig.Guard = sessionBinding
+	scopes, err := auth.NewAccessScopes(auth.DefineAccessScope[routeActor]("tables.read"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopedRule := h.AllOf(h.Scopes(scopes))
+	const sessionScopeRefusal = "http.Scopes(...) is for a guard whose credentials carry scopes: this guard's sessions carry none, name http.Permissions(...) or use binding.AnyActor()"
+	_, readScopes := Routes(h.Scope{}, table, sessionConfig, ReadAccess(scopedRule), ExportAccess(sessionBinding.AnyActor()))
+	if !errors.Is(readScopes, fault.Invalid) || !strings.Contains(readScopes.Error(), "POST /reports.members (reports.members.query): invalid: "+sessionScopeRefusal) {
+		t.Fatal("session guard accepted scope in ReadAccess", readScopes)
+	}
+	_, exportScopes := Routes(h.Scope{}, table, sessionConfig, ReadAccess(sessionBinding.AnyActor()), ExportAccess(scopedRule))
+	if !errors.Is(exportScopes, fault.Invalid) || !strings.Contains(exportScopes.Error(), "GET /reports.members/download (reports.members.download): invalid: "+sessionScopeRefusal) {
+		t.Fatal("session guard accepted scope in ExportAccess", exportScopes)
 	}
 
 	for name, invalid := range map[string]func() ([]h.RouteRegistration, error){

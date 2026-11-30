@@ -3,6 +3,7 @@ package http_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,11 +15,14 @@ import (
 	"github.com/weiloon1234/Foundry-Go/auth/token"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/http/pagination"
+	outboundcapture "github.com/weiloon1234/Foundry-Go/httpclient/capture"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/testkit"
 	"github.com/weiloon1234/Foundry-Go/value"
+	webhookcapture "github.com/weiloon1234/Foundry-Go/webhook/capture"
 )
 
 // sessionLookupBackend resolves exactly one stored session; every other method
@@ -154,5 +158,118 @@ func TestTokenGuardRefusesOpenWritesAndAcceptsSigningOut(t *testing.T) {
 		if err := endpoint(method, binding.AnyActorSigningOut()); err == nil || !strings.Contains(err.Error(), "use binding.AnyActor() for a read or non-state-changing route") {
 			t.Fatal(method, "signing-out read registered", err)
 		}
+	}
+}
+
+const sessionScopeRefusal = "http.Scopes(...) is for a guard whose credentials carry scopes: this guard's sessions carry none, name http.Permissions(...) or use binding.AnyActor()"
+
+func TestSessionGuardRefusesScopesOnEveryMethodAndRuleForm(t *testing.T) {
+	permission := scopelessPermission()
+	binding, _, _ := sessionGuardBinding(t, permission.Registration())
+	scopes := alternativeScopes(t, "editorial.write")
+
+	rules := map[string]foundryhttp.AccessRule[authAccount]{
+		"all-of-scopes":                 foundryhttp.AllOf(foundryhttp.Scopes(scopes)),
+		"all-of-scopes-and-permissions": foundryhttp.AllOf(foundryhttp.Scopes(scopes), foundryhttp.Permissions(permission)),
+		"any-of-scoped-then-permission": foundryhttp.AnyOf(foundryhttp.AllOf(foundryhttp.Scopes(scopes)), foundryhttp.AllOf(foundryhttp.Permissions(permission))),
+		"any-of-permission-then-scoped": foundryhttp.AnyOf(foundryhttp.AllOf(foundryhttp.Permissions(permission)), foundryhttp.AllOf(foundryhttp.Scopes(scopes))),
+	}
+
+	for _, method := range []foundryhttp.Method{foundryhttp.GET, foundryhttp.HEAD, foundryhttp.POST, foundryhttp.PUT, foundryhttp.PATCH, foundryhttp.DELETE} {
+		for name, rule := range rules {
+			t.Run(fmt.Sprintf("%s/%s", method, name), func(t *testing.T) {
+				endpoint := browserEndpoint("/rule", method, foundryhttp.Guarded)
+				err := foundryhttp.ValidateAuthenticated(foundryhttp.Authenticated(endpoint, binding, rule))
+				located := fmt.Sprintf("%s /rule (rule): invalid: %s", method, sessionScopeRefusal)
+				if !errors.Is(err, fault.Invalid) || err == nil || !strings.Contains(err.Error(), located) {
+					t.Fatalf("want %q, got %v", located, err)
+				}
+				if _, err := foundryhttp.NewRouter(foundryhttp.Authenticated(endpoint, binding, rule).Handle(func(context.Context, authAccount, authInput) (foundryhttp.NoContent, error) {
+					return foundryhttp.NoContent{}, nil
+				})); err == nil {
+					t.Fatal("route naming scopes on session guard registered")
+				}
+			})
+		}
+	}
+
+	// AllOf(Permissions) and AnyActor() register on every method of a session guard.
+	validRules := map[string]foundryhttp.AccessRule[authAccount]{
+		"all-of-permissions": foundryhttp.AllOf(foundryhttp.Permissions(permission)),
+		"any-actor":          binding.AnyActor(),
+	}
+	for _, method := range []foundryhttp.Method{foundryhttp.GET, foundryhttp.HEAD, foundryhttp.POST, foundryhttp.PUT, foundryhttp.PATCH, foundryhttp.DELETE} {
+		for name, rule := range validRules {
+			t.Run(fmt.Sprintf("valid/%s/%s", method, name), func(t *testing.T) {
+				endpoint := browserEndpoint("/rule", method, foundryhttp.Guarded)
+				if err := foundryhttp.ValidateAuthenticated(foundryhttp.Authenticated(endpoint, binding, rule)); err != nil {
+					t.Fatalf("%s with %s was rejected: %v", method, name, err)
+				}
+			})
+		}
+	}
+}
+
+func TestUndefinedGuardKeepsUndefinedGuardRefusalWhenNamingScopes(t *testing.T) {
+	var zero foundryhttp.GuardBinding[authAccount]
+	scopes := alternativeScopes(t, "editorial.write")
+	rule := foundryhttp.AllOf(foundryhttp.Scopes(scopes))
+	for _, method := range []foundryhttp.Method{foundryhttp.GET, foundryhttp.POST} {
+		t.Run(string(method), func(t *testing.T) {
+			endpoint := browserEndpoint("/rule", method, foundryhttp.Guarded)
+			err := foundryhttp.ValidateAuthenticated(foundryhttp.Authenticated(endpoint, zero, rule))
+			if !errors.Is(err, fault.Invalid) || err == nil || !strings.Contains(err.Error(), "HTTP authentication requires an adapter") || strings.Contains(err.Error(), "http.Scopes(...) is for a guard") {
+				t.Fatalf("undefined guard returned %v", err)
+			}
+		})
+	}
+}
+
+func TestSessionGuardRefusesScopesAcrossRegistrationPaths(t *testing.T) {
+	permission := scopelessPermission()
+	binding, _, _ := sessionGuardBinding(t, permission.Registration())
+	scopes := alternativeScopes(t, "editorial.write")
+	rule := foundryhttp.AllOf(foundryhttp.Scopes(scopes))
+
+	// 1. Raw route
+	t.Run("raw-route", func(t *testing.T) {
+		route := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "raw.action", Method: foundryhttp.GET, Access: foundryhttp.Guarded}, foundryhttp.StaticPath("/raw/action"))
+		err := foundryhttp.ValidateAuthenticatedRoute(foundryhttp.RouteAuthenticated(route, binding, rule))
+		want := "GET /raw/action (raw.action): invalid: " + sessionScopeRefusal
+		if !errors.Is(err, fault.Invalid) || err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("raw route: want %q, got %v", want, err)
+		}
+	})
+
+	// 2. Paginated endpoint
+	t.Run("pagination", func(t *testing.T) {
+		pageRoute := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "page.list", Method: foundryhttp.GET, Access: foundryhttp.Guarded}, foundryhttp.StaticPath("/page/list"))
+		pageEndpoint := pagination.DefineNumbered(pageRoute, foundryhttp.EmptyQuery(), webhookcapture.CapturedRequestJSON(), pagination.DefaultConfig())
+		paginated := pagination.Authenticated(pageEndpoint, binding, rule)
+		err := pagination.ValidateAuthenticated(paginated)
+		want := "GET /page/list (page.list): invalid: " + sessionScopeRefusal
+		if !errors.Is(err, fault.Invalid) || err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("pagination endpoint: want %q, got %v", want, err)
+		}
+	})
+
+	// 3. Capture viewers (webhook and outbound capture)
+	group := foundryhttp.DefineScope("/developer", "developer")
+	viewers := map[string]func(foundryhttp.AccessRule[authAccount]) ([]foundryhttp.RouteRegistration, error){
+		"webhook-captures": func(r foundryhttp.AccessRule[authAccount]) ([]foundryhttp.RouteRegistration, error) {
+			return webhookcapture.Routes(group, &webhookcapture.Store{}, binding, r)
+		},
+		"outbound-captures": func(r foundryhttp.AccessRule[authAccount]) ([]foundryhttp.RouteRegistration, error) {
+			return outboundcapture.Routes(group, &outboundcapture.Store{}, binding, r)
+		},
+	}
+	for name, routes := range viewers {
+		t.Run(name, func(t *testing.T) {
+			_, err := routes(rule)
+			want := "GET /developer/" + name + " (developer." + name + ".list): invalid: " + sessionScopeRefusal
+			if !errors.Is(err, fault.Invalid) || err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s: want %q, got %v", name, want, err)
+			}
+		})
 	}
 }

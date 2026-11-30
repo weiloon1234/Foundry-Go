@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Breaking: guarded route registration refuses `http.Scopes(...)` on every method of a session guard
+  (credentials that carry no scope grants): `http.AllOf(http.Scopes(...))` and any `http.AnyOf`
+  alternative with scopes, because a session guard's credentials never carry access scopes and the
+  requirement can never be met at run time. The refusal is located as
+  `METHOD pattern (id): invalid: http.Scopes(...) is for a guard whose credentials carry scopes: this guard's sessions carry none, name http.Permissions(...) or use binding.AnyActor()`.
+  Token guards, permission-only rules, and `binding.AnyActor()` are unchanged.
+- Consumer migration: a route on a session guard drops `http.Scopes(...)` and names
+  `http.Permissions(...)` or `binding.AnyActor()`.
+
 ## v0.57.0 — 2026-11-30
 
 - Breaking: private realtime channel registration (`websocket.Private`, `websocket.OwnedRooms`, and
