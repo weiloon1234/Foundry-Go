@@ -1,5 +1,5 @@
 {
-  "version": 12,
+  "version": 13,
   "types": [
     {
       "id": "[]contract.Issue",
@@ -6252,6 +6252,9 @@
         "owned_rooms": true,
         "guard": "client_accounts",
         "provider": "client_accounts",
+        "required_scopes": [
+          "consumer.approve"
+        ],
         "presence": "foundry.test/consumer/clientcontracts.Member",
         "replay": {
           "messages": 0,

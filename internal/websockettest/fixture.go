@@ -45,12 +45,14 @@ func textContract[T any]() contract.JSON[T] {
 	root := contract.TypeID(typ.PkgPath() + "." + typ.Name())
 	return contract.DefineJSON[T](contract.Schema{Root: root, Types: []contract.Type{{ID: root, Kind: contract.ObjectKind, Properties: []contract.Property{{Name: "text", Type: "text", Required: true}}}, {ID: "text", Kind: contract.StringKind}}})
 }
-func authenticated(t *testing.T) (*foundryhttp.Authentication, auth.Guard[Account]) {
+func authenticated(t *testing.T) (*foundryhttp.Authentication, auth.Guard[Account], auth.AccessScopes[Account]) {
 	t.Helper()
 	provider := auth.DefineProvider("distributed.accounts", (Account{}).FoundryReference(), func(_ context.Context, id int64) (value.Optional[Account], error) {
 		return value.Set(Account{id, "never-export"}), nil
 	}, func(context.Context, Account) (bool, error) { return true, nil })
-	proof, err := auth.NewProof(Account{ID: 7}.FoundryReference(), auth.Authenticated)
+	scopes, err := auth.NewAccessScopes(auth.DefineAccessScope[Account]("accounts.read"))
+	must(t, err)
+	proof, err := auth.NewScopedProof(Account{ID: 7}.FoundryReference(), auth.Authenticated, scopes)
 	must(t, err)
 	strategy := auth.DefineStrategy("bearer", func(_ context.Context, token secret.String) (value.Optional[auth.Proof[Account, int64]], error) {
 		if token.Reveal() != "test-user" {
@@ -63,7 +65,7 @@ func authenticated(t *testing.T) (*foundryhttp.Authentication, auth.Guard[Accoun
 	must(t, err)
 	adapter, err := foundryhttp.NewAuthentication(registry, foundryhttp.BearerCredential("bearer"))
 	must(t, err)
-	return adapter, guard
+	return adapter, guard, scopes
 }
 func must(t *testing.T, err error) {
 	t.Helper()

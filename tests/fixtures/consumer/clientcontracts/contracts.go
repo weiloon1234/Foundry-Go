@@ -79,7 +79,11 @@ func NewFixture(ctx context.Context, root *os.Root, temporary string) (Fixture, 
 	provider := auth.DefineProvider("client_accounts", (Account{}).FoundryReference(), func(_ context.Context, id int64) (value.Optional[Account], error) {
 		return value.Set(Account{ID: id, Display: "Visible member", Private: "must-not-be-exported"}), nil
 	}, func(context.Context, Account) (bool, error) { return true, nil })
-	proof, err := auth.NewProof(Account{ID: 7}.FoundryReference(), auth.Authenticated)
+	approvalScopes, err := auth.NewAccessScopes(auth.DefineAccessScope[Account]("consumer.approve"))
+	if err != nil {
+		return result, err
+	}
+	proof, err := auth.NewScopedProof(Account{ID: 7}.FoundryReference(), auth.Authenticated, approvalScopes)
 	if err != nil {
 		return result, err
 	}
@@ -124,13 +128,9 @@ func NewFixture(ctx context.Context, root *os.Root, temporary string) (Fixture, 
 	if err != nil {
 		return result, err
 	}
-	private := websocket.OwnedRooms[PrivateOwner]("accounts", websocket.DefineRooms(foundryhttp.IntegerPath[int64]()), guard, (Account{}).FoundryReference())
+	private := websocket.OwnedRooms[PrivateOwner]("accounts", websocket.DefineRooms(foundryhttp.IntegerPath[int64]()), guard, (Account{}).FoundryReference()).WithAccessScopes(approvalScopes)
 	presence := websocket.WithPresence(private, MemberJSON(), func(_ context.Context, account Account) (Member, error) { return Member{Display: account.Display}, nil })
 	channels, err := websocket.NewRegistry(websocket.Register(Updates, Updated.Registration(), Relay.Authorize(func(context.Context, websocket.MessageContext[int64, websocket.Anonymous], Payload) error { return nil }).Relay(Updated)), websocket.Register(presence.Channel()))
-	if err != nil {
-		return result, err
-	}
-	approvalScopes, err := auth.NewAccessScopes(auth.DefineAccessScope[Account]("consumer.approve"))
 	if err != nil {
 		return result, err
 	}

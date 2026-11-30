@@ -413,6 +413,7 @@ func consumerEditorProbes() []consumerEditorProbe {
 		{"notification-typed-capture", "notifying/orders.go", "binding.", "Capture", []string{"Capture", "Send", "Registration"}, []string{"Reference", "PendingNotification", "error"}, "/notifications/capture.go"},
 		{"notification-transaction-enqueue", "notifying/orders.go", "pending.", "Enqueue", []string{"Enqueue", "Send", "ID"}, []string{"Tx", "DeliveryJob", "Outbox", "error"}, "/notifications/jobs.go"},
 		{"notification-owned-inbox", "notifying/orders.go", "inbox.", "List", []string{"List", "MarkRead", "MarkUnread", "UnreadCount"}, []string{"PageRequest", "Record", "error"}, "/notifications/inbox.go"},
+		{"notification-realtime-scopes", "notifying/orders.go", "realtime.", "WithAccessScopes", []string{"WithAccessScopes", "WithReplay", "Registration"}, []string{"AccessScopes", "Realtime"}, "/notifications/realtime.go"},
 
 		{"email-upload-attachment", "mailing/upload_mail.go", "s.base.", "AttachUpload", []string{"AttachUpload", "AttachStored", "Attach", "AttachData"}, []string{"Context", "UploadSource", "Message", "error"}, "/email/attachment_sources.go"},
 		{"email-stored-attachment", "articles/email_references.go", "message.", "AttachStored", []string{"AttachStored", "AttachUpload"}, []string{"StoredAttachment", "Message", "error"}, "/email/attachment_sources.go"},
@@ -428,6 +429,7 @@ func consumerEditorProbes() []consumerEditorProbe {
 		{"typed-websocket-publish", "realtime/orders.go", "return websocket.", "Publish", []string{"Publish", "Broadcast", "DefineOutgoing"}, []string{"Channel", "Outgoing", "MessageID", "error"}, "/websocket/publish.go"},
 		{"typed-websocket-handler", "realtime/orders.go", "Inspect.", "Authorize", []string{"Authorize", "Handle"}, []string{"MessageContext", "OrderResponse", "error"}, "/websocket/event.go"},
 		{"typed-websocket-owned-room", "realtime/orders.go", "websocket.", "OwnedRooms", []string{"OwnedRooms", "Private", "Public"}, []string{"Guard", "Reference", "Channel"}, "/websocket/channel.go"},
+		{"typed-websocket-channel-scopes", "realtime/orders.go", "channel.", "WithAccessScopes", []string{"WithAccessScopes", "WithHooks", "WithReplay"}, []string{"AccessScopes", "Channel"}, "/websocket/channel.go"},
 		{"typed-schedule-daily", "scheduling/reports.go", "schedule.", "DailyAt", []string{"DailyAt", "Every", "JobTarget"}, []string{"ID", "time.Location", "Handler", "Declaration"}, "/schedule/declaration.go"},
 		{"typed-schedule-next", "scheduling/reports.go", "spec.", "Next", []string{"Next", "TimeZone", "Validate"}, []string{"time.Time", "error"}, "/schedule/spec.go"},
 		{"typed-schedule-module", "scheduling/reports.go", "schedule.", "Module", []string{"Module", "New", "NewRegistry"}, []string{"Scheduler", "lease.Manager", "foundation.Module"}, "/schedule/module.go"},

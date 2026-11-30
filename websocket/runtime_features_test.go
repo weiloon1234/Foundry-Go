@@ -143,7 +143,7 @@ func TestHeartbeatEvictsSilentPeerAndRateCountsMalformedFrames(t *testing.T) {
 
 func TestRefreshRevokesIdleSubjectAndLocalSubjectLimitCountsConnections(t *testing.T) {
 	a := authentication(t)
-	channel := ws.OwnedRooms[AccountChannel]("accounts", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.users, (Account{}).FoundryReference())
+	channel := ws.OwnedRooms[AccountChannel]("accounts", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.users, (Account{}).FoundryReference()).WithAccessScopes(a.scopes)
 	config := ws.DefaultConfig()
 	config.AuthRefreshInterval = 30 * time.Millisecond
 	config.MaxConnectionsPerSubject = 1
@@ -161,8 +161,8 @@ func TestRefreshRevokesIdleSubjectAndLocalSubjectLimitCountsConnections(t *testi
 
 func TestProtectedDiagnosticsAndTypedDisconnectGuardNamespace(t *testing.T) {
 	a := authentication(t)
-	users := ws.OwnedRooms[AccountChannel]("accounts", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.users, (Account{}).FoundryReference())
-	admins := ws.OwnedRooms[AdminChannel]("admins", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.admins, (Account{}).FoundryReference())
+	users := ws.OwnedRooms[AccountChannel]("accounts", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.users, (Account{}).FoundryReference()).WithAccessScopes(a.scopes)
+	admins := ws.OwnedRooms[AdminChannel]("admins", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.admins, (Account{}).FoundryReference()).WithAccessScopes(a.scopes)
 	f := serve(t, registry(t, ws.Register(users), ws.Register(admins)), a.transport, ws.DefaultConfig())
 	first := f.dial(t, userHeaders())
 	second := f.dial(t, http.Header{"Cookie": []string{"admin_session=valid-admin"}})
@@ -240,7 +240,7 @@ func TestBlockedAuthorizationRefreshRetainsOwnershipUntilActualExit(t *testing.T
 			<-release
 		}
 		return nil
-	})
+	}).WithAccessScopes(a.scopes)
 	config := ws.DefaultConfig()
 	config.AuthRefreshInterval = 20 * time.Millisecond
 	config.OperationTimeout = 30 * time.Millisecond

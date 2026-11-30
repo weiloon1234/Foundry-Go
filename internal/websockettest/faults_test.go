@@ -383,8 +383,8 @@ func TestStreamLossClosesWith1013AndResubscribesWithBackoff(t *testing.T) {
 }
 
 func TestRetainedConnectionsSurviveGapsAndPresenceIsResynchronized(t *testing.T) {
-	adapter, guard := authenticated(t)
-	channel := ws.Private[PresenceOwner]("members", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), guard, func(context.Context, Account, ws.Target[int64]) error { return nil })
+	adapter, guard, scopes := authenticated(t)
+	channel := ws.Private[PresenceOwner]("members", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), guard, func(context.Context, Account, ws.Target[int64]) error { return nil }).WithAccessScopes(scopes)
 	presence := ws.WithPresence(channel, textContract[Member](), func(context.Context, Account) (Member, error) { return Member{"local"}, nil })
 	f := newFakeCluster(t)
 	cluster := faultConfig("retain")

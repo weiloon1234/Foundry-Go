@@ -6,6 +6,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/attribution"
 	"github.com/weiloon1234/Foundry-Go/auth"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/authscope"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
@@ -51,26 +52,27 @@ type Hooks[R, S any] struct {
 // Use a distinct owner type per channel. Runtime declaration identity also rejects
 // separately declared channels sharing the same owner or string name.
 type Channel[C, R, S any] struct {
-	_         [0]*C
-	token     *channelToken
-	id        ChannelID
-	rooms     Rooms[R]
-	guard     auth.Guard[S]
-	private   bool
-	owned     bool
-	authorize func(context.Context, S, Target[R]) error
-	resolve   func(context.Context) (S, SubjectReference, attribution.Origin, error)
-	hooks     Hooks[R, S]
-	presence  *presenceDefinition[S]
-	replay    ReplayConfig
-	err       error
+	_              [0]*C
+	token          *channelToken
+	id             ChannelID
+	rooms          Rooms[R]
+	guard          auth.Guard[S]
+	private        bool
+	owned          bool
+	requiredScopes *auth.AccessScopes[S]
+	authorize      func(context.Context, S, Target[R]) error
+	resolve        func(context.Context, *auth.AccessScopes[S]) (S, SubjectReference, attribution.Origin, error)
+	hooks          Hooks[R, S]
+	presence       *presenceDefinition[S]
+	replay         ReplayConfig
+	err            error
 }
 
 // Public declares an anonymous channel with typed rooms and no authentication
 // requirement.
 func Public[C, R any](id ChannelID, rooms Rooms[R]) Channel[C, R, Anonymous] {
 	return Channel[C, R, Anonymous]{token: &channelToken{}, id: id, rooms: rooms,
-		resolve: func(ctx context.Context) (Anonymous, SubjectReference, attribution.Origin, error) {
+		resolve: func(ctx context.Context, _ *auth.AccessScopes[Anonymous]) (Anonymous, SubjectReference, attribution.Origin, error) {
 			return Anonymous{}, SubjectReference{}, attribution.FromContext(ctx), nil
 		}}
 }
@@ -79,8 +81,16 @@ func Public[C, R any](id ChannelID, rooms Rooms[R]) Channel[C, R, Anonymous] {
 // typed guard check. Matching a guard alone does not authorize arbitrary rooms.
 func Private[C, R any, S model.Identifiable](id ChannelID, rooms Rooms[R], guard auth.Guard[S], authorize func(context.Context, S, Target[R]) error) Channel[C, R, S] {
 	c := Channel[C, R, S]{token: &channelToken{}, id: id, rooms: rooms, guard: guard, private: true, authorize: authorize}
-	c.resolve = func(ctx context.Context) (S, SubjectReference, attribution.Origin, error) {
-		subject, err := guard.Require(ctx)
+	c.resolve = func(ctx context.Context, required *auth.AccessScopes[S]) (S, SubjectReference, attribution.Origin, error) {
+		var (
+			subject S
+			err     error
+		)
+		if required != nil {
+			subject, err = guard.RequireScopes(ctx, *required)
+		} else {
+			subject, err = guard.Require(ctx)
+		}
 		if err != nil {
 			return *new(S), SubjectReference{}, attribution.Origin{}, err
 		}
@@ -140,6 +150,15 @@ func (c Channel[C, R, S]) WithReplay(config ReplayConfig) Channel[C, R, S] {
 	return c
 }
 
+// WithAccessScopes returns a channel requiring every named scope on the guard's
+// credential. Private channels of a token guard must name their scopes; public
+// channels and session guards refuse it.
+func (c Channel[C, R, S]) WithAccessScopes(required auth.AccessScopes[S]) Channel[C, R, S] {
+	owned := required
+	c.requiredScopes = &owned
+	return c
+}
+
 // Validate checks channel identity, rooms, replay, authentication and presence
 // declarations.
 func (c Channel[C, R, S]) Validate() error {
@@ -162,6 +181,18 @@ func (c Channel[C, R, S]) Validate() error {
 		if err := c.guard.Validate(); err != nil {
 			return err
 		}
+		if defined, carries := authscope.Carries(c.guard); defined {
+			switch {
+			case !carries && c.requiredScopes != nil:
+				return safeerror.NewFault(fault.Invalid, "WithAccessScopes is for a guard whose credentials carry scopes: this guard's sessions carry none")
+			case c.requiredScopes != nil && c.requiredScopes.Len() == 0:
+				return safeerror.NewFault(fault.Invalid, "WithAccessScopes requires at least one access scope")
+			case carries && c.requiredScopes == nil:
+				return safeerror.NewFault(fault.Invalid, "a private channel of a token guard is open to a token of any scope: name the scope with .WithAccessScopes(...)")
+			}
+		}
+	} else if c.requiredScopes != nil {
+		return safeerror.NewFault(fault.Invalid, "public channel cannot require access scopes")
 	}
 	if c.presence != nil {
 		return c.presence.validate()
@@ -192,7 +223,7 @@ func (c Channel[C, R, S]) check(ctx context.Context, room *string) (accessResult
 		}
 		return accessResult{}, codeFailure(Malformed)
 	}
-	subject, reference, origin, err := c.resolve(ctx)
+	subject, reference, origin, err := c.resolve(ctx, c.requiredScopes)
 	if err != nil {
 		return accessResult{}, err
 	}

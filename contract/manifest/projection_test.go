@@ -256,8 +256,12 @@ func guardedPortals(t *testing.T) *manifest.Manifest {
 	}
 	rooms := websocket.DefineRooms(foundryhttp.StringPath[string]())
 	allow := func(context.Context, operator, websocket.Target[string]) error { return nil }
-	adminFeed := websocket.Private[struct{}]("admin.feed", rooms, admin, allow)
-	staffFeed := websocket.Private[struct{}]("staff.feed", rooms, staff, allow)
+	feedScopes, err := auth.NewAccessScopes(auth.DefineAccessScope[operator]("feed.read"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminFeed := websocket.Private[struct{}]("admin.feed", rooms, admin, allow).WithAccessScopes(feedScopes)
+	staffFeed := websocket.Private[struct{}]("staff.feed", rooms, staff, allow).WithAccessScopes(feedScopes)
 	news := websocket.Public[struct{}]("news", rooms)
 	registry, err := websocket.NewRegistry(
 		websocket.Register(adminFeed, websocket.DefineOutgoing(adminFeed, "posted", contract.StringJSON[string]()).Registration()),

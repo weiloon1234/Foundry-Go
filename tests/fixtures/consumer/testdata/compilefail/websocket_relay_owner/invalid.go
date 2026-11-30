@@ -8,8 +8,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/websocket"
 )
 
-func invalid(g auth.Guard[models.User]) {
+func invalid(g auth.Guard[models.User], scopes auth.AccessScopes[models.User]) {
 	_ = context.Background()
-	out := websocket.RawOutgoing(realtime.UserInbox(g), "raw")
+	out := websocket.RawOutgoing(realtime.UserInbox(g, scopes), "raw")
 	_ = websocket.RawIncoming(realtime.Orders, "raw").Relay(out)
 }

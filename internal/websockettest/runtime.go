@@ -104,8 +104,8 @@ func Run(t *testing.T, b ws.ClusterBackend, namespace keyspace.Namespace) {
 		}
 	})
 	t.Run("presence_tabs_limits_and_revocation", func(t *testing.T) {
-		adapter, guard := authenticated(t)
-		channel := ws.Private[PresenceOwner]("members", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), guard, func(context.Context, Account, ws.Target[int64]) error { return nil })
+		adapter, guard, scopes := authenticated(t)
+		channel := ws.Private[PresenceOwner]("members", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), guard, func(context.Context, Account, ws.Target[int64]) error { return nil }).WithAccessScopes(scopes)
 		presence := ws.WithPresence(channel, textContract[Member](), func(context.Context, Account) (Member, error) { return Member{"safe"}, nil })
 		r := registry(t, ws.Register(presence.Channel()))
 		cluster := config("presence")

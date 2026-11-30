@@ -72,8 +72,9 @@ func Module(service OrderService, config websocket.Config, server websocket.Serv
 // doc-example:begin owned-rooms
 type InboxOwner struct{}
 
-func UserInbox(guard auth.Guard[models.User]) websocket.Channel[InboxOwner, model.ID[models.User], models.User] {
-	return websocket.OwnedRooms[InboxOwner]("users.inbox", websocket.DefineRooms(foundryhttp.ModelIDPath[models.User]()), guard, orm.IdentityOf(models.Users.Table, models.Users.Key()).ReferenceOf((models.User{})))
+func UserInbox(guard auth.Guard[models.User], scopes auth.AccessScopes[models.User]) websocket.Channel[InboxOwner, model.ID[models.User], models.User] {
+	channel := websocket.OwnedRooms[InboxOwner]("users.inbox", websocket.DefineRooms(foundryhttp.ModelIDPath[models.User]()), guard, orm.IdentityOf(models.Users.Table, models.Users.Key()).ReferenceOf((models.User{})))
+	return channel.WithAccessScopes(scopes)
 }
 
 // doc-example:end owned-rooms

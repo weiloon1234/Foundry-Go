@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"reflect"
 	"strings"
@@ -169,7 +170,8 @@ func TestNonEmptyManifestVersionAndCrossVersionRejection(t *testing.T) {
 	// Build a faithful v11 control document from the real builder output:
 	// identical roots, http, error_type, errors, and types, at version 11 with
 	// non_empty omitted (the exact v0.50.0 shape).
-	v11Control := bytes.Replace(raw, []byte(`"version": 12`), []byte(`"version": 11`), 1)
+	currentVersion := []byte(fmt.Sprintf(`"version": %d`, manifest.Version))
+	v11Control := bytes.Replace(raw, currentVersion, []byte(`"version": 11`), 1)
 	v11Control = bytes.ReplaceAll(v11Control, []byte(",\n      \"non_empty\": true"), nil)
 	if bytes.Contains(v11Control, []byte("non_empty")) {
 		t.Fatalf("v11 control still contains non_empty:\n%s", v11Control)
@@ -185,42 +187,42 @@ func TestNonEmptyManifestVersionAndCrossVersionRejection(t *testing.T) {
 			parsedV11.Version, len(parsedV11.HTTP), parsedV11.ErrorType, len(parsedV11.Errors), len(parsedV11.Types))
 	}
 
-	// 2. Old-reader rejection of v12 with non_empty: must fail specifically on
+	// 2. Old-reader rejection of current manifest with non_empty: must fail specifically on
 	//    unknown field "non_empty" (not on missing top-level members).
 	if _, err := decodeStrictV11(raw); err == nil || !strings.Contains(err.Error(), `unknown field "non_empty"`) {
-		t.Fatalf("strict v11 reader on v12 with non_empty: got err=%v, want unknown field \"non_empty\"", err)
+		t.Fatalf("strict v11 reader on manifest with non_empty: got err=%v, want unknown field \"non_empty\"", err)
 	}
 	// Even if version were left at 11, non_empty still breaks the strict v11 reader.
-	v11WithNonEmpty := bytes.Replace(raw, []byte(`"version": 12`), []byte(`"version": 11`), 1)
+	v11WithNonEmpty := bytes.Replace(raw, currentVersion, []byte(`"version": 11`), 1)
 	if _, err := decodeStrictV11(v11WithNonEmpty); err == nil || !strings.Contains(err.Error(), `unknown field "non_empty"`) {
 		t.Fatalf("strict v11 reader on v11 with non_empty: got err=%v, want unknown field \"non_empty\"", err)
 	}
-	// A v12 document with no non_empty types is rejected by the v11 reader on version.
-	v12WithoutNonEmpty := bytes.ReplaceAll(raw, []byte(",\n      \"non_empty\": true"), nil)
-	if _, err := decodeStrictV11(v12WithoutNonEmpty); !errors.Is(err, errUnsupportedV11Version) {
-		t.Fatalf("strict v11 reader on non_empty-free v12: got err=%v, want unsupported manifest version", err)
+	// A newer document with no non_empty types is rejected by the v11 reader on version.
+	newerWithoutNonEmpty := bytes.ReplaceAll(raw, []byte(",\n      \"non_empty\": true"), nil)
+	if _, err := decodeStrictV11(newerWithoutNonEmpty); !errors.Is(err, errUnsupportedV11Version) {
+		t.Fatalf("strict v11 reader on non_empty-free manifest: got err=%v, want unsupported manifest version", err)
 	}
 
-	// 3. Current v12 reader accepts v12 and round-trips canonically.
+	// 3. Current reader accepts manifest.Version and round-trips canonically.
 	roundTrip, err := manifest.Decode(raw)
 	if err != nil {
-		t.Fatalf("v12 Decode failed: %v", err)
+		t.Fatalf("Decode failed: %v", err)
 	}
 	again, err := roundTrip.JSON()
 	if err != nil || !bytes.Equal(raw, again) {
-		t.Fatalf("v12 round-trip drifted: %v", err)
+		t.Fatalf("round-trip drifted: %v", err)
 	}
 
-	// 4. Current v12 reader rejects v11 (with or without non_empty), v13, and unknown fields.
+	// 4. Current reader rejects v11 (with or without non_empty), future version, and unknown fields.
 	if _, err := manifest.Decode(v11Control); err == nil {
-		t.Fatal("v12 reader accepted v11 control document")
+		t.Fatal("reader accepted v11 control document")
 	}
 	if _, err := manifest.Decode(v11WithNonEmpty); err == nil {
-		t.Fatal("v12 reader accepted v11 document with non_empty")
+		t.Fatal("reader accepted v11 document with non_empty")
 	}
-	v13 := bytes.Replace(raw, []byte(`"version": 12`), []byte(`"version": 13`), 1)
-	if _, err := manifest.Decode(v13); err == nil {
-		t.Fatal("v12 reader accepted v13 document")
+	future := bytes.Replace(raw, currentVersion, []byte(fmt.Sprintf(`"version": %d`, manifest.Version+1)), 1)
+	if _, err := manifest.Decode(future); err == nil {
+		t.Fatal("reader accepted future version document")
 	}
 	unknownField := bytes.Replace(raw, []byte(`"non_empty": true`), []byte(`"non_empty": true, "future_flag": true`), 1)
 	if _, err := manifest.Decode(unknownField); err == nil {

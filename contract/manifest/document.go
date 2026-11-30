@@ -19,9 +19,9 @@ import (
 	"github.com/weiloon1234/Foundry-Go/websocket"
 )
 
-// Version 12 adds optional non_empty on string types. Earlier
+// Version 13 adds optional required_scopes on realtime channels. Earlier
 // formats must be regenerated; older readers reject unsupported versions.
-const Version = 12
+const Version = 13
 const MaxBytes = 16 << 20
 const MaxOperations = 4096
 
@@ -129,16 +129,18 @@ type Realtime struct {
 
 // Channel describes a realtime channel and its room, authentication, replay, and event contracts.
 type Channel struct {
-	ID         websocket.ChannelID    `json:"id"`
-	Name       string                 `json:"name"`
-	Room       Parameter              `json:"room"`
-	Private    bool                   `json:"private"`
-	OwnedRooms bool                   `json:"owned_rooms"`
-	Guard      auth.GuardName         `json:"guard,omitempty"`
-	Provider   auth.ProviderName      `json:"provider,omitempty"`
-	Presence   contract.TypeID        `json:"presence,omitempty"`
-	Replay     websocket.ReplayConfig `json:"replay"`
-	Events     []Event                `json:"events"`
+	ID         websocket.ChannelID `json:"id"`
+	Name       string              `json:"name"`
+	Room       Parameter           `json:"room"`
+	Private    bool                `json:"private"`
+	OwnedRooms bool                `json:"owned_rooms"`
+	Guard      auth.GuardName      `json:"guard,omitempty"`
+	Provider   auth.ProviderName   `json:"provider,omitempty"`
+	// RequiredScopes lists the sorted credential access scopes required to subscribe to this private channel.
+	RequiredScopes []auth.AccessScopeName `json:"required_scopes,omitempty"`
+	Presence       contract.TypeID        `json:"presence,omitempty"`
+	Replay         websocket.ReplayConfig `json:"replay"`
+	Events         []Event                `json:"events"`
 }
 
 // Event describes a realtime event's direction and payload contract.

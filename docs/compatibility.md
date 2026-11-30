@@ -5,6 +5,35 @@ This policy accompanies the first complete Foundry-Go implementation and its
 reference; Go source names and diagnostics schemas are native contracts, not
 byte-for-byte Rust API compatibility. Public releases follow the rollout rules below.
 
+## Private realtime channels of token guards — manifest 13
+
+A private realtime channel (`websocket.Private`, `websocket.OwnedRooms` or
+`notifications.DefineRealtime`) on a token guard (credentials that carry scope
+grants) must now name the scope its tokens need with `.WithAccessScopes(...)`, because
+a token's scopes are its ceiling. Channel registration refuses:
+
+- a private channel of a token guard that names no scope (`invalid: a private channel of a token guard is open to a token of any scope: name the scope with .WithAccessScopes(...)`);
+- `.WithAccessScopes(...)` with an empty set;
+- `.WithAccessScopes(...)` on a public channel;
+- `.WithAccessScopes(...)` on a session guard (credentials carry no scopes).
+
+Session-guard private channels without `.WithAccessScopes(...)` and public channels
+without `.WithAccessScopes(...)` are unchanged. At runtime, a scoped private channel
+resolves its subject with `auth.Guard.RequireScopes` on subscribe and every
+periodic authorization refresh, refusing a credential that lacks any required
+scope with `forbidden` (and ending active subscriptions on refresh).
+
+`websocket.ChannelInfo` and **Manifest version 13** add optional sorted
+`required_scopes` on realtime channels (`json:"required_scopes,omitempty"`),
+bounded by `auth.MaxAccessScopes` and rejected on public channels or when empty
+or repeated. Following the manifest compatibility policy, version 12 readers
+reject version 13 manifests and version 13 readers reject version 12 manifests.
+
+Consumer migration: a `websocket.Private`, `websocket.OwnedRooms` or
+`notifications.DefineRealtime` channel on a token guard adds `.WithAccessScopes(...)`
+with the guard's scope that its ticket route names, and applications regenerate
+the client with `contracts:export`.
+
 ## Migration status action — deploy generation 20
 
 Deploy tool generation advances from 19 to 20 for `ACTION=migrate-status` (server

@@ -49,7 +49,7 @@ func TestRealtimeTicketsAuthenticateBrowserSocketsUntilRevocation(t *testing.T) 
 	provider := auth.DefineProvider("ticket.members", (ticketMember{}).FoundryReference(), func(_ context.Context, id int64) (value.Optional[ticketMember], error) {
 		return value.Set(ticketMember{ID: id}), nil
 	}, func(context.Context, ticketMember) (bool, error) { return true, nil })
-	allowed, err := auth.NewAccessScopes[ticketMember]()
+	allowed, err := auth.NewAccessScopes(auth.DefineAccessScope[ticketMember]("inbox.read"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestRealtimeTicketsAuthenticateBrowserSocketsUntilRevocation(t *testing.T) 
 		if err != nil {
 			return application.RealtimeDeclarations{}, err
 		}
-		inbox := websocket.OwnedRooms[ticketInbox]("inbox", websocket.DefineRooms(http.IntegerPath[int64]()), guard.Tokens.Guard(), (ticketMember{}).FoundryReference())
+		inbox := websocket.OwnedRooms[ticketInbox]("inbox", websocket.DefineRooms(http.IntegerPath[int64]()), guard.Tokens.Guard(), (ticketMember{}).FoundryReference()).WithAccessScopes(allowed)
 		return application.RealtimeDeclarations{Channels: []websocket.Registration{websocket.Register(inbox)}, Authentication: guard.Authentication, Tickets: []auth.TicketRedeemer{guard.Tokens}}, nil
 	}).Build(t.Context())
 	if err != nil {
@@ -91,7 +91,7 @@ func TestRealtimeTicketsAuthenticateBrowserSocketsUntilRevocation(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	issued, err := guard.Tokens.Issue(t.Context(), proof, token.IssueOptions[ticketMember]{Name: "browser", Refresh: true})
+	issued, err := guard.Tokens.Issue(t.Context(), proof, token.IssueOptions[ticketMember]{Name: "browser", Refresh: true, Scopes: allowed})
 	if err != nil {
 		t.Fatal(err)
 	}

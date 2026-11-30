@@ -19,7 +19,7 @@ type NotificationRoom struct{}
 func TestNotificationRealtimePrivateOwnershipAndRetryDedup(t *testing.T) {
 	a := newAuthority(t)
 	const channelID websocket.ChannelID = "member.notifications"
-	realtime := DefineRealtime[NotificationRoom](a.recipient, channelID, websocket.DefineRooms(foundryhttp.IntegerPath[int64]()), "notification", textSchema[InboxData]())
+	realtime := DefineRealtime[NotificationRoom](a.recipient, channelID, websocket.DefineRooms(foundryhttp.IntegerPath[int64]()), "notification", textSchema[InboxData]()).WithAccessScopes(a.scopes)
 	registry, err := websocket.NewRegistry(realtime.Registration())
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestNotificationRealtimePrivateOwnershipAndRetryDedup(t *testing.T) {
 // retried; it is never reported as uncertain.
 func TestNotificationRealtimeRetriesAPublicationThatNeverStarted(t *testing.T) {
 	a := newAuthority(t)
-	realtime := DefineRealtime[NotificationRoom](a.recipient, "member.stopped", websocket.DefineRooms(foundryhttp.IntegerPath[int64]()), "notification", textSchema[InboxData]())
+	realtime := DefineRealtime[NotificationRoom](a.recipient, "member.stopped", websocket.DefineRooms(foundryhttp.IntegerPath[int64]()), "notification", textSchema[InboxData]()).WithAccessScopes(a.scopes)
 	registry, err := websocket.NewRegistry(realtime.Registration())
 	if err != nil {
 		t.Fatal(err)

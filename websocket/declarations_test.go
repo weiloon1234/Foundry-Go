@@ -41,7 +41,7 @@ func TestRawEventsAreExplicitAndBounded(t *testing.T) {
 func TestPresenceRejectsModelsAndPrivateChannelsNeedBoundGuard(t *testing.T) {
 	a := authentication(t)
 	rooms := ws.DefineRooms(foundryhttp.IntegerPath[int64]())
-	private := ws.Private[PresenceOwner]("private", rooms, a.users, func(context.Context, Account, ws.Target[int64]) error { return nil })
+	private := ws.Private[PresenceOwner]("private", rooms, a.users, func(context.Context, Account, ws.Target[int64]) error { return nil }).WithAccessScopes(a.scopes)
 	if _, err := ws.New(registry(t, ws.Register(private)), nil, ws.DefaultConfig()); err == nil {
 		t.Fatal("private channel accepted no authentication owner")
 	}
@@ -74,7 +74,7 @@ func TestPasswordPresentationIsNotServerOutput(t *testing.T) {
 		t.Fatal("password event input rejected", err)
 	}
 	a := authentication(t)
-	private := ws.Private[PresenceOwner]("private", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.users, func(context.Context, Account, ws.Target[int64]) error { return nil })
+	private := ws.Private[PresenceOwner]("private", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.users, func(context.Context, Account, ws.Target[int64]) error { return nil }).WithAccessScopes(a.scopes)
 	member := func(context.Context, Account) (SafeMember, error) { return SafeMember{}, nil }
 	if _, err := ws.NewRegistry(ws.Register(ws.WithPresence(private, textContract[SafeMember]("display"), member).Channel())); err != nil {
 		t.Fatal(err)

@@ -38,6 +38,7 @@ type PresenceOwner struct{}
 type authFixture struct {
 	transport     *foundryhttp.Authentication
 	users, admins auth.Guard[Account]
+	scopes        auth.AccessScopes[Account]
 	disabled      *atomic.Bool
 	loads         *atomic.Int32
 }
@@ -50,7 +51,11 @@ func authentication(t *testing.T) authFixture {
 		loads.Add(1)
 		return value.Set(Account{ID: id, Display: "safe-name", Secret: "private-model-field"}), nil
 	}, func(context.Context, Account) (bool, error) { return !disabled.Load(), nil })
-	proof, err := auth.NewProof(Account{ID: 7}.FoundryReference(), auth.Authenticated)
+	scopes, err := auth.NewAccessScopes(auth.DefineAccessScope[Account]("accounts.read"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := auth.NewScopedProof(Account{ID: 7}.FoundryReference(), auth.Authenticated, scopes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +78,7 @@ func authentication(t *testing.T) authFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return authFixture{adapter, users, admins, disabled, loads}
+	return authFixture{adapter, users, admins, scopes, disabled, loads}
 }
 func userHeaders() http.Header { return http.Header{"Authorization": []string{"Bearer valid-user"}} }
 
@@ -82,8 +87,8 @@ func TestPrivateRoomsBindIdentityGuardAndFreshAuthorization(t *testing.T) {
 	refreshing := ws.DefaultConfig()
 	refreshing.AuthRefreshInterval = 150 * time.Millisecond
 	refreshing.OperationTimeout = time.Second
-	users := ws.OwnedRooms[AccountChannel]("accounts", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.users, (Account{}).FoundryReference())
-	admins := ws.OwnedRooms[AdminChannel]("admins", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.admins, (Account{}).FoundryReference())
+	users := ws.OwnedRooms[AccountChannel]("accounts", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.users, (Account{}).FoundryReference()).WithAccessScopes(a.scopes)
+	admins := ws.OwnedRooms[AdminChannel]("admins", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.admins, (Account{}).FoundryReference()).WithAccessScopes(a.scopes)
 	var handled atomic.Int32
 	saved := make(chan context.Context, 1)
 	in := ws.DefineIncoming(users, "edit", echoContract()).Authorize(func(ctx context.Context, message ws.MessageContext[int64, Account], payload Echo) error {
@@ -149,7 +154,7 @@ func TestPrivateRoomsBindIdentityGuardAndFreshAuthorization(t *testing.T) {
 func TestPresenceOnlyExportsSafeDTOAndCountsConnections(t *testing.T) {
 	a := authentication(t)
 	var joins, leaves atomic.Int32
-	base := ws.Private[PresenceOwner]("presence", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.users, func(context.Context, Account, ws.Target[int64]) error { return nil })
+	base := ws.Private[PresenceOwner]("presence", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.users, func(context.Context, Account, ws.Target[int64]) error { return nil }).WithAccessScopes(a.scopes)
 	base = base.WithHooks(ws.Hooks[int64, Account]{Joined: func(context.Context, ws.MessageContext[int64, Account]) error { joins.Add(1); return nil }, Left: func(ctx context.Context, message ws.LeaveContext[int64]) error {
 		if message.Subject.Guard != "users" || attribution.FromContext(ctx).Guard() != "users" {
 			return ws.OperationFailed

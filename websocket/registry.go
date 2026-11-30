@@ -31,9 +31,11 @@ type ChannelInfo struct {
 	OwnedRooms bool                      `json:"owned_rooms"`
 	Guard      auth.GuardName            `json:"guard,omitempty"`
 	Provider   auth.ProviderName         `json:"provider,omitempty"`
-	Presence   *contract.Schema          `json:"presence,omitempty"`
-	Replay     ReplayConfig              `json:"replay,omitzero"`
-	Events     []EventInfo               `json:"events"`
+	// RequiredScopes lists the sorted credential access scopes required to subscribe to this private channel.
+	RequiredScopes []auth.AccessScopeName `json:"required_scopes,omitempty"`
+	Presence       *contract.Schema       `json:"presence,omitempty"`
+	Replay         ReplayConfig           `json:"replay,omitzero"`
+	Events         []EventInfo            `json:"events"`
 }
 
 // Registration holds a channel declaration for inclusion in a registry.
@@ -155,6 +157,9 @@ func Register[C, R, S any](channel Channel[C, R, S], events ...EventRegistration
 		if channel.private {
 			info.Guard = channel.guard.Name()
 			info.Provider = channel.guard.ProviderName()
+			if channel.requiredScopes != nil {
+				info.RequiredScopes = channel.requiredScopes.Names()
+			}
 		}
 		if channel.presence != nil {
 			schema, _ := channel.presence.description()
