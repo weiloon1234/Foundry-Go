@@ -323,11 +323,21 @@ ceiling, and a resource permission alone does not express that ceiling. Registra
 refuses `AnyActor()` on POST, PUT, PATCH and DELETE of a token guard, and refuses
 `AnyActorSigningOut()` on every other method, where `AnyActor()` is the spelling. A session
 guard (`session.New`, browser sessions, impersonation sessions) carries no scope grants, so
-no scope rule can admit it: it uses `AnyActor()` on every method and registration refuses
-`AnyActorSigningOut()` on it. Framework-owned datatable queries and export tickets travel over POST but remain
+no scope rule can admit it: it accepts `AnyActor()` and named rules without a scope on
+every method and registration refuses `AnyActorSigningOut()` on it. Framework-owned datatable queries and export tickets travel over POST but remain
 reads; `datatable.ReadAccess` and `datatable.ExportAccess` accept `AnyActor()` and refuse
 `AnyActorSigningOut()`.
 Applications cannot mark their own POST as a read: an application POST names a scope.
+
+A named rule follows the same ceiling. On a token guard, a POST, PUT, PATCH or DELETE
+route names a scope in every alternative: `http.AllOf(http.Permissions(...))`, and an
+`http.AnyOf` with one permission-only alternative, are refused when the route registers
+with `POST /profile (profile): invalid: http.Permissions(...) without http.Scopes(...) opens a state-changing route to a token of any scope: name a scope in the rule, and in every http.AnyOf alternative`.
+A token's scopes are its ceiling and a permission belongs to the actor, so a permission
+alone lets a token issued for reading write; with a scope named, the permission narrows
+who among the scope's holders may act. A permission-only rule stays valid on GET and
+HEAD routes, on every method of a session guard, and in `datatable.ReadAccess` and
+`datatable.ExportAccess`.
 
 `openProfile` declares the open read case:
 
@@ -497,8 +507,9 @@ branches deny, the response is the existing generic forbidden response. Permissi
 decisions and hooks are not cached across branches. Guard hydration remains once
 per request.
 
-A permission-only branch deliberately has no credential-scope restriction and can
-admit an unscoped authenticated session. A scope-only branch deliberately requires
+A permission-only branch deliberately has no credential-scope restriction: it is valid
+on reads of a token guard and on any route of a session guard, and registration refuses it
+on a state-changing route of a token guard. A scope-only branch deliberately requires
 no actor permission. Neither skips authentication or downstream resource policy.
 An explicit `Scopes(empty)` or `Permissions()` is invalid, never an omitted check.
 

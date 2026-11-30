@@ -26,8 +26,11 @@ and request lifecycle details.
   `AnyActor()` for an open read, or `AnyActorSigningOut()` for a route that only
   ends the caller's own session. A token guard (credentials that carry scope grants)
   names a scope on POST, PUT, PATCH and DELETE except for own-session logout, because
-  token scopes are the credential's ceiling. A session guard carries no scopes: it
-  uses `AnyActor()` on every method and refuses `AnyActorSigningOut()`.
+  token scopes are the credential's ceiling: every `AllOf` and every `AnyOf` alternative of
+  such a route holds an `http.Scopes(...)`, and a permission-only conjunction is refused at
+  registration (a permission belongs to the actor and narrows who among the scope's holders
+  may act). A session guard carries no scopes: it accepts `AnyActor()` and named
+  rules without a scope on every method and refuses `AnyActorSigningOut()`.
   Framework-owned datatable reads retain their private POST-read exception.
   Open routes of any other method, and those datatable reads, use `AnyActor()`, never
   `AnyActorSigningOut()`. Whether a

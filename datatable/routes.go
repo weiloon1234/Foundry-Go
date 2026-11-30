@@ -69,6 +69,9 @@ type RoutesConfig[M, A any] struct {
 // ReadOption retains the access rule of table queries. Construct it with
 // ReadAccess; its zero value is invalid.
 //
+// The query is a framework-owned read, so a rule that names only permissions registers
+// on a token guard; an application route that takes the table's query endpoint names a scope.
+//
 // Example: datatable.ReadAccess(http.AllOf(http.Permissions(readPermission)))
 type ReadOption[M any] struct{ rule foundryhttp.AccessRule[M] }
 

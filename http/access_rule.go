@@ -11,7 +11,10 @@ import (
 
 // AccessRule is the access decision of a guarded route. AllOf, AnyOf,
 // GuardBinding.AnyActor and GuardBinding.AnyActorSigningOut produce rules. Every
-// guarded constructor requires one, so a route states who may call it.
+// guarded constructor requires one, so a route states who may call it. On a guard
+// whose credentials carry scopes (tokens), a POST, PUT, PATCH or DELETE route names
+// a scope in its AllOf rule and in every AnyOf alternative, because a token's scopes
+// are its ceiling while a permission belongs to the actor.
 //
 // Example: http.Authenticated(endpoint, binding, http.AllOf(http.Scopes(read)))
 type AccessRule[M any] interface {
@@ -39,8 +42,9 @@ func (b GuardBinding[M]) AnyActor() AccessRule[M] { return anyActorRule[M]{} }
 // AnyActorSigningOut is the access rule of a route that only ends the caller's
 // own session on a guard whose credentials carry scopes (tokens). Every authenticated
 // actor of this guard may call it, regardless of credential scopes. Read and
-// non-state-changing routes use AnyActor instead, and a session guard uses AnyActor
-// on every method.
+// non-state-changing routes use AnyActor instead; a session guard carries no scopes,
+// accepts AnyActor and named rules without a scope on every method, and refuses
+// AnyActorSigningOut.
 //
 // Example: http.Authenticated(logoutEndpoint, admins, admins.AnyActorSigningOut())
 func (b GuardBinding[M]) AnyActorSigningOut() AccessRule[M] {
@@ -53,6 +57,7 @@ const accessRuleMissing = "a guarded route requires an access rule: http.AllOf, 
 
 const accessRuleOpenWrite = "binding.AnyActor() opens a state-changing route to a token of any scope: name the scope with http.AllOf(http.Scopes(...)), or use binding.AnyActorSigningOut() for a route that only ends the caller's own session"
 const accessRuleSigningOutSession = "binding.AnyActorSigningOut() is for a guard whose credentials carry scopes: this guard's sessions carry none, use binding.AnyActor()"
+const accessRuleScopeless = "http.Permissions(...) without http.Scopes(...) opens a state-changing route to a token of any scope: name a scope in the rule, and in every http.AnyOf alternative"
 const accessRuleSigningOutRead = "binding.AnyActorSigningOut() is for a route that only ends the caller's own session: use binding.AnyActor() for a read or non-state-changing route"
 
 func isStateChangingMethod(method Method) bool {
@@ -62,6 +67,22 @@ func isStateChangingMethod(method Method) bool {
 	default:
 		return false
 	}
+}
+
+// namesScopeInEveryConjunction reports whether every conjunction of the declared
+// named rule names a scope: the one conjunction of an AllOf rule, or each
+// alternative of an AnyOf rule. An empty scope declaration still counts as named;
+// the requirement validation refuses it with its own text.
+func (b authenticationBinding[M]) namesScopeInEveryConjunction() bool {
+	if b.alternatives == nil {
+		return b.requiredScopes != nil
+	}
+	for _, alternative := range b.alternatives {
+		if alternative.requirements.requiredScopes == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // withAccess records the rule on a fresh binding. A rule that is nil or reports its
@@ -97,6 +118,8 @@ func (b authenticationBinding[M]) accessRefusal(method Method, pattern string, i
 		message = accessRuleSigningOutRead
 	case b.openAccess && !b.signingOut && !b.frameworkRead && carriesScopes && isStateChangingMethod(method):
 		message = accessRuleOpenWrite
+	case !b.openAccess && !b.frameworkRead && carriesScopes && isStateChangingMethod(method) && !b.namesScopeInEveryConjunction():
+		message = accessRuleScopeless
 	}
 	if message == "" {
 		return nil

@@ -18,6 +18,17 @@ open reads and refuses `AnyActorSigningOut()`. Framework-owned datatable queries
 tickets retain their open-read exception and refuse `AnyActorSigningOut()`; applications
 cannot opt their own POST into it.
 
+A named rule follows the same ceiling. On those methods of a token guard, registration also
+refuses a rule with a conjunction that names no scope: `http.AllOf(http.Permissions(...))`,
+or an `http.AnyOf` with a permission-only alternative. The refusal is located like the others
+(`POST /profile (profile): invalid: http.Permissions(...) without http.Scopes(...) opens a
+state-changing route to a token of any scope: name a scope in the rule, and in every
+http.AnyOf alternative`). Migration: a POST, PUT, PATCH or DELETE route of a token guard whose
+rule names only permissions adds `http.Scopes(...)` with the guard's scope that fits, in every
+`http.AnyOf` alternative. A permission-only rule keeps registering on GET and HEAD routes, on
+every method of a session guard, and in the framework-owned datatable reads
+(`datatable.ReadAccess`, `datatable.ExportAccess`).
+
 <a id="access-rule"></a>
 ## Access rule on guarded routes — v0.53.0
 
@@ -62,7 +73,9 @@ go run github.com/weiloon1234/Foundry-Go/tools/accessmigrate@<release> --dir . .
 ```
 
 `--dry-run` prints the plan and writes nothing; `--tags a,b` also loads files behind
-build tags. It wraps inline `Scopes` and `Permissions` in `AllOf`, keeps an `AnyOf` as
+build tags. It wraps inline `Scopes` and `Permissions` in `AllOf` (a wrapped rule that names only
+permissions is refused on a token guard's write route, as described under
+Open state-changing routes), keeps an `AnyOf` as
 the rule, folds a later `ConfigureAuthenticated` into the constructor that assigned the
 value (one assignment, one configure, in straight-line code of the same function; actor
 middleware stays in the configure call), and prints one line per call or declaration:

@@ -34,8 +34,9 @@ func (b sessionLookupBackend) Lookup(_ context.Context, address session.Address,
 }
 
 // sessionGuardBinding builds a session-backed guard whose one stored session
-// belongs to authAccount 7; the returned secret is its cookie value.
-func sessionGuardBinding(t *testing.T) (foundryhttp.GuardBinding[authAccount], *foundryhttp.BrowserSessions[authAccount, int64], secret.String) {
+// belongs to authAccount 7; the returned secret is its cookie value. The
+// registry also carries the given registrations, for rules that name permissions.
+func sessionGuardBinding(t *testing.T, registrations ...auth.Registration) (foundryhttp.GuardBinding[authAccount], *foundryhttp.BrowserSessions[authAccount, int64], secret.String) {
 	t.Helper()
 	token := secret.New(strings.Repeat("A", session.EncodedSecretBytes))
 	backend := sessionLookupBackend{record: func(address session.Address, hash session.Digest) (session.Record, error) {
@@ -60,7 +61,7 @@ func sessionGuardBinding(t *testing.T) (foundryhttp.GuardBinding[authAccount], *
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry, err := auth.NewRegistry(auth.DefaultConfig(), sessions.Guard().Registration())
+	registry, err := auth.NewRegistry(auth.DefaultConfig(), append([]auth.Registration{sessions.Guard().Registration()}, registrations...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

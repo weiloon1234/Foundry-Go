@@ -252,7 +252,9 @@ Declare route access requirements as data and pass each as an `http.AccessRule` 
 `ReadAccess` and `ExportAccess`. `datatable.Routes` requires `ReadAccess`, and an
 exportable table also requires `ExportAccess`, so a table is never open by
 omission: a table every authenticated actor may use writes
-`datatable.ReadAccess(config.Guard.AnyActor())`. `ExportAccess` is a trailing argument
+`datatable.ReadAccess(config.Guard.AnyActor())`. The query, export ticket and download routes
+are framework-owned reads, so a rule that names only permissions registers on a token guard.
+`ExportAccess` is a trailing argument
 rather than a required one only because exportability is a property of the table (its
 `Exports` setting), which the compiler cannot see: `Routes` refuses an exportable table
 without exactly one `ExportAccess`, naming the table, and takes no export rule for a

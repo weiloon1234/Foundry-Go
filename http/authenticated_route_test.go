@@ -36,7 +36,7 @@ func TestAuthenticatedRawRoutesPreserveNativeTransportAndRequirements(t *testing
 			}
 			route := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "raw.write", Method: foundryhttp.POST, Access: foundryhttp.Guarded}, foundryhttp.DefinePath("/raw/{order}", foundryhttp.Param("order", compositionCodec{&parses}, func(p *compositionPath) *int64 { return &p.Order })))
 			binding := authBinding(t, transport, guard)
-			bound := foundryhttp.RouteAuthenticated(route, binding, foundryhttp.AnyOf(foundryhttp.AllOf(foundryhttp.Permissions(permission))))
+			bound := foundryhttp.RouteAuthenticated(route, binding, foundryhttp.AnyOf(foundryhttp.AllOf(foundryhttp.Scopes(alternativeScopes(t, "profile.write")), foundryhttp.Permissions(permission))))
 			signer, now := compositionSigner(t)
 			var original *http.Request
 			var writer *httptest.ResponseRecorder

@@ -126,7 +126,9 @@ to the ordinary authenticated handler. `Scopes` sits inside `AllOf`, takes a
 nonempty immutable set and may appear once there; a repeated one returns a
 validation error rather than replacing an earlier requirement. `http.Authenticated`
 requires the rule, so a route that needs only scopes writes
-`http.AllOf(http.Scopes(read))`; [the authentication guide](authentication.md#recipe-access-rule)
+`http.AllOf(http.Scopes(read))`; a POST, PUT, PATCH or DELETE route of a token guard names a scope even when it
+also names a permission, because a token's scopes are its ceiling and a permission belongs to the actor;
+[the authentication guide](authentication.md#recipe-access-rule)
 shows the open case and what the compiler says when the rule is missing. The endpoint's inspection metadata
 includes `Authentication.RequiredScopes`; returned metadata is a detached copy.
 This metadata is also available for later client-contract generation.

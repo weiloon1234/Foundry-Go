@@ -75,20 +75,27 @@ func (r anyOfRule[M]) applyAccess(binding authenticationBinding[M]) authenticati
 	}
 	for _, alternative := range r.alternatives {
 		if binding.requirementError == nil {
-			binding.requirementError = alternative.err
+			binding.requirementError = alternative.declarationError()
 		}
 	}
 	return binding
+}
+
+func (a GuardAlternative[M]) declarationError() error {
+	if a.err != nil {
+		return a.err
+	}
+	if a.requirements.requiredScopes == nil && a.requirements.requiredPermissions == nil {
+		return safeerror.NewFault(fault.Invalid, "HTTP access rule was not built by AllOf")
+	}
+	return nil
 }
 
 func (a GuardAlternative[M]) applyAccess(binding authenticationBinding[M]) authenticationBinding[M] {
 	binding.accessDeclared = true
 	binding.guardRequirements = a.requirements
 	if binding.requirementError == nil {
-		binding.requirementError = a.err
-	}
-	if binding.requirementError == nil && a.requirements.requiredScopes == nil && a.requirements.requiredPermissions == nil {
-		binding.requirementError = safeerror.NewFault(fault.Invalid, "HTTP access rule was not built by AllOf")
+		binding.requirementError = a.declarationError()
 	}
 	return binding
 }

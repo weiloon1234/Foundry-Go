@@ -285,3 +285,26 @@ func TestAuthenticatedPagesRefuseOpenPost(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthenticatedPagesRefusePermissionOnlyPost(t *testing.T) {
+	binding, scopes, permission := pageBinding(t)
+	route := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "items.query", Method: foundryhttp.POST, Access: foundryhttp.Guarded}, foundryhttp.StaticPath("/items"))
+	numbered := func(rule foundryhttp.AccessRule[pageActor]) foundryhttp.RouteRegistration {
+		return pagination.HandleAuthenticated(pagination.Authenticated(pagination.DefineNumbered(route, filterQuery(), itemJSON(), pagination.DefaultConfig()), binding, rule), func(context.Context, pageActor, pageInput) (orm.PageResult[Item], error) {
+			return orm.PageResult[Item]{}, nil
+		})
+	}
+	permissionOnly := foundryhttp.AllOf(foundryhttp.Permissions(permission))
+	for name, rule := range map[string]foundryhttp.AccessRule[pageActor]{
+		"all-of":                  permissionOnly,
+		"any-of with a scopeless": foundryhttp.AnyOf(foundryhttp.AllOf(foundryhttp.Scopes(scopes), foundryhttp.Permissions(permission)), permissionOnly),
+	} {
+		_, err := foundryhttp.NewRouter(numbered(rule))
+		if !errors.Is(err, fault.Invalid) || err == nil || !strings.Contains(err.Error(), "POST /items (items.query): invalid: http.Permissions(...) without http.Scopes(...) opens a state-changing route to a token of any scope") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if _, err := foundryhttp.NewRouter(numbered(foundryhttp.AllOf(foundryhttp.Scopes(scopes), foundryhttp.Permissions(permission)))); err != nil {
+		t.Fatal("a scope with the permission was refused:", err)
+	}
+}

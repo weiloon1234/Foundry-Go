@@ -48,6 +48,9 @@ func (r routeTicketRedeemer) RedeemTicket(ctx context.Context, raw secret.String
 	return r.redeem(ctx, raw)
 }
 
+// routeReadPermission is the permission of the table routes' rules.
+var routeReadPermission = auth.DefinePermission("table.read", func(_ context.Context, actor routeActor) (bool, error) { return actor.Allowed, nil })
+
 func routeConfig(t *testing.T, manager *Manager) (RoutesConfig[routeActor, reportActor], h.AccessRule[routeActor]) {
 	t.Helper()
 	required, err := auth.NewAccessScopes(auth.DefineAccessScope[routeActor]("tables.read"))
@@ -71,7 +74,7 @@ func routeConfig(t *testing.T, manager *Manager) (RoutesConfig[routeActor, repor
 	}
 	strategy, binder := auth.BindStrategy(auth.DefineStrategy("tables.bearer", verify), verify)
 	guard := auth.DefineGuard("table.guard", provider, strategy)
-	permission := auth.DefinePermission("table.read", func(_ context.Context, actor routeActor) (bool, error) { return actor.Allowed, nil })
+	permission := routeReadPermission
 	unavailable := auth.DefinePermission("table.unavailable", func(context.Context, routeActor) (bool, error) { return false, nil })
 	registry, err := auth.NewRegistry(auth.DefaultConfig(), guard.Registration(), permission.Registration(), unavailable.Registration())
 	if err != nil {
@@ -256,6 +259,38 @@ func TestRoutesValidateDeclarationsAndSnapshotAccess(t *testing.T) {
 		if slices.Contains(route.Middlewares, h.CredentialRequestsMiddlewareID) != issuance || slices.Contains(route.Middlewares, config.Quota.ID()) != issuance {
 			t.Fatal("issuance middleware escaped", route)
 		}
+	}
+}
+
+// A table's query, export ticket and download are framework-owned reads, so a
+// permission-only rule registers on a token guard, while the same rule on an
+// application route that takes the table's query endpoint is a refused write.
+func TestRoutesAcceptPermissionOnlyReadAndExportRulesOnATokenGuard(t *testing.T) {
+	table := Define(reportSpec())
+	locales, err := i18n.NewLocaleSet("en", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager, err := New(Dependencies{Database: new(database.DB), Locales: locales, Labels: func(context.Context, i18n.LocaleID, i18n.MessageKey) (string, error) { return "label", nil }}, DefaultConfig(), table.Registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := manager.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	config, _ := routeConfig(t, manager)
+	permissionOnly := h.AllOf(h.Permissions(routeReadPermission))
+	router := routeRouterWith(t, table, config, ReadAccess(permissionOnly), ExportAccess(permissionOnly))
+	if len(router.Routes()) != 3 {
+		t.Fatal("a permission-only read and export rule did not register the query, export and download routes")
+	}
+	applicationRoute := h.DefineRoute(h.RouteSpec{ID: "application.query", Method: h.POST, Access: h.Guarded}, h.StaticPath("/query"))
+	applicationEndpoint := QueryEndpoint(table, applicationRoute, h.EmptyQuery())
+	applicationQuery := h.Authenticated(applicationEndpoint, config.Guard, permissionOnly)
+	if err := h.ValidateAuthenticated(applicationQuery); !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "POST /query (application.query): invalid: http.Permissions(...) without http.Scopes(...) opens a state-changing route to a token of any scope") {
+		t.Fatal("an application query kept a permission-only write", err)
 	}
 }
 

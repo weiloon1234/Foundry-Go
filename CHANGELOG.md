@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Breaking: guarded route registration refuses a named rule that has a conjunction naming no scope
+  on a POST, PUT, PATCH or DELETE route of a token guard (credentials that carry scope grants):
+  `http.AllOf(http.Permissions(...))`, and an `http.AnyOf` with one permission-only alternative,
+  because a token's scopes are its ceiling and a permission belongs to the actor, so a token issued
+  with only a read scope could write. The refusal is located as
+  `METHOD pattern (id): invalid: http.Permissions(...) without http.Scopes(...) opens a state-changing route to a token of any scope: name a scope in the rule, and in every http.AnyOf alternative`.
+  GET and HEAD routes, session guards, the framework-owned datatable query, export ticket and
+  download routes, `binding.AnyActor()` and `binding.AnyActorSigningOut()` are unchanged.
+- Consumer migration: a POST, PUT, PATCH or DELETE route of a token guard whose rule names only
+  permissions adds `http.Scopes(...)` with the guard's scope that fits, in every `http.AnyOf`
+  alternative.
+
 ## v0.55.0 — 2026-11-30
 
 - Breaking: guarded route registration refuses `AnyActor()` on POST, PUT, PATCH and DELETE of a
