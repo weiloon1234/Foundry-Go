@@ -77,7 +77,7 @@ func TestEncryptedCookieConfidentialityScopeExpiryAndRotation(t *testing.T) {
 	if _, err := read(renamed, wire); !errors.Is(err, ErrInvalidEncryptedCookie) {
 		t.Fatal("ciphertext moved to another cookie name")
 	}
-	for _, tampered := range []string{wire[:len(wire)-2] + "AA", "fg1:cookie-old:", "plain-text", strings.Replace(wire, "cookie-old", "cookie-new", 1)} {
+	for _, tampered := range []string{tamperedTail(wire), "fg1:cookie-old:", "plain-text", strings.Replace(wire, "cookie-old", "cookie-new", 1)} {
 		if _, err := read(preference, tampered); !errors.Is(err, BadRequest) {
 			t.Fatalf("tampered value accepted: %q %v", tampered, err)
 		}
@@ -106,4 +106,14 @@ func TestEncryptedCookieConfidentialityScopeExpiryAndRotation(t *testing.T) {
 	if err := preference.Set(t.Context(), oversized, strings.Repeat("x", 3500)); err == nil || len(oversized.Header().Values("Set-Cookie")) != 0 {
 		t.Fatal("oversized encrypted cookie published")
 	}
+}
+
+// tamperedTail replaces the last two characters of an encoded value with ones that
+// differ from it, so a value that already ends in the replacement is still tampered.
+func tamperedTail(wire string) string {
+	replacement := "AA"
+	if strings.HasSuffix(wire, replacement) {
+		replacement = "BB"
+	}
+	return wire[:len(wire)-2] + replacement
 }
