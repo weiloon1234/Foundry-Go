@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- Breaking: private realtime channel registration (`websocket.Private`, `websocket.OwnedRooms`, and
+  `notifications.DefineRealtime`) now enforces token scope ceilings. Registration refuses: a private
+  channel of a token guard that names no scope (`a private channel of a token guard is open to a
+  token of any scope: name the scope with .WithAccessScopes(...)`); `.WithAccessScopes(...)` with an
+  empty set; `.WithAccessScopes(...)` on a public channel; and `.WithAccessScopes(...)` on a session
+  guard whose credentials carry no scopes. Scoped private channels enforce `auth.Guard.RequireScopes`
+  on subscribe and every periodic authorization refresh, refusing tokens and handshake tickets lacking
+  a required scope with `forbidden`.
+- `websocket.ChannelInfo` and **manifest version 13** add sorted `required_scopes`
+  (`json:"required_scopes,omitempty"`) on realtime channels, carried through `websocket.DescribeClient`,
+  manifest normalization/bounds and generated TypeScript runtime types. Manifest version advances
+  from 12 to 13; version 12 and version 13 readers reject each other's manifests.
+- Consumer migration: a `websocket.Private`, `websocket.OwnedRooms` or
+  `notifications.DefineRealtime` channel on a token guard adds `.WithAccessScopes(...)` with the guard's
+  scope that its ticket route names, and regenerate the client with `contracts:export`.
+
 ## v0.56.1 — 2026-11-30
 
 - The host report ran its `migrate:status` probe under the 1-second local-check timeout and its `maintenance:status` probe with no per-probe cap inside the 15-second report budget, so a slower console start failed `migration_status_unavailable` without naming the timeout or let `maintenance:status` consume the whole report budget.

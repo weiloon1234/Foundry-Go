@@ -30,6 +30,9 @@ Names follow Foundry's semantic identifier grammar: lowercase ASCII letters,
 digits, dots, underscores and hyphens, at most 128 bytes. Wildcards have no special
 meaning and are rejected. A set contains at most `auth.MaxAccessScopes` (128)
 unique declarations. Duplicate/invalid declarations return ordinary errors.
+A scope name has one meaning: `auth.NewAccessScopes` refuses a repeated name,
+and removing duplicates by name before calling it hides two declarations that
+share one stored name.
 Construction sorts and snapshots names. `Names()` returns a copy; `Contains` and
 `ContainsAll` retain the model type. `AccessScopes[User]` cannot be substituted
 for `AccessScopes[Admin]`. Its zero value grants nothing.
@@ -129,7 +132,9 @@ requires the rule, so a route that needs only scopes writes
 `http.AllOf(http.Scopes(read))`; a POST, PUT, PATCH or DELETE route of a token guard names a scope even when it
 also names a permission, because a token's scopes are its ceiling and a permission belongs to the actor;
 [the authentication guide](authentication.md#recipe-access-rule)
-shows the open case and what the compiler says when the rule is missing. The endpoint's inspection metadata
+shows the open case and what the compiler says when the rule is missing.
+A private realtime channel (`websocket.Private`, `websocket.OwnedRooms` or `notifications.DefineRealtime`) of a token guard names its scope with `.WithAccessScopes(...)` for the same reason, and its handshake ticket route names the same scope ([WebSocket channels](websocket.md#recipe-authorize-rooms)).
+The endpoint's inspection metadata
 includes `Authentication.RequiredScopes`; returned metadata is a detached copy.
 This metadata is also available for later client-contract generation.
 

@@ -5,8 +5,11 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/weiloon1234/Foundry-Go/auth"
 	"github.com/weiloon1234/Foundry-Go/contract"
+	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
+	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/websocket"
 )
 
@@ -47,7 +50,23 @@ func normalizeRealtime(realtime *Realtime, types typeIndex) error {
 			if !identifier.Semantic(string(channel.Guard)) || !identifier.Semantic(string(channel.Provider)) {
 				return invalid("private channel has no guard/provider")
 			}
-		} else if channel.Guard != "" || channel.Provider != "" || channel.OwnedRooms {
+			if channel.RequiredScopes != nil {
+				if len(channel.RequiredScopes) == 0 || len(channel.RequiredScopes) > auth.MaxAccessScopes {
+					return invalid("realtime channel required scopes need a bounded nonempty declaration")
+				}
+				seenScopes := make(map[auth.AccessScopeName]bool, len(channel.RequiredScopes))
+				for _, scope := range channel.RequiredScopes {
+					if !identifier.Semantic(string(scope)) {
+						return invalid("invalid realtime channel required scope")
+					}
+					if seenScopes[scope] {
+						return safeerror.NewFault(fault.Duplicate, "invalid client contract: realtime channel required scope is repeated")
+					}
+					seenScopes[scope] = true
+				}
+				slices.Sort(channel.RequiredScopes)
+			}
+		} else if channel.Guard != "" || channel.Provider != "" || channel.OwnedRooms || channel.RequiredScopes != nil {
 			return invalid("public channel claims authenticated ownership")
 		}
 		if channel.Presence != "" && !types.has(channel.Presence) {

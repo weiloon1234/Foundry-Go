@@ -13,7 +13,7 @@ interface Operation {
     readonly Files: { readonly Bytes: number; readonly Ranges: number; readonly RangeBytes: number }; readonly Raw?: { readonly Bytes: number } };
 }
 interface RealtimeEvent { readonly id: string; readonly name: string; readonly direction: string; readonly payload: string; readonly accepted_acknowledgement: boolean }
-interface RealtimeChannel { readonly id: string; readonly name: string; readonly room: URLParameter; readonly owned_rooms: boolean; readonly presence?: string; readonly replay: { readonly messages: number; readonly bytes: number }; readonly events: readonly RealtimeEvent[] }
+interface RealtimeChannel { readonly id: string; readonly name: string; readonly room: URLParameter; readonly owned_rooms: boolean; readonly required_scopes?: readonly string[]; readonly presence?: string; readonly replay: { readonly messages: number; readonly bytes: number }; readonly events: readonly RealtimeEvent[] }
 interface RealtimeDescription {
   readonly protocol: { readonly version: number; readonly subprotocol: string; readonly ticket_subprotocol_prefix: string; readonly max_room_bytes: number; readonly max_replay_messages: number;
     readonly actions: { readonly subscribe: string; readonly unsubscribe: string; readonly message: string };

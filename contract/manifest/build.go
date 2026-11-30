@@ -191,7 +191,7 @@ func Build(ctx context.Context, sources Sources) (*Manifest, error) {
 				return nil, err
 			}
 			roomType, roomSyntax := g.scalar(&source.Room)
-			channel := Channel{ID: source.ID, Name: name, Room: Parameter{Name: "room", Type: roomType, Syntax: roomSyntax, Required: source.OwnedRooms}, Private: source.Private, OwnedRooms: source.OwnedRooms, Guard: source.Guard, Provider: source.Provider, Replay: source.Replay}
+			channel := Channel{ID: source.ID, Name: name, Room: Parameter{Name: "room", Type: roomType, Syntax: roomSyntax, Required: source.OwnedRooms}, Private: source.Private, OwnedRooms: source.OwnedRooms, Guard: source.Guard, Provider: source.Provider, RequiredScopes: slices.Clone(source.RequiredScopes), Replay: source.Replay}
 			if source.Presence != nil {
 				channel.Presence = g.add(*source.Presence)
 			}

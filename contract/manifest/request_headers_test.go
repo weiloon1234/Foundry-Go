@@ -94,6 +94,7 @@ func TestRequestHeaderManifestRejectsInvalidDeclarations(t *testing.T) {
 	for name, change := range map[string]func(*manifest.Document){
 		"v10":             func(d *manifest.Document) { d.Version = 10 },
 		"v11":             func(d *manifest.Document) { d.Version = 11 },
+		"v12":             func(d *manifest.Document) { d.Version = 12 },
 		"reserved":        func(d *manifest.Document) { d.HTTP[0].Headers[0].Name = "aUtHoRiZaTiOn" },
 		"reserved prefix": func(d *manifest.Document) { d.HTTP[0].Headers[0].Name = "X-Forwarded-Custom" },
 		"idempotency":     func(d *manifest.Document) { d.HTTP[0].Headers[0].Name = "Idempotency-Key" },

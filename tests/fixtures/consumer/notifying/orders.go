@@ -54,8 +54,9 @@ func Users(provider auth.Provider[models.User, model.ID[models.User]], guard aut
 }
 
 // doc-example:end notification-recipient
-func Private(recipient UserRecipient) PrivateNotifications {
-	return notifications.DefineRealtime[UserNotifications](recipient, "users.notifications", websocket.DefineRooms(foundryhttp.ModelIDPath[models.User]()), "notification", OrderCardJSON())
+func Private(recipient UserRecipient, scopes auth.AccessScopes[models.User]) PrivateNotifications {
+	realtime := notifications.DefineRealtime[UserNotifications](recipient, "users.notifications", websocket.DefineRooms(foundryhttp.ModelIDPath[models.User]()), "notification", OrderCardJSON())
+	return realtime.WithAccessScopes(scopes)
 }
 
 // doc-example:begin notification-channels

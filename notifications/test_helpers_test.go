@@ -52,13 +52,18 @@ type authority struct {
 	members       map[int64]Member
 	provider      auth.Provider[Member, int64]
 	guard         auth.Guard[Member]
+	scopes        auth.AccessScopes[Member]
 	registry      *auth.Registry
 	recipient     Recipient[Member, int64]
 }
 
 func newAuthority(t *testing.T) *authority {
 	t.Helper()
-	a := &authority{members: map[int64]Member{1: {ID: 1, Enabled: true, Allowed: true, Email: "one@example.test"}, 2: {ID: 2, Enabled: true, Allowed: true, Email: "two@example.test"}}}
+	scopes, err := auth.NewAccessScopes(auth.DefineAccessScope[Member]("notifications.read"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &authority{members: map[int64]Member{1: {ID: 1, Enabled: true, Allowed: true, Email: "one@example.test"}, 2: {ID: 2, Enabled: true, Allowed: true, Email: "two@example.test"}}, scopes: scopes}
 	a.provider = auth.DefineProvider("notification.members", Member{}.FoundryReference(), func(_ context.Context, key int64) (value.Optional[Member], error) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -76,11 +81,10 @@ func newAuthority(t *testing.T) *authority {
 		if err != nil {
 			return value.Optional[auth.Proof[Member, int64]]{}, nil
 		}
-		proof, err := auth.NewProof(Member{ID: key}.FoundryReference(), auth.Authenticated)
+		proof, err := auth.NewScopedProof(Member{ID: key}.FoundryReference(), auth.Authenticated, scopes)
 		return value.Set(proof), err
 	})
 	a.guard = auth.DefineGuard("notification.web", a.provider, strategy)
-	var err error
 	a.registry, err = auth.NewRegistry(auth.DefaultConfig(), a.guard.Registration())
 	if err != nil {
 		t.Fatal(err)

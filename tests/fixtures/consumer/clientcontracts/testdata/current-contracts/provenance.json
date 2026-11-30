@@ -1,81 +1,81 @@
 {
-  "base_commit": "ae9b5055953d356f6382e313fc5bf048616f407c",
+  "base_commit": "0819c61c0bb217ada1aab4366e738e09ff3245d7",
   "command": "make publish-client-contracts",
   "source_sha256": {
     "client_publication_test.go": "cf6500735eff69ad8930f0aa255ee7e248fb6fa8765694cc71b8054f481c4e9b",
-    "contracts.go": "a9bdb9969441230be129148c094087c71bf69662a4cfac277d3890c24f57ce48",
+    "contracts.go": "80c359eb552833b50f23ee9311895b1a71d8828aac8bcd2795a1380b7f65ec08",
     "member_create.go": "d1ccf1870541648331228236fa4be42a4036d958d1a3d73febfae55e74de1389",
     "reporting_contracts_test.go": "a34b4e726309ed9b7d5086f4587ce6a0c365a2db8d88bbd8529395eb23e85f96",
     "request_headers.go": "6fe7b6cd08bd0b7968c8d1346bc4d9bddcd7f7f0619e77563845c7b45884cfdc"
   },
   "artifacts": {
     "client/.foundry-gen.json": {
-      "old_sha256": "39e4693b80701cc716c683802e9f691e63c44b8226c222db88044ba7a1edd19e",
-      "new_sha256": "4dc6273681c54aa7cb62a70d5b02308ac6fa9d06e9a0cb286cfb4d9a7491188a"
+      "old_sha256": "c328c0713872bb262b9fbb79da4082110022b55537f276fd5683cefdb7e4a2dc",
+      "new_sha256": "c328c0713872bb262b9fbb79da4082110022b55537f276fd5683cefdb7e4a2dc"
     },
     "client/contracts_browser_foundry.gen.ts": {
-      "old_sha256": "921c959ffbbc96c38b2b8e523df6eea0ea18911b97b8d1b02e353aee955ae43f",
-      "new_sha256": "cb0591e8f4ac749fd16813066a41cf846caf68c2123e27792ecfdbadbdd55ad9"
+      "old_sha256": "946e138b5f1b4fe9cf0cefd769f68f70d179bf9be506f484c0c4374965218e4a",
+      "new_sha256": "946e138b5f1b4fe9cf0cefd769f68f70d179bf9be506f484c0c4374965218e4a"
     },
     "client/contracts_foundry.gen.ts": {
-      "old_sha256": "eefdecbba74252591cf495b2e5bd5c6892474c0046c1f8ccd63905bf1badceac",
-      "new_sha256": "3ea9d67c7de26e8e5a13ff7d13625fb1071787ef5de919cf4415e72b931a7d6e"
+      "old_sha256": "f197fb23350e9e4fde2f7964e59837c9c4618cae92ee1b8c3a89162c5678affd",
+      "new_sha256": "f197fb23350e9e4fde2f7964e59837c9c4618cae92ee1b8c3a89162c5678affd"
     },
     "client/contracts_live_foundry.gen.ts": {
-      "old_sha256": "978970b499c7d5aabbc8d2927fde2e88bcb1333314dc977af6fb954132bc4d70",
-      "new_sha256": "309acaabb0c5dfb685c543a42af5224eaf9c9ab35846baa937cdfb5560f8451f"
+      "old_sha256": "db3776030229f91dba308f94ca4e1cac083fabd0c75e36b42a55b5cd13dc5615",
+      "new_sha256": "db3776030229f91dba308f94ca4e1cac083fabd0c75e36b42a55b5cd13dc5615"
     },
     "client/contracts_manifest_foundry.gen.json": {
-      "old_sha256": "e0e9490422a3748f565fe99e8f950e1d2f512ace934e2e25a0774d25f1d3f147",
-      "new_sha256": "81870b383c6b80844ca0799eee0e74400d86f5c86bca9b7652a55201a89bbcfa"
+      "old_sha256": "c64d4e456f8e8936d2e75ab94a258ab02f60d602f8f84092ad0f0ff741105f20",
+      "new_sha256": "c64d4e456f8e8936d2e75ab94a258ab02f60d602f8f84092ad0f0ff741105f20"
     },
     "client/contracts_members_foundry.gen.ts": {
-      "old_sha256": "d79fdd24651e089efc9248adade3754b63b6826ce7ef1a737e908d988a5ca223",
-      "new_sha256": "df6b23f09d33ef5472a4f311877ad4e54b84eaab71bfbf927220386ccff07190"
+      "old_sha256": "0b006026a9ebe720aeb0a7ff21740a2194899ac171d78eae5b3e1ec852540568",
+      "new_sha256": "0b006026a9ebe720aeb0a7ff21740a2194899ac171d78eae5b3e1ec852540568"
     },
     "client/contracts_openapi_foundry.gen.json": {
-      "old_sha256": "dfb64caa9cb92faf672e25309b35679bbdb9353bcd47feb5cf033e43942287dc",
-      "new_sha256": "dfb64caa9cb92faf672e25309b35679bbdb9353bcd47feb5cf033e43942287dc"
+      "old_sha256": "5657e936a857773c676ca2e9ba1232076804e6161ad16a52b2d441a7de91535f",
+      "new_sha256": "5657e936a857773c676ca2e9ba1232076804e6161ad16a52b2d441a7de91535f"
     },
     "client/contracts_runtime_auth_foundry.gen.ts": {
       "old_sha256": "76e555ce4e7281120e46720f71d4993688a998187852ef1c393b28bb4035e460",
       "new_sha256": "76e555ce4e7281120e46720f71d4993688a998187852ef1c393b28bb4035e460"
     },
     "client/contracts_runtime_foundry.gen.ts": {
-      "old_sha256": "8ab03a464efd4927dd33a6428cf74b7b53cc7c54615fc30f5e5003b8cc467192",
-      "new_sha256": "8ab03a464efd4927dd33a6428cf74b7b53cc7c54615fc30f5e5003b8cc467192"
+      "old_sha256": "1d8f39fb4ceb143fafd388b7ac3241cb2a4dd8d434e1f3c59cd10e7e85b489f6",
+      "new_sha256": "1d8f39fb4ceb143fafd388b7ac3241cb2a4dd8d434e1f3c59cd10e7e85b489f6"
     },
     "client/contracts_runtime_realtime_foundry.gen.ts": {
       "old_sha256": "9ae67cab99361d96ffbcd10a597406c1ecb98ae548a10477c2d38ed8b8a21834",
       "new_sha256": "9ae67cab99361d96ffbcd10a597406c1ecb98ae548a10477c2d38ed8b8a21834"
     },
     "reporting/.foundry-gen.json": {
-      "old_sha256": "8892504983fb76b48044d091ef207bc8680d48e913dfa5923aa4045268f2ed40",
-      "new_sha256": "8892504983fb76b48044d091ef207bc8680d48e913dfa5923aa4045268f2ed40"
+      "old_sha256": "b1dd4217dca4a22beac8a335b572a47ca50bb16981ecf251133a17263e6893ad",
+      "new_sha256": "b1dd4217dca4a22beac8a335b572a47ca50bb16981ecf251133a17263e6893ad"
     },
     "reporting/contracts_exports_foundry.gen.ts": {
-      "old_sha256": "ac0c13e7d2d1f0e2690704f43e7032d614f7a237c6525bcf2def3fcf39866c96",
-      "new_sha256": "ac0c13e7d2d1f0e2690704f43e7032d614f7a237c6525bcf2def3fcf39866c96"
+      "old_sha256": "9b49f3214a883019b402c85c73f4f1ed1222077822b333cf8ddcc6371ad92136",
+      "new_sha256": "9b49f3214a883019b402c85c73f4f1ed1222077822b333cf8ddcc6371ad92136"
     },
     "reporting/contracts_foundry.gen.ts": {
-      "old_sha256": "cdafe3a07b44b9c316dfea0611279fba357f9a9d0f4eb491c83150bc4cd8570f",
-      "new_sha256": "cdafe3a07b44b9c316dfea0611279fba357f9a9d0f4eb491c83150bc4cd8570f"
+      "old_sha256": "6553733e7d7687115f9adceef01b4d476e44006395616668541bc4c6257cf3e7",
+      "new_sha256": "6553733e7d7687115f9adceef01b4d476e44006395616668541bc4c6257cf3e7"
     },
     "reporting/contracts_manifest_foundry.gen.json": {
-      "old_sha256": "cba144d42948efd503b34bdc1606deb1d81cf5907ee2f9e462c5186d72ec1f36",
-      "new_sha256": "cba144d42948efd503b34bdc1606deb1d81cf5907ee2f9e462c5186d72ec1f36"
+      "old_sha256": "269d432e62664835dabe3c6b063ebe2ee347c059247d060b672a19f3e58e2bb5",
+      "new_sha256": "269d432e62664835dabe3c6b063ebe2ee347c059247d060b672a19f3e58e2bb5"
     },
     "reporting/contracts_openapi_foundry.gen.json": {
-      "old_sha256": "2b012e232085c80ed9a59f4c43649fd641a91f4593835fa53e197fc5d9b22991",
-      "new_sha256": "2b012e232085c80ed9a59f4c43649fd641a91f4593835fa53e197fc5d9b22991"
+      "old_sha256": "c1c51e9f0a1ab5f23e491b2cb9b55bf41f53fa22643807d542aaaf842b6cf216",
+      "new_sha256": "c1c51e9f0a1ab5f23e491b2cb9b55bf41f53fa22643807d542aaaf842b6cf216"
     },
     "reporting/contracts_reports_foundry.gen.ts": {
-      "old_sha256": "5217fe7c6f7f8491ac3cfef57dbe098a9d8703a457c8a10e8a8a8c385b8b2c96",
-      "new_sha256": "5217fe7c6f7f8491ac3cfef57dbe098a9d8703a457c8a10e8a8a8c385b8b2c96"
+      "old_sha256": "791fd42dff0fa9b22ee61105e10d365eef3dd9762d323806df969d39d453722d",
+      "new_sha256": "791fd42dff0fa9b22ee61105e10d365eef3dd9762d323806df969d39d453722d"
     },
     "reporting/contracts_runtime_foundry.gen.ts": {
-      "old_sha256": "8ab03a464efd4927dd33a6428cf74b7b53cc7c54615fc30f5e5003b8cc467192",
-      "new_sha256": "8ab03a464efd4927dd33a6428cf74b7b53cc7c54615fc30f5e5003b8cc467192"
+      "old_sha256": "1d8f39fb4ceb143fafd388b7ac3241cb2a4dd8d434e1f3c59cd10e7e85b489f6",
+      "new_sha256": "1d8f39fb4ceb143fafd388b7ac3241cb2a4dd8d434e1f3c59cd10e7e85b489f6"
     },
     "reporting/contracts_runtime_realtime_foundry.gen.ts": {
       "old_sha256": "9ae67cab99361d96ffbcd10a597406c1ecb98ae548a10477c2d38ed8b8a21834",

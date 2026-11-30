@@ -18,8 +18,8 @@ type Inbox struct {
 	updated websocket.Outgoing[InboxOwner, OrderResponse]
 }
 
-func NewInbox(guard auth.Guard[models.User]) Inbox {
-	channel := UserInbox(guard)
+func NewInbox(guard auth.Guard[models.User], scopes auth.AccessScopes[models.User]) Inbox {
+	channel := UserInbox(guard, scopes)
 	return Inbox{channel: channel, updated: websocket.DefineOutgoing(channel, "updated", OrderResponseJSON())}
 }
 
@@ -32,7 +32,7 @@ func (inbox Inbox) Registration() websocket.Registration {
 // doc-example:begin private-resource-channel
 type PrivateOrdersOwner struct{}
 
-func PrivateOrders(guard auth.Guard[models.User], authorize func(context.Context, models.User, model.ID[models.Order]) error) websocket.Channel[PrivateOrdersOwner, model.ID[models.Order], models.User] {
+func PrivateOrders(guard auth.Guard[models.User], scopes auth.AccessScopes[models.User], authorize func(context.Context, models.User, model.ID[models.Order]) error) websocket.Channel[PrivateOrdersOwner, model.ID[models.Order], models.User] {
 	return websocket.Private[PrivateOrdersOwner]("orders.private", websocket.DefineRooms(foundryhttp.ModelIDPath[models.Order]()), guard,
 		func(ctx context.Context, actor models.User, target websocket.Target[model.ID[models.Order]]) error {
 			room, present := target.Room.Get()
@@ -40,7 +40,7 @@ func PrivateOrders(guard auth.Guard[models.User], authorize func(context.Context
 				return auth.Forbidden
 			}
 			return authorize(ctx, actor, room)
-		})
+		}).WithAccessScopes(scopes)
 }
 
 // doc-example:end private-resource-channel

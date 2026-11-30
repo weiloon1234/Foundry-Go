@@ -53,6 +53,7 @@ func (f *fakeTickets) issue(ticket string, id int64) {
 type ticketFixture struct {
 	transport     *foundryhttp.Authentication
 	users, admins auth.Guard[Account]
+	scopes        auth.AccessScopes[Account]
 	userTickets   *fakeTickets
 	adminTickets  *fakeTickets
 	revoked       *atomic.Bool
@@ -61,6 +62,10 @@ type ticketFixture struct {
 func ticketAuthentication(t *testing.T) ticketFixture {
 	t.Helper()
 	revoked := new(atomic.Bool)
+	scopes, err := auth.NewAccessScopes(auth.DefineAccessScope[Account]("accounts.read"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	provider := auth.DefineProvider("accounts", (Account{}).FoundryReference(), func(_ context.Context, id int64) (value.Optional[Account], error) {
 		return value.Set(Account{ID: id, Display: "safe-name"}), nil
 	}, func(context.Context, Account) (bool, error) { return true, nil })
@@ -69,14 +74,14 @@ func ticketAuthentication(t *testing.T) ticketFixture {
 			if credential.Reveal() != bearer {
 				return value.Optional[auth.Proof[Account, int64]]{}, nil
 			}
-			proof, err := auth.NewProof(Account{ID: 7}.FoundryReference(), auth.Authenticated)
+			proof, err := auth.NewScopedProof(Account{ID: 7}.FoundryReference(), auth.Authenticated, scopes)
 			return value.Set(proof), err
 		}), func(_ context.Context, id int64) (value.Optional[auth.Proof[Account, int64]], error) {
 			// Each scope re-checks the bound family; revocation ends it.
 			if revoked.Load() {
 				return value.Optional[auth.Proof[Account, int64]]{}, auth.Unauthenticated
 			}
-			proof, err := auth.NewProof(Account{ID: id}.FoundryReference(), auth.Authenticated)
+			proof, err := auth.NewScopedProof(Account{ID: id}.FoundryReference(), auth.Authenticated, scopes)
 			return value.Set(proof), err
 		})
 		return auth.DefineGuard(name, provider, strategy), &fakeTickets{source: source, binder: binder, issued: make(map[string]int64)}
@@ -91,7 +96,7 @@ func ticketAuthentication(t *testing.T) ticketFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ticketFixture{adapter, users, admins, userTickets, adminTickets, revoked}
+	return ticketFixture{adapter, users, admins, scopes, userTickets, adminTickets, revoked}
 }
 
 func (f serverFixture) dialTicket(t *testing.T, ticket string) (*client.Client, error) {
@@ -132,8 +137,8 @@ func TestTicketHandshakeAuthenticatesOnlyItsGuardAndRefreshRevokes(t *testing.T)
 	config := ws.DefaultConfig()
 	config.AuthRefreshInterval = 100 * time.Millisecond
 	config.OperationTimeout = time.Second
-	users := ws.OwnedRooms[AccountChannel]("accounts", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.users, (Account{}).FoundryReference())
-	admins := ws.OwnedRooms[AdminChannel]("admins", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.admins, (Account{}).FoundryReference())
+	users := ws.OwnedRooms[AccountChannel]("accounts", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.users, (Account{}).FoundryReference()).WithAccessScopes(a.scopes)
+	admins := ws.OwnedRooms[AdminChannel]("admins", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), a.admins, (Account{}).FoundryReference()).WithAccessScopes(a.scopes)
 	f := serveWith(t, registry(t, ws.Register(users), ws.Register(admins)), a.transport, config, nil, ws.WithTickets(a.userTickets, a.adminTickets))
 
 	a.userTickets.issue("user-ticket", 7)

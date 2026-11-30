@@ -32,7 +32,12 @@ These instructions add to the [repository rules](../AGENTS.md). Read the relevan
 - Keep credential verification and model resolution scoped to an explicit request
   or authorization boundary. A new scope observes revocation and current eligibility;
   the current scope retains its model snapshot. Do not promise continuous refresh or
-  cache an authenticated scope for an entire WebSocket connection.
+  cache an authenticated scope for an entire WebSocket connection. A private realtime
+  channel (`websocket.Private`, `websocket.OwnedRooms`, `notifications.DefineRealtime`)
+  on a scope-carrying guard (`internal/authscope`) must name its scope with
+  `.WithAccessScopes(...)` and enforces `Guard.RequireScopes` on subscribe and every
+  authorization refresh; public channels, empty scope sets and session-guard channels
+  refuse `.WithAccessScopes(...)` at registration.
 - Evaluate registered permissions/resource policies on every check, preserving
   tenant/resource ownership. Credential scopes restrict grants; they do not replace
   these decisions. Never convert an authority failure into an allow decision.

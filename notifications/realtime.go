@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/weiloon1234/Foundry-Go/auth"
 	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
@@ -53,6 +54,13 @@ func (r Realtime[C, M, K, D]) Registration() websocket.Registration {
 // WithReplay returns a copy with replay configuration applied to its channel.
 func (r Realtime[C, M, K, D]) WithReplay(config websocket.ReplayConfig) Realtime[C, M, K, D] {
 	r.channel = r.channel.WithReplay(config)
+	return r
+}
+
+// WithAccessScopes returns a copy with the required credential access scopes applied
+// to its channel. A notification channel on a token guard must name its scopes.
+func (r Realtime[C, M, K, D]) WithAccessScopes(required auth.AccessScopes[M]) Realtime[C, M, K, D] {
+	r.channel = r.channel.WithAccessScopes(required)
 	return r
 }
 

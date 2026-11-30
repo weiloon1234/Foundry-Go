@@ -146,14 +146,17 @@ immediate capacity error.
 <a id="recipe-authorize-rooms"></a>
 ## Authentication and room ownership
 
-A channel for one user's own rooms needs an owner type of its own and the application's guard:
+A private channel of a token guard (`Private`, `OwnedRooms` or `notifications.DefineRealtime`) names the scope its tokens need with `.WithAccessScopes(...)`, because a token's scopes are its ceiling and an unscoped channel would admit a token of any scope; the application's handshake ticket route names the same scope. Registration refuses a token-guard private channel without `.WithAccessScopes(...)`, an empty scope set, or `.WithAccessScopes(...)` on a public channel or session guard; session-guard private channels carry no scopes and register without `.WithAccessScopes(...)`.
+
+A channel for one user's own rooms needs an owner type of its own, the application's guard, and (for a token guard) its required scopes:
 
 <!-- compiled-source: tests/fixtures/consumer/realtime/orders.go#owned-rooms -->
 ```go
 type InboxOwner struct{}
 
-func UserInbox(guard auth.Guard[models.User]) websocket.Channel[InboxOwner, model.ID[models.User], models.User] {
-	return websocket.OwnedRooms[InboxOwner]("users.inbox", websocket.DefineRooms(foundryhttp.ModelIDPath[models.User]()), guard, orm.IdentityOf(models.Users.Table, models.Users.Key()).ReferenceOf((models.User{})))
+func UserInbox(guard auth.Guard[models.User], scopes auth.AccessScopes[models.User]) websocket.Channel[InboxOwner, model.ID[models.User], models.User] {
+	channel := websocket.OwnedRooms[InboxOwner]("users.inbox", websocket.DefineRooms(foundryhttp.ModelIDPath[models.User]()), guard, orm.IdentityOf(models.Users.Table, models.Users.Key()).ReferenceOf((models.User{})))
+	return channel.WithAccessScopes(scopes)
 }
 ```
 
@@ -166,8 +169,8 @@ type Inbox struct {
 	updated websocket.Outgoing[InboxOwner, OrderResponse]
 }
 
-func NewInbox(guard auth.Guard[models.User]) Inbox {
-	channel := UserInbox(guard)
+func NewInbox(guard auth.Guard[models.User], scopes auth.AccessScopes[models.User]) Inbox {
+	channel := UserInbox(guard, scopes)
 	return Inbox{channel: channel, updated: websocket.DefineOutgoing(channel, "updated", OrderResponseJSON())}
 }
 
@@ -183,7 +186,7 @@ state. A matching room ID alone does not authorize access:
 ```go
 type PrivateOrdersOwner struct{}
 
-func PrivateOrders(guard auth.Guard[models.User], authorize func(context.Context, models.User, model.ID[models.Order]) error) websocket.Channel[PrivateOrdersOwner, model.ID[models.Order], models.User] {
+func PrivateOrders(guard auth.Guard[models.User], scopes auth.AccessScopes[models.User], authorize func(context.Context, models.User, model.ID[models.Order]) error) websocket.Channel[PrivateOrdersOwner, model.ID[models.Order], models.User] {
 	return websocket.Private[PrivateOrdersOwner]("orders.private", websocket.DefineRooms(foundryhttp.ModelIDPath[models.Order]()), guard,
 		func(ctx context.Context, actor models.User, target websocket.Target[model.ID[models.Order]]) error {
 			room, present := target.Room.Get()
@@ -191,7 +194,7 @@ func PrivateOrders(guard auth.Guard[models.User], authorize func(context.Context
 				return auth.Forbidden
 			}
 			return authorize(ctx, actor, room)
-		})
+		}).WithAccessScopes(scopes)
 }
 ```
 

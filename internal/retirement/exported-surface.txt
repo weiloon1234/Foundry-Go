@@ -3869,6 +3869,7 @@ contract/manifest	field	Channel.Presence
 contract/manifest	field	Channel.Private
 contract/manifest	field	Channel.Provider
 contract/manifest	field	Channel.Replay
+contract/manifest	field	Channel.RequiredScopes
 contract/manifest	field	Channel.Room
 contract/manifest	field	Document.Enums
 contract/manifest	field	Document.ErrorType
@@ -12519,6 +12520,7 @@ notifications	method	PendingNotification.ID
 notifications	method	PendingNotification.MarshalJSON
 notifications	method	PendingNotification.Send
 notifications	method	Realtime.Registration
+notifications	method	Realtime.WithAccessScopes
 notifications	method	Realtime.WithReplay
 notifications	method	RealtimeMessage.Format
 notifications	method	Recipient.Format
@@ -15977,6 +15979,7 @@ websocket	field	ChannelInfo.Presence
 websocket	field	ChannelInfo.Private
 websocket	field	ChannelInfo.Provider
 websocket	field	ChannelInfo.Replay
+websocket	field	ChannelInfo.RequiredScopes
 websocket	field	ChannelInfo.Room
 websocket	field	ChannelSnapshot.Accepted
 websocket	field	ChannelSnapshot.Completed
@@ -16194,6 +16197,7 @@ websocket	func	WithPresence
 websocket	func	WithTickets
 websocket	method	Channel.ID
 websocket	method	Channel.Validate
+websocket	method	Channel.WithAccessScopes
 websocket	method	Channel.WithHooks
 websocket	method	Channel.WithReplay
 websocket	method	ClientLimits.Validate

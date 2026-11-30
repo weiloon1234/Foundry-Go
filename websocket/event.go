@@ -121,9 +121,6 @@ func (e Incoming[C, R, S, P]) Handle(handler func(context.Context, MessageContex
 		if e.token == nil || !identifier.Semantic(string(e.id)) || handler == nil || e.decode == nil || e.validate == nil {
 			return safeerror.NewFault(fault.Invalid, "invalid incoming WebSocket event")
 		}
-		if err := e.channel.Validate(); err != nil {
-			return err
-		}
 		return e.validate()
 	}
 	d.invoke = func(ctx context.Context, hub *Hub, id ConnectionID, access accessResult, data []byte, limits contract.JSONLimits, accept func() bool) error {
@@ -166,12 +163,7 @@ func DefineOutgoing[C, R, S, P any](channel Channel[C, R, S], id EventID, payloa
 		_, err := payload.Decode(ctx, data, limits)
 		return err
 	}
-	d.validate = func() error {
-		if err := channel.Validate(); err != nil {
-			return err
-		}
-		return payload.Validate()
-	}
+	d.validate = payload.Validate
 	return Outgoing[C, P]{definition: d, encode: payload.Encode}
 }
 
@@ -191,7 +183,7 @@ func RawIncoming[C, R, S any](channel Channel[C, R, S], id EventID) Incoming[C, 
 // RawOutgoing declares a server-to-client event with dynamically validated raw JSON
 // payloads.
 func RawOutgoing[C, R, S any](channel Channel[C, R, S], id EventID) Outgoing[C, json.RawMessage] {
-	d := &eventDefinition{token: &eventToken{}, channel: channel.token, id: id, direction: ServerToClient, dynamic: true, validate: channel.Validate, description: func() (contract.Schema, error) { return contract.Schema{}, nil }}
+	d := &eventDefinition{token: &eventToken{}, channel: channel.token, id: id, direction: ServerToClient, dynamic: true, validate: func() error { return nil }, description: func() (contract.Schema, error) { return contract.Schema{}, nil }}
 	d.wire = func(ctx context.Context, data []byte, limits contract.JSONLimits) error {
 		_, err := rawJSON(ctx, data, limits)
 		return err
