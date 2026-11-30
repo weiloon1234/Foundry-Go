@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The host report ran its `migrate:status` probe under the 1-second local-check timeout and its `maintenance:status` probe with no per-probe cap inside the 15-second report budget, so a slower console start failed `migration_status_unavailable` without naming the timeout or let `maintenance:status` consume the whole report budget.
+- `tools/deploy/lib/release.py` defines `MIGRATION_REPORT_TIMEOUT = 5.0` seconds, and `tools/deploy/lib/report.py` passes `min(MIGRATION_REPORT_TIMEOUT, remaining report budget)` to both `migrate:status` and `maintenance:status` while keeping `CHECK_TIMEOUT` (1 second) and every other probe unchanged.
+- When the report's migration probe exceeds its limit (`CommandTimeout`), `migration_status_unavailable` reports `The probe exceeded its 5-second limit. Run ACTION=migrate-status to see how long the command takes.`; other failures keep `Run ACTION=migrate-status to see why.`, and the report still carries no application text.
+- `ACTION=migrate-status` includes rounded `seconds` on readable responses as well as failures, includes `report_limit_seconds` in both, and adds `"exceeds_report_limit": true` on readable responses whose duration exceeds the report limit while still exiting zero.
+- Tool generation remains 20 (same-generation bundle update); update installed hosts with `ACTION=tools-plan` then `ACTION=tools-apply`.
+
 ## v0.56.0 — 2026-11-30
 
 - Breaking: guarded route registration refuses a named rule that has a conjunction naming no scope

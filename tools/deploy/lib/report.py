@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import datetime as dt
 import ipaddress
 import os
@@ -17,8 +18,8 @@ import maintenance
 from contracts import BACKUP_FRESH_SECONDS, BACKUP_POLICY, DeployError, INSTANCE_STATUSES, PREFIX, SCHEMA, SLUG_PATTERN, check_path, instance_paths, now, parse_json, valid_uuid
 from topology import instance_units, selected_units
 from contracts import unit_selection_identities
-from release import enabled_roles, readiness_body, service as role_service
-from host import OperationTimeout as ReportBudgetExceeded, wall_clock_budget
+from release import MIGRATION_REPORT_TIMEOUT, enabled_roles, readiness_body, service as role_service
+from host import CommandTimeout, OperationTimeout as ReportBudgetExceeded, wall_clock_budget
 
 REPORT_SCHEMA = 2
 CHECK_TIMEOUT = 1.0
@@ -73,11 +74,11 @@ def attempt(value):
     return result
 
 
-def remaining(deadline):
+def remaining(deadline, limit=CHECK_TIMEOUT):
     budget = deadline - time.monotonic()
     if budget <= 0:
         raise ReportBudgetExceeded("report budget exhausted")
-    return min(CHECK_TIMEOUT, budget)
+    return min(limit, budget)
 
 
 def probe(host, arguments, deadline, problems, code, check=True):
@@ -420,13 +421,28 @@ def _effective_renewal(host, entry, profile):
         return None
 
 
-def checked(problems, code, instance_id, function, *args, detail=None):
+def _format_timeout_seconds(seconds: float) -> str:
+    value = float(seconds)
+    return str(int(value)) if value.is_integer() else str(value)
+
+
+def _migration_problem_detail(error: Exception) -> str:
+    if isinstance(error, CommandTimeout):
+        seconds = _format_timeout_seconds(MIGRATION_REPORT_TIMEOUT)
+        return (f"The probe exceeded its {seconds}-second limit. "
+                "Run ACTION=migrate-status to see how long the command takes.")
+    return "Run ACTION=migrate-status to see why."
+
+
+def checked(problems, code, instance_id, function, *args,
+            detail: str | Callable[[Exception], str | None] | None = None):
     try:
         return function(*args)
     except ReportBudgetExceeded:
         raise
-    except (DeployError, OSError, ValueError, KeyError):
-        problem(problems, code, instance_id, detail=detail)
+    except (DeployError, OSError, ValueError, KeyError) as error:
+        resolved = detail(error) if callable(detail) else detail
+        problem(problems, code, instance_id, detail=resolved)
         return None
 
 
@@ -538,10 +554,12 @@ def instance_report(host, entry, deadline, problems, *, host_claims=(), host_con
         current_path = current_release_link(host, entry)
         if current_path.is_symlink():
             migrations = checked(problems, "migration_status_unavailable", instance_id,
-                                 migration_report, host, entry, current_path, None, remaining(deadline),
-                                 detail="Run ACTION=migrate-status to see why.")
+                                 migration_report, host, entry, current_path, None,
+                                 remaining(deadline, MIGRATION_REPORT_TIMEOUT),
+                                 detail=_migration_problem_detail)
             live_maintenance = checked(problems, "maintenance_probe_unavailable", instance_id,
-                                       maintenance.status, host, entry, current_path)
+                                       maintenance.status, host, entry, current_path,
+                                       remaining(deadline, MIGRATION_REPORT_TIMEOUT))
     elif ready is not None and not ready["ready"]:
         problem(problems, "maintenance_probe_unavailable", instance_id,
                 detail="Run the report as root to distinguish maintenance from an outage.")

@@ -220,19 +220,30 @@ class LocalDeploymentTests(unittest.TestCase):
 
     def test_migrate_status_prints_json_and_exits_nonzero_only_when_unavailable(self):
         project, profile = fixture()
-        for available in (True, False):
-            response = (
-                {"instance": "abc-prod", "live_version": "20261130T000000Z-abcdef123456",
-                 "available": True, "pending": False, "targets": [{"schema": "public", "applied": 2, "pending": 0, "disabled_pending": []}]}
-                if available else
-                {"instance": "abc-prod", "live_version": "20261130T000000Z-abcdef123456",
-                 "available": False, "reason": "command_failed", "code": "command_failed", "detail": "Host operation failed.",
-                 "exit_code": 1, "seconds": 0.1, "stderr": "connection refused\n", "stdout": ""}
-            )
+        cases = (
+            ("readable", True, {
+                "instance": "abc-prod", "live_version": "20261130T000000Z-abcdef123456",
+                "available": True, "pending": False,
+                "targets": [{"schema": "public", "applied": 2, "pending": 0, "disabled_pending": []}],
+                "seconds": 0.42, "report_limit_seconds": 5.0,
+            }),
+            ("readable_slow", True, {
+                "instance": "abc-prod", "live_version": "20261130T000000Z-abcdef123456",
+                "available": True, "pending": False,
+                "targets": [{"schema": "public", "applied": 96, "pending": 0, "disabled_pending": []}],
+                "seconds": 6.125, "report_limit_seconds": 5.0, "exceeds_report_limit": True,
+            }),
+            ("unavailable", False, {
+                "instance": "abc-prod", "live_version": "20261130T000000Z-abcdef123456",
+                "available": False, "reason": "command_failed", "code": "command_failed", "detail": "Host operation failed.",
+                "exit_code": 1, "seconds": 0.1, "report_limit_seconds": 5.0, "stderr": "connection refused\n", "stdout": "",
+            }),
+        )
+        for label, available, response in cases:
             remote = MagicMock()
             remote.request.return_value = response
             output = io.StringIO()
-            with self.subTest(available=available), \
+            with self.subTest(case=label), \
                     patch.dict(os.environ, {"ACTION": "migrate-status"}, clear=True), \
                     patch.object(cli, "SSH", return_value=remote), \
                     patch.object(cli, "confirm") as confirm, \

@@ -423,6 +423,201 @@ class ReportTests(unittest.TestCase):
         self.assertIn({"code": "report_budget_exhausted"}, timed_out["problems"])
         self.assertNotIn("migration_status_unavailable", [p["code"] for p in timed_out["problems"]])
 
+    def test_migration_and_maintenance_probes_use_application_limit_and_remaining_budget(self):
+        import release
+        from timing_support import ManualClock
+        self.host.paths.instance_config("abc-production").mkdir(parents=True)
+        (self.host.paths.instance_config("abc-production") / "app.env").write_text("")
+        self.host.paths.data("abc-production").mkdir(parents=True)
+        release_dir = self.host.paths.opt("abc-production") / "releases" / "v1"
+        release_dir.mkdir(parents=True)
+        (self.host.paths.opt("abc-production") / "current").symlink_to(release_dir)
+        self.host.states[INSTANCE_ID].update(status="healthy", current={"version": "v1"})
+        self.service.return_value = {"load": "loaded", "active": "active", "substate": "running",
+                                     "main_pid": 42, "exe": str(release_dir / "artisan")}
+
+        original_run = self.host.run
+        recorded_timeouts = {}
+
+        def capture_timeouts(args, **kwargs):
+            command = [str(item) for item in args]
+            if "migrate:status" in command:
+                recorded_timeouts["migrate:status"] = kwargs["timeout"]
+            elif "maintenance:status" in command:
+                recorded_timeouts["maintenance:status"] = kwargs["timeout"]
+                return subprocess.CompletedProcess(command, 0, '{"down":false}', "")
+            elif command and command[0] in ("systemctl", "ss"):
+                recorded_timeouts[command[0]] = kwargs["timeout"]
+            return original_run(args, **kwargs)
+
+        clock = ManualClock(1000.0)
+        with patch.object(report, "time", clock), \
+                patch.object(report.os, "geteuid", return_value=0), \
+                patch.object(self.host, "run", side_effect=capture_timeouts):
+            full_budget = report.collect_report(self.host)
+        self.assertEqual(release.MIGRATION_REPORT_TIMEOUT, recorded_timeouts["migrate:status"])
+        self.assertEqual(5.0, recorded_timeouts["migrate:status"])
+        self.assertEqual(release.MIGRATION_REPORT_TIMEOUT, recorded_timeouts["maintenance:status"])
+        self.assertEqual(report.CHECK_TIMEOUT, recorded_timeouts["systemctl"])
+        self.assertEqual(report.CHECK_TIMEOUT, recorded_timeouts["ss"])
+        self.assertEqual({"down": False}, self.item(full_budget)["maintenance"])
+        self.assertNotIn("migration_status_unavailable", [p["code"] for p in full_budget["problems"]])
+
+        # When less than 5 seconds remain in the report budget, both probes receive the smaller remaining budget.
+        low_clock = ManualClock(2000.0)
+        low_timeouts = {}
+
+        def low_budget_run(args, **kwargs):
+            command = [str(item) for item in args]
+            if "migrate:status" in command:
+                low_timeouts["migrate:status"] = kwargs["timeout"]
+                low_clock.advance(1.0)
+            elif "maintenance:status" in command:
+                low_timeouts["maintenance:status"] = kwargs["timeout"]
+                return subprocess.CompletedProcess(command, 0, '{"down":false}', "")
+            return original_run(args, **kwargs)
+
+        def slow_readiness(port, deadline):
+            low_clock.advance(report.REPORT_BUDGET - 2.5)
+            return {"ready": True, "http_status": 200}
+
+        with patch.object(report, "time", low_clock), \
+                patch.object(report.os, "geteuid", return_value=0), \
+                patch.object(report, "readiness", side_effect=slow_readiness), \
+                patch.object(self.host, "run", side_effect=low_budget_run):
+            tight = report.collect_report(self.host)
+        self.assertEqual(2.5, low_timeouts["migrate:status"])
+        self.assertEqual(1.5, low_timeouts["maintenance:status"])
+        self.assertNotIn("report_budget_exhausted", [p["code"] for p in tight["problems"]])
+
+        # When no budget remains, remaining() raises ReportBudgetExceeded before running the probe.
+        empty_clock = ManualClock(3000.0)
+        called = []
+
+        def empty_budget_run(args, **kwargs):
+            command = [str(item) for item in args]
+            if "migrate:status" in command:
+                called.append("migrate:status")
+            return original_run(args, **kwargs)
+
+        def exhaust_readiness(port, deadline):
+            empty_clock.advance(report.REPORT_BUDGET)
+            return {"ready": True, "http_status": 200}
+
+        with patch.object(report, "time", empty_clock), \
+                patch.object(report.os, "geteuid", return_value=0), \
+                patch.object(report, "readiness", side_effect=exhaust_readiness), \
+                patch.object(self.host, "run", side_effect=empty_budget_run):
+            exhausted = report.collect_report(self.host)
+        self.assertEqual([], called)
+        self.assertIn({"code": "report_budget_exhausted"}, exhausted["problems"])
+        self.assertNotIn("migration_status_unavailable", [p["code"] for p in exhausted["problems"]])
+
+    def test_migration_probe_taking_two_seconds_on_fake_clock_succeeds_in_report(self):
+        from host import CommandTimeout
+        from timing_support import ManualClock
+        self.host.paths.instance_config("abc-production").mkdir(parents=True)
+        (self.host.paths.instance_config("abc-production") / "app.env").write_text("")
+        self.host.paths.data("abc-production").mkdir(parents=True)
+        release_dir = self.host.paths.opt("abc-production") / "releases" / "v1"
+        release_dir.mkdir(parents=True)
+        (self.host.paths.opt("abc-production") / "current").symlink_to(release_dir)
+        self.host.states[INSTANCE_ID].update(status="healthy", current={"version": "v1"})
+        self.service.return_value = {"load": "loaded", "active": "active", "substate": "running",
+                                     "main_pid": 42, "exe": str(release_dir / "artisan")}
+        clock = ManualClock(4000.0)
+        original_run = self.host.run
+
+        def two_second_probe(args, **kwargs):
+            command = [str(item) for item in args]
+            if "migrate:status" in command:
+                if kwargs["timeout"] < 2.0:
+                    raise CommandTimeout("command_unavailable", "Required host command failed to start or exceeded its deadline.")
+                clock.advance(2.0)
+            return original_run(args, **kwargs)
+
+        with patch.object(report, "time", clock), \
+                patch.object(report.os, "geteuid", return_value=0), \
+                patch.object(report.maintenance, "status", return_value={"down": False}), \
+                patch.object(self.host, "run", side_effect=two_second_probe):
+            result = report.collect_report(self.host)
+        self.assertIsNotNone(self.item(result)["migrations"])
+        self.assertIs(False, self.item(result)["migrations"]["pending"])
+        self.assertNotIn("migration_status_unavailable", [p["code"] for p in result["problems"]])
+        self.assertNotIn("report_budget_exhausted", [p["code"] for p in result["problems"]])
+
+    def test_migration_probe_timeout_vs_other_failure_details_never_leak_application_text(self):
+        from contracts import DeployError
+        from host import CommandTimeout
+        self.host.paths.instance_config("abc-production").mkdir(parents=True)
+        (self.host.paths.instance_config("abc-production") / "app.env").write_text("")
+        self.host.paths.data("abc-production").mkdir(parents=True)
+        release_dir = self.host.paths.opt("abc-production") / "releases" / "v1"
+        release_dir.mkdir(parents=True)
+        (self.host.paths.opt("abc-production") / "current").symlink_to(release_dir)
+        self.host.states[INSTANCE_ID].update(status="healthy", current={"version": "v1"})
+        self.service.return_value = {"load": "loaded", "active": "active", "substate": "running",
+                                     "main_pid": 42, "exe": str(release_dir / "artisan")}
+        original_run = self.host.run
+
+        def timeout_probe(args, **kwargs):
+            if "migrate:status" in [str(item) for item in args]:
+                raise CommandTimeout("command_unavailable", "timeout " + SECRET)
+            return original_run(args, **kwargs)
+
+        with patch.object(report.os, "geteuid", return_value=0), \
+                patch.object(report.maintenance, "status", return_value={"down": False}), \
+                patch.object(self.host, "run", side_effect=timeout_probe):
+            timed_out = report.collect_report(self.host)
+        self.assertIsNone(self.item(timed_out)["migrations"])
+        self.assertIn({
+            "code": "migration_status_unavailable",
+            "instance_id": INSTANCE_ID,
+            "detail": "The probe exceeded its 5-second limit. Run ACTION=migrate-status to see how long the command takes.",
+        }, timed_out["problems"])
+        self.assertNotIn(SECRET, json.dumps(timed_out))
+
+        with patch.object(report, "MIGRATION_REPORT_TIMEOUT", 7.5), \
+                patch.object(report.os, "geteuid", return_value=0), \
+                patch.object(report.maintenance, "status", return_value={"down": False}), \
+                patch.object(self.host, "run", side_effect=timeout_probe):
+            custom_limit = report.collect_report(self.host)
+        self.assertIn({
+            "code": "migration_status_unavailable",
+            "instance_id": INSTANCE_ID,
+            "detail": "The probe exceeded its 7.5-second limit. Run ACTION=migrate-status to see how long the command takes.",
+        }, custom_limit["problems"])
+
+        def other_failure_probe(args, **kwargs):
+            if "migrate:status" in [str(item) for item in args]:
+                raise DeployError("command_failed", "failure " + SECRET)
+            return original_run(args, **kwargs)
+
+        with patch.object(report.os, "geteuid", return_value=0), \
+                patch.object(report.maintenance, "status", return_value={"down": False}), \
+                patch.object(self.host, "run", side_effect=other_failure_probe):
+            failed = report.collect_report(self.host)
+        self.assertIsNone(self.item(failed)["migrations"])
+        self.assertIn({
+            "code": "migration_status_unavailable",
+            "instance_id": INSTANCE_ID,
+            "detail": "Run ACTION=migrate-status to see why.",
+        }, failed["problems"])
+        self.assertNotIn(SECRET, json.dumps(failed))
+
+        def maintenance_timeout(args, **kwargs):
+            if "maintenance:status" in [str(item) for item in args]:
+                raise CommandTimeout("command_unavailable", "timeout " + SECRET)
+            return original_run(args, **kwargs)
+
+        with patch.object(report.os, "geteuid", return_value=0), \
+                patch.object(self.host, "run", side_effect=maintenance_timeout):
+            maint_failed = report.collect_report(self.host)
+        self.assertIsNone(self.item(maint_failed)["maintenance"])
+        self.assertIn({"code": "maintenance_probe_unavailable", "instance_id": INSTANCE_ID}, maint_failed["problems"])
+        self.assertNotIn("report_budget_exhausted", [p["code"] for p in maint_failed["problems"]])
+        self.assertNotIn(SECRET, json.dumps(maint_failed))
+
     def test_live_maintenance_explains_not_ready_without_hiding_service_failure(self):
         self.host.paths.instance_config("abc-production").mkdir(parents=True)
         (self.host.paths.instance_config("abc-production") / "app.env").write_text("")
@@ -443,8 +638,11 @@ class ReportTests(unittest.TestCase):
         self.assertEqual("maintenance", item["readiness"]["status"])
         self.assertFalse(item["readiness"]["ready"])
         self.assertEqual(live, item["maintenance"])
-        probe.assert_called_once_with(self.host, self.host.registry["instances"][INSTANCE_ID],
-                                      self.host.paths.opt("abc-production") / "current")
+        probe.assert_called_once()
+        self.assertEqual((self.host, self.host.registry["instances"][INSTANCE_ID],
+                          self.host.paths.opt("abc-production") / "current"), probe.call_args.args[:3])
+        self.assertGreater(probe.call_args.args[3], 0)
+        self.assertLessEqual(probe.call_args.args[3], report.MIGRATION_REPORT_TIMEOUT)
         self.assertNotIn("instance_state_inconsistent", [p["code"] for p in result["problems"]])
         self.ready.return_value = {"ready": False, "http_status": 500}
         item = self.item(report.collect_report(self.host))

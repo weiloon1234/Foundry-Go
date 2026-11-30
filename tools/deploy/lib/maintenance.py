@@ -16,11 +16,13 @@ def classify_readiness(observed, shared):
     return observed
 
 
-def status(host, entry, release_path):
+def status(host, entry, release_path, timeout=None):
     import release
 
-    result = release.app(host, entry, release_path, "maintenance:status",
-                         extra=("--format", "json"), check=False)
+    kwargs = {"extra": ("--format", "json"), "check": False}
+    if timeout is not None:
+        kwargs["timeout"] = timeout
+    result = release.app(host, entry, release_path, "maintenance:status", **kwargs)
     if result.returncode != 0 or not isinstance(result.stdout, (str, bytes)):
         return None
     try:

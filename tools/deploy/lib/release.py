@@ -525,6 +525,7 @@ def resume_terminal_obligations(host, registry, entry, state):
 
 
 MIGRATION_STATUS_TIMEOUT = 90
+MIGRATION_REPORT_TIMEOUT = 5.0
 MIGRATION_OUTPUT_BYTES = 8 * 1024
 MIGRATION_MAX_PROBLEMS = 64
 MIGRATION_PROBLEM_BYTES = 1024
@@ -739,6 +740,10 @@ def migration_status(host, entry, release, env_file=None):
     return migration_report(host, entry, release, env_file)["pending"]
 
 
+def _elapsed_seconds(started):
+    return round(max(0.0, time.monotonic() - started), 3)
+
+
 def _migration_failure(entry, version, reason, error, started, *, extra=None):
     response = {
         "instance": entry["name"],
@@ -747,7 +752,8 @@ def _migration_failure(entry, version, reason, error, started, *, extra=None):
         "reason": reason,
         "code": error.code,
         "detail": error.detail,
-        "seconds": round(max(0.0, time.monotonic() - started), 3),
+        "seconds": _elapsed_seconds(started),
+        "report_limit_seconds": MIGRATION_REPORT_TIMEOUT,
     }
     if extra:
         response.update(extra)
@@ -803,13 +809,18 @@ def diagnose_migrations(host, entry, timeout=MIGRATION_STATUS_TIMEOUT):
 
     status, reason, error, raw_targets = _validate_migration_document(result.stdout, collect_failure=True)
     if reason is None:
+        elapsed = _elapsed_seconds(started)
         response = {
             "instance": entry["name"],
             "live_version": version,
             "available": True,
             "pending": status["pending"],
             "targets": status["targets"],
+            "seconds": elapsed,
+            "report_limit_seconds": MIGRATION_REPORT_TIMEOUT,
         }
+        if elapsed > MIGRATION_REPORT_TIMEOUT:
+            response["exceeds_report_limit"] = True
         _check_migration_json_limit(response)
         return response
 

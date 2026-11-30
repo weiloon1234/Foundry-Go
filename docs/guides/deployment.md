@@ -357,16 +357,21 @@ ENVIRONMENT=staging ACTION=migrate-status make deploy
 ```
 
 When the status is readable, the action prints JSON with `instance`, `live_version`,
-`available: true`, `pending`, and per target the `schema`, counts of `applied` and
-`pending` migrations, and `disabled_pending`, then exits zero. When it is not
+`available: true`, `pending`, per target the `schema`, counts of `applied` and
+`pending` migrations, and `disabled_pending`, rounded `seconds`, and
+`report_limit_seconds` (`5.0`), then exits zero. If `seconds` exceeds
+`report_limit_seconds`, the readable response also includes
+`"exceeds_report_limit": true` (absent otherwise) to show that the command succeeded
+within the action's 90-second timeout but would exceed the host report's 5-second
+limit; the client still exits zero because the status is available. When it is not
 readable, it prints JSON with `available: false`, a closed `reason`, the tool's
-`code` and `detail`, rounded `seconds`, `exit_code` when the command ran, bounded
-8 KiB tails of `stderr` and invalid `stdout` (decoded leniently with control
-characters other than newline and tab removed), and bounded per-target `problems`
-and unexpected-state `migrations` when history needs reconciliation (at most 64
-entries total across both, each at most 1 KiB), then exits non-zero. The failure text is the application's own console output and goes
-only to the operator who ran the action; the host report never includes application
-output or logs.
+`code` and `detail`, rounded `seconds`, `report_limit_seconds`, `exit_code` when the
+command ran, bounded 8 KiB tails of `stderr` and invalid `stdout` (decoded leniently
+with control characters other than newline and tab removed), and bounded per-target
+`problems` and unexpected-state `migrations` when history needs reconciliation (at
+most 64 entries total across both, each at most 1 KiB), then exits non-zero. The
+failure text is the application's own console output and goes only to the operator
+who ran the action; the host report never includes application output or logs.
 
 This action requires generation-20 host tools. Upgrade a generation-19 host once
 with `ACTION=tools-plan` and `ACTION=tools-apply`. Like `config-keys` and `sync`,
@@ -1335,14 +1340,16 @@ values are `null`, never zero or false.
 | `host.resources` | Memory and disk | `memory_low` under 10% available; `disk_low` under 10% or 2 GiB available |
 | instance `certificate` | TLS handshake on 443 | `certificate_expiring` under 14 days; `certificate_invalid`, `certificate_renewal_unverified` |
 | instance `backup` | Backup receipts | `backup_missing`, `backup_stale`, `backup_failed` |
-| instance `migrations` | Live application `migrate:status`, root only | `migration_status_unavailable` (detail: `Run ACTION=migrate-status to see why.`) |
-| instance `maintenance` | Live application status, root only | `maintenance_probe_unavailable` |
+| instance `migrations` | Live application `migrate:status`, root only (5-second limit, capped by remaining report budget) | `migration_status_unavailable` (detail: `The probe exceeded its 5-second limit. Run ACTION=migrate-status to see how long the command takes.` on probe timeout; `Run ACTION=migrate-status to see why.` for every other failure) |
+| instance `maintenance` | Live application `maintenance:status`, root only (5-second limit, capped by remaining report budget) | `maintenance_probe_unavailable` |
 
 The root-only fields are `null` for a nonroot reader. Only maintenance adds a
 problem, and only when readiness is false, asking the operator to run the report
-as root to distinguish maintenance from an outage. The report never includes
-application output or logs; run `ACTION=migrate-status` to inspect why migration
-status is unavailable.
+as root to distinguish maintenance from an outage. Both application console probes
+(`migrate:status` and `maintenance:status`) use a 5-second per-probe limit capped by
+the remaining report budget, while local host checks stay at 1 second. The report
+never includes application output or logs; run `ACTION=migrate-status` to inspect
+why migration status is unavailable or how long the command takes.
 
 The report runs only when someone asks for it, and nothing alerts on a failed or missing
 backup or certificate renewal. Alerts are deferred.

@@ -109,17 +109,28 @@ idempotent console binding descriptor that the report's probe writes.
 It requires root or passwordless `sudo -n`, needs no `CONFIRM`, and rejects `ROLE`,
 `COPY`, `LINES`, and `FOLLOW`. Like `config-keys` and `sync`, it is unavailable while
 a tools upgrade is pending. When the status is readable, it prints JSON with
-`available: true`, `pending`, and per-target `schema`, `applied`, `pending`, and
-`disabled_pending`. When it is not readable, it prints JSON with `available: false`,
-a closed `reason`, the tool's `code` and `detail`, `seconds`, `exit_code` when the
-command ran, bounded 8 KiB tails of `stderr` and `stdout` (on non-zero exit or invalid
-output; decoded leniently with control characters other than newline and tab removed),
-and bounded per-target reconciliation `problems` and unexpected-state `migrations`
-(at most 64 entries total across both, each at most 1 KiB), then exits non-zero. The failure text is the application's own console output
-and goes only to the operator who ran the action; the host report never includes
-application output or logs, and its `migration_status_unavailable` problem carries the
-fixed detail `Run ACTION=migrate-status to see why.`. Install generation 20 on
-generation-19 hosts once with `ACTION=tools-plan` and `ACTION=tools-apply`.
+`available: true`, `pending`, per-target `schema`, `applied`, `pending`, and
+`disabled_pending`, rounded `seconds`, and `report_limit_seconds` (`5.0`). When
+`seconds` exceeds `report_limit_seconds`, the readable response also includes
+`"exceeds_report_limit": true` (omitted otherwise) to indicate that the command took
+longer than the host report's 5-second limit and would time out in `ACTION=report`;
+the client still exits zero because the status is available. When it is not readable,
+it prints JSON with `available: false`, a closed `reason`, the tool's `code` and
+`detail`, `seconds`, `report_limit_seconds`, `exit_code` when the command ran,
+bounded 8 KiB tails of `stderr` and `stdout` (on non-zero exit or invalid output;
+decoded leniently with control characters other than newline and tab removed), and
+bounded per-target reconciliation `problems` and unexpected-state `migrations` (at
+most 64 entries total across both, each at most 1 KiB), then exits non-zero. The
+failure text is the application's own console output and goes only to the operator
+who ran the action; the host report never includes application output or logs. The
+host report runs its `migrate:status` and `maintenance:status` application probes
+under a 5-second per-probe limit (`MIGRATION_REPORT_TIMEOUT`, capped by the remaining
+report budget), while local host checks keep the 1-second `CHECK_TIMEOUT`. Its
+`migration_status_unavailable` problem carries the fixed detail `The probe exceeded
+its 5-second limit. Run ACTION=migrate-status to see how long the command takes.`
+when the probe exceeds its limit, and `Run ACTION=migrate-status to see why.` for
+every other failure. Install generation 20 (or update a generation-20 bundle) with
+`ACTION=tools-plan` and `ACTION=tools-apply`.
 
 ## Public TCP listeners
 

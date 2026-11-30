@@ -259,6 +259,8 @@ class ManagerTests(unittest.TestCase):
         return release_dir, version
 
     def test_migrate_status_readable_returns_counts_pending_and_disabled_without_mutations(self):
+        import release
+        from timing_support import ManualClock
         release_dir, version = self._prepare_current_release()
         before_registry = self.host.paths.registry.read_bytes()
         payload = {
@@ -277,7 +279,14 @@ class ManagerTests(unittest.TestCase):
                 },
             ],
         }
-        with patch.object(self.host, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), "")) as run:
+        clock = ManualClock(1000.0)
+
+        def timed_run(*args, **kwargs):
+            clock.advance(0.25)
+            return subprocess.CompletedProcess([], 0, json.dumps(payload), "")
+
+        with patch.object(release, "time", clock), \
+                patch.object(self.host, "run", side_effect=timed_run) as run:
             result = manager.execute(self.host, "migrate-status", self.request)
         self.assertEqual({
             "instance": self.entry["name"],
@@ -292,7 +301,10 @@ class ManagerTests(unittest.TestCase):
                     {"key": {"origin": "feature", "id": "001"}, "state": "pending_feature_disabled"},
                 ],
             }],
+            "seconds": 0.25,
+            "report_limit_seconds": release.MIGRATION_REPORT_TIMEOUT,
         }, result)
+        self.assertNotIn("exceeds_report_limit", result)
         expected_link = self.host.paths.opt(self.entry["name"]) / "current"
         expected_env = str(self.host.paths.instance_config(self.entry["name"]) / "app.env")
         self.assertEqual([
@@ -304,6 +316,39 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual("replace", run.call_args.kwargs["errors"])
         self.assertEqual(before_registry, self.host.paths.registry.read_bytes())
         self.assertFalse((self.host.paths.instance_state(self.entry["name"]) / "state.json").exists())
+
+    def test_migrate_status_readable_reports_seconds_and_exceeds_report_limit_threshold(self):
+        import release
+        from timing_support import ManualClock
+        self._prepare_current_release()
+        payload = json.dumps({"database": "primary", "targets": [{"schema": "public", "migrations": []}]})
+        cases = (
+            (0.1234, 0.123, False),
+            (2.0, 2.0, False),
+            (5.0, 5.0, False),
+            (5.0004, 5.0, False),
+            (5.001, 5.001, True),
+            (6.75, 6.75, True),
+        )
+        for elapsed, expected_seconds, expected_exceeds in cases:
+            clock = ManualClock(2000.0)
+
+            def timed_run(*args, **kwargs):
+                clock.advance(elapsed)
+                return subprocess.CompletedProcess([], 0, payload, "")
+
+            with self.subTest(elapsed=elapsed), \
+                    patch.object(release, "time", clock), \
+                    patch.object(self.host, "run", side_effect=timed_run) as run:
+                result = manager.execute(self.host, "migrate-status", self.request)
+            self.assertEqual(90, run.call_args.kwargs["timeout"])
+            self.assertIs(True, result["available"])
+            self.assertEqual(expected_seconds, result["seconds"])
+            self.assertEqual(release.MIGRATION_REPORT_TIMEOUT, result["report_limit_seconds"])
+            if expected_exceeds:
+                self.assertIs(True, result["exceeds_report_limit"])
+            else:
+                self.assertNotIn("exceeds_report_limit", result)
 
     def test_migrate_status_runs_exact_same_command_as_report_probe(self):
         import os
@@ -339,9 +384,17 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(recorded[0], recorded[1])
 
     def test_migrate_status_nonzero_exit_reports_exit_code_and_bounded_tails(self):
+        import release
+        from timing_support import ManualClock
         self._prepare_current_release()
-        with patch.object(self.host, "run", return_value=subprocess.CompletedProcess(
-                ["runuser"], 3, "stdout line\n", "db connect refused\n")):
+        clock = ManualClock(3000.0)
+
+        def timed_failure(*args, **kwargs):
+            clock.advance(7.25)
+            return subprocess.CompletedProcess(["runuser"], 3, "stdout line\n", "db connect refused\n")
+
+        with patch.object(release, "time", clock), \
+                patch.object(self.host, "run", side_effect=timed_failure):
             result = manager.execute(self.host, "migrate-status", self.request)
         self.assertIs(False, result["available"])
         self.assertEqual("command_failed", result["reason"])
@@ -349,8 +402,9 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(3, result["exit_code"])
         self.assertEqual("db connect refused\n", result["stderr"])
         self.assertEqual("stdout line\n", result["stdout"])
-        self.assertIsInstance(result["seconds"], (int, float))
-        self.assertGreaterEqual(result["seconds"], 0)
+        self.assertEqual(7.25, result["seconds"])
+        self.assertEqual(release.MIGRATION_REPORT_TIMEOUT, result["report_limit_seconds"])
+        self.assertNotIn("exceeds_report_limit", result)
 
     def test_migrate_status_timeout_is_reported_as_timeout(self):
         import host as host_module
@@ -374,6 +428,8 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual("Required host command failed to start or exceeded its deadline.", result["detail"])
         self.assertNotIn("exit_code", result)
         self.assertIsInstance(result["seconds"], (int, float))
+        self.assertEqual(5.0, result["report_limit_seconds"])
+        self.assertNotIn("exceeds_report_limit", result)
         with patch("host.subprocess.Popen", side_effect=FileNotFoundError("runuser")):
             with self.assertRaises(DeployError) as start_err:
                 self.host.run(["runuser"], timeout=90)
@@ -513,7 +569,33 @@ class ManagerTests(unittest.TestCase):
         self.assertIs(False, reconcile_migrations["available"])
         self.assertEqual("reconciliation_required", reconcile_migrations["reason"])
         self.assertEqual(64, len(reconcile_migrations["targets"][0]["migrations"]))
+        self.assertEqual(5.0, reconcile_migrations["report_limit_seconds"])
         self.assertLessEqual(len(json.dumps(reconcile_migrations, separators=(",", ":")).encode("utf-8")) + 1, MAX_JSON)
+
+        import release
+        from timing_support import ManualClock
+        slow_clock = ManualClock(5000.0)
+        readable_payload = {
+            "database": "primary",
+            "targets": [{
+                "schema": long_schema,
+                "migrations": [{"key": {"origin": "app", "id": f"{i:03d}"}, "state": "applied"} for i in range(100)],
+                "disabled_pending": [],
+            }],
+        }
+
+        def slow_readable(*args, **kwargs):
+            slow_clock.advance(8.5)
+            return subprocess.CompletedProcess(["runuser"], 0, json.dumps(readable_payload), "")
+
+        with patch.object(release, "time", slow_clock), \
+                patch.object(self.host, "run", side_effect=slow_readable):
+            readable = manager.execute(self.host, "migrate-status", long_request)
+        self.assertIs(True, readable["available"])
+        self.assertEqual(8.5, readable["seconds"])
+        self.assertEqual(5.0, readable["report_limit_seconds"])
+        self.assertIs(True, readable["exceeds_report_limit"])
+        self.assertLessEqual(len(json.dumps(readable, separators=(",", ":")).encode("utf-8")) + 1, MAX_JSON)
 
     def test_migrate_status_reconciliation_reports_unknown_state_migrations_within_shared_budget(self):
         self._prepare_current_release()
