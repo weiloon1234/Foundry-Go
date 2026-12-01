@@ -4,6 +4,10 @@ type pendingSubscription struct {
 	subscription *subscriptionState
 	frames       []historyFrame
 	bytes        int
+	// generation is the fan-out stream generation at reservation; lost marks a
+	// chain gap seen since then. Either makes the handoff a resync.
+	generation uint64
+	lost       bool
 }
 
 func (c *connectionState) reservePendingLocked(subscription *subscriptionState) {
@@ -11,6 +15,9 @@ func (c *connectionState) reservePendingLocked(subscription *subscriptionState) 
 		c.pending = make(map[subscriptionKey]*pendingSubscription)
 	}
 	pending := &pendingSubscription{subscription: subscription}
+	if c.hub.cluster != nil {
+		pending.generation = c.hub.cluster.streamGeneration
+	}
 	c.pending[subscription.key] = pending
 	h := c.hub
 	connections := h.pendingSubscribers[subscription.key]
@@ -75,7 +82,7 @@ func (h *Hub) releasePresenceScopeLocked(key subscriptionKey) {
 		delete(h.cluster.dirty, key)
 	}
 }
-func (c *connectionState) bufferPendingLocked(pending *pendingSubscription, response Response, data []byte) {
+func (c *connectionState) bufferPendingLocked(pending *pendingSubscription, response Response, data []byte, position framePosition) {
 	for _, frame := range pending.frames {
 		if frame.response.MessageID == response.MessageID {
 			return
@@ -86,6 +93,6 @@ func (c *connectionState) bufferPendingLocked(pending *pendingSubscription, resp
 		c.cancel()
 		return
 	}
-	pending.frames = append(pending.frames, historyFrame{response: response, data: data})
+	pending.frames = append(pending.frames, historyFrame{response: response, data: data, position: position})
 	pending.bytes += len(data)
 }

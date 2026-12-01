@@ -84,7 +84,7 @@ func TestPendingBuffersAndHistoryAreBoundedAndReleased(t *testing.T) {
 			t.Fatal(err)
 		}
 		response := Response{Version: ProtocolVersion, Type: EventResponse, Channel: channel.ID(), MessageID: id}
-		c.bufferPendingLocked(c.pending[key], response, []byte(`{}`))
+		c.bufferPendingLocked(c.pending[key], response, []byte(`{}`), framePosition{})
 	}
 	if len(c.pending[key].frames) > config.OutboundQueue || c.ctx.Err() == nil {
 		t.Fatal("pending admission queue grew without disconnect")

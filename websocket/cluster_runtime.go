@@ -44,12 +44,14 @@ type clusterState struct {
 	config   ClusterConfig
 	key      ClusterKey
 	instance InstanceID
-	topic    pubsub.Channel
 	// Lifecycle fields below are protected by Hub.mu.
 	started   bool
 	ready     chan struct{}
 	startErr  error
 	streaming bool
+	// streamGeneration counts lost fan-out streams. A subscription whose
+	// reservation predates the current generation cannot prove its handoff.
+	streamGeneration uint64
 	// dirty holds active presence scopes awaiting an authority refresh by the
 	// presence worker; wake signals it without blocking the receive loop.
 	dirty map[subscriptionKey]struct{}
@@ -75,7 +77,7 @@ const (
 
 // NewDistributed creates a hub and binds it to the supplied cluster adapter and policy.
 func NewDistributed(registry *Registry, authentication *foundryhttp.Authentication, config Config, backend ClusterBackend, cluster ClusterConfig, opts ...Option) (*Hub, error) {
-	hub, err := New(registry, authentication, config, opts...)
+	hub, err := newHub(registry, authentication, config, true, false, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +92,7 @@ func NewDistributed(registry *Registry, authentication *foundryhttp.Authenticati
 // scopes or socket ownership. Use the exact same channel and cluster policies as
 // the socket servers. Stop publication before closing the borrowed Redis client.
 func NewPublisher(registry *Registry, config Config, backend ClusterBackend, cluster ClusterConfig, opts ...Option) (*Publisher, error) {
-	hub, err := newHub(registry, nil, config, false, opts)
+	hub, err := newHub(registry, nil, config, false, false, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -110,9 +112,13 @@ func (h *Hub) configureCluster(backend ClusterBackend, config ClusterConfig) err
 	if config.Buffer.PayloadBytes < base64.StdEncoding.EncodedLen(h.config.MaxFrameBytes)+2048 {
 		return safeerror.NewFault(fault.Invalid, "cluster fan-out buffer cannot hold its encoded frame")
 	}
-	retention := 2 * config.ConnectionTTL
+	if err := validateHistoryBudget(h.registry.ordered, config.MaxHistoryScopes, config.MaxHistoryBytes, clusterScopeBytes); err != nil {
+		return err
+	}
+	retention, history := 2*config.ConnectionTTL, false
 	for _, channel := range h.registry.ordered {
 		retention = max(retention, channel.replay.TTL)
+		history = history || channel.replay.Messages > 0
 	}
 	limits := ClusterLimits{Connections: config.MaxConnections, ConnectionsPerSubject: config.MaxConnectionsPerSubject, Subscriptions: h.config.MaxSubscriptions, PresenceMembers: h.config.MaxPresenceMembers, MemberBytes: h.config.MaxMemberBytes, FrameBytes: h.config.MaxFrameBytes, ConnectionTTL: config.ConnectionTTL, Retention: retention}
 	metadata, err := json.Marshal(struct {
@@ -123,11 +129,7 @@ func (h *Hub) configureCluster(backend ClusterBackend, config ClusterConfig) err
 		return err
 	}
 	sum := sha256.Sum256(metadata)
-	key, err := NewClusterKey(config.Namespace, hex.EncodeToString(sum[:]), limits)
-	if err != nil {
-		return err
-	}
-	topic, err := pubsub.NewChannel(config.Namespace, "realtime", 1, "fanout")
+	key, err := NewClusterKey(config.Namespace, hex.EncodeToString(sum[:]), limits, history)
 	if err != nil {
 		return err
 	}
@@ -136,7 +138,8 @@ func (h *Hub) configureCluster(backend ClusterBackend, config ClusterConfig) err
 		return err
 	}
 	h.clusterPresence = make(map[subscriptionKey]PresenceSnapshot)
-	h.cluster = &clusterState{backend: backend, config: config, key: key, topic: topic, instance: instance, ready: make(chan struct{}), dirty: make(map[subscriptionKey]struct{}), wake: make(chan struct{}, 1), exclusions: make(map[MessageID]ConnectionID)}
+	h.chains = make(map[subscriptionKey]*chainState)
+	h.cluster = &clusterState{backend: backend, config: config, key: key, instance: instance, ready: make(chan struct{}), dirty: make(map[subscriptionKey]struct{}), wake: make(chan struct{}, 1), exclusions: make(map[MessageID]ConnectionID)}
 	return nil
 }
 
@@ -436,7 +439,7 @@ func (h *Hub) subscribeCluster(ctx context.Context) (pubsub.Stream, <-chan struc
 			return err
 		}
 		var err error
-		stream, err = state.backend.Subscribe(ctx, []pubsub.Channel{state.topic}, state.config.Buffer)
+		stream, err = state.backend.Subscribe(ctx, []pubsub.Channel{state.key.Topic()}, state.config.Buffer)
 		if err != nil {
 			return err
 		}
@@ -473,7 +476,7 @@ func (h *Hub) closeStream(stream pubsub.Stream, rawDone <-chan struct{}) error {
 // Presence changes only mark scopes for the presence worker, so a burst never
 // waits on authority round trips. Invalid envelopes are dropped and counted.
 func (h *Hub) receiveStream(ctx context.Context, stream pubsub.Stream) error {
-	topic, maximum := h.cluster.topic, h.cluster.config.Buffer.PayloadBytes
+	topic, maximum := h.cluster.key.Topic(), h.cluster.config.Buffer.PayloadBytes
 	for {
 		var message pubsub.Message
 		// A panic in the adapter ends this stream like any other stream error.
@@ -507,6 +510,10 @@ func (h *Hub) streamLost(cause error) {
 	h.mu.Lock()
 	h.cluster.streaming = false
 	h.degraded = true
+	// Live frames may have been lost: a handoff that began before this point
+	// cannot be proven, and every chain takes the position of its next frame.
+	h.cluster.streamGeneration++
+	h.unanchorChainsLocked()
 	retain := h.cluster.config.RetainConnectionsOnGap
 	closed := 0
 	if !retain && !h.closing {
@@ -526,6 +533,10 @@ func (h *Hub) streamRestored() {
 	h.mu.Lock()
 	h.cluster.streaming = true
 	h.degraded = false
+	if h.cluster.config.RetainConnectionsOnGap {
+		// Retained subscriptions missed whatever was published during the gap.
+		h.resyncHistoryLocked(resyncStreamGap)
+	}
 	// Presence changes published during the gap were missed: refresh every
 	// active scope from the authority. Live memberships renew by heartbeat.
 	for key := range h.clusterPresence {

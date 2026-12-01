@@ -67,6 +67,9 @@ type Hub struct {
 	historyBytes    int64
 	presence        map[subscriptionKey]map[MemberID]*presenceMember
 	clusterPresence map[subscriptionKey]PresenceSnapshot
+	// chains are the live chains a distributed hub follows, one per scope an
+	// active subscription needs; see cluster_chain.go.
+	chains map[subscriptionKey]*chainState
 }
 
 type hubCounters struct {
@@ -105,9 +108,13 @@ func WithLogger(logger *slog.Logger) Option {
 // New validates the registry, authentication bindings and resource bounds and creates a
 // local hub.
 func New(registry *Registry, authentication *foundryhttp.Authentication, config Config, opts ...Option) (*Hub, error) {
-	return newHub(registry, authentication, config, true, opts)
+	return newHub(registry, authentication, config, true, true, opts)
 }
-func newHub(registry *Registry, authentication *foundryhttp.Authentication, config Config, inbound bool, opts []Option) (*Hub, error) {
+
+// newHub builds a hub. inbound admits sockets; localHistory checks the local
+// history budget, which a distributed hub or publisher replaces by the cluster
+// estimate of configureCluster because it keeps no history of its own.
+func newHub(registry *Registry, authentication *foundryhttp.Authentication, config Config, inbound, localHistory bool, opts []Option) (*Hub, error) {
 	if registry == nil || len(registry.channels) == 0 {
 		return nil, safeerror.NewFault(fault.Invalid, "WebSocket hub requires a registry")
 	}
@@ -148,8 +155,10 @@ func newHub(registry *Registry, authentication *foundryhttp.Authentication, conf
 	if int64(config.MaxConnections)*int64(config.DeduplicationEntries)*64 > 1<<30 {
 		return nil, safeerror.NewFault(fault.Invalid, "WebSocket deduplication budget exceeds its bound")
 	}
-	if err := validateHistoryBudget(registry.ordered, config.MaxHistoryScopes, config.MaxHistoryBytes, localScopeBytes); err != nil {
-		return nil, err
+	if localHistory {
+		if err := validateHistoryBudget(registry.ordered, config.MaxHistoryScopes, config.MaxHistoryBytes, localScopeBytes); err != nil {
+			return nil, err
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	metrics := make(map[ChannelID]*channelCounters, len(registry.channels))
@@ -238,6 +247,7 @@ func (h *Hub) completeLocked() {
 		clear(h.broadcasts)
 		h.historyBytes = 0
 		clear(h.clusterPresence)
+		clear(h.chains)
 		close(h.done)
 	}
 }

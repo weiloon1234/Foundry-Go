@@ -32,12 +32,16 @@ func (c ReplayConfig) Validate() error {
 }
 
 // historyFrame is a retained event. rev is a hub-local counter that orders
-// events across scopes; it is never sent. Pending frames carry no rev.
+// events across scopes; it is never sent. A pending frame carries the position
+// its envelope named instead.
 type historyFrame struct {
 	response Response
 	data     []byte
 	expires  time.Time
 	rev      uint64
+	// position is the frame's place in its scope's live chain; only frames
+	// that arrived through a distributed hub's fan-out carry one.
+	position framePosition
 }
 
 // scopeHistory is the retained history of one scope, oldest first. Entries leave
@@ -352,7 +356,7 @@ func (c *connectionState) deliverReplayedLocked(response Response, data []byte, 
 // routePublicationLocked visits only indexed subscribers of the publication's
 // exact room, or of every key in its channel for a broadcast. A generation mark
 // delivers once per connection despite overlapping whole-channel/room keys.
-func (h *Hub) routePublicationLocked(response Response, data []byte, except ConnectionID) {
+func (h *Hub) routePublicationLocked(response Response, data []byte, except ConnectionID, position framePosition) {
 	h.routeGeneration++
 	generation := h.routeGeneration
 	excluded := h.connections[except]
@@ -384,7 +388,7 @@ func (h *Hub) routePublicationLocked(response Response, data []byte, except Conn
 		}
 		for connection, pending := range connections {
 			if connection != excluded {
-				connection.bufferPendingLocked(pending, response, data)
+				connection.bufferPendingLocked(pending, response, data, position)
 			}
 		}
 	}

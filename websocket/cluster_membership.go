@@ -2,19 +2,18 @@ package websocket
 
 import (
 	"context"
-	"slices"
 	"time"
 
-	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
-	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
-func (c *connectionState) joinCluster(ctx context.Context, subscription *subscriptionState, data []byte, count int) ([]historyFrame, PresenceSnapshot, error) {
+// joinCluster joins the authority and, for a channel with history, reads the
+// scope's history in the same call. resume is the position of a resume request.
+func (c *connectionState) joinCluster(ctx context.Context, subscription *subscriptionState, data []byte, count int, resume *MessageID) (clusterRead, PresenceSnapshot, error) {
 	h := c.hub
 	state := h.cluster
 	var presence PresenceSnapshot
-	var history []historyFrame
+	var read clusterRead
 	err := h.clusterCall(ctx, func(ctx context.Context) error {
 		membership := ClusterMembership{Scope: subscription.key.scope(), Subject: subscription.subjectID, Presence: subscription.member != "", Data: data}
 		var err error
@@ -38,34 +37,22 @@ func (c *connectionState) joinCluster(ctx context.Context, subscription *subscri
 				return err
 			}
 		}
-		if count > 0 {
-			frames, err := state.backend.WebSocketHistory(ctx, state.key, subscription.key.channel, subscription.channel.replay)
+		if subscription.channel.replay.Messages > 0 {
+			// One read inside the join, also for replay: 0 (it returns the head and
+			// the chain anchors in a constant number of commands).
+			request := HistoryRequest{Scope: subscription.key.scope(), Policy: subscription.channel.replay, Count: count}
+			if resume != nil {
+				request.Resume = *resume
+			}
+			result, err := state.backend.WebSocketHistory(ctx, state.key, request)
 			if err != nil {
 				return err
 			}
-			if len(frames) > subscription.channel.replay.Messages {
-				return safeerror.NewFault(fault.Invalid, "cluster replay exceeds its count bound")
+			if read, err = h.decodeClusterRead(ctx, subscription, request, result); err != nil {
+				return err
 			}
-			bytes := 0
-			for _, frame := range frames {
-				bytes += len(frame)
-				if bytes > subscription.channel.replay.Bytes {
-					return safeerror.NewFault(fault.Invalid, "cluster replay exceeds its byte bound")
-				}
-				frame = slices.Clone(frame)
-				response, err := h.decodePublication(ctx, frame)
-				if err != nil {
-					return err
-				}
-				if response.Channel != subscription.key.channel {
-					return safeerror.NewFault(fault.Invalid, "cluster replay crossed channel boundaries")
-				}
-				if reaches(response, subscription.key) {
-					history = append(history, historyFrame{response: response, data: frame})
-				}
-			}
-			if len(history) > count {
-				history = history[len(history)-count:]
+			if len(read.frames) > count && resume == nil {
+				read.frames = read.frames[len(read.frames)-count:]
 			}
 		}
 		if subscription.member != "" || replaced {
@@ -74,7 +61,7 @@ func (c *connectionState) joinCluster(ctx context.Context, subscription *subscri
 		}
 		return nil
 	})
-	return history, presence, err
+	return read, presence, err
 }
 
 // isMembershipConflict inspects an adapter error with the bounded walker; it

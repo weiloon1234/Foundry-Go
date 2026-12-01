@@ -378,13 +378,13 @@ type historyBarrier struct {
 }
 
 func (b *historyBarrier) unblock() { b.once.Do(func() { close(b.release) }) }
-func (b *historyBarrier) WebSocketHistory(ctx context.Context, k ws.ClusterKey, ch ws.ChannelID, p ws.ReplayConfig) ([][]byte, error) {
+func (b *historyBarrier) WebSocketHistory(ctx context.Context, k ws.ClusterKey, r ws.HistoryRequest) (ws.HistoryResult, error) {
 	b.enter.Do(func() { close(b.entered) })
 	select {
 	case <-b.release:
-		return b.ClusterBackend.WebSocketHistory(ctx, k, ch, p)
+		return b.ClusterBackend.WebSocketHistory(ctx, k, r)
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return ws.HistoryResult{}, ctx.Err()
 	}
 }
 

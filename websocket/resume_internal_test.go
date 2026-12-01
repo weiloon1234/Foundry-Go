@@ -244,7 +244,7 @@ func TestPendingSubscriptionsBufferEvenWhenTheConnectionWasReachedThroughAnActiv
 			t.Fatal(err)
 		}
 		h.mu.Lock()
-		h.routePublicationLocked(response, data, except)
+		h.routePublicationLocked(response, data, except, framePosition{})
 		h.mu.Unlock()
 	}
 	send(ConnectionID{}) // a broadcast reaches the active key and both pending ones

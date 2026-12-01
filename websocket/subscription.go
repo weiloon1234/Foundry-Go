@@ -65,6 +65,10 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 	}
 	c.hub.mu.Lock()
 	err := check()
+	if err == nil && c.hub.cluster != nil && channel.replay.Messages > 0 && !c.hub.cluster.streaming {
+		// The read could not be joined to live frames while the fan-out stream is down.
+		err = codeFailure(Unavailable)
+	}
 	if err == nil {
 		c.reservePendingLocked(subscription)
 	}
@@ -87,11 +91,11 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 		return Response{}, err
 	}
 	joined = true
-	var history []historyFrame
+	var clusterRead clusterRead
 	var presence PresenceSnapshot
 	if c.hub.cluster != nil {
 		subscription.clusterJoined = true // An uncertain join still needs compensation.
-		history, presence, err = c.joinCluster(ctx, subscription, data, replayCount)
+		clusterRead, presence, err = c.joinCluster(ctx, subscription, data, replayCount, request.Resume)
 		if err != nil {
 			return Response{}, err
 		}
@@ -120,17 +124,15 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 		changed = &MemberFrame{ID: subscription.member, Data: member.data, Connections: len(member.connections)}
 	}
 	var read historyRead
-	if c.hub.cluster == nil {
-		read = c.hub.readHistoryLocked(key, channel.replay, request.Resume, replayCount)
+	distributed := c.hub.cluster != nil && channel.replay.Messages > 0
+	var handoff handoffResult
+	if distributed {
+		handoff = c.hub.verifyHandoffLocked(key, clusterRead, pending)
+		read = c.hub.distributedRead(clusterRead, handoff)
 	} else {
-		read = historyRead{status: SubscriptionFresh, frames: history}
-		if request.Resume != nil {
-			// Distributed history is not read by position yet: a resume cannot be proven.
-			read.status, read.reason = SubscriptionResync, resyncNotRetained
-			if channel.replay.Messages == 0 {
-				read.reason = resyncNoHistory
-			}
-		}
+		// A local hub reads its own history; a channel without history answers
+		// fresh, or resync (no_history) to a resume, without any read.
+		read = c.hub.readHistoryLocked(key, channel.replay, request.Resume, replayCount)
 	}
 	response := Response{Type: Subscribed, ID: request.ID, Channel: request.Channel, Room: request.Room, Status: read.status, Head: read.head}
 	if channel.member != nil {
@@ -161,12 +163,12 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 			replayed = append(replayed, data)
 			bytes += int64(len(data))
 		}
-		for _, frame := range pending.frames {
+		for _, frame := range pendingFrames(distributed, handoff, pending) {
 			bytes += int64(len(frame.data))
 		}
 		// A resume or a replay that does not fit the queues answers resync
 		// instead of disconnecting the subscriber by its own replay.
-		if (request.Resume != nil || len(read.frames) > 0) && !c.fitsLocked(1+len(read.frames)+len(pending.frames), bytes) {
+		if (request.Resume != nil || len(read.frames) > 0) && !c.fitsLocked(1+len(read.frames)+len(pendingFrames(distributed, handoff, pending)), bytes) {
 			read.status, read.reason = SubscriptionResync, resyncBudget
 			response.Status = read.status
 			if encoded, err = c.hub.encode(response); err != nil {
@@ -176,6 +178,16 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 		}
 	}
 	c.enqueueLocked(encoded)
+	if distributed {
+		// A verified outcome anchors each chain at its last verified frame; a
+		// resync anchors at the last buffered frame, as the client's reload covers
+		// everything up to the answer.
+		anchoring := handoff.frames
+		if read.status == SubscriptionResync {
+			anchoring = pending.frames
+		}
+		c.hub.anchorChainsLocked(key, clusterRead, anchoring)
+	}
 	if read.status == SubscriptionResync {
 		// The subscription is live from now; the client reloads its state, which
 		// covers every event published before this answer.
@@ -184,7 +196,7 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 		for i, frame := range read.frames {
 			c.deliverReplayedLocked(frame.response, replayed[i], read.status == SubscriptionResumed)
 		}
-		for _, frame := range pending.frames {
+		for _, frame := range pendingFrames(distributed, handoff, pending) {
 			c.deliverPublicationLocked(frame.response, frame.data)
 		}
 		if read.status == SubscriptionResumed {
@@ -198,6 +210,35 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 		c.hub.applyPresenceLocked(key, presence)
 	}
 	return Response{}, nil
+}
+
+// pendingFrames are the live frames buffered since reservation that the answer
+// delivers after the replay: a local hub delivers all of them (its read and its
+// publications are one step); a distributed hub those its handoff verified.
+func pendingFrames(distributed bool, handoff handoffResult, pending *pendingSubscription) []historyFrame {
+	if distributed {
+		return handoff.frames
+	}
+	return pending.frames
+}
+
+// distributedRead turns a validated adapter read and its handoff verification
+// into the answer: the adapter's verdict first, then the handoff.
+func (h *Hub) distributedRead(read clusterRead, handoff handoffResult) historyRead {
+	answer := historyRead{head: read.head}
+	switch {
+	case read.verdict == ResumeNotRetained:
+		answer.status, answer.reason = SubscriptionResync, resyncNotRetained
+	case read.verdict == ResumeAfterBroadcast:
+		answer.status, answer.reason = SubscriptionResync, resyncBroadcast
+	case !handoff.ok:
+		answer.status, answer.reason = SubscriptionResync, handoff.reason
+	case read.verdict == ResumeAccepted:
+		answer.status, answer.frames = SubscriptionResumed, read.frames
+	default:
+		answer.status, answer.frames = SubscriptionFresh, read.frames
+	}
+	return answer
 }
 
 // countResyncLocked counts a resync answer under its single reason, for the hub
@@ -279,4 +320,5 @@ func (h *Hub) unindexSubscriptionLocked(c *connectionState, key subscriptionKey)
 			delete(h.channelKeys, key.channel)
 		}
 	}
+	h.pruneChainsLocked(key)
 }

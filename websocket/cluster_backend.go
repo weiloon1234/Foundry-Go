@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -78,21 +80,35 @@ func (l ClusterLimits) Validate() error {
 }
 
 // ClusterKey binds an adapter address to the cluster's policy fingerprint and authority
-// limits.
+// limits. It also carries the two facts every backend call needs: whether the
+// namespace has history and the namespace's fan-out topic.
 type ClusterKey struct {
 	address keyaddress.Address
 	policy  string
 	limits  ClusterLimits
+	history bool
+	topic   pubsub.Channel
 }
 
-// NewClusterKey validates and binds a namespace, policy fingerprint and cluster
-// authority limits.
-func NewClusterKey(namespace keyspace.Namespace, policy string, limits ClusterLimits) (ClusterKey, error) {
+// clusterTopic builds the namespace's fan-out topic. NewClusterKey and the hub
+// use this one function.
+func clusterTopic(namespace keyspace.Namespace) (pubsub.Channel, error) {
+	return pubsub.NewChannel(namespace, "realtime", 1, "fanout")
+}
+
+// NewClusterKey validates and binds a namespace, policy fingerprint, cluster
+// authority limits and the history gate: history is true exactly when some
+// channel of the registry retains replay.
+func NewClusterKey(namespace keyspace.Namespace, policy string, limits ClusterLimits, history bool) (ClusterKey, error) {
 	address, err := keyaddress.New(namespace, "realtime", "cluster")
 	if err != nil {
 		return ClusterKey{}, err
 	}
-	key := ClusterKey{address, policy, limits}
+	topic, err := clusterTopic(namespace)
+	if err != nil {
+		return ClusterKey{}, err
+	}
+	key := ClusterKey{address, policy, limits, history, topic}
 	return key, key.Validate()
 }
 
@@ -103,6 +119,9 @@ func (k ClusterKey) Validate() error {
 	}
 	if !validDigest(k.policy) {
 		return safeerror.NewFault(fault.Invalid, "invalid WebSocket cluster policy fingerprint")
+	}
+	if err := k.topic.Validate(); err != nil {
+		return err
 	}
 	return k.limits.Validate()
 }
@@ -123,6 +142,13 @@ func (k ClusterKey) Policy() string { return k.policy }
 
 // Limits returns the cluster authority bounds.
 func (k ClusterKey) Limits() ClusterLimits { return k.limits }
+
+// History reports whether some channel of the registry retains replay, the
+// history gate that selects an adapter's program and metadata layout.
+func (k ClusterKey) History() bool { return k.history }
+
+// Topic returns the namespace's fan-out topic.
+func (k ClusterKey) Topic() pubsub.Channel { return k.topic }
 func validDigest(s string) bool {
 	if len(s) != 64 {
 		return false
@@ -198,10 +224,117 @@ type ClusterBackend interface {
 	// WebSocketMembers returns presence members and connection counts, excluding expired
 	// leases.
 	WebSocketMembers(context.Context, ClusterKey, Scope) (PresenceSnapshot, error)
-	// WebSocketAppend retains a channel publication within the replay policy's bounds.
-	WebSocketAppend(context.Context, ClusterKey, ChannelID, ReplayConfig, []byte) error
-	// WebSocketHistory reads retained channel publications under the replay policy.
-	WebSocketHistory(context.Context, ClusterKey, ChannelID, ReplayConfig) ([][]byte, error)
+	// WebSocketPublish appends a publication to its scope's history within the
+	// replay policy's bounds and publishes its fan-out envelope to the key's topic
+	// in the same atomic step: either both happened or neither did. A refusal that
+	// proves nothing was appended or published is wrapped by NotApplied.
+	WebSocketPublish(context.Context, ClusterKey, PublishRequest) (PublishResult, error)
+	// WebSocketHistory reads the retained history of one scope: a fresh replay of
+	// the newest events or the events after a resume position.
+	WebSocketHistory(context.Context, ClusterKey, HistoryRequest) (HistoryResult, error)
+}
+
+// HistoryEntry is one retained event of a scope.
+type HistoryEntry struct {
+	MessageID MessageID
+	// Revision is internal ordering; it is never sent to a client.
+	Revision uint64
+	// Frame is the canonical event frame, the bytes the envelope carries.
+	Frame []byte
+}
+
+// EnvelopeTemplate is the fan-out envelope of a history publication, built only
+// by package websocket. The adapter publishes Head followed by Tail filled with
+// the epoch, the revision and the previous revision of the scope.
+type EnvelopeTemplate struct {
+	// Head is the envelope as the hub's marshaller produces it, without its
+	// closing brace.
+	Head string
+	// Tail is `,"epoch":"%s","rev":%s,"prev_rev":%s}`: exactly three %s verbs.
+	Tail string
+}
+
+// Fill returns the complete envelope for the given epoch, revision and previous
+// revision, exactly as the adapter publishes it.
+func (e EnvelopeTemplate) Fill(epoch string, revision, previous uint64) []byte {
+	return []byte(e.Head + fmt.Sprintf(e.Tail, epoch, strconv.FormatUint(revision, 10), strconv.FormatUint(previous, 10)))
+}
+
+// PublishRequest is one atomic append-and-publish of a history channel.
+type PublishRequest struct {
+	Scope  Scope
+	Policy ReplayConfig
+	// MessageID identifies the event; an adapter refuses an id its scope retains.
+	MessageID MessageID
+	// Frame is the history entry and the envelope's frame.
+	Frame []byte
+	// MaxScopes is the per-channel cap on scopes with retained history. It is an
+	// argument of the call and not part of the pinned policy.
+	MaxScopes int
+	// Envelope is published to ClusterKey.Topic.
+	Envelope EnvelopeTemplate
+}
+
+// PublishResult reports the position a publication took in its scope.
+type PublishResult struct {
+	// Epoch is the namespace incarnation, 32 lowercase hexadecimal digits.
+	Epoch string
+	// Revision orders the event; PrevRevision is the revision of the scope's
+	// newest retained entry before it, 0 when there was none.
+	Revision, PrevRevision uint64
+	// Evicted counts scopes evicted by the cap in this call (0 or 1).
+	Evicted int
+	// Repaired reports that an invalid scope was deleted in this call.
+	Repaired bool
+}
+
+// ResumeVerdict is the answer of a history read to a resume request.
+type ResumeVerdict uint8
+
+const (
+	// ResumeNotRequested is the verdict of a fresh read.
+	ResumeNotRequested ResumeVerdict = iota
+	// ResumeAccepted means the position is retained and the entries after it are returned.
+	ResumeAccepted
+	// ResumeNotRetained means the position is not retained in the scope.
+	ResumeNotRetained
+	// ResumeAfterBroadcast means a channel-wide broadcast was appended after the position.
+	ResumeAfterBroadcast
+)
+
+// HistoryRequest reads one scope's history.
+type HistoryRequest struct {
+	Scope  Scope
+	Policy ReplayConfig
+	// Count is the replay count of a fresh read; 0 for a resume or replay: 0.
+	Count int
+	// Resume is the position of a resume; the zero value means a fresh read.
+	Resume MessageID
+}
+
+// HistoryResult is the answer of a history read.
+type HistoryResult struct {
+	// Epoch is empty when the namespace has no epoch; every other field is then zero or empty.
+	Epoch   string
+	Verdict ResumeVerdict
+	// Head is the newest retained event of Scope, zero if none; ScopeRevision is its revision.
+	Head          MessageID
+	ScopeRevision uint64
+	// WholeRevision is the newest retained revision of the channel's whole-channel
+	// scope (equal to ScopeRevision for that scope).
+	WholeRevision uint64
+	// Entries are ascending by revision; empty unless the verdict is ResumeAccepted
+	// or the read was fresh.
+	Entries []HistoryEntry
+}
+
+// NotApplied marks an adapter error as a definite refusal: nothing was appended
+// or published, so NotPublished reports it and a retry cannot duplicate.
+func NotApplied(err error) error {
+	if err == nil {
+		return nil
+	}
+	return safeerror.Retain(err, &notPublished{err})
 }
 
 // ValidateClusterOperation checks context cancellation and cluster key validity before
