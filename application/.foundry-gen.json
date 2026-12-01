@@ -3,6 +3,6 @@
   "files": {
     "browser_guard_settings_foundry.gen.go": "00d83c504ccde3bd8c0f7aa9f65231c07dfaecb632b65ca53a042c52cd027ca1",
     "encryption_key_settings_foundry.gen.go": "c72070f0fdb60495ea17f14707f112b928dcf1b98d4d7848e18e4deedd63fc99",
-    "settings_foundry.gen.go": "9202812982dd59a9f6be6c19b6fba8b5ae72ba23f052efd27623b9ff97a097b8"
+    "settings_foundry.gen.go": "79211ef000738ed6807a34c17f6cb0dddf9234d4a2b7e5f75c2ab161eb23c1e4"
   }
 }

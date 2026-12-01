@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// legacyUpdateLocks requires the new lock at explicit zero-based statement
+// legacyUpdateLocks requires the update lock at explicit zero-based statement
 // positions, then adapts only those locks for comparison with frozen records.
 func legacyUpdateLocks(t *testing.T, capture *goldenCapture, positions ...int) string {
 	t.Helper()

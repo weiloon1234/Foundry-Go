@@ -277,7 +277,7 @@ func writePivots(ctx context.Context, tx *database.Tx, p *relationPlan, source u
 			kind = querycore.ForceDeleteModel
 		}
 		selected := pivotLinks(p, sourceKey, desired, false)
-		// Single-target operations retain equality predicates, matching the old API.
+		// Single-target operations retain equality predicates.
 		selected = pivotWhere(p.join.pivot, pivotKeyPredicate(pivotColumn(table, p.join.first.Column), []pivotWriteKey{sourceKey}, false), pivotKeyPredicate(pivotColumn(table, p.join.second.Column), desired, false))
 		out.detached, err = changePivots(ctx, tx, selected, kind, nil, limit, hooked)
 		return out, err

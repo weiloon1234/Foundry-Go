@@ -42,7 +42,7 @@ func routeWithTimeout[P any](r Route[P], timeout time.Duration) Route[P] {
 	return r
 }
 
-// WithBodyLimit replaces the kernel MaxBodyBytes ceiling for this route only,
+// routeWithBodyLimit replaces the kernel MaxBodyBytes ceiling for this route only,
 // for example to accept large uploads without raising the server-wide default.
 // It must be positive and at most MaxRouteBodyBytes. Typed endpoints still apply
 // their own payload limits, such as EndpointLimits.Multipart.Bytes.

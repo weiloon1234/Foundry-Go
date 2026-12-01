@@ -76,7 +76,7 @@ func (d *RouteDocumentation) clone() *RouteDocumentation {
 	return &result
 }
 
-// WithDocumentation returns a route documented with a copy of documentation.
+// routeWithDocumentation returns a route documented with a copy of documentation.
 // A later call replaces the earlier documentation.
 func routeWithDocumentation[P any](r Route[P], documentation RouteDocumentation) Route[P] {
 	if r.err == nil {

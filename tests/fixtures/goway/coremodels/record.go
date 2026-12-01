@@ -1,4 +1,4 @@
-// Package coremodels exercises production column declarations without changing the Stage 1 golden schema.
+// Package coremodels exercises production column declarations without changing the golden schema.
 package coremodels
 
 import (

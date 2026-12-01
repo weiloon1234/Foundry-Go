@@ -24,7 +24,7 @@ var (
 )
 
 // This consumer example is compile-checked. A PostgreSQL-connected instance is
-// required to execute it; real driver acceptance belongs to milestone 04's gate.
+// required to execute it.
 func Example_databaseTransaction() {
 	run := func(ctx context.Context, db *database.DB, expected int64) error {
 		return db.Transaction(ctx, func(tx *database.Tx) error {

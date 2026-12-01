@@ -15,7 +15,7 @@ const PasswordConfirmationMiddlewareID MiddlewareID = "foundry.password-confirma
 // authenticated by this browser guard. It rejects the request with
 // auth.ConfirmationRequired (HTTP 403) unless the current session re-entered its
 // password within the window, checked against the session store's clock. Install
-// it with WithActorMiddleware. A confirmation route re-verifies the password
+// it with ActorMiddleware. A confirmation route re-verifies the password
 // (auth.PasswordLogin.Confirm) and then calls session.Sessions.ConfirmCurrent.
 func (b *BrowserSessions[M, K]) RequirePasswordConfirmation(within time.Duration) Middleware {
 	return DefineMiddleware(PasswordConfirmationMiddlewareID, func(next stdhttp.Handler) (stdhttp.Handler, error) {

@@ -56,13 +56,13 @@ func SignedAuthenticatedRouteURL[P, S any](r SignedAuthenticatedRoute[P, S], ctx
 	return SignedRouteURL(r.signed, ctx, origin, path, expires)
 }
 
-// WithPermanentLinks explicitly permits links without expiry; see SignedRoute.
+// signedAuthenticatedRouteWithPermanentLinks explicitly permits links without expiry; see SignedRoute.
 func signedAuthenticatedRouteWithPermanentLinks[P, S any](r SignedAuthenticatedRoute[P, S]) SignedAuthenticatedRoute[P, S] {
 	r.signed = ConfigureSignedRoute(r.signed, PermanentLinks())
 	return r
 }
 
-// WithIgnoredParameters declares unauthenticated query parameters; see SignedRoute.
+// signedAuthenticatedRouteWithIgnoredParameters declares unauthenticated query parameters; see SignedRoute.
 func signedAuthenticatedRouteWithIgnoredParameters[P, S any](r SignedAuthenticatedRoute[P, S], names ...string) SignedAuthenticatedRoute[P, S] {
 	r.signed = ConfigureSignedRoute(r.signed, IgnoredParameters(names...))
 	return r

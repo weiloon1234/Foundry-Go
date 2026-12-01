@@ -100,7 +100,7 @@ func (b *BrowserSessions[M, K]) StopImpersonating(ctx context.Context, impersona
 
 // RefuseImpersonation returns actor-stage middleware that rejects impersonation
 // sessions with auth.ImpersonationForbidden (HTTP 403) before decoding. Install
-// it with WithActorMiddleware on routes that change credentials, email, MFA
+// it with ActorMiddleware on routes that change credentials, email, MFA
 // factors or the account itself.
 func (b *BrowserSessions[M, K]) RefuseImpersonation() Middleware {
 	return DefineMiddleware(ImpersonationRefusalMiddlewareID, func(next stdhttp.Handler) (stdhttp.Handler, error) {

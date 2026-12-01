@@ -81,13 +81,13 @@ func (e SignedAuthenticatedEndpoint[P, Q, B, S, R]) URL(ctx context.Context, ori
 	return e.signed.URL(ctx, origin, path, query, expires)
 }
 
-// WithPermanentLinks explicitly permits links without expiry; see SignedRoute.
+// signedAuthenticatedEndpointWithPermanentLinks explicitly permits links without expiry; see SignedRoute.
 func signedAuthenticatedEndpointWithPermanentLinks[P, Q, B, S, R any](e SignedAuthenticatedEndpoint[P, Q, B, S, R]) SignedAuthenticatedEndpoint[P, Q, B, S, R] {
 	e.signed = ConfigureSigned(e.signed, PermanentLinks())
 	return e
 }
 
-// WithIgnoredParameters declares unauthenticated query parameters; see SignedEndpoint.
+// signedAuthenticatedEndpointWithIgnoredParameters declares unauthenticated query parameters; see SignedEndpoint.
 func signedAuthenticatedEndpointWithIgnoredParameters[P, Q, B, S, R any](e SignedAuthenticatedEndpoint[P, Q, B, S, R], names ...string) SignedAuthenticatedEndpoint[P, Q, B, S, R] {
 	e.signed = ConfigureSigned(e.signed, IgnoredParameters(names...))
 	return e

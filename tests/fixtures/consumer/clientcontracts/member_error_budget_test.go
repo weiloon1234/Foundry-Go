@@ -34,7 +34,7 @@ type CollectionBudgetDetails struct {
 }
 
 // The native gate compiles each client from exactly its server's limits. These
-// are temporary contracts, independent of the published cohort.
+// are per-test contracts, independent of the published cohort.
 func memberErrorBudgetClients(t *testing.T, dir string) http.Handler {
 	t.Helper()
 	const unionRoot = "foundry.test/consumer/clientcontracts_test.UnionBudgetDetails"

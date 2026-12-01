@@ -65,13 +65,13 @@ func ValidateSigned[P, Q, B, R any](e SignedEndpoint[P, Q, B, R]) error {
 	return nil
 }
 
-// WithPermanentLinks explicitly permits links without expiry; see SignedRoute.
+// signedEndpointWithPermanentLinks explicitly permits links without expiry; see SignedRoute.
 func signedEndpointWithPermanentLinks[P, Q, B, R any](e SignedEndpoint[P, Q, B, R]) SignedEndpoint[P, Q, B, R] {
 	e.signer.policy.permanent = true
 	return e
 }
 
-// WithIgnoredParameters declares unauthenticated query parameters removed before
+// signedEndpointWithIgnoredParameters declares unauthenticated query parameters removed before
 // verification. They cannot collide with the endpoint's declared query fields.
 func signedEndpointWithIgnoredParameters[P, Q, B, R any](e SignedEndpoint[P, Q, B, R], names ...string) SignedEndpoint[P, Q, B, R] {
 	policy, err := e.signer.policy.withIgnored(names)

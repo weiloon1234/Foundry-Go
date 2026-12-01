@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// Compiled in Lane B; executed against isolated PostgreSQL by the lead.
+// Runs against isolated PostgreSQL.
 func TestTerminalLifecycleLookupPruneAndExplain(t *testing.T) {
 	db := postgres.Isolate(t).Open(t)
 	ctx := t.Context()

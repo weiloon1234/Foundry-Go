@@ -33,7 +33,7 @@ func AdmitExport(ctx context.Context, limiter MemberLimiter, id model.ID[mutator
 }
 
 // MemberMiddleware accepts the application's concrete model-key resolver. Use
-// WithActorMiddleware when the resolver reads the authenticated model.
+// ActorMiddleware when the resolver reads the authenticated model.
 func MemberMiddleware(limiter MemberLimiter, resolve func(*stdhttp.Request) (model.ID[mutatorqueries.Member], error)) foundryhttp.Middleware {
 	return foundryhttp.RateLimit(limiter, resolve)
 }

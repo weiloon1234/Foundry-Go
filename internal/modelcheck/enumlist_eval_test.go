@@ -188,7 +188,7 @@ func TestEvaluationDecidesEveryForm(t *testing.T) {
 		{"JSON containment on a column that is not a collection", `status <@ '["draft"]'::jsonb`, "status", false, status, "unreadable unreadable unreadable"},
 		{"jsonb_typeof of a column that is not a collection", `jsonb_typeof(status) = 'array'`, "status", false, status, "unreadable unreadable unreadable"},
 
-		// The review's probes of the third-wave delta review, with the result the rulings give.
+		// Probes with the result the rulings give.
 		// A definite NULL is not other data (T01 to T06): IS TRUE, IS FALSE and IS UNKNOWN
 		// of an expression that is NULL for a case, and the constants.
 		{"T01 IS TRUE of a CASE with no ELSE", `(CASE WHEN status = 'draft' THEN true END) IS TRUE`, "status", false, status, "true false false"},

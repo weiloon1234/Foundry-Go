@@ -281,7 +281,7 @@ func TestRedisQuarantineExpiredWorkflowDeletionBelongsToGroup(t *testing.T) {
 	}
 }
 
-// R3 F3: completed completion/callback facts are never replaced by quarantine.
+// Completed completion/callback facts are never replaced by quarantine.
 func TestRedisQuarantineCompletedSpecialMembersFailClosed(t *testing.T) {
 	for _, role := range []string{"completion", "catch", "finally", "missing-completion"} {
 		t.Run(role, func(t *testing.T) {

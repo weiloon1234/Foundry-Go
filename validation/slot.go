@@ -41,7 +41,7 @@ func (s Slot[P]) Value(ctx context.Context) (P, error) {
 
 // Provide derives the slot's value from the check context and the input at this
 // level, then runs rules with that value available to their contexts. For HTTP,
-// attach it with WithValidation so derive can read path parameters while the
+// attach it with http.ValidateInput so derive can read path parameters while the
 // rules select body fields. derive is an application callback: its error is an
 // execution failure, never a rejection or an absent value. The value is visible
 // only to this subtree and only for the current check.

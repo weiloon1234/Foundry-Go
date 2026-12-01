@@ -10,7 +10,7 @@ import (
 )
 
 // Upsert inserts or applies a conflict policy. Skipped rows return an omitted value.
-// Like the old upsert API, it transforms inputs but skips per-model hooks and observers.
+// It transforms inputs but skips per-model hooks and observers.
 // Example: orm.Upsert(ctx,db,Users.Query(),policy,orm.Set(Users.Email, "ada@example.test")).
 func Upsert[M any](ctx context.Context, writer database.Transactor, q Query[M], policy Conflict[M], assignments ...Assignment[M]) (value.Optional[M], error) {
 	items, err := insertMany(ctx, writer, q.state, [][]Assignment[M]{assignments}, &policy.state)

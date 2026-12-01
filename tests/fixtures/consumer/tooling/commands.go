@@ -1,4 +1,4 @@
-// Package tooling demonstrates milestone 23 through the public consumer API.
+// Package tooling demonstrates command tooling through the public consumer API.
 package tooling
 
 import (
