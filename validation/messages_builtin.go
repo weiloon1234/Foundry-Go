@@ -25,7 +25,6 @@ var builtinMessages = [...]builtinMessage{
 	{"foundry.after", "{{attribute}} must be after {{other}}.", "other", "text", ""},
 	{"foundry.after_now", "{{attribute}} must be in the future.", "", "", ""},
 	{"foundry.after_or_equal", "{{attribute}} must be at or after {{other}}.", "other", "text", ""},
-	{"foundry.after_or_equal_now", "{{attribute}} must not be in the past.", "", "", ""},
 	{"foundry.after_or_equal_today", "{{attribute}} must be today or later.", "", "", ""},
 	{"foundry.after_today", "{{attribute}} must be after today.", "", "", ""},
 	{"foundry.alpha", "{{attribute}} must contain only letters.", "", "", ""},
