@@ -247,7 +247,8 @@ Operators can expect this:
   again.
 - When the reply to `EXEC` is lost the call fails as an unknown outcome; the block
   ran completely or not at all, and at most one extra rotation follows.
-- Several hubs that make their first call together can each load the script and
+- Callers that make their first call together (several processes, or several
+  connections or callers of one process) can each load the script and
   rotate the epoch. An event published between two rotations reaches the connected
   subscribers live and is not retained, so a resume across it answers `resync`. This
   happens once per script text per server start.
@@ -287,8 +288,9 @@ needs nothing in Redis. It needs no new Redis feature or permission.
 carries layout 2. A hub or publisher that meets layout-1 metadata (written by the
 previous release) fails with `websocket.PolicyConflict` whose message names the
 layout, and writes nothing; `Hub.Start` is terminal. A process of the previous
-release that meets layout-2 metadata fails its calls with an invalid-state error
-and writes nothing. So the two releases cannot be mixed in one namespace, and a
+release that meets layout-2 metadata fails its calls with `fault.Invalid`, message
+`stored Redis WebSocket state is corrupt`, and writes nothing. Nothing is corrupt:
+do not repair or delete that state. So the two releases cannot be mixed in one namespace, and a
 rollback needs a fresh namespace or the layout-2 metadata to expire. Deploy under a
 new realtime namespace, switching the publishers (workers, schedulers, command-line
 tools) together with the hubs, or stop every hub and publisher of the previous
@@ -306,10 +308,20 @@ the release will use and set the history limits if the sizing in the
 [channel guide](websocket.md#history-limits) requires it; then deploy under a new
 namespace or stop the previous release and wait for its metadata to expire. Until
 then a new hub fails to start with `PolicyConflict`, and running processes of the
-previous release keep refreshing the old metadata. A publisher-only process learns of the layout at its first
+previous release keep refreshing the old metadata. The same cutover applies when a
+later release changes a channel's `ReplayConfig`, for example to fit the limits
+after the construction error; changing only `MaxHistoryScopes` or `MaxHistoryBytes`
+needs none. A publisher-only process learns of the layout at its first
 publication.
 
 ## History settings and counters
+
+A distributed hub and a publisher read the pair on `ClusterConfig`, which in a
+configured application is `Cluster.MaxHistoryScopes` and `Cluster.MaxHistoryBytes` of
+the Redis realtime connection (`cluster.max_history_scopes` and
+`cluster.max_history_bytes`). They ignore the pair on `websocket.Config`
+(`realtime.config.max_history_*`), which a local hub reads and which must still be in
+range.
 
 `ClusterConfig.MaxHistoryScopes` (default 1,024, 1 to 262,144) caps the scopes with
 retained history per channel. It travels with each publication and is not part of
@@ -319,8 +331,17 @@ its own value, and Redis holds at most the largest value any publisher uses.
 budget: construction refuses a registry whose worst case, the sum over channels with
 history of `MaxHistoryScopes` times `Bytes + 512 x Messages + 1 KiB`, exceeds it. The
 [channel guide](websocket.md#history-limits) has the message, the ways out and the
-sizing table. A channel's history never holds more than that product. Redis stores at most
+sizing table. The product is an estimate that startup validation uses (512 bytes
+per message and 1 KiB per scope are allowances, measured once), not a bound Redis
+enforces. What is enforced is `ReplayConfig` per scope (messages, frame bytes and
+TTL) and `MaxHistoryScopes` per channel. Redis stores at most
 four keys per scope, one index key per channel and one epoch key per namespace.
+
+Only the two limits are free to change with a deploy. A channel's `ReplayConfig` is
+part of the namespace policy fingerprint, so lowering it (the way out of the
+construction error that changes the channel) is a policy change that needs the
+cutover of [rolling deploys](#rolling-deploys-and-cutover) or an expired
+namespace; until then a new hub fails to start with `PolicyConflict`.
 
 `Hub.Snapshot()` and `ChannelSnapshot` report `Resumed`, `ResumeReplayed`, the
 `Resyncs` counters by reason, `HistoryEvictions` and `ScopeRepairs`. The process that

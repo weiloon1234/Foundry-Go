@@ -184,7 +184,7 @@ background context inside a callback.
 Redis [pub/sub is at-most-once](https://redis.io/docs/latest/develop/pubsub/#delivery-semantics):
 messages can be lost during interruption. The framework's bounded queue and explicit
 termination make local loss observable; they cannot recover messages Redis never
-delivered. [Bounded WebSocket replay](websocket-distributed.md) is available; durable recovery remains deferred. Pub/sub does not promise an outbox, delivery receipts, global
+delivered. [Bounded WebSocket replay](websocket-distributed.md) and resumable subscriptions are available; durable recovery (the event log) remains deferred. Pub/sub does not promise an outbox, delivery receipts, global
 ordering across publishers, or exactly-once processing.
 
 Redis database numbers [do not isolate pub/sub](https://redis.io/docs/latest/develop/pubsub/#database--scoping).

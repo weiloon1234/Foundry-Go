@@ -53,7 +53,12 @@ alongside it.
   `cluster.max_history_bytes`). Construction refuses a registry whose history worst
   case exceeds `MaxHistoryBytes` and names the channel and the ways out; this
   replaces the fixed 256 MiB check of the local hub, and the local estimate now also
-  counts the stored payload.
+  counts the stored payload. Breaking for a literal: a `websocket.Config` or
+  `websocket.ClusterConfig` composed as a struct literal must set both fields, because
+  zero is out of range and refused at construction; a configuration that starts from
+  `DefaultConfig` or `DefaultClusterConfig`, and a configured application, is
+  unaffected. A local hub reads `Config`'s pair; a distributed hub and a publisher
+  read `ClusterConfig`'s pair and only range-check `Config`'s.
 - Redis: a namespace whose registry has a channel with history uses layout 2
   (per-scope keys, an `epoch` key and a `layout` field in the metadata) and requires
   Redis 7 and `publish` on the namespace's fan-out channel; it needs no new ACL
@@ -82,7 +87,8 @@ Consumer migration:
 5. An application with a channel with history: set `MaxHistoryScopes` or
    `MaxHistoryBytes` when the sum over its history channels of
    `Bytes + 512 x Messages + 1 KiB` exceeds 256 KiB (the construction error says
-   so); ensure Redis 7 and the `publish` grant; and cut over: deploy under a new
+   so; the two limits are not part of the namespace policy, so changing them needs no
+   cutover, but lowering a channel's `ReplayConfig` is a policy change and does); ensure Redis 7 and the `publish` grant; and cut over: deploy under a new
    realtime namespace and switch publishers together with the hubs, or stop every hub
    and publisher of the previous release and wait for its metadata to expire (the
    larger of twice the connection TTL and the longest replay TTL), then start the
@@ -1490,7 +1496,7 @@ and additive; see [assets and SPA routing](guides/http-assets.md).
 | WebSocket protocol | Retain the declared protocol version and frozen transport fixtures. A version change requires explicit negotiation/migration; do not silently reinterpret messages. Handshake tickets are an additive opt-in: frames are unchanged by them, the exported protocol description gains `ticket_subprotocol_prefix`, and hubs without `WithTickets` reject a ticket with 401. Ticket issuance needs the token migration `000004_create_tickets`. |
 | Job payload `Version` | Keep handlers for retained producer versions until queued, delayed, retried and workflow work has drained or been deliberately migrated. |
 | Job envelope transport version | Format 3 (`jobs.CurrentEnvelopeVersion`) is the only accepted and emitted format; trace is optional. Convert v0.22.x format-1/2 data in queues, workflows, outbox rows and failed-job archives before activating v0.23.0. See [envelope activation requirements](guides/job-trace-rollout.md). |
-| WebSocket history layout | An application with a channel that declares history stores per-scope history in Redis layout 2; layout 2 and the previous layout refuse each other without writing (the new release reports `PolicyConflict` naming the layout, the previous release an invalid-state error), so deploy under a new realtime namespace or wait for the old metadata to expire. An application without such a channel keeps its previous layout. See [resumable subscriptions](#resumable-realtime-subscriptions--protocol-2-manifest-14). |
+| WebSocket history layout | An application with a channel that declares history stores per-scope history in Redis layout 2; layout 2 and the previous layout refuse each other without writing (the new release reports `PolicyConflict` naming the layout; the previous release fails its calls with `fault.Invalid`, message `stored Redis WebSocket state is corrupt`, although nothing is corrupt and nothing is written, so do not repair it), so deploy under a new realtime namespace or wait for the old metadata to expire. An application without such a channel keeps its previous layout. See [resumable subscriptions](#resumable-realtime-subscriptions--protocol-2-manifest-14). |
 | WebSocket cluster policy | The namespace policy fingerprint includes cluster limits such as `MaxConnections` (default now 65,536). During a rolling upgrade, pin the previous value on new processes or deploy the new release under a new realtime namespace; mixed fingerprints are rejected as `PolicyConflict`. Fan-out envelopes stay readable by earlier releases: excluding the sender (`RelayToOthers`, `ExceptConnection` of a local connection) adds no envelope field. Excluding a connection on another instance does, and earlier releases stop their hub on such an envelope, so `ClusterConfig.ExcludeRemoteConnections` stays off (such publications fail with `fault.Invalid`) until every instance runs this release; alternatively deploy under a new namespace. This release drops a single envelope it cannot read instead of stopping. |
 | Redis cache entries | Tagged cache payloads store their snapshot fingerprint. Entries written by an earlier release are misses that the next write replaces; for a rolling upgrade shared by old and new processes, deploy the new release under a new cache namespace. |
 | Redis rate-limit buckets | Fixed windows start at a per-key phase. Retired version-1 buckets are rejected without writes or automatic replacement. Use a new rate-limit namespace when old and new processes overlap; `Clear` is the explicit repair path for an owned address. See [Redis bucket validation and repair](guides/rate-limiting.md#redis-authority) and [typed namespaces](guides/rate-limiting.md). |

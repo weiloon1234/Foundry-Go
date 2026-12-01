@@ -18,7 +18,8 @@
   retention bounds, at a local hub restart and when Redis history is lost or replaced.
 - For a channel with history on Redis, appending to history and publishing the live envelope is one script
   call, so an unknown outcome did both or neither; a hub checks a per-scope chain and pushes `resync` on a lost
-  frame, an incarnation change or a stream loss. A Redis restart, `SCRIPT FLUSH` and a release that changes
+  frame, an incarnation change or, with `RetainConnectionsOnGap`, a stream loss (otherwise a stream loss closes
+  the connections with 1013). A Redis restart, `SCRIPT FLUSH` and a release that changes
   the websocket script each make every resume answer `resync` once.
 - Breaking: manifest version 14 carries realtime protocol 2 (`responses.resync`, `subscription_statuses`);
   version 13 and version 14 readers reject each other's manifests.
@@ -33,6 +34,9 @@
   `websocket.NotApplied` marks an adapter refusal as definite. A replay that does not fit the connection's
   budgets answers `resync` instead of disconnecting the consumer, and room replay no longer filters one
   channel-wide bucket.
+- Breaking: `websocket.Config` and `websocket.ClusterConfig` gain `MaxHistoryScopes` and `MaxHistoryBytes`, and
+  zero is out of range: a configuration composed as a struct literal must set both, while one that starts from
+  `DefaultConfig` or `DefaultClusterConfig` (and a configured application) is unaffected.
 - New settings `MaxHistoryScopes` (default 1,024) and `MaxHistoryBytes` (default 256 MiB) on `websocket.Config`
   and `websocket.ClusterConfig`, with generated keys `realtime.config.max_history_*` and `cluster.max_history_*`.
   Construction refuses a registry whose history worst case exceeds `MaxHistoryBytes`, naming the channel and
@@ -40,7 +44,7 @@
 - Redis: a namespace whose registry has a channel with history uses layout 2 (per-scope keys, an `epoch` key,
   a `layout` metadata field) and needs Redis 7 and `publish` on the fan-out channel; no new ACL command, tool
   generation or re-render is needed. Layout 2 and the previous layout refuse each other without writing (the new
-  release reports `PolicyConflict` naming the layout). A namespace without such a channel keeps its Redis state and commands.
+  release reports `PolicyConflict` naming the layout; the previous release fails its calls with `fault.Invalid`, message `stored Redis WebSocket state is corrupt`, though nothing is corrupt: do not repair it). A namespace without such a channel keeps its Redis state and commands.
 - Consumer migration: regenerate the client and reload open tabs; replace `Version: 1` frames in tests with
   `websocket.ProtocolVersion`; read `subscribe()` as a result object, remove `replay` on channels without
   history and make handlers of channels with history return an idempotent promise that covers their work;

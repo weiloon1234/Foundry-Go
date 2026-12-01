@@ -142,7 +142,9 @@ channel's rooms for a broadcast), not every connection.
 
 `websocket.ExceptConnection(id)` skips live delivery to one connection, and
 `Incoming.RelayToOthers(outgoing)` relays a client event to every subscriber except
-its sender ("to others"); recent replay still includes the event. Trusted
+its sender ("to others"); recent replay still includes the event, so the excluded
+connection can receive it as `replayed: true` on a later resubscribe or resume that
+starts before it. Trusted
 publication, presence inspection and disconnect operations share
 `Config.MaxOperations` (default 1024), separate from socket capacity: callers wait
 briefly for a slot and then receive `fault.Overloaded` (HTTP 503) instead of an
@@ -338,7 +340,7 @@ responses; reusing one does not prevent a second execution. A subscribe may carr
 [resumable subscriptions](#resumable-subscriptions)), never both; `resume` is
 valid only on subscribe.
 
-Server response types are `subscribed`, `unsubscribed`, `ack`, `error`, `event`,
+Server response types are `subscribed`, `unsubscribed`, `ack`, `accepted`, `error`, `event`,
 `resync` and the three presence changes. Every response has `v: 2`. Replies carry the
 request `id`, channel and optional room. Events carry the declared event and
 `message_id`. `subscribed` always carries `status` (`fresh`, `resumed` or
@@ -375,11 +377,14 @@ A client never sees a cursor, counter or epoch; the position it sends is the
 
 History is kept per scope: one room, or the whole channel (events published with
 `Broadcast`) as a scope of its own. `ReplayConfig` bounds each scope, so traffic
-in one room cannot evict another room's events: `Messages` (1 to 1,024), `Bytes`
+in one room cannot evict another room's events: `Messages` (1 to 1,024, and no more than `Config.DeduplicationEntries` and
+`OutboundQueue - 1`, which is 255 at the defaults), `Bytes`
 (1 to 4 MiB) and `TTL` (1 ms to 24 hours, whole milliseconds). A zero
 configuration keeps nothing. Entries leave a scope oldest first by count, bytes
 or TTL, or the whole scope leaves at once, so while an event is retained every
-later event of its scope is too. The `replay` integer of a subscribe and
+later event of its scope is too. A room's plain `replay` merges the whole-channel
+scope with the room's own events in publication order, while `resume` replays
+only the room's own scope (a broadcast after the resume id answers `resync`). The `replay` integer of a subscribe and
 `resume` read the same history. An event whose encoded frame exceeds
 `ReplayConfig.Bytes` is refused at publication.
 
@@ -396,7 +401,7 @@ Every `subscribed` carries a `status`:
 - `resync`: the server cannot prove the above. The subscription is established
   and live from now, nothing is replayed, and the client reloads its state.
 
-`head` is the id of the latest event the subscription's scope retains at the
+`head` is the id of the most recent event the subscription's scope retains at the
 read, and is absent when the scope retains none. On `resumed` it is the last
 replayed event, or the resume id when nothing was missed. A room's `head` is
 never a broadcast. It tells the client where the stream stood when it
@@ -471,12 +476,13 @@ accepted and answers `resync`. On a channel without history a `resume` answers
 ### History limits
 
 Each scope is bounded by its `ReplayConfig`. Two more bounds apply to the
-whole hub, on `websocket.Config` and, for a distributed hub, on
-`websocket.ClusterConfig`:
+whole hub. A local hub reads them from `websocket.Config`; a distributed hub and a
+publisher read them from `websocket.ClusterConfig` and ignore `Config`'s pair, which
+must still be in range:
 
 - `MaxHistoryScopes` (default 1,024, 1 to 262,144) caps the scopes with
   retained history per channel, the whole-channel scope included. A scope
-  created beyond it evicts the scope whose newest event expires first.
+  created beyond it evicts the scope whose most recent event expires first.
 - `MaxHistoryBytes` (default 256 MiB, 1 MiB to 64 GiB) is the budget for the
   retained history of every channel.
 
@@ -484,7 +490,10 @@ In a configured application these are `Settings.Realtime.Config.MaxHistoryScopes
 and `MaxHistoryBytes` (`realtime.config.max_history_scopes` and
 `realtime.config.max_history_bytes`) and, for the Redis realtime connection,
 `Cluster.MaxHistoryScopes` and `Cluster.MaxHistoryBytes` of
-`infrastructure.RealtimeConnectionSettings`.
+`infrastructure.RealtimeConnectionSettings` (`cluster.max_history_scopes` and
+`cluster.max_history_bytes`), which is the pair a distributed hub and a publisher
+use. Set the pair that your hub reads: raising `realtime.config.max_history_bytes`
+has no effect on a hub on the Redis connection.
 
 Construction (`websocket.New`, `websocket.NewDistributed`,
 `websocket.NewPublisher`) refuses a registry whose worst case exceeds
@@ -494,8 +503,14 @@ a distributed hub and a publisher, and `2 x Bytes + 512 x Messages + 1 KiB` for 
 local hub, which also holds the decoded payload of each event. The error names
 the channel with the largest worst case, never a room, and the ways out: lower
 `ReplayConfig.Bytes` or `Messages` of that channel, lower `MaxHistoryScopes`, or
-raise `MaxHistoryBytes`. At the defaults a distributed deployment fits when the
-estimates of all its channels with history sum to at most 256 KiB:
+raise `MaxHistoryBytes`. `MaxHistoryScopes` and `MaxHistoryBytes` are not part of
+the namespace policy and change with an ordinary deploy. A channel's `ReplayConfig`
+is part of it, so on a deployed distributed namespace lowering it needs the cutover
+of the [distributed guide](websocket-distributed.md#rolling-deploys-and-cutover).
+The estimate is used for this startup check and is not a bound that is enforced;
+`ReplayConfig` bounds each scope and `MaxHistoryScopes` each channel. At the
+defaults a distributed deployment fits when the estimates of all its channels with
+history sum to at most 256 KiB. The table is the distributed estimate:
 
 | `ReplayConfig` of one channel | Per scope | Worst case at 1,024 scopes | Largest `MaxHistoryScopes` for 256 MiB |
 | --- | --- | --- | --- |

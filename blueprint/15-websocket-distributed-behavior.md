@@ -64,8 +64,12 @@ replay and observability were reviewed against `src/websocket/mod.rs` and
 `src/kernel/websocket.rs`. Go reuses the accepted auth, typed room/DTO, Redis pub/sub,
 rate limiter, native HTTP, lifecycle and callback-ownership components. Redis authority
 operations live in one bounded script; no namespace reset or automatic mutation retry
-is exposed. Deliberate recovery policy: a live subscription gap terminates the hub
-rather than claiming continuous fan-out; restart/reconnect explicitly. Safe presence
+is exposed. Deliberate recovery policy: only a policy conflict or a failed initial
+subscription terminates the hub; a later loss of the fan-out stream marks it
+degraded and resubscribes, and the hub never claims continuous fan-out across the
+gap (it closes local connections with 1013, or with `RetainConnectionsOnGap` keeps
+them and pushes `resync` on channels with history). This text predates the
+resumable-subscriptions change and was corrected to what the code does. Safe presence
 DTOs refresh on joins, with authorization refreshed independently. Resumable
 subscriptions bounded by retention were added after this milestone; the event log
 across arbitrary downtime remains deferred to milestone 25.

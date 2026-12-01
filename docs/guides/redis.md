@@ -414,9 +414,14 @@ A registry with such a channel stores per-scope history in Redis (see the
 needs this:
 
 - **Redis 7 or newer.** The history script checks permissions with
-  `redis.acl_check_cmd` before it writes. On a server without it, or for a user
-  without a permission the script needs, the hub fails at `Hub.Start` and a
-  publication is refused as not published.
+  `redis.acl_check_cmd` before it writes. `Hub.Start` checks only the Redis
+  version and the `publish` permission on the fan-out topic; without either the hub
+  fails at `Hub.Start`. The write commands (`zadd`, `zrem`, `hset`, `hdel`,
+  `pexpire`, `del` on the scope, index, epoch, metadata and connections keys) are
+  checked by a publication of a channel with history, so a missing write permission
+  shows as every such publication refused as not published, with the hub marked
+  degraded. A publisher-only process never calls `Start` and learns of any missing
+  grant at its first publication.
 - **Commands.** Everything the script uses, and the `multi`, `exec`, `discard`,
   `del`, `eval` and `evalsha` of the script load, is in the deployment tooling's
   command list, plus `publish` on the namespace's fan-out channel. No new command,
@@ -434,7 +439,7 @@ needs this:
 
 Each script text the adapter loads occupies the server's script cache: the
 websocket script is about 36 KB per text, one text per namespace and history gate
-per framework release, next to the 25 scripts the framework shares by digest. Earlier
+per framework release, next to the 24 other scripts the framework shares by digest. Earlier
 releases' copies stay until the server restarts or `SCRIPT FLUSH` runs. A restart,
 a `SCRIPT FLUSH` and a release that changes the script each make every resume
 answer `resync` once. Run `SCRIPT FLUSH` after replacing the data of a running

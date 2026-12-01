@@ -89,7 +89,7 @@ prove that a browser may perform an operation. The server still evaluates curren
 permissions and resource policies.
 
 Regenerate saved manifests, OpenAPI and TypeScript with the same framework pin.
-The current reader accepts only version 14; earlier manifests must be regenerated.
+This release's reader accepts only version 14; earlier manifests must be regenerated.
 For the earlier guard metadata change, see the
 [upgrade note](../compatibility.md#any-of-route-guards-manifest-10).
 
@@ -1162,7 +1162,13 @@ The handle of a channel with history owns the state a resume depends on:
   reports each cause (`"fresh"`, `"resync"`, `"live_resync"`, `"handler_failed"`,
   `"overflow"`), once per cause even while the handle is already unsynced. Events
   that arrive while it is unsynced are held and applied in order, one at a time,
-  after `synced`.
+  after `synced`. Nothing reaches an `on.*` handler of a channel with history until
+  the handle is synced, so an application that never calls `synced(token)` (and does
+  not use `followRealtime`) receives no event. The held events are bounded by
+  the server's `DeduplicationEntries` (default 256, `limits.deduplication_entries` in
+  the manifest): one more makes the handle unsynced with `"overflow"` and drops the
+  held events, so load and call `synced` promptly. In `followRealtime` an overflow
+  ends the attempt.
 - `syncToken(options)` waits for the handlers in flight and returns a token;
   `synced(token)` declares the loaded state current and throws `RealtimeError`
   `stale_sync` if any cause happened since the token was taken. A handler that
@@ -1181,7 +1187,9 @@ The handle of a channel with history owns the state a resume depends on:
   arrives with no handler registered counts as processed and moves the position.
 - `position` is the id of the last event of the handle's own scope whose handlers
   all completed, and is offered only while the handle is synced (otherwise
-  `undefined`). After `"resumed"` it is the id that was sent, until a newer event
+  `undefined`), and it is `undefined` while synced when no event has completed
+  since a `"fresh"` answer on a scope that retains nothing (the answer has no
+  `head`). After `"resumed"` it is the id that was sent, until a newer event
   completes. After `"fresh"` or `"resync"` it is the answer's `head` only once
   `synced(token)` succeeded. A broadcast never becomes a room handle's position.
   After `unsubscribe` or `close()` it keeps the value it had if the handle was
@@ -1239,12 +1247,19 @@ closing or an abort of `signal`: an application error (open, load, attach) uncha
 anything else as a `RealtimeError` whose code is `connect_timeout`,
 `subscribe_timeout`, `load_timeout`, `settle_timeout`, `unstable`, `overflow` or the
 reason the connection stopped (`closed`, `malformed`, `listen_failed` and the like).
-`timeouts` are `connect`, `subscribe`, `load`, `settle` and `stable` (15,000,
+A refused subscribe (`forbidden`, `unauthenticated`, `unavailable`) arrives as a
+`RealtimeError` carrying the server's code, and the loop retries with backoff: a
+permanent refusal does not end `followRealtime`, so the application aborts `signal`.
+When the same `onError` is also passed to `createRealtime`, as in the block, that
+client reports its own errors (a malformed frame, a failed send) there as they
+happen, and the loop reports the error that ended the attempt: one failure can be
+seen in both.
+`timeouts` (each a safe integer below 2,147,483,647) are `connect`, `subscribe`, `load`, `settle` and `stable` (15,000,
 15,000, 30,000, 30,000 and 10,000 ms by default), `backoff` is `base` and `max` (250
 and 30,000 ms) and `maxReloads` is 5. `followRealtime` validates them when called
 and rejects at once with a `RealtimeError` unless every timeout and `backoff.base`
 is at least 1, `backoff.max` is at least `backoff.base` and `maxReloads` is at least
-1. Reloads are spaced by the same delay as reconnects; the delay and the reload
+1. `maxReloads` counts the reloads after the first load of an attempt. Reloads are spaced by the same delay as reconnects; the delay and the reload
 count return to their start only after a connection stayed synced for
 `timeouts.stable`, and after `maxReloads` unsync-induced loads without that, the
 attempt ends with `unstable` and reconnects. A load or handler that ignores its
@@ -1253,7 +1268,7 @@ starts, so it cannot write after a newer load; it stalls the loop instead.
 
 Without the loop, a manual resume follows the same rules: keep the handle's
 `position`, resubscribe with it, and load under a token unless the answer is
-`"resumed"`:
+`"resumed"` (`Updates` is declared in the `realtime-room` block above):
 
 <!-- compiled-source: tests/fixtures/consumer/clientcontracts/testdata/realtime-lifecycle.ts#realtime-manual-resume -->
 ```typescript
@@ -1279,6 +1294,13 @@ export async function syncUpdatesOnce(
   }
 }
 ```
+
+The block syncs once, and its `onUnsynced` listener stays registered on success (it is
+removed only on failure), so a second call on the same handle adds another listener.
+After the first sync the caller repeats `syncToken`, the load and `synced(token)`
+whenever `onUnsynced` fires, and again when `synced` throws `stale_sync` (a cause
+happened during the load); events stay held until it does. `followRealtime` does this
+for the application, with the spacing and `maxReloads` bound above.
 
 `Realtime.closed` is a promise that resolves once, with the first reason the client
 stopped. A replayed frame outside a subscribe's replay window closes the client with
