@@ -459,6 +459,12 @@ What a resume cannot do, stated plainly:
 - A `replayed` event may be one the client already received: after a resubscribe
   on one connection, or a broadcast first received through another room.
   Handlers must be idempotent.
+- A distributed hub can also deliver, once and live, an event at or before the
+  `head` that `subscribed` reported: the answer and the fan-out stream travel
+  separately, so the stream may still carry an event the read already counted.
+  The hub does not hold it back, because another subscription of the same scope
+  that was read earlier may still need it. A client's `position` can then move back
+  to that event, which only makes a later resume replay more events.
 - Order is per scope: every subscriber sees the events of one scope in the order
   they were published, across replay, handoff and live delivery, or receives
   `resync`. No order is promised across scopes, so a room and the whole channel

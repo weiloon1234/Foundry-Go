@@ -156,6 +156,7 @@ func TestAFrameTheReadCoversThatArrivesAfterPromotionGivesNoResyncAndNoDuplicate
 func TestADuplicateAboveTheReadsHeadStillGivesExactlyOneResync(t *testing.T) {
 	rig := newRig(t, "chain-duplicate-floor", nil)
 	p := rig.hub.dial(t, false)
+	rig.f.holdEnvelopes(1) // the test, not the scheduler, decides when the envelope of "before" reaches the hub
 	before := rig.publish(1, "before")
 	answer := p.subscribe(t, "a", rig.orders.ID(), room("1"), &zero) // anchors at the read's head with a floor
 	if answer.Status != ws.SubscriptionFresh {
@@ -163,7 +164,7 @@ func TestADuplicateAboveTheReadsHeadStillGivesExactlyOneResync(t *testing.T) {
 	}
 	second := rig.publish(1, "two")
 	p.expectEvent(t, second, false)
-	rig.f.injectEnvelope(t, rig.f.recorded(t, 0)) // at the floor: covered, so no resync
+	rig.f.deliverHeld(t)                          // at the floor: covered, so no resync
 	p.expectEvent(t, before, false)               // a replay-zero subscriber still sees the covered event once, live
 	rig.f.injectEnvelope(t, rig.f.recorded(t, 1)) // above the floor and not above the last frame: the anomaly
 	p.next(t, ws.ResyncResponse)
@@ -172,6 +173,47 @@ func TestADuplicateAboveTheReadsHeadStillGivesExactlyOneResync(t *testing.T) {
 	p.barrier(t, rig.orders.ID(), room("1"))
 	if resyncs := rig.hub.hub.Snapshot().Resyncs; resyncs.LiveGap != 1 || resyncs.Total() != 1 {
 		t.Fatal("expected exactly one live gap", resyncs)
+	}
+}
+
+// Two subscriptions to one room whose reads are promoted in the opposite order
+// from the one in which they were taken: the chain is anchored by the later
+// read (the higher head), so the earlier read's subscriber has a head below the
+// floor. The envelopes of the events between the heads reach the hub after both
+// promotions. They must be delivered to the lower subscriber (it needs them) and
+// to the higher one (once, live: its answer's head already counted them), with no
+// resync: this is why a frame covered by the anchoring read is still routed.
+func TestReadsPromotedInTheOppositeOrderStillDeliverTheEventsBetweenTheirHeads(t *testing.T) {
+	rig := newRig(t, "chain-opposite-order", nil)
+	low, high := rig.hub.dial(t, false), rig.hub.dial(t, false)
+	pre := rig.publish(1, "pre")
+	rig.settle() // the envelope of "pre" has been processed before any subscription exists
+	gate := rig.f.hold("history", true)
+	low.send(t, ws.Request{Action: ws.Subscribe, ID: "low", Channel: rig.orders.ID(), Room: room("1"), Replay: &zero})
+	<-gate.reached // low's read is computed (head: pre) and not yet joined to the hub
+	rig.f.holdEnvelopes(2)
+	first, second := rig.publish(1, "first"), rig.publish(1, "second")
+	answer := high.subscribe(t, "high", rig.orders.ID(), room("1"), &zero) // read head: second; promoted first, anchors with floor second
+	if answer.Status != ws.SubscriptionFresh || answer.Head != second {
+		t.Fatal("the higher read did not count both events", answer.Status)
+	}
+	gate.release()
+	answer = low.next(t, ws.Subscribed)
+	if answer.Status != ws.SubscriptionFresh || answer.Head != pre {
+		t.Fatal("the lower read does not stop at the earlier head", answer.Status)
+	}
+	rig.f.deliverHeld(t) // both envelopes arrive after both promotions, at or below the floor
+	for _, p := range []*peer{low, high} {
+		p.expectEvent(t, first, false)
+		p.expectEvent(t, second, false)
+	}
+	third := rig.publish(1, "third")
+	for _, p := range []*peer{low, high} {
+		p.expectEvent(t, third, false) // nothing was delivered twice
+		p.barrier(t, rig.orders.ID(), room("1"))
+	}
+	if rig.hub.hub.Snapshot().Resyncs.Total() != 0 {
+		t.Fatal("a covered frame caused a resync", rig.hub.hub.Snapshot().Resyncs)
 	}
 }
 

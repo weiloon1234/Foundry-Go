@@ -565,6 +565,7 @@ func RunHistory(t *testing.T, b ws.ClusterBackend, namespace keyspace.Namespace,
 		for i := range 40 {
 			ids = append(ids, hc.publish(first.hub, 1, strings.Repeat("p", 300)+fmt.Sprint(i)))
 		}
+		hc.settle(second)
 		q := second.dial(t, false)
 		if answer := q.resume(t, "big", hc.orders.ID(), room("1"), ids[0]); answer.Status != ws.SubscriptionResync {
 			t.Fatal("a replay over the budget must answer resync", answer.Status)
@@ -1078,6 +1079,25 @@ func (hc *historyCase) scope(roomID string) ws.Scope {
 // key is the cluster key the hubs of this case announced to the backend.
 func (hc *historyCase) key() ws.ClusterKey { return hc.rec.clusterKey(hc.t) }
 
+// settle returns once hub s has processed every fan-out envelope published
+// before the call: the stream is a FIFO, so a live event of a channel without
+// history that a throwaway subscriber receives was preceded by every earlier
+// envelope. Without it an envelope still queued behind the stream can reach a
+// subscription that was just promoted and be delivered live (it is covered by
+// the read, which does not stop it). The throwaway connection is gone again
+// before settle returns, so counters of connections stay as they were.
+func (hc *historyCase) settle(s *server) {
+	hc.t.Helper()
+	before := s.hub.Snapshot().Connections
+	p := s.dial(hc.t, false)
+	p.subscribe(hc.t, "settle", hc.plain.ID(), room("9"), &zero)
+	id, err := ws.Publish(hc.t.Context(), s.hub, hc.plain, int64(9), hc.plainOut, Payload{"settle"})
+	must(hc.t, err)
+	p.expectEvent(hc.t, id, false)
+	p.close()
+	eventually(hc.t, func() bool { return s.hub.Snapshot().Connections == before })
+}
+
 // probed is the answer of a resume and every event replayed after it.
 type probed struct {
 	answer ws.Response
@@ -1096,6 +1116,7 @@ func (p probed) ids() []ws.MessageID {
 // replayed events, in a quiet moment: it ends the subscription to read them all.
 func (hc *historyCase) probe(s *server, channel ws.ChannelID, roomID *string, position ws.MessageID) probed {
 	hc.t.Helper()
+	hc.settle(s) // an earlier event's envelope must not arrive after the probe's promotion
 	p := s.dial(hc.t, false)
 	result := probed{answer: p.resume(hc.t, "probe", channel, roomID, position)}
 	p.send(hc.t, ws.Request{Action: ws.Unsubscribe, ID: "probe-end", Channel: channel, Room: roomID})
