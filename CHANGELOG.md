@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Breaking: the built-in validation message `validation.after_or_equal_now` is removed. The rule
+  that produced it, `validation.AfterOrEqualNow`, was retired earlier and no rule produces the key, so
+  `validation.MessageDefinitions()` no longer lists it. A catalogue that still carries the key is
+  refused at load as an unknown message key. Fix: delete `after_or_equal_now` from every locale's
+  `validation.json` (the Starter keeps them at `lang/shared/<locale>/validation.json`), run
+  `foundry generate`, and rebuild the client.
+
 ## v0.60.1 — 2026-12-02
 
 - Deploy tools (tools generation 20): a feature unit's start removes the admission receipt, runtime
