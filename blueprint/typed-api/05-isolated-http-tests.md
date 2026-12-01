@@ -100,8 +100,7 @@ Application persistence declarations are shared by validation, schema mapping
 and migration grouping. Temporary-table sessions are discarded on reuse; other
 custom session state uses the existing explicit `Session.Discard` boundary.
 See the [consumer guide](../../docs/guides/isolated-http-tests.md) for ownership,
-retention and complete production HTTP kernel usage. Native verification passed; see the master and
-[T05 evidence](../../docs/evidence/typed-api-t05.json).
+retention and complete production HTTP kernel usage. Native verification passed; see the master.
 
 Application helpers live in `testkit/postgres/application`; lightweight schema
 creation stays in `testkit/postgres` without an infrastructure dependency.

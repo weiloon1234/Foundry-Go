@@ -91,8 +91,7 @@ team/project binding, concrete actor callbacks, existing presence wrappers,
 runner. The named receiver uses a unique existing message-ID receipt and its local
 effect in one actual transaction. The [guide](../../docs/guides/typed-api-workflow.md)
 describes the source contract. Native acceptance and the complete implementation
-[audit](../../docs/guides/typed-api-audit.md) passed, including five confirmed
+audit passed, including five confirmed
 fixes/improvements, final full verification, independent packaged consumers,
 PostgreSQL/races, strict clients, compiler/editor checks, eight fuzz targets and
-controlled native cost measurements. The [record](../../docs/evidence/typed-api-t07.json)
-retains commands, boundaries and source hashes. No release was published.
+controlled native cost measurements. No release was published.

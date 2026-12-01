@@ -122,34 +122,12 @@ Production configuration, deployment and application-specific integration/load
 testing remain the consuming team's responsibility. Live real-account email
 smoke sends remain unverified; local SMTP/TLS and provider contract fixtures are
 covered. Framework acceptance ran on macOS; Linux amd64/arm64 cross-builds passed.
-The subsequent stabilization also verified an independently packaged starter on
-Linux arm64, including integration/race tests and non-root process shutdown.
-Live systemd supervision and the complete framework suite on every Linux
-architecture remain outside that evidence.
 
 ## Verification and maintenance
 
-The [September 27 readiness review](docs/guides/final-readiness-20260927.md)
-records the framework audit, full verification, race/fuzz coverage and independent
-packaged consumers. The later
-[authenticated pagination review](docs/guides/authenticated-pagination-20260928.md)
-records another full verification pass and affected races, compiler/editor checks
-and real generated-client requests on September 28. The
-[improvement program record](docs/guides/improvement-program-20260929.md) covers
-the September 29 audit fixes and parity work with a fresh `make verify`, TypeScript,
-editor and full race pass. The subsequent
-[stabilization review](docs/guides/stabilization-20260929.md) records additional
-auth, retry and cancellation fixes, final `make verify`, affected race suites,
-independent packaged consumers and repeated starter queue-process tests on macOS
-and Linux arm64. The [second independent review](docs/guides/second-review-20260929.md)
-then fixed further defects across every changed area and passed a fresh
-`make verify`, TypeScript, editor and full race pass on its revision. The later
-[acceptance follow-up](docs/guides/second-review-acceptance-20260929.md) passed
-PostgreSQL races, security, fuzzing, packaged consumers and ordinary starter
-verification on macOS/Linux; an additional Linux queue stress timeout still
-prevents complete release acceptance. These are dated evidence
-records for their reviewed source, not guarantees for arbitrary application code
-or future revisions.
+Each verification records the source it reviewed; it does not cover arbitrary
+application code or later revisions. The [release checks](docs/release-checklist.md)
+list the gates to repeat for each release.
 
 For framework development:
 

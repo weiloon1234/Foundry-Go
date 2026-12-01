@@ -554,8 +554,3 @@ Every generated client entry exports the form-binding values and types below:
   - `issues: readonly Issue[]` — issues at this field or below it (or its map's issues for a map entry without its own; hidden on rows of a stale list).
 - `FieldLimits`, `FieldChecks`, `FieldPresentation`, `FieldMessageKey` — limits, pre-submit check state, typed presentation metadata, and the union of request-field label/help message keys.
 - `FormFieldState`, `FieldBinder`, `FormUpdate<V>`, `FormValues<T>`, `BoundFields<T, V, L>`, `BoundField<T, V, L>`, `OperationBodyLabels` — per-form state, binder signature, state updater, form value projection, bound field groups, and the generated label tree.
-
-## What applications change
-
-See [form bindings](../compatibility.md#form-bindings-replace-the-form-controller)
-in the compatibility notes.

@@ -984,6 +984,24 @@ they do not expose legacy `Field`, `Collection` or `Key` descriptor families.
 Lookup diagnostics (`Keyed`, `Unique`, `RelatedUnique`) redact scoped values under
 ordinary, detailed and Go-syntax formatting.
 
+## Compile-footprint rules
+
+Generic ORM types compile once per user type, so an API addition can make every
+importer expensive. Keep these constraints when changing the public surface; the
+footprint tests in `tests/fixtures/goway` enforce the measured ceilings.
+
+| Rule | Constraint |
+| --- | --- |
+| R1 | Keep public generic method sets at most 25 exported methods per type. Private signatures remain subject to reachability checks; the sealed ordered marker is private. |
+| R2 | Keep generic method bodies thin; delegate substantial work to the non-generic core. |
+| R3 | Do not embed heavy generic state in public generic structs; use non-generic state or typed function fields. |
+| R4 | Keep every method signature, including private signatures, restricted to thin types. Enter long-tail SQL families through package functions. |
+| R5 | Extend `internal/querycore` and existing compiler/executor/transaction owners. Hydrate through validated offsets and column scanners. |
+| R6 | Immutable declarations may be package values. Mutable runtime services remain instance-owned and injected; no global registry. |
+| R7 | Exported symbols need documentation and a one-line example; package docs provide recipes. |
+| R8 | Test common usage footprints and generic reachability so an API addition cannot silently make every importer expensive. |
+| R9 | Do not build public generic types from embedding chains. Each type declares its own methods as thin shells over shared helpers; every embedding level recompiles each promoted method, and its pointer wrapper, per instantiation. |
+
 ## Diagnostic redaction
 
 ORM query handles redact retained predicate literals, bound data values,

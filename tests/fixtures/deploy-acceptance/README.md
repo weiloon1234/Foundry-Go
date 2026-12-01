@@ -149,8 +149,7 @@ Prepare, a committed ReplaceIn transaction and a full digest-verified read.
 The short route declares six seconds total. Ordinary deployments keep these
 routes disabled. These public test routes are for the disposable fixture only.
 
-The [B26 acceptance record](../../../docs/evidence/b26-resource-provider-acceptance.md)
-describes controller markers, all scenarios and lead-run commands. The controller
+The controller
 uses production nginx and systemd renderers under the actual service identity.
 It passes the deployment sublimits to the attachment manager and local adapter,
 with no fixture semaphores. Small publications use a managed root on the reserved

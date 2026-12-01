@@ -26,6 +26,10 @@
   `goway_catalogue.py` and their tests), the compile-fail mapping sheet, six evidence TSV files and the
   retired consumer compile-fail originals (160 `invalid.go.txt` inputs and their list); the frozen
   captures stay as the golden corpus of the data layer.
+- Documentation: removed the dated review, audit, acceptance and handoff reports (the `docs/evidence` records, the
+  September 2026 reports and `docs/guides/goway-final-measurements.md`, the three audits in `docs/`, the
+  Go-way data-layer blueprint, the six deploy lane handoffs) and the dated release narratives from the master blueprint and
+  `docs/compatibility.md`. They remain in git history; tag `v0.59.1` is the last tree that carries them.
 
 ## v0.59.1 — 2026-12-02
 
@@ -247,7 +251,7 @@
   binding and redeemer.
   Fix: run `go run github.com/weiloon1234/Foundry-Go/tools/accessmigrate@<release> --dir . ./...`
   while the application is still on the previous release, then repin; it also converts a variable or helper holding `[]http.GuardOption[M]`,
-  and the [compatibility policy](docs/compatibility.md#access-rule) lists what it
+  and the compatibility policy lists what it
   rewrites and, for each shape it leaves for a decision, the recipe.
 - Breaking (startup): a telemetry configuration whose `Alerts.Thresholds.AuthFailures` is
   above half of the collector's `MaxEvents` is refused at startup (and by `telemetry.New`)
@@ -337,7 +341,7 @@
   are stable and listed in the developer tooling guide; the framework's docs check
   fails when a rule names a missing guide anchor. Fix: update any parser of the old
   per-check output (the exit codes are unchanged); see
-  [the compatibility policy](docs/compatibility.md#diagnostic-output-shape).
+  the compatibility policy.
 - `foundry models check` evaluates each enum column's live `CHECK` constraints against
   its enum, without a database: for every case of the `//foundry:enum` behind a model
   field (or `value.Nullable`, `value.JSON`, slice or array of one) it evaluates each
@@ -744,7 +748,7 @@ Measured on the Starter admin portal (all forms converted, production build): th
 bundle grows from 402,614 to 408,983 bytes gzip (+1.58%) and from 1,509,763 to
 1,535,277 bytes raw. Type instantiations grow from 99,857 to 139,292 and types
 from 42,614 to 45,662. The
-[compatibility notes](docs/compatibility.md#form-bindings-replace-the-form-controller)
+compatibility notes
 list what applications change.
 
 ## v0.49.0 — 2026-11-20
@@ -1614,7 +1618,7 @@ adapters are follow-up work; their existing typed functions remain available.
   require proven cleanup before a new reviewed operation. Provider diagnostics
   retain codes and fixed descriptions, never provider free text. Create, update,
   verification, and owned-only deletion passed
-  [live certification](docs/evidence/v037-managed-dns-live-certification.md).
+  live certification.
 - Fixed: disabling framework persistence features retains their migration history
   and checksums. Unrun disabled definitions appear in `disabled_pending` with
   state `pending_feature_disabled`, preserving older deploy parsers. Applied
@@ -1738,7 +1742,7 @@ adapters are follow-up work; their existing typed functions remain available.
   2026-11-15 for the full create and replace matrix and for ranged and seekable
   reads of a 96 MiB object through the attachments seek reader. Large attachment
   policies on R2 no longer fail validation. The live command and recorded results
-  are in [the provider evidence](docs/evidence/b26-resource-provider-acceptance.md#recorded-live-result-2026-11-15).
+  are in the provider evidence.
 - Changed: confinement, wildcard listeners and shared directories require deploy
   tool generation 16 on both the client and host, and the instance keeps that floor
   through rollback and recovery. Update the application's Foundry-Go pin to
@@ -2158,7 +2162,7 @@ adapters are follow-up work; their existing typed functions remain available.
   live conditional create and replace certification both pass. No production
   bypass is provided; policies exceeding that capability are rejected.
   Local and container acceptance do not certify R2. See the
-  [resource and provider acceptance record](docs/evidence/b26-resource-provider-acceptance.md).
+  resource and provider acceptance record.
 
 ## v0.29.0 — 2026-11-13
 
@@ -2682,7 +2686,7 @@ only v0.14.0 clients. There is no old/new client overlap. See the jobs operation
   trailing slashes without changing typed-tail decoding, and asset fallbacks
   retain B30/SPA composition, middleware and confined file transfers.
 - Changed: removed the former two-argument router fallback method. Use the typed
-  declaration API; see [B10 migration](docs/compatibility.md#unmatched-fallbacks-b10).
+  declaration API; see B10 migration.
   Fallback metadata is inspection-only and exports no client operations.
 
 - Fixed: directory-backed HTTP assets observe replaced build directories without
@@ -2719,7 +2723,7 @@ only v0.14.0 clients. There is no old/new client overlap. See the jobs operation
   assignments may need a wrapper. Manifest 10, OpenAPI security alternatives and
   readonly TypeScript metadata preserve branch pairings. Regenerate contracts
   together; version 9 manifests are rejected. See the
-  [compatibility note](docs/compatibility.md#any-of-route-guards-manifest-10).
+  compatibility note.
 - Fixed: policy, permission and hook inspection no longer turns joined,
   classified, projected or incompletely inspected denials into normal negative
   decisions. These remain errors, preventing an authority failure from enabling
@@ -3122,7 +3126,7 @@ packages fell 19.6% (ooo) and 12.9% (Boss Club, whose code also grew); on identi
 Boss Club datatable code the prototype measured −28% compiled functions and −23%
 peak RSS. The framework-owned `devserver` supervises the development build loop.
 This release is breaking; see the entries below, the
-[API migration table](docs/evidence/public-api-migration-20261031.md) and the
+API migration table and the
 [readable-name migration](docs/guides/client-contracts.md#migrating-from-v02-to-v03).
 The first immutable client contract cohort is `contracts-v0.3.0`.
 
@@ -3310,7 +3314,7 @@ The first immutable client contract cohort is `contracts-v0.3.0`.
 This is a breaking change; see the [migration guide](https://github.com/weiloon1234/Foundry-Go/blob/7b364318/docs/guides/orm-migration.md).
 Against the previous main, the 70-model app measured a 72% faster cold build, 76%
 less cache and 78% smaller archives; reads were 11–57% faster with fewer allocations.
-See the [Stage 11 release-candidate measurements](docs/evidence/goway-stage11-measurements.md#final-release-candidate-30578f82).
+See the Stage 11 release-candidate measurements.
 
 ### Known limitations
 
@@ -3318,7 +3322,7 @@ The models-package archive is about 26.8% of the old size in the 70-model synthe
 app and 30% in the consumer fixture, against a 25% goal. At 70 models, median compiler
 RSS is about 5.9 GB against a 5 GB goal. Per-model generic instantiation is a likely
 contributor. ChainBuild is within measurement noise of its pre-4a baseline; its
-strict no-slower target is not established. See the [Stage 11 report](docs/evidence/goway-stage11-measurements.md#final-release-candidate-30578f82).
+strict no-slower target is not established. See the Stage 11 report.
 
 - Preserve custom codec handling of nil interface comparison values without
   escaping compiler containment; cached adapter type mismatches retain their
@@ -3441,7 +3445,7 @@ breaking-change summary above supersedes their coexistence and pending-retiremen
   and begin the generated-consumer cleanup barrier. Add the reviewed oracle freeze
   harness; freezing and remaining legacy retirement are still pending.
 - Publish the [ORM migration guide](https://github.com/weiloon1234/Foundry-Go/blob/7b364318/docs/guides/orm-migration.md) with compiled
-  examples and [breaking changes](docs/evidence/goway-breaking-changes.md): explicit
+  examples and breaking changes: explicit
   declarations/roles, typed assignments instead of drafts, explicit soft-delete
   capabilities, lifecycle observers and reconciliation-aware write outcomes.
   Business assignment helpers preserve supplied empty values and concrete owner keys.
@@ -3840,7 +3844,7 @@ breaking-change summary above supersedes their coexistence and pending-retiremen
 - Copy relation loader input slices before publishing collections and links.
   Normal caller APIs and generated/persisted formats are unchanged; internal-seal
   bridge signatures are a documented security correction. See
-  [compatibility](docs/compatibility.md#validated-framework-capabilities-b31).
+  compatibility.
 
 ### Temporal precision (B29)
 
@@ -4437,7 +4441,7 @@ contracts and runtime behavior are unchanged. See the
   checked per element for repeated inputs and for a comparison's other field, and
   OpenAPI places a repeated input's hint on its items. `validation.EmailRuleID` and
   `validation.URLRuleID` own the rule IDs presentation checks recognize.
-  See the [re-audit evidence](docs/evidence/client-reaudit-20260930.json).
+  See the re-audit evidence.
 - Form task runs ended by a newer run, an edit, `cancel()` or disposal resolve
   `canceled` whether or not their callback had started; `stale` is no longer a
   task result. `variant()` accepts only the key that tags every union member, so
@@ -4520,7 +4524,7 @@ contracts and runtime behavior are unchanged. See the
   generation refuses scalar inference for enum metadata, reports malformed
   `JSONContract` methods and duplicate owner names, and field notices state
   whether a stored name is pinned. See the [blueprint series](blueprint/model-extension-slots/README.md)
-  and the [E05 acceptance evidence](docs/evidence/model-extension-slots-e05.json).
+  and the E05 acceptance evidence.
 - Extension batch reads check each owner's identity once instead of re-deriving
   it for every stored row: a row whose stored identity is its owner's canonical
   identity is matched directly, and any other row, such as one recorded before a
@@ -4529,7 +4533,7 @@ contracts and runtime behavior are unchanged. See the
   and `Owner.Active` now returns the active subject keys as `map[string]bool`,
   like `RetainedSubjects`, instead of full subjects. Loading two translated
   fields and one metadata value for 1000 articles fell from about 281 ms and
-  180 MB to 166 ms and 86 MB ([measurements](docs/evidence/model-extension-slots-performance-20260930.json)).
+  180 MB to 166 ms and 86 MB (measurements).
 
 ### Stabilization review
 
@@ -4568,7 +4572,7 @@ contracts and runtime behavior are unchanged. See the
   shutdown has deterministic coverage for driver failures that do not wrap the
   task's cancellation error, while one-shot publication preserves the failure.
 
-Acceptance scope and rollout handoff: [stabilization review](docs/guides/stabilization-20260929.md).
+Acceptance scope and rollout handoff: stabilization review.
 
 ### Second independent review
 
@@ -4585,10 +4589,10 @@ WebSocket membership conflicts and mixed-version relays no longer stop a hub;
 maintenance allowlists resolve the trusted-proxy client and bypass cookies use
 application keys; cache stores drain background loads at shutdown; and lease
 tokens are single-use. Each fix is listed under its area's "Fixed" section below.
-Record: [second review](docs/guides/second-review-20260929.md).
+Record: second review.
 Subsequent package, starter, PostgreSQL, security and fuzz evidence, including an
 unresolved Linux queue stress timeout, is in the
-[acceptance follow-up](docs/guides/second-review-acceptance-20260929.md).
+acceptance follow-up.
 
 ### Framework improvement program
 
@@ -6907,7 +6911,7 @@ area; earlier unreleased changes follow them.
   checkpoints and locked reconciliation. Existing transactional checksums remain
   compatible. Repository CI/security gates and private-reporting policy are added.
   Final verification and re-audit corrections are accepted; see the
-  [acceptance report](docs/guides/security-hardening-20260924.md) and
+  acceptance report and
   [continuation](blueprint/security-hardening/README.md).
 
 - Database cursor codecs and custom model transactors use bounded error inspection.
@@ -6953,7 +6957,7 @@ area; earlier unreleased changes follow them.
   Stale pre-acceptance guide notices now link to the authoritative roadmap.
   The complete module review, post-verification audit fixes, final native gate,
   affected races, typed consumers/clients/editor checks, fuzzing and private
-  package/security review passed; see the [review record](docs/guides/module-review-20260923.md).
+  package/security review passed; see the review record.
 
 - T07 source batch adds an integrated public consumer for nested authenticated
   PATCH, generic/tagged responses, typed pagination, shared input rules and

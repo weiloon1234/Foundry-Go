@@ -49,6 +49,5 @@ using the same named mailer configuration and MIME/attachment preparation.
 `Message.AttachUpload` captures a browser upload for immediate mail, and
 `Message.AttachStored` accepts a loaded model attachment with a pinned storage
 reference. The [email guide](../docs/guides/email.md) owns these concrete APIs and
-their queue lifetime rules. [Follow-up evidence](../docs/evidence/mail-system-20261003.json)
-records full verification, PostgreSQL/races, typed consumer rejection and real
-editor checks. Real-account delivery remains separately unverified.
+their queue lifetime rules. Full verification, PostgreSQL/races, typed consumer rejection and real
+editor checks passed. Real-account delivery remains separately unverified.

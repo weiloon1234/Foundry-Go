@@ -18,5 +18,4 @@ never overwritten. A failed directory is retained as incomplete evidence.
 
 Format 3 candidates include `ordinary`, `configured`, `full` and `goway` consumers. The configured
 profile is copied from `tests/fixtures/consumer/configuredprofile` alongside the
-existing typed `productionprofile` model. The measurement harness accepts earlier
-format-1 candidates separately; profile source inventories must still match exactly.
+existing typed `productionprofile` model. Profile source inventories must match exactly.

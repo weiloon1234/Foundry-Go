@@ -264,7 +264,6 @@ func TestGoWaySourceInventory(t *testing.T) {
 		"internal/ormcore/record_iteration.go",
 		"database/orm/rows/transactions.md",
 		"database/orm/transaction_phase_test.go",
-		"docs/guides/goway-final-measurements.md",
 		"internal/storemigration/testdata/challenge_prune_projection.json",
 		"internal/storemigration/testdata/challengestore_entry_read.json",
 		"internal/storemigration/testdata/challengestore_entry_write.json",
@@ -370,7 +369,6 @@ func TestGoWaySourceInventory(t *testing.T) {
 		"database/orm/testdata/unreviewed.txt",
 		"other/testdata/joined-has.sql",
 		"other/testdata/public-methods.txt",
-		"docs/evidence/unreviewed.tsv",
 	} {
 		if policy.sourceName(filepath.FromSlash(name)) {
 			t.Errorf("Go-way asset allowance leaked to %s", name)

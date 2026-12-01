@@ -1,7 +1,6 @@
 # Release checks
 
-Milestone 24 completed the [recorded local candidate acceptance and framework
-audit](production-acceptance.md). Repeat these checks for each release; existing
+Repeat these checks for each release; existing
 evidence does not imply that a later source revision or provider account passed.
 
 The repository uses the approved [MIT license](../LICENSE). Publishing, tagging,
@@ -11,8 +10,7 @@ The local candidate tooling performs none of them.
 ## Source and compatibility gate
 
 Finish the milestone's source, tests, consumers and documentation first. Confirm
-the [parity reconciliation](guides/parity-reconciliation.md) accounts for every
-master row and the [compatibility policy](compatibility.md) describes any changed
+the [compatibility policy](compatibility.md) describes any changed
 API or persisted/wire format. Keep all module Go requirements aligned with root
 [go.mod](../go.mod). Regenerate owned output with the candidate generator, then
 format and run the consolidated verification/fix rounds. Do not hand-edit
@@ -124,8 +122,7 @@ must pass, and the generated-source hashes must remain reproducible. The ordinar
 fixture runs query compilation without starting services; the configured fixture
 boots named memory caches and a loopback HTTP kernel, checks a request and drains
 its resources. Format-3 manifests add the Go-way consumer to those three profiles; historical
-format-2 and format-1 manifests remain readable. Go-way whole-app measurements use
-the [synthetic harness](../blueprint/goway-data-layer/README.md#synthetic-whole-app-harness).
+format-2 and format-1 manifests remain readable. 
 
 The artifacts prove private package consumption without the workspace or Rust
 sibling. They do not prove that a public tag exists or that a public proxy has

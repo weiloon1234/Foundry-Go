@@ -6,9 +6,7 @@ bootstrap code, framework-owned infrastructure, typed Go contracts, named servic
 with automatic defaults, and native IDE completion.
 
 The [master](../00-master-architecture-and-parity.md#consumer-startup-delivery)
-owns status. This directory owns the detailed contracts. The
-[experience audit](../../docs/framework-experience-audit.md) provides the source
-evidence behind this work. This remains a framework project: executable consumer
+owns status. This directory owns the detailed contracts. This remains a framework project: executable consumer
 fixtures prove the API; no starter application is created.
 
 Read and implement in order:

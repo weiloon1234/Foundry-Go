@@ -15,7 +15,7 @@ Status: accepted. Ordinary native and CGO-disabled builds, installed/missing/
 invalid-library consumers, runtime and consumer races, PostgreSQL attachments,
 real gopls, compiler contracts and final `make verify` all passed. The consumer
 binary has no libvips link dependency and builds without pkg-config. All 158
-source fingerprints match. See [runtime-loading evidence](../docs/evidence/imaging-runtime-loading-20261004.json).
+source fingerprints match.
 Native execution was verified on macOS arm64; other platform loader branches
 remain unexecuted here. Earlier expansion evidence below remains historical.
 
@@ -90,9 +90,7 @@ PostgreSQL attachments, races and editor/compiler contracts. The final parser
 audit passed 294,038 fuzz executions. Native writers probe actual encoding and ICC
 round trips; unsupported metadata preservation rejects explicitly. The final full
 `make verify` passed with PostgreSQL and real gopls, and all 157 final source and
-fixture fingerprints match. See
-[current evidence](../docs/evidence/imaging-expansion-20261003.json); the original
-milestone's historical completion remains separate from this expansion's evidence.
+fixture fingerprints match.
 
 The configured consumer now exercises enlargement/padding through
 `application.New` and `Services.Image()` over authenticated HTTP, verifies

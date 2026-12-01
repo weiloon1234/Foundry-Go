@@ -3,7 +3,6 @@
 All five milestones, C01–C05, are accepted. C05 passed its pre-audit native gate
 in 534.1 seconds and its final post-audit gate in 494.9 seconds, then passed private
 packaging, native measurements, command signal checks and security review.
-The [complete change audit](consumer-startup-audit.md) retains the proof and limitations.
 
 <a id="agent-entry"></a>
 ## Agent entry
@@ -86,7 +85,7 @@ and attribution and concrete actor arguments for authenticated handlers.
 | Generated output and onboarding | Full generation/docs checks and both runnable consumer commands |
 | Private module boundaries | Format-2 private candidate, three canonical module archives, independent module cache, no local replacements and both linked commands passed |
 | Native resource/runtime cost | [Three-profile measurements](developer-resource-measurements.md#consumer-startup-c05-native-results) and three samples of each runtime benchmark passed |
-| Complete post-verification re-audit | [Whole-change review](consumer-startup-audit.md), batched improvements and final 494.9-second native gate passed |
+| Complete post-verification re-audit | Whole-change review, batched improvements and final 494.9-second native gate passed |
 
 ## Measurement interpretation
 

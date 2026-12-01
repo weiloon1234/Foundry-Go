@@ -525,8 +525,7 @@ repeated references in different branches.
 combined with another `AnyOf`, `AllOf` or `Scopes` beside it. Put a shared requirement
 in each branch where it applies. A rule of one `AllOf` keeps AND semantics. Input slices and inspection metadata are owned snapshots;
 `AuthenticationInfo.AnyOf` preserves the branch pairing in the manifest and clients.
-See [contract alternatives](client-contracts.md#recipe-guard-contracts) and the
-[compatibility note](../compatibility.md#any-of-route-guards-manifest-10).
+See [contract alternatives](client-contracts.md#recipe-guard-contracts).
 
 A typed denial is a normal negative decision only when it is a concrete
 `*auth.Denial`, optionally wrapped by transparent single-cause context such as

@@ -29,10 +29,6 @@ connection and non-destructive namespace setup. Read latency depends on database
 placement, host load, cache warmth and the selected fields; a local ratio cannot
 predict a remote application's latency.
 
-For the Stage 11 main-versus-branch comparison, use the
-[alternating-trial procedure](goway-final-measurements.md). Main runs its own
-legacy fixture; do not copy this branch's ORM fixture into that checkout.
-
 The historical optimization described below reuses immutable validated model selections, removes
 an unused read compiler map, shares the fixed LIKE escaping grammar and avoids
 splitting identifiers into temporary slices. Codec scanners retain only their

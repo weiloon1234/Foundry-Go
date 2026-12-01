@@ -66,8 +66,6 @@ validation field sets/functions. A parameter used as a map key additionally take
 resolves repeated concrete identities only when their normalized definitions agree.
 The [consumer guide](../../docs/guides/generic-dtos.md) and
 [public fixture](../../tests/fixtures/consumer/genericdto/envelope.go) show the API.
-[Native acceptance evidence](../../docs/evidence/typed-api-t01.json) records the
-full gate, focused races, compiler/TypeScript/gopls checks, fixes and cost results.
 
 ## Acceptance
 

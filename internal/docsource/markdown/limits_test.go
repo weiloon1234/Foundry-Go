@@ -58,7 +58,7 @@ func TestShapeAcceptsOrdinaryNesting(t *testing.T) {
 
 func TestDocumentLimitIsOneRulePerPath(t *testing.T) {
 	big := []byte(strings.Repeat("a\n", MaxDocumentBytes/2+10))
-	for _, name := range []string{"docs/guides/a.md", ".claude/skills/x/SKILL.md", "AGENTS.md", "blueprint/00-master.md", "docs/evidenceish/a.md", "sub/CHANGELOG.md"} {
+	for _, name := range []string{"docs/guides/a.md", ".claude/skills/x/SKILL.md", "AGENTS.md", "blueprint/00-master.md", "docs/other/a.md", "sub/CHANGELOG.md"} {
 		if DocumentLimit(name) != MaxDocumentBytes {
 			t.Errorf("%s limit = %d", name, DocumentLimit(name))
 		}
@@ -66,7 +66,7 @@ func TestDocumentLimitIsOneRulePerPath(t *testing.T) {
 			t.Errorf("%s: oversize document accepted", name)
 		}
 	}
-	for _, name := range []string{"docs/evidence/a.md", "CHANGELOG.md", "docs/./evidence/b.md"} {
+	for _, name := range []string{"CHANGELOG.md", "./CHANGELOG.md"} {
 		if DocumentLimit(name) != MaxRecordBytes {
 			t.Errorf("%s limit = %d", name, DocumentLimit(name))
 		}

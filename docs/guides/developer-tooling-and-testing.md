@@ -105,7 +105,7 @@ with the application source policy of
 to an application's own `AGENTS.md` files and skills.
 
 `renderdocs --check` checks source equality. `checkdocs`, including its
-`--go-inputs` mode, additionally reports every unbound block. Historical records in `docs/evidence`, blueprints and the changelog
+`--go-inputs` mode, additionally reports every unbound block. Historical records in blueprints and the changelog
 are outside code-block coverage and cannot be guide or skill link targets.
 Current guides and instructions teach `//foundry:model`; `checkdocs` rejects Go
 examples that handwrite model tables, bindings or identity blocks.
@@ -302,8 +302,8 @@ store module-cache paths in instructions or use sibling checkouts as authority.
 ## Document limits and comments
 
 Every documentation command applies one size rule to every Markdown document it
-reads: at most 512 KiB, except the dated historical records (`docs/evidence/` and
-`CHANGELOG.md`, which the repository check reads for links), which may reach 1.5 MiB.
+reads: at most 512 KiB, except the dated historical record `CHANGELOG.md` (which the repository check reads
+for links), which may reach 1.5 MiB.
 Before parsing, a document is refused with its line number when a line is longer than
 16 KiB, opens with more than 16 quote or list markers, or ends with a lone carriage
 return (CR-only line endings). Each source file is limited to 8 MiB and each

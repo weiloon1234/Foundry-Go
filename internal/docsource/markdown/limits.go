@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
-	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/internal/diagnostic"
 )
@@ -24,12 +23,12 @@ const (
 
 // DocumentLimit is the one size rule for a repository-relative Markdown path.
 // Every documentation command applies it to every document it reads: dated
-// historical records (docs/evidence/** and CHANGELOG.md) may reach
+// historical record (CHANGELOG.md) may reach
 // MaxRecordBytes and every other document, including all teaching documents
 // and everything an application checks, MaxDocumentBytes.
 func DocumentLimit(name string) int64 {
 	name = path.Clean(filepath.ToSlash(name))
-	if name == "CHANGELOG.md" || strings.HasPrefix(name, "docs/evidence/") {
+	if name == "CHANGELOG.md" {
 		return MaxRecordBytes
 	}
 	return MaxDocumentBytes

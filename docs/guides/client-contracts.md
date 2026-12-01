@@ -90,8 +90,6 @@ permissions and resource policies.
 
 Regenerate saved manifests, OpenAPI and TypeScript with the same framework pin.
 This release's reader accepts only version 14; earlier manifests must be regenerated.
-For the earlier guard metadata change, see the
-[upgrade note](../compatibility.md#any-of-route-guards-manifest-10).
 
 ## Generate the client
 
@@ -534,7 +532,7 @@ Full clients include all registered definitions. Portal entries retain built-ins
 and application errors referenced by their selected operations, even when the
 application has no detailed errors. Regeneration can remove previously exported
 members: remove the unused import/access, or declare the error on an operation
-the portal really uses. See the [manifest 9 migration](../compatibility.md#typed-error-details-manifest-9-v070).
+the portal really uses.
 
 For example, a client can use a built-in code:
 

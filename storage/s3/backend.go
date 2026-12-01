@@ -173,7 +173,7 @@ func (b *Backend) Capabilities() storage.Capabilities {
 		capabilities.ConditionalDelete = true
 		capabilities.Versions = true
 	case R2:
-		// Live multipart certification: docs/evidence/b26-resource-provider-acceptance.md.
+		// R2 multipart conditions were certified live by the owner.
 		capabilities.RequiresNFCKeys = true
 		capabilities.ConditionalCreate, capabilities.ConditionalReplace = true, true
 	case Compatible:

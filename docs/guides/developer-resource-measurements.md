@@ -266,12 +266,7 @@ Security review used govulncheck 1.8.0 and database timestamp
 or functions; the unchanged module-only unused OpenPGP advisory is documented in
 the [acceptance guide](consumer-startup-acceptance.md#final-acceptance-boundaries).
 
-## Additional performance/security review
 
-The [2026-09-18 review](performance-security-review.md) records fresh ordinary,
-configured and full-consumer profiles, five-sample before/after cache and stream
-measurements, and three-sample runtime checks. Historical
-C05 numbers above remain unchanged.
 ## Typed field capability regression
 
 The handwritten `productionprofile.CheckJoinedFields` fixture covers aliases and

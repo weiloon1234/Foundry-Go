@@ -339,8 +339,7 @@ freshness, transaction/rollback, idempotency, tenant binding, omitted/null/value
 and response assertions. Profiles also exercises the three bounded ORM
 extension-matching functions. Their model directives and obsolete generated files
 have been removed. The `testdata/legacy-model.json` snapshots preserve the legacy
-SQL, reference and extension expectations captured before removal; see the
-[freeze evidence](../../../docs/evidence/goway-stage9-d-barrier-freeze.json).
+SQL, reference and extension expectations captured before removal.
 
 ## Typed model declarations
 
@@ -359,8 +358,7 @@ retrieval hooks.
 
 The legacy `model_draft` footprint was frozen before replacing its body with an
 assignment-list probe named `model_assignments` in the budget catalogue. The
-other three probe bodies and ceilings are unchanged. Historical values remain in
-[the frozen evidence](../../../docs/evidence/goway-stage9-d4-legacy-footprint.json).
+other three probe bodies and ceilings are unchanged. 
 
 The root relation, pivot and aggregate PostgreSQL tests use ORM declarations.
 `orm.LoadFrom` and `orm.LoadMissingFrom` carry custom relation limits from their
