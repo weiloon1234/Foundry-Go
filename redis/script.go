@@ -2,6 +2,7 @@ package redis
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	driver "github.com/redis/go-redis/v9"
@@ -18,4 +19,11 @@ func evalScript(ctx context.Context, client driver.Scripter, source string, keys
 		cached, _ = scripts.LoadOrStore(source, driver.NewScript(source))
 	}
 	return cached.(*driver.Script).Run(ctx, client, keys, args...)
+}
+
+// scriptMissing reports a NOSCRIPT answer: the digest is not cached and nothing
+// ran. A hook sees the raw reply before the library normalises it, so both the
+// library sentinel and the raw prefix count. Any other answer proves nothing.
+func scriptMissing(err error) bool {
+	return errors.Is(err, driver.ErrNoScript) || driver.HasErrorPrefix(err, "NOSCRIPT")
 }

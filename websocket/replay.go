@@ -297,6 +297,9 @@ func (c *connectionState) recordDeliveredLocked(id MessageID) {
 	if c.seen == nil {
 		c.seen = make(map[MessageID]bool)
 	}
+	if c.seen[id] {
+		return // the ring never holds an id twice, so evicting one entry cannot forget a live id
+	}
 	if len(c.seenOrder) == c.hub.config.DeduplicationEntries {
 		delete(c.seen, c.seenOrder[c.seenNext])
 		c.seenOrder[c.seenNext] = id

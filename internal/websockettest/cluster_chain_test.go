@@ -121,13 +121,12 @@ func TestDuplicateStreamMessageIsDeliveredOnceAndGivesOneResync(t *testing.T) {
 	p.expectEvent(t, second, false)
 	rig.f.injectEnvelope(t, rig.f.recorded(t, 0)) // the same bytes again: same epoch, revision not above the last
 	p.next(t, ws.ResyncResponse)                  // the duplicate frame itself is suppressed by id
-	// The chain took the duplicate's revision, so the next real frame no longer
-	// continues it (rule 4 sets the last revision to the frame's).
+	// One anomaly costs exactly one resync: the chain re-anchors at its next
+	// frame, so the next real frame is delivered quietly.
 	third := rig.publish(1, "three")
-	p.next(t, ws.ResyncResponse)
 	p.expectEvent(t, third, false)
 	p.barrier(t, rig.orders.ID(), room("1"))
-	if rig.hub.hub.Snapshot().Resyncs.LiveGap != 2 {
+	if rig.hub.hub.Snapshot().Resyncs.LiveGap != 1 {
 		t.Fatal("duplicate was not delivered once with a resync", rig.hub.hub.Snapshot().Resyncs)
 	}
 }

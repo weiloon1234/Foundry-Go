@@ -14,7 +14,7 @@ import (
 // them by bytes (uppercase before lowercase) independent of Redis locale.
 func TestWebSocketPresenceOrdersMembersByBytes(t *testing.T) {
 	limits := ws.ClusterLimits{Connections: 8, ConnectionsPerSubject: 2, Subscriptions: 4, PresenceMembers: 4, MemberBytes: 64, FrameBytes: 8192, ConnectionTTL: time.Second, Retention: 2 * time.Second}
-	key, err := ws.NewClusterKey(keyspace.Namespace{Application: "order", Environment: "test"}, strings.Repeat("a", 64), limits)
+	key, err := ws.NewClusterKey(keyspace.Namespace{Application: "order", Environment: "test"}, strings.Repeat("a", 64), limits, false)
 	if err != nil {
 		t.Fatal(err)
 	}

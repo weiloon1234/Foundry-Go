@@ -228,7 +228,7 @@ func (h *lostRateAcknowledgement) ProcessHook(next driver.ProcessHook) driver.Pr
 		args := cmd.Args()
 		matches := runsScript(args, rateLimitScript)
 		err := next(ctx, cmd)
-		if matches && !scriptDidNotRun(err) {
+		if matches && !scriptMissing(err) {
 			h.calls.Add(1)
 			if err == nil {
 				return h.failure

@@ -639,10 +639,11 @@ func TestLocalHistoryEstimateCoversTheStoredPayloadAndTheFrame(t *testing.T) {
 	runtime.KeepAlive(h)
 	growth := int64(after) - int64(before)
 	estimate := 2*int64(replay.Bytes) + 512*int64(replay.Messages) + 1024
-	// Counting only the frame (replay.Bytes) would under-estimate: the response
-	// payload is held as well.
-	if growth > estimate || growth < int64(replay.Bytes)+int64(replay.Bytes)/2 {
-		t.Fatalf("a full scope grew the heap by %d bytes; the local estimate is %d and frames alone are about %d", growth, estimate, replay.Bytes)
+	// Only a loose upper bound: the heap number depends on the allocator. The
+	// exact accounting is asserted on the scope's own bookkeeping by
+	// TestLocalHistoryAccountingCountsTheStoredPayloadAndTheFrame.
+	if growth > estimate {
+		t.Fatalf("a full scope grew the heap by %d bytes; the local estimate is %d", growth, estimate)
 	}
 }
 

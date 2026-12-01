@@ -2,6 +2,7 @@ package websocket
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -254,5 +255,62 @@ func TestPendingSubscriptionsBufferEvenWhenTheConnectionWasReachedThroughAnActiv
 	send(c.id) // the excluded connection is skipped everywhere, pending included
 	if len(c.outbound) != 1 || len(c.pending[pendingB].frames) != 1 || len(c.pending[pendingC].frames) != 1 {
 		t.Fatal("an excluded connection received or buffered an event")
+	}
+}
+
+func TestRecordingADeliveredIdTwiceKeepsItOnceInTheRing(t *testing.T) {
+	config := DefaultConfig()
+	config.DeduplicationEntries = 3
+	h := historyHub(t, config, map[ChannelID]ReplayConfig{"orders": {Messages: 3, Bytes: 8192, TTL: time.Minute}})
+	conn := &connectionState{hub: h}
+	ids := make([]MessageID, 4)
+	for i := range ids {
+		id, err := model.NewIDAt[Publication](time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[i] = id
+	}
+	for _, id := range []MessageID{ids[0], ids[1], ids[0], ids[0], ids[1]} {
+		conn.recordDeliveredLocked(id)
+	}
+	if len(conn.seenOrder) != 2 || len(conn.seen) != 2 {
+		t.Fatalf("a repeated id entered the ring: %d ring entries, %d seen", len(conn.seenOrder), len(conn.seen))
+	}
+	// Repeating an id must not advance the eviction cursor: filling the ring
+	// still evicts the oldest id, and only it.
+	conn.recordDeliveredLocked(ids[2])
+	conn.recordDeliveredLocked(ids[0])
+	conn.recordDeliveredLocked(ids[3])
+	if conn.seen[ids[0]] || !conn.seen[ids[1]] || !conn.seen[ids[2]] || !conn.seen[ids[3]] || len(conn.seenOrder) != 3 {
+		t.Fatal("the ring forgot a live id or kept an evicted one")
+	}
+}
+
+func TestLocalHistoryAccountingCountsTheStoredPayloadAndTheFrame(t *testing.T) {
+	replay := ReplayConfig{Messages: 60, Bytes: 1 << 20, TTL: time.Minute}
+	config := DefaultConfig()
+	config.MaxHistoryScopes = 16
+	h := historyHub(t, config, map[ChannelID]ReplayConfig{"orders": replay})
+	room := text("1")
+	body := strings.Repeat("x", 15<<10)
+	for range replay.Messages {
+		retain(t, h, "orders", room, body)
+	}
+	checkAccounting(t, h)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	scope := h.history[subscriptionKey{channel: "orders", room: "1", hasRoom: true}]
+	if scope == nil || len(scope.frames) != replay.Messages {
+		t.Fatal("the scope did not retain the whole count")
+	}
+	// The payload is held beside the encoded frame, so the accounted bytes are
+	// above the frame bytes alone and still inside the estimate construction uses.
+	payloads := 0
+	for _, frame := range scope.frames {
+		payloads += len(frame.response.Payload)
+	}
+	if scope.held != int64(scope.bytes+payloads) || scope.held <= int64(scope.bytes) || scope.held > localScopeBytes(replay) || h.historyBytes != scope.held {
+		t.Fatalf("accounted %d bytes for frames of %d and payloads of %d; the estimate is %d", scope.held, scope.bytes, payloads, localScopeBytes(replay))
 	}
 }

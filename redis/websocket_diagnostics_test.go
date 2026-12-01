@@ -28,7 +28,7 @@ func (h websocketDiagnosticReply) ProcessHook(driver.ProcessHook) driver.Process
 
 func TestWebSocketNativeStatusDiagnosticsAcrossContainment(t *testing.T) {
 	limits := websocket.ClusterLimits{Connections: 8, ConnectionsPerSubject: 2, Subscriptions: 4, PresenceMembers: 4, MemberBytes: 64, FrameBytes: 8192, ConnectionTTL: time.Second, Retention: 2 * time.Second}
-	key, err := websocket.NewClusterKey(keyspace.Namespace{Application: "diagnostic", Environment: "test"}, strings.Repeat("a", 64), limits)
+	key, err := websocket.NewClusterKey(keyspace.Namespace{Application: "diagnostic", Environment: "test"}, strings.Repeat("a", 64), limits, false)
 	if err != nil {
 		t.Fatal(err)
 	}

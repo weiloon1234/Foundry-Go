@@ -157,8 +157,10 @@ func (h *Hub) checkChainLocked(response Response, position framePosition) {
 		h.resyncChainLocked(key, resyncLiveGap)
 		state.epoch, state.lastRev = position.epoch, position.rev
 	case position.rev <= state.lastRev:
+		// An anomaly costs exactly one resync: the chain re-anchors at its next
+		// frame instead of taking the lower revision and breaking on it.
 		h.resyncChainLocked(key, resyncLiveGap)
-		state.lastRev = position.rev
+		state.anchored = false
 	case position.prev == state.lastRev || position.prev == 0:
 		state.lastRev = position.rev
 	default:

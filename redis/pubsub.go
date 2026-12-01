@@ -19,17 +19,27 @@ import (
 
 var _ pubsub.Backend = (*Client)(nil)
 
+// validatePublication checks one publication against the channel contract, the
+// client's state and its payload limit. Publish and the WebSocket history
+// publication share it, so both refuse the same payloads before any command.
+func (c *Client) validatePublication(ctx context.Context, channel pubsub.Channel, data []byte) error {
+	if err := pubsub.ValidatePublish(ctx, channel, data); err != nil {
+		return err
+	}
+	if err := c.valid(ctx); err != nil {
+		return err
+	}
+	if len(data) > c.config.MaxValueBytes {
+		return safeerror.NewFault(fault.Invalid, "Redis publication exceeds its payload limit")
+	}
+	return nil
+}
+
 // Publish attempts one ephemeral publication. The count is server subscriptions,
 // not delivery/handler completion. Uncertain publications are never retried.
 func (c *Client) Publish(ctx context.Context, channel pubsub.Channel, data []byte) (uint64, error) {
-	if err := pubsub.ValidatePublish(ctx, channel, data); err != nil {
+	if err := c.validatePublication(ctx, channel, data); err != nil {
 		return 0, err
-	}
-	if err := c.valid(ctx); err != nil {
-		return 0, err
-	}
-	if len(data) > c.config.MaxValueBytes {
-		return 0, safeerror.NewFault(fault.Invalid, "Redis publication exceeds its payload limit")
 	}
 	result, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
 		return raw.Publish(ctx, channel.String(), data).Result()

@@ -170,8 +170,10 @@ func TestChainRulesFollowTheDesignInOrder(t *testing.T) {
 		{"continues", framePosition{epochA, 6, 5}, chainState{epochA, 6, true}, false},
 		{"cold start inside a chain", framePosition{epochA, 7, 0}, chainState{epochA, 7, true}, false},
 		{"lost frame", framePosition{epochA, 9, 8}, chainState{epochA, 9, true}, true},
-		{"same revision again", framePosition{epochA, 9, 8}, chainState{epochA, 9, true}, true},
-		{"older revision", framePosition{epochA, 4, 3}, chainState{epochA, 4, true}, true},
+		{"same revision again", framePosition{epochA, 9, 8}, chainState{epochA, 9, false}, true},
+		{"next frame re-anchors without a second resync", framePosition{epochA, 10, 9}, chainState{epochA, 10, true}, false},
+		{"older revision", framePosition{epochA, 4, 3}, chainState{epochA, 10, false}, true},
+		{"next frame re-anchors again", framePosition{epochA, 11, 10}, chainState{epochA, 11, true}, false},
 		{"epoch change", framePosition{epochB, 1, 0}, chainState{epochB, 1, true}, true},
 	}
 	h := chainHub()
