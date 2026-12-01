@@ -41,8 +41,12 @@ type fakeCluster struct {
 	calls     map[string][]time.Time
 	published [][]byte
 	topic     pubsub.Channel
-	lose      chan struct{}
-	exit      chan struct{}
+	// flow counts what reached the stream: every envelope put on a topic and
+	// every stream a hub holds, so awaitProcessed knows when each hub has
+	// finished the envelopes it was sent.
+	flow flow
+	lose chan struct{}
+	exit chan struct{}
 	// keys records the cluster key of every check; the history state and its
 	// fault hooks live in fake_history_test.go.
 	keys []ws.ClusterKey
@@ -212,7 +216,7 @@ func (f *fakeCluster) Publish(ctx context.Context, channel pubsub.Channel, data 
 	f.topic = channel
 	f.published = append(f.published, bytes.Clone(data))
 	f.mu.Unlock()
-	return f.Backend.Publish(ctx, channel, data)
+	return f.send(ctx, channel, data)
 }
 
 // inject delivers a raw envelope to subscribers without recording it.
@@ -221,7 +225,7 @@ func (f *fakeCluster) inject(t *testing.T, data []byte) {
 	f.mu.Lock()
 	topic := f.topic
 	f.mu.Unlock()
-	_, err := f.Backend.Publish(t.Context(), topic, data)
+	_, err := f.send(t.Context(), topic, data)
 	must(t, err)
 }
 
@@ -249,7 +253,7 @@ func (f *fakeCluster) Subscribe(ctx context.Context, channels []pubsub.Channel, 
 	if err != nil {
 		return nil, err
 	}
-	return &faultStream{Stream: stream, lose: f.lose, exit: f.exit}, nil
+	return &faultStream{Stream: f.flow.track(stream, channels), lose: f.lose, exit: f.exit}, nil
 }
 
 // faultStream loses its delivery or calls runtime.Goexit in the reading

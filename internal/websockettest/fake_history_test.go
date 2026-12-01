@@ -107,7 +107,7 @@ func (f *fakeCluster) deliverHeld(t *testing.T) {
 	f.held = nil
 	f.mu.Unlock()
 	for _, envelope := range held {
-		_, err := f.Backend.Publish(t.Context(), envelope.topic, envelope.data)
+		_, err := f.send(t.Context(), envelope.topic, envelope.data)
 		must(t, err)
 	}
 }
@@ -266,7 +266,7 @@ func (f *fakeCluster) WebSocketPublish(ctx context.Context, key ws.ClusterKey, r
 		// The script publishes inside its atomic step: concurrent publishers
 		// reach the stream in revision order. It runs to completion whatever
 		// happens to the caller.
-		if _, err := f.Backend.Publish(context.WithoutCancel(ctx), key.Topic(), envelope); err != nil {
+		if _, err := f.send(context.WithoutCancel(ctx), key.Topic(), envelope); err != nil {
 			f.mu.Unlock()
 			return ws.PublishResult{}, err
 		}

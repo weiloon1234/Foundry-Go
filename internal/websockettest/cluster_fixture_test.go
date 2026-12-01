@@ -22,7 +22,6 @@ type historyRig struct {
 	plain    ws.Channel[RoomOwner, int64, ws.Anonymous]
 	out      ws.Outgoing[RoomOwner, Payload]
 	plainOut ws.Outgoing[RoomOwner, Payload]
-	settler  *peer
 }
 
 var defaultReplay = ws.ReplayConfig{Messages: 8, Bytes: 16 << 10, TTL: time.Minute}
@@ -47,19 +46,23 @@ func (r *historyRig) serveAnother() *server {
 	return serve(r.t, r.registry, nil, r.f, r.cluster)
 }
 
-// publish publishes a room event through the first hub.
+// publish publishes a room event through the first hub and returns once every
+// hub has processed its envelope (see fakeCluster.awaitProcessed).
 func (r *historyRig) publish(roomID int64, text string) ws.MessageID {
 	r.t.Helper()
 	id, err := ws.Publish(r.t.Context(), r.hub.hub, r.orders, roomID, r.out, Payload{text})
 	must(r.t, err)
+	r.f.awaitProcessed(r.t)
 	return id
 }
 
-// broadcast publishes a channel-wide event through the first hub.
+// broadcast publishes a channel-wide event through the first hub and returns once
+// every hub has processed its envelope.
 func (r *historyRig) broadcast(text string) ws.MessageID {
 	r.t.Helper()
 	id, err := ws.Broadcast(r.t.Context(), r.hub.hub, r.orders, r.out, Payload{text})
 	must(r.t, err)
+	r.f.awaitProcessed(r.t)
 	return id
 }
 
@@ -107,18 +110,4 @@ func waitFor(t *testing.T, what string, condition func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("condition did not become true: " + what)
-}
-
-// settle returns after the hubs have processed every envelope published so far:
-// the stream is a FIFO, so an event of a channel without history that a
-// subscriber received was preceded by every earlier envelope.
-func (r *historyRig) settle() {
-	r.t.Helper()
-	if r.settler == nil {
-		r.settler = r.hub.dial(r.t, false)
-		r.settler.subscribe(r.t, "settle", r.plain.ID(), room("9"), &zero)
-	}
-	id, err := ws.Publish(r.t.Context(), r.hub.hub, r.plain, int64(9), r.plainOut, Payload{"settle"})
-	must(r.t, err)
-	r.settler.expectEvent(r.t, id, false)
 }

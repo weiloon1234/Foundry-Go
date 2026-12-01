@@ -187,7 +187,6 @@ func TestReadsPromotedInTheOppositeOrderStillDeliverTheEventsBetweenTheirHeads(t
 	rig := newRig(t, "chain-opposite-order", nil)
 	low, high := rig.hub.dial(t, false), rig.hub.dial(t, false)
 	pre := rig.publish(1, "pre")
-	rig.settle() // the envelope of "pre" has been processed before any subscription exists
 	gate := rig.f.hold("history", true)
 	low.send(t, ws.Request{Action: ws.Subscribe, ID: "low", Channel: rig.orders.ID(), Room: room("1"), Replay: &zero})
 	<-gate.reached // low's read is computed (head: pre) and not yet joined to the hub
@@ -463,10 +462,8 @@ func TestHandoffRejectsAPendingFrameOfAnotherEpoch(t *testing.T) {
 	p.send(t, ws.Request{Action: ws.Subscribe, ID: "a", Channel: rig.orders.ID(), Room: room("1"), Replay: &zero})
 	<-gate.reached
 	rig.publish(1, "same epoch")
-	rig.settle()
 	rig.f.rotate()
 	rig.publish(1, "new epoch")
-	rig.settle()
 	gate.release()
 	if answer := p.next(t, ws.Subscribed); answer.Status != ws.SubscriptionResync || answer.Head.IsZero() {
 		t.Fatal("a pending frame of another epoch was not a resync with the read's head", answer.Status)
@@ -488,7 +485,6 @@ func TestHandoffDropsFramesTheReadCoversAndDeliversEachEventOnce(t *testing.T) {
 	p.send(t, ws.Request{Action: ws.Subscribe, ID: "a", Channel: rig.orders.ID(), Room: room("1")})
 	<-gate.reached
 	second := rig.publish(1, "during the admission")
-	rig.settle()
 	gate.release()
 	if answer := p.next(t, ws.Subscribed); answer.Status != ws.SubscriptionFresh || answer.Head != second {
 		t.Fatal("covered handoff did not stay fresh", answer.Status)
@@ -513,7 +509,6 @@ func TestHandoffGapInTheChainResyncsAndDeliversNothing(t *testing.T) {
 	rig.f.dropEnvelopes(1)
 	rig.publish(1, "lost")
 	rig.publish(1, "buffered after the gap")
-	rig.settle()
 	gate.release()
 	if answer := p.next(t, ws.Subscribed); answer.Status != ws.SubscriptionResync {
 		t.Fatal("a gap at the handoff was not a resync", answer.Status)
@@ -534,7 +529,6 @@ func TestHandoffWithAnEmptyReadEpochChainsTheFirstFrameFromZero(t *testing.T) {
 	<-gate.reached
 	first := rig.publish(1, "first ever")
 	second := rig.publish(1, "second")
-	rig.settle()
 	gate.release()
 	if answer := p.next(t, ws.Subscribed); answer.Status != ws.SubscriptionFresh || !answer.Head.IsZero() {
 		t.Fatal("a read that saw no history was not fresh without head", answer.Status)
@@ -556,7 +550,6 @@ func TestConnectionActiveOnOneRoomBuffersABroadcastForItsPendingRoomAndDeliversI
 	<-gate.reached
 	id := rig.broadcast("both rooms")
 	p.expectEvent(t, id, false) // live through the active room
-	rig.settle()
 	gate.release()
 	answer := p.next(t, ws.Subscribed)
 	if answer.Status != ws.SubscriptionFresh {
