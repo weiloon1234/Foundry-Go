@@ -29,11 +29,11 @@ connection and non-destructive namespace setup. Read latency depends on database
 placement, host load, cache warmth and the selected fields; a local ratio cannot
 predict a remote application's latency.
 
-The historical optimization described below reuses immutable validated model selections, removes
+The measurements below compare a build before and after an optimization that reuses immutable validated model selections, removes
 an unused read compiler map, shares the fixed LIKE escaping grammar and avoids
 splitting identifiers into temporary slices. Codec scanners retain only their
 decoder and concrete destination while still rejecting incomplete codecs and
-publishing values only after successful decode. At that revision, public/generated signatures,
+publishing values only after successful decode. Public/generated signatures,
 query scopes, SQL text and bindings are preserved; the optimization required no consumer code changes or regeneration.
 For current queries, use the [model query guide](model-queries.md). The
 [retired-names ledger](../../internal/retirement/denied.json) gives the replacement
@@ -71,8 +71,4 @@ behavior. The result-equivalence test also verifies one application SELECT
 for every tested list size; driver schema checks are separate and shared by both
 paths.
 
-`make verify` passed with PostgreSQL required and the existing real gopls.
-Fresh `database/...` races and independent consumer races for model reads/writes,
-tenant scopes, retrieval hooks, sets, projections, cursors and observers passed.
-All 4408 source fingerprints matched before and after verification. This is
-runtime ORM evidence; it does not measure Go build time or other ORM libraries.
+These are runtime ORM measurements; they do not measure Go build time or other ORM libraries.

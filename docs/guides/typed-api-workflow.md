@@ -1,9 +1,5 @@
 # A complete typed API workflow
 
-T07 passed native full verification, independent packaged consumers, PostgreSQL
-races, strict generated clients, compiler/editor acceptance and bounded fuzzing.
-
-
 The [team/project consumer](../../tests/fixtures/consumer/teamworkflow/application.go)
 combines the delivered public contracts in ordinary Go. It is a framework fixture,
 not a starter application. Its default `main` PostgreSQL connection owns teams,
@@ -81,12 +77,6 @@ from an owned native subprocess. Test schemas use
 [passing-test cleanup](contributing.md#postgresql-acceptance); no database resets or
 production pruning are part of acceptance.
 
-## Verification and audit status
-
-The complete source/test/docs batch preceded compilation. The initial full gate,
-focused PostgreSQL/race/client checks, independent packaged consumers and native
-build/generation/editor/runtime measurements passed. All eight fuzz targets and the final full gate passed.
-
 ## Measured local cost
 
 Three native packaged-consumer samples on an Apple M4 Max measured medians of
@@ -115,8 +105,7 @@ fixture dependency. The two profiles enable different features and are not an
 overhead comparison. Peak sampled process-tree memory for the workflow cold build
 was 7.25 GB, versus 0.51 GB for the ordinary profile; these are concurrent compiler
 process totals, not request memory. No compile/test workload ran concurrently with
-controlled measurements. Earlier milestone records retain the generic/union,
-setup/checkout and contended-operation baselines.
+controlled measurements.
 
 ## Table operation declarations
 

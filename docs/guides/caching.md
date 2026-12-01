@@ -238,9 +238,9 @@ fence, so a fill that started earlier may still publish afterwards. Other basic
 returns `fault.Invalid`; Foundry does not claim namespace invalidation for them. Counter and coordinated adapters must also implement their corresponding
 tagged capability so they cannot bypass namespace protection.
 
-The native typed-store storage layout now includes the namespace stamp for both
-ordinary and explicitly tagged entries. Earlier layouts are separate cold cache
-entries; rotate all participating framework versions together. Direct adapter
+The native typed-store storage layout includes the namespace stamp for both
+ordinary and explicitly tagged entries. Participating framework versions must
+share this layout, or they read each other's entries as misses. Direct adapter
 writes bypass the typed-store invalidation contract. Redis typed stores require
 Redis 7+ for the shared tag scripts and their metadata/read/cleanup permissions.
 

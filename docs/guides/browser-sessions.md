@@ -195,8 +195,7 @@ The default uses Go's maintained
 [CrossOriginProtection](https://pkg.go.dev/net/http#CrossOriginProtection), with
 bounded, nonduplicate headers and a scheme-aware Origin fallback. Unsafe requests
 with neither Fetch Metadata nor Origin evidence are rejected. This chooses explicit
-rejection for clients that cannot provide origin evidence, rather than copying the
-Rust cookie/header token protocol. Go's built-in protection is also discussed in
+rejection for clients that cannot provide origin evidence, rather than a cookie/header token protocol. Go's built-in protection is also discussed in
 [OWASP's CSRF guidance](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 
 Same-origin browser requests work without manually handling a CSRF token. A
@@ -215,8 +214,7 @@ authentication transport, rather than weakening browser-session checks. Standalo
 routes and preserves the native writer. Responses to unsafe methods vary on
 `Sec-Fetch-Site` and `Origin`; cacheable safe-method responses do not, because
 their decision never depends on those fields. The check reads only those two
-fields, without copying other request headers. No token/header compatibility
-with Rust or Laravel is implied.
+fields, without copying other request headers.
 
 ## Complete a pending MFA cookie
 

@@ -99,7 +99,7 @@ destinations, copies rather than edits source modules, and produces:
   consumer, including its localization test declarations/assets, using the same
   [profile source](../tests/fixtures/consumer/productionprofile), with replacements
   removed and candidate requirements selected explicitly.
-- A separate Go-way consumer on this branch, with the same candidate requirement
+- A separate Go-way consumer, with the same candidate requirement
   rewriting and ownership-manifest preservation.
 - SHA-256 source/archive inventories and Go `h1:` archive hashes. Generated
   ownership manifests and the root license remain in the packages.
@@ -113,7 +113,7 @@ private directory; it is not an accepted candidate and is never overwritten.
 
 Run the [native measurements](guides/developer-resource-measurements.md) against
 that directory. The harness pins `GOTOOLCHAIN=local`, so pass `--go` the binary of
-the root `go.mod` `toolchain` (for example `$(GOTOOLCHAIN=go1.27.3 go env GOROOT)/bin/go`);
+the root `go.mod` `toolchain` (for example `$(GOTOOLCHAIN=<toolchain> go env GOROOT)/bin/go`);
 an older local SDK makes the scan report that SDK's fixed standard-library advisories. Downloads and builds use a new module cache, `GOWORK=off`, no
 local replacement, the candidate file proxy, and the public Go proxy for third
 party dependencies. The root and plugin versions must match the candidate, every
@@ -164,7 +164,5 @@ its recorded hashes. Git tags retain release history; releases do not copy the b
 Publish measured conditions and results, explicit omissions, rolling-upgrade
 instructions and the [operations runbook](guides/production-operations.md).
 Perform one complete framework-wide implementation audit after verification;
-batch its fixes, repeat affected checks and complete a final full gate. Only then
-mark milestone 24 and the implementation goal complete. Deferred milestone 25
-is outside the first release. Preserve evidence and give the operator a concrete
+batch its fixes, repeat affected checks and complete a final full gate. Preserve evidence and give the operator a concrete
 source/artifact result to review before any publication or deployment.

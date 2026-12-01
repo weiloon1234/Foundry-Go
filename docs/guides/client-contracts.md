@@ -46,10 +46,10 @@ operation names and feature metadata. Conflicting definitions or ambiguous
 camel-cased names are errors. `Snapshot()` and `JSON()` return owned copies.
 `manifest.Decode(data)` validates a saved manifest without loading application
 code. The decoder rejects unknown versions, duplicate JSON keys, unknown fields,
-broken references and oversized/deep documents. Manifest version 11 adds typed
-request headers to the existing operation, guard, presentation and typed-error
-contracts. Every operation has a `headers` array; header-free operations use `[]`.
-The v11 TypeScript runtime also reserves `Headers`, `Fields`, `Values` and
+broken references and oversized/deep documents. The manifest carries typed
+request headers beside the operation, guard, presentation and typed-error
+contracts. Every operation has a `headers` array of typed request headers; header-free operations use `[]`.
+The TypeScript runtime reserves `Headers` and
 `RequestHeaderLimits`; public schemas with those names receive qualified generated
 names.
 Names are canonical and sorted, with case-insensitive duplicates and reserved
@@ -258,7 +258,7 @@ manifest's in every entry, and identity brands and runtime classes come from the
 shared modules, so values pass between entries of one directory. A surface
 without channels neither imports the realtime module nor exports
 `createRealtime`. Surface names follow the prefix pattern and are unique ignoring
-case. `manifest`, `openapi`, `react`, `vue` and names beginning with `runtime`
+case. `manifest`, `openapi` and names beginning with `runtime`
 are reserved, and at most 64 surfaces are allowed. Every `Routes`, `Channels`
 and `Paths` entry must select something, every guard must be known, and a
 surface must contain an operation or a channel. Removing a surface removes its
@@ -324,15 +324,15 @@ export function isAPIError(error: unknown): boolean {
 
 ## Operation documentation, examples and servers
 
-Document an endpoint with `WithDocumentation(http.RouteDocumentation{Summary,
-Description, Tags, Deprecated})` on its route or endpoint. Documentation is
+Document an endpoint with `http.Documentation(http.RouteDocumentation{Summary,
+Description, Tags, Deprecated})` as a route option. Documentation is
 bounded (`MaxRouteSummaryBytes`, `MaxRouteDescriptionBytes`, `MaxRouteTags`),
 never changes routing or access, and is exported with the manifest. OpenAPI
 receives `summary`, `description`, `tags` (plus a sorted top-level tag list) and
 `deprecated`; the TypeScript `API` interface receives the same text as TSDoc with
 `@deprecated`. The route ID remains the OpenAPI `operationId`.
 
-`WithBodyExample(value)` and `WithResponseExample(value)` take values of the
+`http.BodyExample(endpoint, value)` and `http.ResponseExample(endpoint, value)` take values of the
 endpoint's own request and response types and encode them immediately through
 the same JSON contracts, so an example can never disagree with the declared
 schema; an example that fails its contract makes the endpoint invalid. OpenAPI
@@ -523,7 +523,7 @@ export function schemaHandles(input: string) {
 }
 ```
 
-`newIdentity<Owner>(owner, id?)` brands a UUID string as `Identity<Owner>`. When `id` is omitted, it generates a fresh UUID v4 via `crypto.randomUUID()`. It validates UUID v4 syntax and rejects nil UUIDs.
+`newIdentity<Owner>(owner, id?)` brands a UUID string as `Identity<Owner>`. When `id` is omitted, it generates a fresh UUID v4 via `crypto.randomUUID()`. It validates canonical UUID syntax (any version, any letter case) and rejects the nil UUID.
 
 ### Application error codes
 
@@ -696,9 +696,10 @@ checks the declared/received row relationship, exact outputs, and absent keys.
 
 Surfaces without tables omit the `tables` constant. The framework runtime remains strictly decoupled from UI and state management libraries (such as Zustand, table sources, or display formatters).
 
-### Deterministic readable names and v0.3.0 migration
+<a id="migrating-from-v02-to-v03"></a>
+### Readable, deterministic names
 
-Beginning in v0.3.0, TypeScript contract generation replaces nondeterministic hashed names (`Go_<hash>`, `String_<hash>`, `ID_<hash>`) with human-readable, deterministic identifiers:
+TypeScript contract generation names types with human-readable, deterministic identifiers (never `Go_<hash>`, `String_<hash>` or `ID_<hash>`):
 
 - **Entity IDs**: `model.ID[T]` produces `<Entity>ID` (e.g., `OrderID`, `UserID`). When cross-package type name collisions occur, names qualify with package elements (e.g., `Reporting_MemberID`, `Consumer_MemberID`, `Models_UserID`).
 - **Anonymous Structs**: Anonymous nested structs produce `<Owner><Field>` or `<Owner>Item` for repeated elements (e.g., `ReportItem` for `report.items []struct{...}`).
@@ -710,14 +711,6 @@ Beginning in v0.3.0, TypeScript contract generation replaces nondeterministic ha
   - `value.Nullable[T]` → `Nullable_<T>`
 - **Reserved Primitives**: When Go primitive wrappers clash with reserved global types, deterministic names apply (e.g., `GoString` for Go `string`, `GoError` for Go `error`).
 - **Hashing as Last Resort**: Type hashing is reserved strictly as an insurmountable collision fallback and is accompanied by a code reason.
-
-#### Migrating from v0.2 to v0.3
-
-Applications upgrading from v0.2 to v0.3 should update TypeScript imports and type annotations referencing generated types:
-1. Replace hashed `Go_<hash>` and `String_<hash>` references with their corresponding `List_<T>`, `Map_<K>_<V>`, `Array_<N>_<T>`, or `GoString` names.
-2. Replace `ID_<Entity>` or hashed `User_<hash>` references with `<Entity>ID` or `<Package>_<Entity>ID`.
-3. Replace handwritten datatable metadata parsers with the generated `tables` registry.
-4. Regenerate all client contracts using `foundry contracts` or the application's exported command.
 
 <a id="recipe-request-headers"></a>
 ## Typed request headers
@@ -823,13 +816,12 @@ header deadline and the same body exemptions themselves. Direct `fetchTransport`
 calls use the same default when the field is absent.
 
 The adapter forwards `HTTPRequest.redirect` and falls back to `"error"` when it
-is absent. Generated clients currently declare `"follow"` for ordinary operations
+is absent. Generated clients declare `"follow"` for ordinary operations
 and `"manual"` for redirect operations, so those values override the fallback.
-When replacing an app adapter that always used `redirect: "error"`, account for
-this change. Retain a custom `HTTPTransport` if every request must reject
+Retain a custom `HTTPTransport` if every request must reject
 redirects.
 
-Custom transport injection is unchanged: pass any `HTTPTransport` to
+To inject a custom transport, pass any `HTTPTransport` to
 `createClient` or `createPortalSession`. It supplies raw response bytes or text
 and a `close()` method under the same contract.
 
@@ -1256,7 +1248,7 @@ When the same `onError` is also passed to `createRealtime`, as in the block, tha
 client reports its own errors (a malformed frame, a failed send) there as they
 happen, and the loop reports the error that ended the attempt: one failure can be
 seen in both.
-`timeouts` (each a safe integer below 2,147,483,647) are `connect`, `subscribe`, `load`, `settle` and `stable` (15,000,
+`timeouts` (each a safe integer from 1 through 2,147,483,647) are `connect`, `subscribe`, `load`, `settle` and `stable` (15,000,
 15,000, 30,000, 30,000 and 10,000 ms by default), `backoff` is `base` and `max` (250
 ms and the larger of 30,000 ms and `base`) and `maxReloads` is 5. `followRealtime` validates them when called
 and rejects at once with a `RealtimeError` unless every timeout and `backoff.base`
@@ -1698,8 +1690,8 @@ cleanup, use the [realtime lifecycle recipe](#recipe-realtime-lifecycle).
 
 ## Versioning and acceptance
 
-Manifest version 4 includes inbound idempotency key/replay policy, closed tagged unions, URL-encoded forms and request
-preparation metadata; regenerate older manifests and clients. See
+The manifest carries inbound idempotency key/replay policy, closed tagged unions, URL-encoded forms and request
+preparation metadata. See
 [typed forms and request lifecycle](forms-request-lifecycle.md).
 The manifest version and exported realtime protocol version are independently
 checked. An old generated client remains compatible when existing operation IDs,
@@ -1741,8 +1733,8 @@ their existing names and tolerant decoding rules. Embedded runtime text is
 parsed once per process; each render owns its output and manifest snapshot.
 Surface selection and validation remain in `manifest.Project`.
 
-Five alternating one-second native samples on an Apple M4 Max, Go 1.27.1,
-darwin/arm64 and `GOMAXPROCS=16` measured these medians:
+A recorded measurement (five alternating one-second native samples on an Apple M4 Max, Go 1.27.1,
+darwin/arm64 and `GOMAXPROCS=16`) gave these medians:
 
 | Workload | Before | After | Less time | Less allocated bytes |
 | --- | ---: | ---: | ---: | ---: |
@@ -1761,9 +1753,8 @@ CLI startup, first-use initialization and fresh-file publication are not timed.
 Allocated bytes describe allocation volume, not peak memory.
 
 Inbound idempotency uses the [same runtime policy](idempotent-operations.md) for its
-required typed client key and safe outcomes. Version 3 readers must regenerate.
+required typed client key and safe outcomes.
 
 For optional draft state and form subscriptions, see the
 [framework-neutral controller](client-forms.md). It reuses these codecs, validation
-reports and calls. Optional React/Vue modules are generated only when requested;
-ordinary direct calls and the core package remain independent of UI libraries.
+reports and calls. No React or Vue module is generated; ordinary direct calls and the core package are independent of UI libraries, and a UI adapter is application code.

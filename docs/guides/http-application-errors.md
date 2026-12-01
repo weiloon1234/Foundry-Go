@@ -214,7 +214,7 @@ unknown response into a declared error. See [form outcomes](client-forms.md#reci
 for response-contract failures and uncertain mutation results.
 `APIError` remains extensible for application metadata, causes and stack traces.
 
-Idempotent rejection replay is deferred. A detailed 409 from inside the
+A rejected idempotent operation is not replayed. A detailed 409 from inside the
 [idempotent runner](idempotent-operations.md) rolls back the business write, outbox entry
 and claim. It consumes no retained-outcome quota. A same-key retry executes
 against current state and can return different current details. Only a successful

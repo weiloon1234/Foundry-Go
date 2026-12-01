@@ -337,7 +337,7 @@ boolean is never empty: for a checkbox or switch "required" means "must be
 checked", and it is required exactly when Go's `Accepted` rule demands true on
 the required path, including under `Required(Accepted())`; no other rule makes
 it required (`OneOf(false)` does not). A translated map publishes which locales
-its rule requires (the `locales` parameter of its `foundry.required` leaf, new
+its rule requires (the `locales` parameter of its `foundry.required` leaf,
 manifest data), so `title.at("en")` is required exactly when Go requires the
 default locale.
 

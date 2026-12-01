@@ -223,8 +223,8 @@ imports, explicit generic arguments and dynamically selected function values do
 not change the rule. A same-named function returning a non-stage value is allowed.
 Callback bodies are checked in their own execution context.
 
-A finding prints as `file:line:column: [rule] subject: problem; fix. Read
-docs/guides/flat-routes.md#anchor`, where the guide and anchor teach the fix. In an
+A finding prints as `file:line:column: [rule] subject: problem; fix. Foundry guide:
+flat-routes#anchor`, where the guide and anchor teach the fix. In an
 application, `(skill: name)` follows when a skill declares that anchor in a
 `Foundry guides:` line. The rules are `route-nesting` (the staged-route rule above)
 and `route-helper` or `route-helper-missing` (the generated helper rule below). The

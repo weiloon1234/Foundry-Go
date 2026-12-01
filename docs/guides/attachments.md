@@ -185,7 +185,7 @@ remain borrowed. `Prepare` returns a durable token, never a temporary-file handl
 storage publication. Small policies retain the existing bounded byte path.
 
 Set `Config.MaxLargeActive` below `MaxActive` to reserve mutation slots for small
-policies. Zero preserves the previous shared admission. Large policies acquire
+policies. Zero uses the shared admission only. Large policies acquire
 this sublimit before shared admission, source capture or remote download, even
 when a particular input is small. `Prepare`, `Add`, `Replace`, `Accepts` and URL
 imports hold it through actual callback exit and cleanup. `PrepareFile`,
@@ -208,7 +208,7 @@ reserves. Align request/body and multipart limits, proxy body limits, total uplo
 and storage timeouts, and idle deadlines; changing this policy alone changes none
 of those limits. Newly supported large policies fail manager construction when
 `MaxStoredBytes` exceeds the disk's `MaxObjectBytes` or conditional-create capability.
-Legacy small-policy startup behavior remains unchanged.
+Small policies keep the ordinary startup validation.
 
 Apply attachment migration `000003_expand_original_size` through the normal
 migrator on every attachment store. It checks the framework-owned original size
@@ -219,7 +219,7 @@ tombstones, so retirement does not make a runtime downgrade safe. Lowering an
 upload policy does not invalidate old rows; lowering disk infrastructure limits
 can still prevent historical reads and settlement.
 
-B26 policy and preparation use the existing storage and transaction lifecycle for
+Large-policy preparation uses the storage and transaction lifecycle for
 large objects. AWS and explicitly capable compatible backends publish through
 conditional multipart completion with the declared size and whole SHA-256. Default
 parts are 8 MiB with one part in flight. Failure/cancellation drains part workers
@@ -439,9 +439,7 @@ pending until its retired variants are cleaned. Run `ReconcilePending` periodica
 to finish deferred cleanup, including after a queued reconciliation job completes
 during the grace window. Keep the same grace on all managers using a database.
 
-Backups must copy objects without deletion (`rclone copy`, not `sync`). The backup
-bucket's `objects/` prefix is not pruned in this release, so budget for accumulating
-retired objects. The grace supplies a copy window; it does not replace monitoring
+Backups must copy objects without deletion (`rclone copy`, not `sync`). The grace supplies a copy window; it does not replace monitoring
 successful database and object-backup freshness. See the [storage backup guidance](storage.md#attachment-backups).
 
 An uncertain storage write is different from a known stored object. `writing`
@@ -495,7 +493,7 @@ variants without a ready file.
 
 Each variant has its own journal row (`foundry_attachment_variants`, migration
 `000002_create_variants`) and a generation-specific object key under
-`foundry-attachments/<scope>/variants/`. Keys under the former
+`foundry-attachments/<scope>/variants/`. Keys under the
 `foundry-attachment-variants/<scope>/` prefix are invalid and are not read or
 cleaned by the framework. The orphan sweep lists only the current scope prefix.
 It is written with an absence condition and becomes ready only while its

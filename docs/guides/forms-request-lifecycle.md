@@ -46,8 +46,8 @@ returns 413, including chunked input; pair overflow returns 400. The parser has 
 flat grammar, so wire nesting depth is zero. Dots/brackets are literal declared
 names. `MergeQueries` and `EmbedQuery` compose concrete Go fields explicitly;
 they never interpret arbitrary PHP-style nested keys. Kernel body limits remain
-an additional ceiling. An unused zero Form budget is allowed for old explicit
-non-form limit literals; a form endpoint requires positive form limits.
+an additional ceiling. A zero `Form` budget is inactive; a form endpoint requires
+positive form limits.
 
 ## Normalize, authorize, validate
 
@@ -197,9 +197,9 @@ belongs after resource binding, where the loaded resource is available.
 
 ## Generated clients
 
-Manifest formats 3 and later record form fields and the optional preparation stage. OpenAPI
+The manifest records form fields and the optional preparation stage. OpenAPI
 uses the exact form media type, explicit scalar/repeated properties and
-`x-foundry-request-preparation`. Regenerate older manifests and SDKs together.
+`x-foundry-request-preparation`. Regenerate manifests and SDKs together.
 The TypeScript SDK uses URLSearchParams escaping, retains repetition and bounds
 wire bytes/pairs before transport. It does not stringify nested objects.
 

@@ -119,7 +119,7 @@ Models remain separate from request/response DTOs.
 
 ## Execution and HTTP responses
 
-`ValidateBody`, `ValidateQuery` and `ValidatePath` add rules
+`ValidateBody`, `ValidateQuery`, `ValidatePath` and `ValidateHeaders` add rules
 in declaration order. `ValidateInput` accepts a rule for the complete concrete
 `http.Input[P, Q, B]`, including request-level custom checks. These functions return
 independent endpoint declarations. Empty or invalid rule declarations fail
@@ -134,8 +134,8 @@ Rejected rules produce HTTP 422 with the shared `contract.Issue` fields `path`,
 `code` and optional `message`/`label`. Messages and labels are approved static
 declaration text.
 `issues_truncated` reports when the issue cap stopped further checks. Decoding
-errors remain 400; validation work/value bounds return 400, request cancellation
-returns 408, and rule infrastructure or panic failures return 500 without field
+errors remain 400; validation work/value bounds return 400, a cancelled or expired request
+during validation returns 503 `unavailable`, and rule infrastructure or panic failures return 500 without field
 details. A validation failure is distinct from an incomplete validation attempt.
 
 The ordinary HTTP error writer also recognizes wrapped `*validation.Errors`.
@@ -189,8 +189,7 @@ check := func(ctx context.Context, input Registration, limits validation.Limits)
 }
 ```
 
-Interfaces that required these methods need an explicit application adapter.
-Generated field sets and the public `contract.JSON[T]` API are unchanged.
+Interfaces that require these methods need an explicit application adapter.
 
 <a id="recipe-check-values"></a>
 ## Using rules outside HTTP
@@ -238,7 +237,7 @@ A tree of framework rules runs inline in the caller's goroutine. Valid input
 allocates no issue storage and no JSON Pointer path strings; paths are built only
 for rejected values. A tree containing an application callback (`Custom`,
 `Dynamic`, `Hook`, a lookup, `Provide` or image measurement) runs in one owned
-goroutine per `Check`, as before.
+goroutine per `Check`.
 
 For explicit adapters, `DefineField[T, V]` is the typed constructor used by
 generation. Generated DTO fields are the normal application entry point.
@@ -700,7 +699,7 @@ func (AppSKU) JSONContract() contract.JSON[AppSKU] {
 }
 ```
 
-Without `NonEmpty: true`, an application custom codec stays as before: it does
+Without `NonEmpty: true`, an application custom codec does
 not reject `""` at the framework boundary or mark a field required unless an
 unconditional validation rule does. Schema compilation rejects `NonEmpty: true`
 on non-string types, on `base64`, and on string enums that include `""` as a

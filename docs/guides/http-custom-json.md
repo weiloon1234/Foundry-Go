@@ -81,7 +81,7 @@ become public response DTOs through custom codecs.
 
 ## Named generic input values
 
-Authentication request values now exercise custom contracts with named/scalar
+Authentication request values exercise custom contracts with named/scalar
 generic arguments, such as `challenge.Token[Member, challenge.PasswordReset]`.
 Generation uses canonical qualified names without spaces between generic arguments,
 matching Go's runtime type name; nested named arguments and byte/rune aliases retain

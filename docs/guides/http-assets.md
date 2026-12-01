@@ -319,8 +319,7 @@ The source must contain an explicit opening `head` element before document
 content. The tokenizer supports case and attributes and ignores tags in comments
 and script text. The hook inserts immediately after the opening tag, before
 existing scripts, without reserializing the source. A missing head or an existing
-element with the configured runtime ID is an error. Remove the old injection
-middleware when adopting this hook.
+element with the configured runtime ID is an error.
 
 The script uses `id="foundry-portal-runtime"` by default and always uses
 `type="application/json"`. Set `SPARuntimeConfig.ElementID` to change the ID.
@@ -410,9 +409,8 @@ Place response compression outside the proxy adapter. Foundry's automatic ETags
 and compression respect `no-store`. The adapter preserves surrounding headers,
 including CSP and cookies, and runs the proxy once. The built hook does not wrap
 API responses, and the proxy adapter bypasses unsafe methods. Neither adds a
-middleware declaration or changes idempotency metadata. Existing custom
-middleware annotated with `PreservesIdempotentResponses()` retains that contract;
-removing the old global portal-runtime wrapper needs no replacement attestation.
+middleware declaration or changes idempotency metadata. Custom
+middleware annotated with `PreservesIdempotentResponses()` retains that contract.
 
 ## Application integration
 

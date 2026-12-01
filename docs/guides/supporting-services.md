@@ -28,7 +28,7 @@ Use `infrastructure.DefaultMailerSettings`, `DefaultJobConnectionSettings`,
 `DefaultHTTPClientSettings`, `DefaultBrokerSettings` and
 `DefaultRealtimeConnectionSettings` for defaults. Mail requires an explicit sender;
 `mailer.Message(subject, recipients...).Text(body)` uses it. Mail driver choices
-are log, memory, SMTP, SES, Resend, Postmark and Mailgun. Log/memory simulate
+are log, memory, SMTP, SES, Resend, Cloudflare, Postmark and Mailgun, plus the composing drivers failover and roundrobin and the local-development preview driver. Log/memory simulate
 acceptance. SES borrows the selected shared credential source. API tokens,
 passwords and configured HTTP header collections have secret configuration keys.
 `application.WithMailDriver(name, driver)` borrows a custom driver; its owner keeps

@@ -11,10 +11,9 @@ Historical cross-repository mappings do not authorize consulting sibling project
 ## Environment and toolchain
 
 Run this workspace's Go, formatting, generation, build/test and language-tooling
-commands natively on macOS from the framework repository. This follows the user's
-2026-09-15 workflow change; completed VM runs remain valid historical evidence.
-Do not route new Go commands through a microVM or SSH. Source, generated artifacts
-and ignored local configuration remain in the existing host checkout.
+commands natively on macOS from the framework repository.
+Do not route Go commands through a microVM or SSH. Source, generated artifacts
+and ignored local configuration live in the host checkout.
 
 ```sh
 go version
@@ -25,8 +24,7 @@ make race
 Root [go.mod](../../go.mod) owns the required Go version. Automatic toolchain
 selection can obtain that version if the installed SDK is older; never lower the
 module requirement to work around an environment error. The formatter comes from
-the selected toolchain's GOROOT. Use a native executable for the host architecture;
-a Linux gopls binary from a historical VM run cannot execute on macOS.
+the selected toolchain's GOROOT. Use a native executable for the host architecture.
 
 Approved runtime dependencies are pinned in root go.mod. The approved gopls tool
 is pinned in [tools/gopls.version](../../tools/gopls.version) and installed into
@@ -49,13 +47,13 @@ provider credentials out of tracked files and command output.
 | `make generate-check` | Type-check generated output and fail on stale files without rewriting them |
 | `make gopls-install` | Explicitly install the pinned development tool into `bin/` |
 | `make agent-smoke` | Verify real gopls against the consumer, requiring `FOUNDRY_TEST_GOPLS` to select an existing approved executable |
-| `make docs-check` | Check local Markdown link targets, explicit future-work claims against completed milestones, contiguous blueprint numbering, and fixture Go requirements |
+| `make docs-check` | Check local Markdown link targets and heading fragments, compiled-source bindings of guide code blocks, retirement rules, document references, explicit future-work claims against completed milestones, contiguous blueprint numbering, fixture Go requirements, and (through `apicomments`) the doc comments of exported declarations |
 | `make release-tools-check` | Verify the independent module packager and native measurement harness |
 | `make verify` | Run the full repository gate |
 | `make race` | Race-enabled framework/tool and consumer checks, excluding the guarded `RACE_EXEMPT_PACKAGES` list |
 | `make test-postgres` | Required real PostgreSQL acceptance with race detection and the same exemptions; `TEST_POSTGRES_SHARD=INDEX/TOTAL` selects a shard |
 
-The race exemptions are `internal/retirement`, `internal/noraw`, and `cmd/foundry`.
+The race exemptions are the `RACE_EXEMPT_PACKAGES` list in the Makefile.
 The guard checks every non-test Go file regardless of build tags and rejects `go`
 statements, calls to methods named `Go`, and errgroup imports.
 
@@ -102,7 +100,7 @@ local services move; switching build hosts does not provision or migrate a
 database. Do not start a replacement server or reuse another application's
 credentials. Keep connection files private and URL-encode credentials correctly.
 
-`make test-postgres` accepts `FOUNDRY_TEST_POSTGRES_URL` from the process environment or an ignored private `.env.test` file at the repository root. The file must be a regular file with no group/other permissions. It contains exactly one `FOUNDRY_TEST_POSTGRES_URL=value` assignment; blank lines and comments are allowed. Values are literal, with no shell sourcing, `export`, quote stripping or interpolation. The command never prints the URL and requires real database execution in both modules.
+`make test-postgres` accepts `FOUNDRY_TEST_POSTGRES_URL` from the process environment or an ignored private `.env.test` file at the repository root. The file must be a regular file with no group/other permissions. It contains exactly one `FOUNDRY_TEST_POSTGRES_URL=value` assignment; blank lines and comments are allowed. Values are literal, with no shell sourcing, `export`, quote stripping or interpolation. The command never prints the URL and requires real database execution in the framework module and in both fixture modules (consumer and Go-way).
 
 Tests create unique `foundry_test_…` schemas through `testkit/postgres` and apply ordinary migrations inside them. A test may remove only what it created. Passing tests drop their own schemas after pool and application cleanup. Failed or panicking tests retain them for inspection. A failed subtest also retains its parent's shared schema. Set `FOUNDRY_TEST_KEEP_SCHEMAS=1` to retain schemas from passing tests while debugging. The `PostgreSQL test namespace: <name>` log states that the schema is dropped after a passing test and kept on failure or with that variable; cleanup behavior is unchanged.
 
@@ -136,7 +134,7 @@ their historical wording. Other factual claims still need source review.
 
 Milestone status lives only in the master roadmap. Each subsystem blueprint owns its API and semantics. Delivered guides explain available APIs; planned snippets stay in blueprints until implementation makes them compile-checkable.
 
-Use inline Markdown links with relative local paths. The repository checker validates target files/directories, not remote URLs or heading fragments, and ignores fenced code blocks and matched inline code spans. It is a lightweight repository check, not a full Markdown parser. Keep future package/file names in code spans until those files actually exist.
+Use inline Markdown links with relative local paths. The repository checker validates target files, directories and `#fragment` anchors of local links, not remote URLs, and ignores fenced code blocks and matched inline code spans. It is a lightweight repository check, not a full Markdown parser. Keep future package/file names in code spans until those files actually exist.
 
 Add focused behavior tests for real guarantees, compile-fail fixtures for type safety, and integration tests for actual databases/providers. For [managed model time](model-timestamps.md), inject `testkit.Clock` through application assembly (or `database.WithClock` for direct pools); advance it instead of sleeping to test timestamp changes. Infrastructure cancellation still uses real context deadlines. Do not claim that a memory fake certifies distributed or cloud behavior. Isolate test data without destructive database resets. Update CHANGELOG.md for user-visible changes.
 

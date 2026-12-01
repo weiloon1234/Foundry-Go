@@ -98,7 +98,7 @@ ownership that could not be cleaned up.
 
 ## Adapter boundary and lifecycle
 
-`lease.WithProof` supplies an opaque, live proof for feature integrations.
+`lease.Leases.WithProof` supplies an opaque, live proof for feature integrations.
 `cache.ValidateFillProof` checks local cancellation/validity and binds the proof to
 the exact fill address. An adapter must ALSO compare ownership at the authority
 atomically with publication. A local check alone is insufficient. Proofs expire

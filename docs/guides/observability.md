@@ -54,6 +54,7 @@ IDs, SQL, error text or payload values. The built-in integrations record:
 | OutboundHTTP | named client | Logical operation including retries and stream consumption |
 | Job | declared job name | Reserved job execution and finalization |
 | Schedule | declared schedule ID | Occurrence execution and coordination |
+| CLI | command name with `:` replaced by `.` | One registered command invocation |
 | Socket | `connection` | Accepted connection and owned callback/loop lifetime |
 | SocketMessage | registered channel ID, otherwise `unknown` | Decoded socket operation |
 
@@ -95,8 +96,7 @@ counters are atomic, the recent ring locks individual slots, and snapshots sort
 after releasing every lock. Trace and span IDs come from pooled ChaCha8 streams
 seeded from the operating system's cryptographic source. On an Apple M4 Max
 (3 hot series, default configuration, no exporters) the parallel span benchmark
-measured about 430/195/295/505 ns per span at 1/4/8/16 CPUs, compared with
-605/755/1040/1190 ns before this change (`BenchmarkParallelSpans`).
+measured about 430/195/295/505 ns per span at 1/4/8/16 CPUs (`BenchmarkParallelSpans`).
 
 ## Runtime, process and collector metrics
 
@@ -149,7 +149,8 @@ operation-overload `_total` counters. Owned log channels (not an injected
 default logger) export `foundry_log_records_total{channel}`,
 `foundry_log_write_failures_total`, `foundry_log_fallbacks_total`,
 `foundry_log_dropped_total`, `foundry_log_rotation_failures_total`,
-`foundry_log_retention_failures_total` and `foundry_log_queued_records`. Job
+`foundry_log_retention_failures_total` and `foundry_log_queued_records`. Storage disks that use the reduced-fidelity rehearsal runtime export
+`foundry_storage_rehearsal_refusals_total{disk}` (conditional writes refused by the runtime cap). Job
 connections export `foundry_jobs_queue_jobs{connection,queue,state}` (state
 `waiting`, `delayed`, `blocked`, `leased`, `failed` or `retained`) for each
 connection's default queue and `foundry_jobs_queue_sampled_timestamp_seconds`;
@@ -276,7 +277,7 @@ job without trace context gets a fresh trace correlated with its captured reques
 get an occurrence trace; nested domain/client work becomes a child. A socket
 copies only its explicit recorder, trace and existing request attribution into
 the hub-owned connection context. Message spans descend from that connection.
-The old HTTP deadline is not treated as failure after a successful hijack; the
+The HTTP request deadline is not treated as failure after a successful hijack; the
 socket owner controls its own timeout and shutdown.
 
 For persistent job parent propagation, use `jobs.Options[P]{PropagateTrace:true}`
@@ -373,7 +374,7 @@ resolved through the configured trusted proxy. Paths still contain untrusted,
 possibly private values: classify and redact before retaining them. Never use
 paths, IPs, request IDs or trace IDs as metric labels. Both callbacks retain
 request ownership and must return promptly without database/network I/O. The
-ordinary `RequestEvent` remains payload-free. HTTP error/trace entries now carry
+ordinary `RequestEvent` remains payload-free. HTTP error/trace entries carry
 the validated declared route at completion, including failures before handlers.
 
 `Recorder.CollectSamples()` provides owned structured runtime/process and

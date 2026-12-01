@@ -68,7 +68,7 @@ and `ACTION=up` to resume; see the [deployment guide](deployment.md) for optiona
 parameters and tool upgrades. The `down` and `up` commands accept
 `--format json` for automation (`{"down":true}` or `{"down":false}`); only a
 secret generated with `--with-secret` adds `bypass_path`. The default text output
-is unchanged and caller-supplied secrets are never echoed.
+carries no JSON fields, and caller-supplied secrets are never echoed.
 
 `maintenance:status` reads the shared store on every invocation. It reports
 `{"down":true,"since":"2026-11-11T12:30:40Z"}` while down and `{"down":false}`
@@ -337,7 +337,7 @@ trace export, not authentication. Keep `httpclient.PropagateTrace` disabled for
 destinations that should not receive trace metadata; enabled propagation may send
 vendor state. Logs, error reports and recent entries omit that vendor state.
 
-Queued trace propagation is optional; all captures use the current envelope format.
+Queued trace propagation is optional; all captures use `jobs.CurrentEnvelopeVersion`.
 Follow the [envelope activation requirements](job-trace-rollout.md): stop old writers
 and convert retained older formats before activating current readers.
 Retain old application payload handlers while old work remains. Do not regenerate

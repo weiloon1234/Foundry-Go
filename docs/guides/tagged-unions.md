@@ -121,5 +121,3 @@ generation and builds, and three fresh gopls completion/hover sessions.
 Runtime medians use five samples. Generation/build times are single sequential
 local-checkout samples with isolated compiler caches and existing module downloads;
 they do not establish application-wide throughput or packaged-release performance.
-The evidence retains raw samples, editor timings, commands, source hashes and the
-measurement harness. Temporary compiler caches were cleaned after measurement.

@@ -283,7 +283,7 @@ token it captured. Fetch a fresh ticket for every connect and reconnect. One hub
 serves several token guards by listing each binding; a connection carries one
 ticket and therefore one ticket-authenticated guard. Both `BearerCredential`
 sources stay declared on the hub's `Authentication` for native clients.
-In addition to incoming operation checks, private subscriptions now refresh
+In addition to incoming operation checks, private subscriptions refresh
 authorization independently of handlers. The distributed guide covers this
 revocation backstop and typed cluster disconnect.
 

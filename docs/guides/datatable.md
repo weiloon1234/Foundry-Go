@@ -257,8 +257,8 @@ are framework-owned reads, so a rule that names only permissions registers on a 
 `ExportAccess` is a trailing argument
 rather than a required one only because exportability is a property of the table (its
 `Exports` setting), which the compiler cannot see: `Routes` refuses an exportable table
-without exactly one `ExportAccess`, naming the table, and takes no export rule for a
-table that does not export. Do not invoke authorization with a
+without exactly one `ExportAccess`, naming the table; a table that does not export
+accepts at most one rule and ignores it, because it registers no export route. Do not invoke authorization with a
 synthetic actor to discover capabilities. Table authorization still runs on every
 rule. The app owns any wrapper that shares these declarations with its domain
 policy. Leaving out `ReadAccess` says `not enough arguments in call to datatable.Routes`
@@ -736,9 +736,8 @@ func CompileMemberSearch(ctx context.Context, authority Authority) (datatable.St
 }
 ```
 
-This replaces compiling `spec.Source(...)` in tests, which no longer exists:
 `Spec.Source` returns an unselected base source, and the table builds the SELECT
-from its columns. A DTO field's doc comment appears on its generated binding, so
+from its columns, so a test pins SQL with `datatable.Compile`. A DTO field's doc comment appears on its generated binding, so
 hover and `go doc` on `MemberRowColumns().Name` show it.
 
 ## Requests, filtering and deterministic pages
@@ -765,12 +764,11 @@ error text. The same classification applies to malformed `DecodeRequest` input
 and invalid export format/presentation options. Decoding retains the underlying
 `contract.DecodeError` and its owned issues for Go callers. A generated endpoint's
 body decoder continues to provide its normal field paths in the public response;
-table-specific rejections currently use the generic message.
+table-specific rejections use the generic message.
 
 Declaration/configuration faults, server source errors and output resource limits
 remain internal failures; authorization, cancellation and capacity keep their
-existing classifications. Never map every `fault.Invalid` to 400. No new DTO,
-manifest version, database migration or catalog message is required. See the
+classifications. Never map every `fault.Invalid` to 400. See the
 [authenticated query consumer](../../tests/fixtures/consumer/reporting/http.go).
 
 Zero/omitted page and size default to 1 and 20. Other invalid values are rejected,

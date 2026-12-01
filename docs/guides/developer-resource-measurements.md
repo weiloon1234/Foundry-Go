@@ -1,7 +1,6 @@
 # Native developer resource measurements
 
-Foundation native measurements passed on 2026-09-17 against an independent private module
-candidate. The [C05 continuation results](#consumer-startup-c05-native-results) below
+The recorded foundation measurements below were taken on 2026-09-17. The [C05 continuation results](#consumer-startup-c05-native-results) below
 add configured startup and runtime measurements. Interpretation follows below.
 Historical acceptance durations and constrained VM runs remain separate evidence.
 
@@ -252,7 +251,7 @@ cache handle. The loopback row includes network/client work and is not a through
 or tail-latency guarantee. Both linked commands passed, and both serve commands
 answered HTTP before exiting 0 on SIGINT with their configured shutdown timeout.
 
-C03's 82.6 µs startup and 9.97-second configured cold build covered a narrower
+Historical comparison: C03's 82.6 µs startup and 9.97-second configured cold build covered a narrower
 configuration and different measurement targets. C05 adds supporting-service
 assembly, generated feature configuration, two caches and typed model work. Its
 21-second configured cold build and 0.33 ms startup are real costs; disabling

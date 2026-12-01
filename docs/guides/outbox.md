@@ -117,8 +117,7 @@ it does not contain a payload or represent a delivered message.
 Add `outbox.Migrations()` once to the definitions passed to `migrate.New`, together
 with application and plugin definitions. Execute them through the ordinary
 migration command. Creating an outbox producer never runs migrations or synchronizes
-schema. Keep introduced definitions unchanged; later delivery features add new
-migrations.
+schema. Keep applied definitions unchanged; outbox schema changes arrive as new migration IDs.
 
 The table follows the connection's selected database schema, like ordinary model
 tables. Migration execution and producers must target the same intended schema.
@@ -126,8 +125,7 @@ The fixture tests apply these unchanged definitions in unique isolated schemas
 with [passing-test cleanup](contributing.md#postgresql-acceptance);
 the separate migration-runner tests cover locking and history behavior.
 
-The additive publication migration preserves the original persistence schema
-history. Polling, queue acceptance and event delivery are covered in the
+Publication state is added by additive migrations; earlier migrations stay unchanged. Polling, queue acceptance and event delivery are covered in the
 [jobs guide](jobs.md); publication success and handler success are distinct.
 
 Migration `000003_add_claim_indexes` adds two partial indexes: one on
@@ -211,8 +209,6 @@ than one microsecond. Polling cadence can add further latency.
 
 The generic clock and temporal values still retain nanoseconds. Explicit caller
 values still pass through strict SQL codecs, which reject sub-microsecond data.
-No application clock workaround, configuration change or schema migration is
-required for this publisher correction.
 
 The publisher treats a wrapped `fault.Invalid` error as a permanent failure.
 `fault.Missing` (for example a job or event name/version not yet registered in

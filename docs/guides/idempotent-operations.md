@@ -273,7 +273,7 @@ The core supports explicit versioned encoding for non-HTTP operations using
 
 ## Generated clients and verification
 
-Manifest version 4 includes replay policy, required key bounds, allowed headers
+The client manifest carries replay policy, required key bounds, allowed headers
 and declared outcomes. OpenAPI exports the required header and `Retry-After`.
 Generated TypeScript requests require a branded `IdempotencyKey`. Create it once
 for a submission and retain it with the request object, as the `idempotencyKey`
@@ -335,13 +335,13 @@ Three native local PostgreSQL samples (300 iterations each, Apple M4 Max, warm
 build cache) measured the following medians for one business INSERT and a 15-byte
 core result. These are runner microbenchmarks. They ran while other builds shared
 the machine, so compare the deterministic command counts and allocations rather
-than wall time with the earlier samples (1.007/0.581/3.021 ms):
+than wall time:
 
 | Mode | Time per iteration | Allocated bytes | Allocations | SQL commands/request | Transaction residence/request |
 | --- | --- | --- | --- | --- | --- |
-| New operation | 1.325 ms | 99,954 | 1,601 | 13 (was 22) | 1,306 microseconds |
-| Replay | 0.736 ms | 71,395 | 1,121 | 7 (was 12) | 721.1 microseconds |
-| Contended pair | 4.335 ms | 172,527 | 2,737 | 10 (was 17) | 3,158 microseconds |
+| New operation | 1.325 ms | 99,954 | 1,601 | 13 | 1,306 microseconds |
+| Replay | 0.736 ms | 71,395 | 1,121 | 7 | 721.1 microseconds |
+| Contended pair | 4.335 ms | 172,527 | 2,737 | 10 | 3,158 microseconds |
 
 The contended iteration contains two requests and a deliberate one-millisecond
 winner hold. Samples use fresh key namespaces so repeats never mislabel replays

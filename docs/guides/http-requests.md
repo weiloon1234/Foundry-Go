@@ -1,6 +1,6 @@
 # HTTP request limits, attribution and errors
 
-The [HTTP kernel](http-kernel.md) now assigns request identity, bounds request
+The [HTTP kernel](http-kernel.md) assigns request identity, bounds request
 bodies and provides a shared typed error response. [Typed endpoints](http-endpoints.md),
 [DTO decoding](http-dtos.md), [validation](validation.md) and
 [automatic pagination](http-pagination.md) reuse these transport boundaries.

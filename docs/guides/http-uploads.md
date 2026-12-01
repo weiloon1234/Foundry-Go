@@ -347,10 +347,9 @@ Compose the new rules with `validation.Optional` for omitted uploads,
 present zero-byte upload remains distinct from an omitted value. Use
 `validation.FileMinSize(1)` when empty uploads must reject.
 
-The `foundry-files` skill should point to this guide's
-[correlated file validation](#recipe-file-kinds) and
+See [correlated file validation](#recipe-file-kinds) and
 [single-inspection image validation](#recipe-image-kinds)
-sections.
+for the file validation recipes.
 
 ## Admit large multipart requests before capture
 

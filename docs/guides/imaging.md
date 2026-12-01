@@ -526,14 +526,14 @@ plan := imaging.NewPlan().
   only ICC. `PreserveMetadata` retains EXIF (including GPS), XMP, IPTC and ICC
   where the output supports them. Check `FormatCapability.WriteMetadata`.
   Writers without ICC round-trip support reject preservation; for example, the
-  libvips 8.18 JPEG 2000 writer currently strips profiles.
+  libvips 8.18 JPEG 2000 writer strips profiles.
   EXIF orientation and dimensions are normalized and old EXIF thumbnails removed.
   XMP/IPTC payloads remain opaque, including application-specific original-image tags.
 - ICC conversion replaces the old profile with sRGB when retaining a profile.
   Preserving a non-RGB profile also requires conversion to match the renderer's
   RGB output. Ordinary RGB profile preservation keeps the profile and its pixels.
 
-ICC and metadata processing currently require still images. Their native loaders
+ICC and metadata processing require still images. Their native loaders
 cover JPEG, PNG, WebP, TIFF, AVIF and the additional formats above; portable-only
 source encodings may reject these operations. Libvips always applies HEIF/AVIF
 container orientation, so `IgnoreOrientation` rejects on those native paths.

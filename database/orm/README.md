@@ -94,7 +94,7 @@ Set-based writes return the number of rows satisfying the bound. Adjustments
 preserve SQL NULL and accept one numeric adjustment plus ordinary assignments.
 `validation.Positive[N]()` applies the same strictly positive, finite rule to
 scalar numeric input; `validation.DecimalPositive()` checks exact decimal input.
-Both rules currently run only on the server.
+Both rules run only on the server.
 
 Construct bounds with `AtLeast` or `AtMost`; a zero-value `Bound` is rejected.
 PostgreSQL evaluates `column +/- amount` before comparing the bound. An int64 or
@@ -117,7 +117,7 @@ predicate as the existing query API; explicit NULL placement falls back to
 OFFSET. Rows close before callbacks run. `EachChunked` uses the same batches and
 yields one model at a time. Callback errors and cancellation stop traversal.
 
-## Relations and projected rows (Stage 1b)
+## Relations and projected rows
 
 Generate slots from the annotated model, then declare relationships after both tables exist:
 
@@ -189,10 +189,10 @@ For an interval natural key, use `key=Period` on the directive and
 keys therefore collide for `1 mon` and `30 days`; hydration preserves their distinct
 calendar and elapsed components. Use `expr.SumInterval` and `expr.AvgInterval` for interval aggregates.
 Generated binary bindings retain buffer ownership and distinguish empty bytes
-from NULL. `orm.IContains` and `orm.IContains` treat `%`, `_` and `\`
-as literal substring characters and match case-insensitively. For example,
+from NULL. `orm.Contains` and `orm.IContains` treat `%`, `_` and `\`
+as literal substring characters; `IContains` also matches case-insensitively. For example,
 `orm.IContains(Users.Email, "@EXAMPLE.com")` binds a value; it never interpolates SQL.
-Stage 3.1b adds `PasswordOf`/`NullablePasswordOf`, which preserve typed hash
+`PasswordOf`/`NullablePasswordOf` preserve typed hash
 scalar comparisons, sorting and assignment while rejecting plaintext and text
 patterns. The password codec retains its sensitivity and redaction.
 
@@ -214,9 +214,9 @@ projections reject encrypted values because they cannot open them yet.
 Hydration publishes only complete, successfully opened models. Buffered reads,
 page reads, eager loads, and each chunk discard the failing batch. Streaming
 `orm.Each` retains rows already delivered before an error; it never delivers the
-failing row or any later row. This matches the old API's streaming behavior.
+failing row or any later row.
 
-Stage 3.1c adds cursor pagination and primary-key chunking as package functions:
+Cursor pagination and primary-key chunking are package functions:
 
 ```go
 page, err := orm.CursorPaginate(ctx, db,
@@ -355,7 +355,7 @@ their scopes. A singular descriptor's `OfMany(orders...)`, `LatestOfMany()` and
 `OldestOfMany()` select one target per parent through `DISTINCT ON`, with a primary
 key tie-breaker. `OfMany` requires an order; latest and oldest use the primary key.
 
-`model.MorphName` and `model.Morphable` reuse the old API's persisted discriminator contract.
+`model.MorphName` and `model.Morphable` define the persisted discriminator contract.
 `MorphOneOf` and `MorphManyOf` filter targets by the source's declared name.
 `MorphToOf` declares one concrete slot per possible target and loads only matching
 source rows. `MorphToManyOf` and `MorphedByManyOf` constrain the pivot discriminator.
@@ -690,7 +690,7 @@ relation keys in input order. Nullable keys use their stored value type even whe
 assignment inputs differ. If a pivot key or morph discriminator has a distinct
 mutator input, supply that typed assignment explicitly: its stored key cannot
 synthesize an input. Missing distinct inputs fail before pivot hooks and mutation
-SQL, matching the old API. Explicit assignments and hook replacements run the
+SQL. Explicit assignments and hook replacements run the
 mutator once; typed draft getters retain the original input type.
 Single Attach rechecks both original endpoint identities and their scopes after
 pivot hooks, inside the same transaction.
@@ -699,12 +699,12 @@ Writes refresh and share-lock endpoint identities, skip retrieval callbacks and
 retain global scopes, target filters, pivot filters and soft-delete visibility.
 Bulk operations that read current links take `FOR NO KEY UPDATE` on the source to
 serialize competing changes. Existing links are locked in primary-key order.
-Like the old API, bulk sync/detachment selects existing links by pivot filters;
+Bulk sync/detachment selects existing links by pivot filters;
 target filters constrain requested endpoints and inserted-link checks.
 `Detach` soft-deletes when declared; `ForceDetach` requires a soft-delete pivot
 and preserves selected pivot visibility, including `WithTrashedPivot()`.
 
-Pivot hooks or observers select the ordinary per-model B5b lifecycle. Otherwise,
+Pivot hooks or observers select the ordinary per-model lifecycle. Otherwise,
 create/update/removal uses one set statement per change kind. No per-row savepoints
 are added: each operation owns one transaction, or one savepoint inside the caller's
 transaction. With primary endpoint keys, attachment uses four statements for any
@@ -717,7 +717,7 @@ also select candidates and lock each original. Internal reads do not call Retrie
 inputs and current/candidate sets fail; set RETURNING rows are bounded and an excess
 rolls back the operation with `fault.Invalid`. Endpoint cardinality violations
 remain `database.TooManyRows`. Ordering and eager-child options are rejected on write
-relations. Empty target batches still refresh the source, as the old API does.
+relations. Empty target batches still refresh the source.
 
 Errors never return successful partial results. Unknown commit and committed
 callback failures preserve `WriteError[P]`, `WriteError[[]P]` or
@@ -761,8 +761,7 @@ scopes also constrain DO UPDATE. An unconditional update suppressed by those sco
 returns a conflict error and rolls back the whole batch. Inserts remain unfiltered.
 Conflicting repeated update targets are PostgreSQL errors. Caller transactions use
 the existing savepoint behavior; reconciliation failures retain typed candidates
-in `WriteError`. Column/constraint targets ship in slice 6e1; calculated index targets
-and stored/proposed row calculations belong to the next slice.
+in `WriteError`.
 
 Advanced conflict expressions use `orm/rows` and the existing `orm/expr` functions:
 
@@ -841,7 +840,7 @@ decode failure or row-close failure. The limit bounds retained models, not SQL
 work or field sizes; it neither truncates the source nor promises result order.
 
 These explicit set-based APIs skip local hooks, observers, automatic audit and
-retrieval callbacks, matching the old source-write API. No `WithoutModelHooks`
+retrieval callbacks. No `WithoutModelHooks`
 acknowledgement is required. They retain the existing transaction/savepoint and
 write-outcome reconciliation behavior. `DeleteUsing` applies soft deletion when
 configured; `ForceDeleteUsing` requires a soft-delete declaration and preserves
@@ -966,15 +965,15 @@ the existing 404 behavior. Binding does not acquire authorization or locks.
 hooks work with that concrete draft type. Batch creation uses `orm.InsertEach`,
 which invokes every row's lifecycle in one bounded transaction, with one enclosing
 savepoint for a caller-owned transaction. Unknown outcomes remain failures with
-reconciliation candidates; no automatic retry occurs. Factories and binding adapters use handwritten declarations.
+reconciliation candidates; no automatic retry occurs. Factories and binding adapters use the generated model declarations.
 
 Pagination adapters consume `orm.PageResult`, `orm.SimplePage`, `orm.CursorRequest`
 and `orm.CursorPage`. These expose the shared SQL pagination
 contracts in `internal/querycore`. Validation, field shapes, cursor bytes and
-redacted formatting are unchanged; the reflected defining package is now the
+redacted formatting live there; the reflected defining package is the
 shared owner. Applications continue using the public aliases. HTTP pagination
 retains the published cursor schema identity, so manifests and generated clients
-do not inherit the implementation package move.
+do not depend on the implementation package.
 
 The extension namespace uses `TextHandle`, `OneHandle`, `ManyHandle` and
 `ValueHandle`: direct typed methods over private, non-generic callback state.
@@ -1109,7 +1108,7 @@ application callbacks. Owners retain concrete ORM identity and scope declaration
 
 Bounded Explain execution and plan decoding also share querycore. The public
 `orm.Plan`/`PlanNode` retain their methods and data contract;
-their defining Go package is now the internal shared owner.
+their defining Go package is the internal shared owner.
 
 ## Consumer resource limits
 

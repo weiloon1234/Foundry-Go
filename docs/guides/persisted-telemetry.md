@@ -122,8 +122,7 @@ For example, an application's command adapter can run
 `telemetry.Migrations()` to `migrate.New` and selects the same schema in the
 PostgreSQL runner and `telemetry.Dependencies.Schema`.
 
-Adoption starts with empty framework tables. Old application telemetry tables
-remain a frozen archive; there is no copy, rename, bridge migration, or
+Adoption starts with empty framework tables. Application-owned telemetry tables are not read; there is no copy, rename, bridge migration, or
 legacy-format reader. Existing application control and log-operation tables
 remain application-owned. Preserve historical migration definitions, checksums,
 and the deployment's migration-history namespace. Application wire DTOs need
@@ -257,9 +256,8 @@ changes nothing. There is no unbounded cleanup loop in one attempt. An unknown
 cleanup commit remains an unknown outcome; it does not report confirmed progress
 or recovery. Only confirmed batch persistence announces recovery.
 
-Existing stored rows use the same rule: a full host with eligible empty ended
-runs recovers through admission attempts after upgrading, without a migration,
-configuration change or separate cleanup.
+Stored rows use the same rule: a full host with eligible empty ended
+runs recovers through admission attempts, with no migration or separate cleanup.
 
 A writer returning after its row was reclaimed must pass admission again under
 the same lock. It retains its process and pending receipt identities; missing

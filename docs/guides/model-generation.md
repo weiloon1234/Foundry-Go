@@ -26,7 +26,7 @@ Packages that use cgo or are excluded by this platform's build constraints are s
 
 `foundry generate` compares the framework version it was built from with the version the consumer module selects. A known different release fails before analysis; run the module-pinned `go tool foundry` (see [team adoption](team-adoption.md)). Development builds and local `replace` directories cannot be compared and are accepted. `foundry doctor` reports the same comparison as its `tool-version` check.
 
-Diagnostics name module-relative source paths such as `models/user.go:12:6`. A failed `--check` lists every stale target with its reason: `missing`, `obsolete`, `content differs`, `comments differ`, `formatting differs`, `managed field notes differ` or `ownership manifest differs`. Generated headers name their declaration's source file without a line number, so adding lines above a declaration does not rewrite other generated files.
+Diagnostics name module-relative source paths such as `models/user.go:12:6`. A failed `--check` lists every stale target with its reason: `missing`, `obsolete`, `content differs`, `comments differ`, `formatting differs` or `ownership manifest differs`. Generated headers name their declaration's source file without a line number, so adding lines above a declaration does not rewrite other generated files.
 
 Packages are processed in dependency order; independent packages are analyzed concurrently with a bounded worker count, and errors are reported in the same dependency order as a sequential run. Only dependencies outside the selection are compiled for export data; selected packages are type-checked from source once for declarations and once as the complete overlay, and packages without Foundry directives skip the declaration pass. Generated dependencies are shared as checked Go packages in memory, so a fresh checkout can contain handwritten methods that return generated types from other selected packages. Every selected package is validated before any output is published. Import paths beginning with `-` fail at their source location before dependency compilation, including when tolerant Go package metadata omits them; package operands are separated from Go command options. Import cycles, invalid dependents, stale files, and concurrent package/module-file changes fail generation. Dependencies outside the selected tree must already compile; select the appropriate consumer module root when those dependencies also need generation.
 
@@ -143,7 +143,7 @@ including fields otherwise skipped by their transport tag.
 
 These descriptors retain the existing ownership manifest and `sync.OnceValue`
 cache. Regenerate with the matching framework generator after changing tags.
-Generated `ValidationFields` helpers for mixed query/header inputs are deferred.
+Mixed query/header inputs generate no `ValidationFields` helper.
 
 Persistence models are never implicitly public responses. A row projection may
 hydrate a separate DTO whose transport declaration is generated independently;

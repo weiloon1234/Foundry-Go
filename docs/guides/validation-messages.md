@@ -1,8 +1,8 @@
 # Request-aware validation messages
 
-Built-in rules now carry a message key, typed declaration arguments and an English
-fallback. HTTP renders them with the selected request locale. This changes human
-text; status, issue code, JSON Pointer, order and truncation remain stable. Decoding
+Built-in rules carry a message key, typed declaration arguments and an English
+fallback. HTTP renders them with the selected request locale. Human
+text varies with the locale; status, issue code, JSON Pointer, order and truncation remain stable. Decoding
 still returns 400 and rule rejection returns 422. Infrastructure failures retain
 safe 500 responses.
 
@@ -55,7 +55,7 @@ Every rule accepts a text `attribute`. Length/item bounds add numeric `min` or
 `places`. These select plural forms. Numeric bounds and divisors preserve their
 exact declared text. Comparison/date bounds use text `other`, and
 `validation.date_format` uses text `format`. Relative time rules have
-parameter-free keys (`validation.after_now`, `after_or_equal_now`, `before_now`,
+parameter-free keys (`validation.after_now`, `before_now`,
 `before_or_equal_now`, `after_today`, `after_or_equal_today`, `before_today`,
 `before_or_equal_today`), as do `validation.image_dimensions` and
 `validation.unique_all`. Inspect `validation.MessageDefinitions()` for the
@@ -187,17 +187,9 @@ continues to select plural forms using exact decimal arguments. Render text with
 the escaping required by your UI.
 
 Browser localization does not execute unsupported rules: server-only rules remain
-in `skipped` and `complete` stays false. The HTTP server remains authoritative. Strict client wire/codec errors retain their existing code-based diagnostics.
+in `skipped` and `complete` stays false. The HTTP server remains authoritative. Strict client wire/codec errors retain code-based diagnostics.
 
 Regenerate exported frontend adapters with the same framework version. Rule
-metadata now includes an additive `translation` field; older strict manifest
-readers may reject it. The HTTP error DTO shape is unchanged, while human message
-text deliberately becomes label-aware and locale-dependent.
-
-## Acceptance
-
-The final native `make verify` passed with required PostgreSQL, Redis, TypeScript
-and real gopls checks, including independent consumers, compiler negatives and
-current generation. Relevant framework and consumer races passed. The review
-also tightened client output bounds and preserved explicit unbound message
-arguments.
+metadata includes a `translation` field; strict manifest
+readers that predate it may reject it. The HTTP error DTO shape is fixed, while human message
+text is label-aware and locale-dependent.

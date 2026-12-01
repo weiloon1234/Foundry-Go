@@ -90,7 +90,7 @@ cannot declare a signed URL.
 
 ## Relative, permanent and decorated links
 
-`RelativeURL(ctx, path[, query], expires)` signs an origin-relative link. Its
+`RelativeRouteURL(route, ctx, path, expires)` and `RelativeEndpointURL(endpoint, ctx, path, query, expires)` sign an origin-relative link (`RelativeAuthenticatedRouteURL` does the same for a signed authenticated route). Its
 envelope version is `r1` and its MAC purpose differs from absolute links, so a
 relative signature never verifies as an absolute one. It is **not** bound to an
 origin: it verifies on every origin `PublicURLs` admits for the route. Use `URL`
@@ -180,8 +180,7 @@ still applies its normal authorization and validation rules.
 
 ## Authenticated signatures
 
-Required and optional typed authentication endpoints and native route adapters
-expose `Signed(signer)`. Their signatures reuse this guide's origin, purpose,
+`SignedAuthenticated(endpoint, signer)` and `SignedOptionalAuthentication(endpoint, signer)` sign required and optional typed authentication endpoints; `SignAuthenticatedRoute(route, signer)` and `SignOptionalRoute(route, signer)` sign native route adapters. Their signatures reuse this guide's origin, purpose,
 expiry and key rules; authentication still requires its own live credentials.
 An authenticated signed endpoint can also use `modelbinding.BindAuthenticated`
 without losing its subject type, resource type or DTO contracts. See

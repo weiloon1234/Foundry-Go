@@ -104,5 +104,3 @@ generated package imports. Cold/unchanged/edited generation took 4.52/0.48/0.73 
 for generic and 4.06/0.48/0.50 s for concrete; builds took 4.05/0.24/0.49 s and
 4.29/0.25/0.48 s. These are single sequential local-checkout samples with isolated
 Go build caches and an existing module cache, not release or statistical claims.
-The linked evidence retains commands, samples, source hashes and measurement
-harnesses.

@@ -2,7 +2,7 @@
 
 A [compact runnable example](consumer-startup-acceptance.md) needs no external service.
 `application.New(settings)` assembles the configured providers, router and selected
-HTTP kernel. The existing `foundry.New().Register(...).Build(...)` remains the
+HTTP kernel. `foundry.New().Register(...).Build(...)` is the
 narrow advanced entry point.
 
 The independent [executable consumer](../../tests/fixtures/consumer/bootstrap/cmd/serve/main.go)
@@ -96,7 +96,7 @@ Generated table declarations are immutable after initialization. `orm.Check` con
 for each declaration and deferred column check, preserving the remaining diagnostics in declaration order. Custom
 enum marshaler errors use safe messages while retaining their causes for
 `errors.Is`/`errors.As`. Tests can call `orm.Check` directly. `Builder.Models`
-continues to register extension-slot declarations.
+registers extension-slot declarations.
 
 ## Configuration and dependencies
 

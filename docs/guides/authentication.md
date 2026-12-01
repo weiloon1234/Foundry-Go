@@ -926,6 +926,6 @@ every request and keep issuance protected and rate-limited. Do not cache or shar
 ticket URLs. A consumed ticket cannot resume a download with Range or If-Range;
 issue a fresh ticket for each retry or range request, including after a failure.
 
-Manifest 8 describes these routes as guarded with credential kind `ticket`.
+The manifest describes these routes as guarded with credential kind `ticket`.
 OpenAPI uses a query API key named `ticket`; generated domain query DTOs omit it.
 For browser downloads, open the issued URL instead of rebuilding the query.

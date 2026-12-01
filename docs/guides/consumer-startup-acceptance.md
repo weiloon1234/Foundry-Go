@@ -1,6 +1,6 @@
 # Consumer startup acceptance
 
-All five milestones, C01–C05, are accepted. C05 passed its pre-audit native gate
+Recorded results: all five milestones, C01–C05, were accepted. C05 passed its pre-audit native gate
 in 534.1 seconds and its final post-audit gate in 494.9 seconds, then passed private
 packaging, native measurements, command signal checks and security review.
 

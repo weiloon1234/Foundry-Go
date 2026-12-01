@@ -2,7 +2,7 @@
 
 Application logging uses structured JSON through Go's `slog`. The default is
 stderr at INFO level. Select a file destination to get automatic rotation and
-retention; selecting a file no longer requires a separate rotation service.
+retention; selecting a file gives automatic rotation and retention without a separate rotation service.
 
 <a id="agent-entry"></a>
 ## Agent entry
@@ -95,7 +95,7 @@ Rotation and retention never drop a record:
 
 - A failed cleanup (for example an unreadable directory or more than 10,000
   entries) is counted and retried after 1 minute, doubling up to 1 hour. Records
-  keep being written. A cleanup failure at startup no longer prevents startup.
+  keep being written. A cleanup failure at startup does not prevent startup.
 - A failed rollover keeps appending to the current file, which may then exceed
   `max_bytes`, and retries with the same backoff. Only an active file that is
   missing and cannot be reopened makes a write fail.
@@ -169,8 +169,7 @@ These recipes need no application model; the transport and helper types they use
 
 Framework imports from `github.com/weiloon1234/Foundry-Go`: `application`, `attribution`, `logging`.
 
-There is no application option that preserves the removed custom-handler
-option's behavior. To keep channel level filtering and delivery counters, use
+The application has no custom-handler option. To keep channel level filtering and delivery counters, use
 `logging.WithHandler` in direct `logging.PrepareChannels` assembly. Declare the
 channel and its minimum level, and pass `nil` for the borrowed default logger:
 
@@ -196,8 +195,8 @@ application default. It bypasses the selected channel's wrapper, so the
 configured minimum level does not apply and that channel has no delivery
 counters in the application's channel set. An INFO-accepting handler emits INFO
 even when the selected channel is configured at WARN. `WithLogger` does not add
-a channel declaration. If the old handler option supplied an otherwise
-undeclared default channel, preparation fails with
+a channel declaration. A handler on an undeclared
+default channel fails preparation with
 `default log channel is not configured` until that channel is declared.
 Borrowing a logger also leaves its lifecycle with its owner.
 

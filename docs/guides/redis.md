@@ -97,7 +97,7 @@ The inventory describes configured declarations. It cannot inspect arbitrary
 provider callbacks, manually constructed stores, or raw Redis commands. Migrate
 manual rate-limit and lockout stores to these declarations before treating the
 inventory as complete for an application. Explicit raw/data consumers still own
-their separately declared deployment policy. No existing key format changes.
+their separately declared deployment policy.
 
 ## Application ownership
 
@@ -188,7 +188,7 @@ immediately afterwards. Connection, operation and pool wait timeouts must be pos
 before acquisition is checked immediately. Cancellation during socket I/O can wait
 until its existing socket deadline; the command keeps its owner until it exits.
 
-The initial adapter targets standalone Redis using RESP2. Cluster/Sentinel routing,
+The adapter targets standalone Redis using RESP2. Cluster/Sentinel routing,
 client-side caching and automatic pipelining are not provided. Each cache namespace
 must be unique to its application/environment. Redis persistence and eviction remain
 server deployment decisions; this adapter does not change them or silently fall
@@ -375,7 +375,7 @@ of the real service.
 
 ## Typed lease adapter
 
-The same client now implements the focused lease backend. See the [lease guide](leases.md)
+The same client implements the focused lease backend. See the [lease guide](leases.md)
 for typed declarations, guarded callbacks, provider ordering, validity and failure
 semantics.
 
@@ -422,8 +422,7 @@ needs this:
   grant at its first publication.
 - **Commands.** Everything the script uses, and the `multi`, `exec`, `discard`,
   `del`, `eval` and `evalsha` of the script load, is in the deployment tooling's
-  command list, plus `publish` on the namespace's fan-out channel. No new command,
-  grant, tool generation or re-render is needed.
+  command list, plus `publish` on the namespace's fan-out channel.
 - **Keys of one pattern.** The script checks write permission on one key of each
   kind (scope, scope index, epoch, metadata, connections) and assumes the keys of
   the namespace are granted by one pattern, as the tooling renders; per-key grants
@@ -437,8 +436,8 @@ needs this:
 
 Each script text the adapter loads occupies the server's script cache: the
 websocket script is about 36 KB per text, one text per namespace and history gate
-per framework release, next to the 24 other scripts the framework shares by digest. Earlier
-releases' copies stay until the server restarts or `SCRIPT FLUSH` runs. A restart,
+per framework release, next to the other scripts the framework shares by digest. Copies from other
+releases stay until the server restarts or `SCRIPT FLUSH` runs. A restart,
 a `SCRIPT FLUSH` and a release that changes the script each make every resume
 answer `resync` once. Run `SCRIPT FLUSH` after replacing the data of a running
 server (a role change on a server that keeps its script cache, a debug reload), which

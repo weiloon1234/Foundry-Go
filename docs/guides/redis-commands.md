@@ -75,7 +75,7 @@ before execution. Prefix arguments support commands such as
 `NewCommand("XGROUP", DecodeString()).Arg(Text("CREATE")).Key(streamKey)`.
 
 Decoders include exact signed/unsigned integers, booleans restricted to 0/1,
-strings, owned bytes, arrays and `value.Nullable[T]`. Redis nil is distinct from a
+strings, arrays and `value.Nullable[T]`; `DecodeWith` builds any other result. Redis nil is distinct from a
 server/transport error and requires a nullable decoder when it is allowed.
 `DecodeWith` accepts `func(context.Context, raw.Reply) (R, error)` for custom typed
 results. `Reply` is immutable and exposes checked integer/text/array accessors.

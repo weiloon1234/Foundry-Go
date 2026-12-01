@@ -79,7 +79,7 @@ person or grant authorization.
 
 `PeerIP(request)` independently returns the native peer. The middleware preserves
 `RemoteAddr`, `Host`, URL, TLS, headers, response-writer capabilities and request
-cancellation. Explicit `OriginHeaders` now capture validated public scheme and
+cancellation. Explicit `OriginHeaders` capture validated public scheme and
 authority in context; native transport fields remain unchanged. See
 [public URLs and HTTPS behind proxies](http-public-urls.md), including
 [the origin descriptor for common proxies](http-public-urls.md#declaring-proxy-origin-sources).
@@ -102,7 +102,5 @@ existing typed HTTP token validator. Parsing never exposes submitted values in
 public responses. Origin headers (`OriginHeaders`) remain strict: malformed
 scheme/authority data at the trusted boundary returns the shared 400 response.
 
-This preserves Rust Foundry's configurable header sources while changing its
-default CDN trust and leftmost-XFF selection to explicit peers and chain-aware
-resolution. Protocol references are [RFC 7239](https://www.rfc-editor.org/rfc/rfc7239.html)
+Protocol references are [RFC 7239](https://www.rfc-editor.org/rfc/rfc7239.html)
 and Go's [proxy forwarding documentation](https://pkg.go.dev/net/http/httputil#ProxyRequest.SetXForwarded).

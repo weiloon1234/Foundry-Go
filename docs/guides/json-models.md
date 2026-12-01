@@ -14,8 +14,8 @@ retain order and duplicates. Decimal payload fields keep their string encoding.
 
 The [document declarations](../../tests/fixtures/consumer/jsonqueries/tables.go)
 bind payloads, SQL-nullable documents and typed JSON keys. Use column assignments
-to update a snapshot; omission preserves the existing value, while a nullable
-column's `Clear()` writes SQL NULL. Migrations must supply the physical JSONB type.
+to update a snapshot; omission preserves the existing value, while
+`orm.SetNull(column)` writes SQL NULL to a nullable column. Migrations must supply the physical JSONB type.
 
 ## Typed properties, arrays and maps
 
@@ -85,7 +85,7 @@ use an explicit DTO representation if clients need that distinction.
 
 ## Whole documents and containment
 
-Columns accept exact-payload `Eq`, `Ne`, `In`, `Contains` and `ContainedBy` values.
+Columns accept exact-payload `Eq`, `Ne`, `In`, `orm.ContainsDocument` and `orm.ContainedByDocument` values.
 `expr.JSONType(expr.Value(column))` yields `database.JSONKind`, and `expr.JSONLength`
 measures a whole array document. Kind constants in `database` are `database.JSONObject`, `database.JSONArray`,
 `database.JSONString`, `database.JSONNumber`, `database.JSONBoolean` and `database.JSONNull`. Nullable and selected

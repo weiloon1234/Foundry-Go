@@ -316,8 +316,7 @@ Uniqueness does not prevent crash redelivery of an already accepted job.
 Convert captured values with `pending.Step()`, then call `NewChain(steps...)` or
 `NewBatch(steps...)`. Optional `batch.WithCompletion(step)` adds a success-only
 final job. A workflow is an immutable retryable capture; `workflow.Dispatch`
-atomically accepts every member or none. Maximum 256 members plus one batch
-completion, 8 MiB total member envelopes, one queue authority. Members must have
+atomically accepts every member or none. Maximum 256 steps plus the optional completion, catch and finally jobs (259 members), 8 MiB total member envelopes, one queue authority. Members must have
 distinct IDs and no independent uniqueness window. Cross-queue workflows are
 not part of this contract; select a common workflow queue at capture time.
 
@@ -333,8 +332,8 @@ released only once every member (and the completion) is terminal: the catch job
 if any member failed or was cancelled by a failure, the finally job always. An
 untriggered catch ends cancelled with reason `not_triggered`; an explicit
 workflow cancellation cancels both callbacks. The workflow is finished only when
-its callbacks are terminal too. Workflows with callbacks use new transport
-fields, so upgrade every worker and publisher before dispatching them.
+its callbacks are terminal too. Workflows with callbacks carry transport
+fields that older workers and publishers do not understand; upgrade every worker and publisher before dispatching them.
 
 `workflow.Status(ctx, dispatcher)` (or `Dispatcher.WorkflowStatus`) reports
 `jobs.WorkflowStatus`: `Total`, `Pending`, `Processed`, `Succeeded`, `FailedJobs`

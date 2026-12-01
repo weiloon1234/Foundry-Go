@@ -39,7 +39,7 @@ or further domain work.
 Go types. Another model's token is also a different type. Phantom type fields
 prevent an explicit Go conversion from silently crossing model or purpose.
 An explicit parse of a string cannot bypass stored purpose, provider, environment
-or model checks. Generic tokens now provide native JSON decoding and an automatic
+or model checks. Generic tokens provide native JSON decoding and an automatic
 `JSONContract`; a generated request retains both its model and purpose. The native
 parser clears old values on failure and rejects malformed/null input. Parsing a
 valid string still does not establish authority.
@@ -70,7 +70,7 @@ type VerificationRequest struct {
 
 Generated fields, validation selectors and JSON metadata preserve these types.
 An email-verification token or another model's token cannot be assigned to the
-reset request. Multi-argument named generic contracts now use the same canonical
+reset request. Multi-argument named generic contracts use the same canonical
 identity in generation and at runtime. Models declared in an executable's `main`
 package retain their source identity through a contract alias; other imported
 names must match exactly.
@@ -112,7 +112,7 @@ the current locked model during issuance, so a changed address is taken from
 Recipient quota is charged before lookup for present and absent accounts alike.
 Denial acknowledges without lookup or replacing a live token. Once admitted, the
 request returns immediately: lookup, issuance and delivery run in a bounded
-background dispatch owned by the requester, so response latency no longer depends
+background dispatch owned by the requester, so response latency does not depend
 on whether the account exists or how long delivery takes. Missing/ineligible
 accounts, lookup/issuance/delivery errors, callback panic or abnormal exit, and
 dispatch timeout all happen after the acknowledgement. Operational failures have
@@ -165,7 +165,7 @@ email revision, plus `Verified(model)` and `MarkVerified(ctx, tx, model)`. A ver
 receive another verification link. Marking must preserve identity/email and return
 a verified full model without changing its email revision.
 
-Both flows reuse `auth.Provider[M,K]` for current eligibility. Its new
+Both flows reuse `auth.Provider[M,K]` for current eligibility. Its
 `CheckModel` method validates an already locked model without another lookup.
 This is a model check, not credential verification or an authenticated proof.
 Recovery eligibility must permit unverified members when appropriate while still
@@ -254,9 +254,8 @@ registered session/token guards in the same transaction. The group is built from
 each binding's `Revocation()` contribution; direct `RevokeAllIn` methods are also
 available. Ordinary `RevokeAll` still opens another transaction and does not
 satisfy this boundary. [Credential changes](credential-changes.md) explains the
-implementation and its issuance/reset race protection. The consumer now contains
-real PostgreSQL session/token integration tests as well as the callback spies;
-none of these new tests have run. Reset preserves MFA requirements and returns
+implementation and its issuance/reset race protection. The consumer contains
+PostgreSQL session/token integration tests as well as the callback spies. Reset preserves MFA requirements and returns
 no proof, session or access token.
 
 ## PostgreSQL setup and maintenance
