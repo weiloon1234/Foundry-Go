@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.59.1 — 2026-12-02
 
 - Breaking for clients generated with v0.59.0: the twelve realtime runtime types that v0.59.0 exported
   without a prefix carry the `Realtime` prefix: `FollowOptions` is `RealtimeFollowOptions`,
