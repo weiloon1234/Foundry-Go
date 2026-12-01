@@ -31,8 +31,8 @@ function t_id(n: number): string {
   return "00000000-0000-7000-8000-" + n.toString(16).padStart(12, "0");
 }
 const t_zero = "00000000-0000-0000-0000-000000000000";
-function t_position(n: number): ResumePosition {
-  return t_id(n) as ResumePosition;
+function t_position(n: number): RealtimeResumePosition {
+  return t_id(n) as RealtimeResumePosition;
 }
 async function t_flush(): Promise<void> {
   for (let i = 0; i < 30; i++) await Promise.resolve();
@@ -122,7 +122,7 @@ function t_open(): { wire: t_Wire; realtime: Realtime; errors: string[] } {
   const realtime = createRealtime(wire, { onError: error => { errors.push(t_code(error)); } });
   return { wire, realtime, errors };
 }
-async function t_subscribe(wire: t_Wire, handle: t_Updates, status: SubscriptionStatus, head?: string, options?: ResumableSubscribeOptions): Promise<ResumableSubscribeResult> {
+async function t_subscribe(wire: t_Wire, handle: t_Updates, status: RealtimeSubscriptionStatus, head?: string, options?: RealtimeResumableSubscribeOptions): Promise<RealtimeResumableSubscribeResult> {
   const result = handle.subscribe(options);
   t_answer(wire, wire.lastSubscribe(), status, head);
   return result;
@@ -130,8 +130,8 @@ async function t_subscribe(wire: t_Wire, handle: t_Updates, status: Subscription
 async function t_sync(handle: t_Updates): Promise<void> {
   handle.synced(await handle.syncToken());
 }
-function t_reasons(handle: t_Updates): UnsyncedReason[] {
-  const reasons: UnsyncedReason[] = [];
+function t_reasons(handle: t_Updates): RealtimeUnsyncedReason[] {
+  const reasons: RealtimeUnsyncedReason[] = [];
   handle.onUnsynced(reason => { reasons.push(reason); });
   return reasons;
 }
@@ -147,7 +147,7 @@ function t_record(handle: t_Updates): string[] {
 async function t_freshIsUnsyncedUntilTheTokenIsSynced(): Promise<void> {
   const { wire, realtime } = t_open(), room = realtime.channels.updates("r"), reasons = t_reasons(room);
   t_check(room.position === undefined && !room.isSynced, "a new handle offers no position");
-  t_check(t_throws(() => room.synced({} as SyncToken)) === "not_subscribed", "synced before an answer");
+  t_check(t_throws(() => room.synced({} as RealtimeSyncToken)) === "not_subscribed", "synced before an answer");
   t_check(await t_rejects(() => room.syncToken()) === "not_subscribed", "syncToken before an answer");
   const result = await t_subscribe(wire, room, "fresh", t_id(7), { replay: 0 });
   t_check(result.status === "fresh" && result.head === t_id(7), "result carries status and head");
@@ -568,7 +568,7 @@ class t_Net {
 
 interface t_RunSettings {
   load?: (run: t_Run, signal: AbortSignal) => Promise<void>;
-  apply?: (id: string, info: ResumableEventInfo) => Promise<void>;
+  apply?: (id: string, info: RealtimeResumableEventInfo) => Promise<void>;
   timeouts?: { connect?: number; subscribe?: number; load?: number; settle?: number; stable?: number };
   backoff?: { base?: number; max?: number };
   maxReloads?: number;
@@ -1152,7 +1152,7 @@ async function t_theSyncedDrainIsSafeAgainstItsHandlers(): Promise<void> {
   const ids = (list: readonly number[]): string => list.map(t_id).join();
   // A handler that asks for a token while the backlog drains.
   {
-    const { wire, realtime } = t_open(), room = realtime.channels.updates("r"), seen: string[] = [], tokens: Promise<SyncToken>[] = [];
+    const { wire, realtime } = t_open(), room = realtime.channels.updates("r"), seen: string[] = [], tokens: Promise<RealtimeSyncToken>[] = [];
     room.on.updated(async (_payload, info) => { seen.push(info.messageID); if (info.messageID === t_id(1)) tokens.push(room.syncToken()); });
     await t_subscribe(wire, room, "fresh", t_id(7));
     t_event(wire, "r", t_id(1)); t_event(wire, "r", t_id(2));

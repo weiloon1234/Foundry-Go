@@ -6,9 +6,9 @@ import type { CallOptions, ClientOptions, EventStreamResult, FieldBinding, Field
 export { APIError, ContractError, JSONNumber, ResponseContractError, UnknownEnumValue, catalogTranslations, decimalPlaces, enumLabel, fetchTransport, fieldIdentity, formatText, idempotencyKey, isCurrency, isLocale, isTimeZone, manifestVersion, newIdentity, outOfRange } from "./contracts_runtime_foundry.gen.js";
 export type { CallOptions, ClientOptions, CodecOptions, EventStreamResult, FieldBinding, FieldChecks, FieldLimits, FileResult, HTTPRequest, HTTPResponse, HTTPTransport, IdempotencyErrorCode, IdempotencyKey, Identity, Issue, JSONLimits, JSONValue, Presentation, PresentationKind, RawData, RedirectResult, ResponseBody, ServerEvent, StatusResult, URLCodec, Upload, ValidationMessageCatalog, ValidationMessageRecipe, ValidationMessages, ValidationPluralForm, ValidationReport, ValidationTemplate } from "./contracts_runtime_foundry.gen.js";
 import { RealtimeError, createRealtimeEngine } from "./contracts_runtime_realtime_foundry.gen.js";
-import type { PresenceChange, PublishOptions, RealtimeOptions, RealtimeTransport, ResumableEventHandler, ResumableEventInfo, ResumableSubscribeOptions, ResumableSubscribeResult, ResumePosition, SettleOptions, SubscribeOptions, SubscribeResult, SyncToken, UnsyncedReason } from "./contracts_runtime_realtime_foundry.gen.js";
+import type { PresenceChange, PublishOptions, RealtimeOptions, RealtimeResumableEventHandler, RealtimeResumableEventInfo, RealtimeResumableSubscribeOptions, RealtimeResumableSubscribeResult, RealtimeResumePosition, RealtimeSettleOptions, RealtimeSubscribeResult, RealtimeSyncToken, RealtimeTransport, RealtimeUnsyncedReason, SubscribeOptions } from "./contracts_runtime_realtime_foundry.gen.js";
 export { RealtimeError, followRealtime } from "./contracts_runtime_realtime_foundry.gen.js";
-export type { EventInfo, FollowOptions, PresenceChange, PresenceMember, PublishOptions, RealtimeOptions, RealtimeTransport, ResumableEventHandler, ResumableEventInfo, ResumableHandle, ResumableSubscribeOptions, ResumableSubscribeResult, ResumePosition, SettleOptions, SubscribeOptions, SubscribeResult, SubscriptionStatus, SyncToken, UnsyncedReason } from "./contracts_runtime_realtime_foundry.gen.js";
+export type { EventInfo, PresenceChange, PresenceMember, PublishOptions, RealtimeFollowOptions, RealtimeOptions, RealtimeResumableEventHandler, RealtimeResumableEventInfo, RealtimeResumableHandle, RealtimeResumableSubscribeOptions, RealtimeResumableSubscribeResult, RealtimeResumePosition, RealtimeSettleOptions, RealtimeSubscribeResult, RealtimeSubscriptionStatus, RealtimeSyncToken, RealtimeTransport, RealtimeUnsyncedReason, SubscribeOptions } from "./contracts_runtime_realtime_foundry.gen.js";
 
 function metadataLimits(): JSONLimits { return { Bytes: runtimePolicy.metadataBytes, Depth: runtimePolicy.maxDepth, Nodes: 1 << 20, Steps: 1 << 22, Issues: 1 }; }
 /** Returns an owned lossless snapshot, including enum labels, permissions, locales and tables. */
@@ -1984,7 +1984,7 @@ export function realtimeProtocols(ticket?: string): string[] {
   return [realtimeSubprotocol, "foundry.ticket." + ticket];
 }
 export interface Channel_Accounts_bc62a3c14fec277e {
-  subscribe(options?: SubscribeOptions): Promise<SubscribeResult<Member>>;
+  subscribe(options?: SubscribeOptions): Promise<RealtimeSubscribeResult<Member>>;
   unsubscribe(options?: CallOptions): Promise<void>;
   dispose(): void;
   onPresence(handler: (change: PresenceChange<Member>) => void): () => void;
@@ -1995,21 +1995,21 @@ export interface Channel_Accounts_bc62a3c14fec277e {
 }
 export interface Channel_Updates_35759b3ca7da9a51 {
   /** Register every handler (on.*, onUnsynced) before subscribe: an event that arrives with no handler registered counts as processed and moves the position. Pass `resume` with a position from an earlier handle to receive the events missed since, or `replay` for the last N events. */
-  subscribe(options?: ResumableSubscribeOptions): Promise<ResumableSubscribeResult<never>>;
+  subscribe(options?: RealtimeResumableSubscribeOptions): Promise<RealtimeResumableSubscribeResult<never>>;
   unsubscribe(options?: CallOptions): Promise<void>;
   dispose(): void;
   /** The last event this handle fully processed, only while synced (kept as it was after unsubscribe or close); otherwise undefined. */
-  readonly position: ResumePosition | undefined;
+  readonly position: RealtimeResumePosition | undefined;
   readonly isSynced: boolean;
   /** Waits for the handlers in flight, then returns the token for synced(). Rejects with settle_timeout when a handler ignores its signal, and with closed when the connection stops meanwhile. */
-  syncToken(options?: SettleOptions): Promise<SyncToken>;
-  settled(options?: SettleOptions): Promise<void>;
+  syncToken(options?: RealtimeSettleOptions): Promise<RealtimeSyncToken>;
+  settled(options?: RealtimeSettleOptions): Promise<void>;
   /** Declares the loaded state current: throws stale_sync when an unsync cause happened after the token was taken. The load must reflect at least the head the server answered. */
-  synced(token: SyncToken): void;
-  onUnsynced(handler: (reason: UnsyncedReason) => void): () => void;
+  synced(token: RealtimeSyncToken): void;
+  onUnsynced(handler: (reason: RealtimeUnsyncedReason) => void): () => void;
   readonly on: {
     /** Runs once per event, one event at a time, only while synced. A replayed event may already be reflected (after a resubscribe, or a broadcast first received through another room): make the handler idempotent. Return a promise that covers all of its work, because the position moves when it settles; pass info.signal to the work it starts. */
-    "updated"(handler: ResumableEventHandler<Clientcontracts_PayloadReceived>): () => void;
+    "updated"(handler: RealtimeResumableEventHandler<Clientcontracts_PayloadReceived>): () => void;
   };
   readonly publish: {
     "relay"(payload: Clientcontracts_Payload, options?: PublishOptions): Promise<void>;
@@ -2030,7 +2030,7 @@ export function createRealtime(transport: RealtimeTransport, options: RealtimeOp
     ["accounts"]: (room: Int64): Channel_Accounts_bc62a3c14fec277e => {
       const bound = engine.room("accounts", room);
       return Object.freeze({
-        subscribe: (options?: SubscribeOptions) => bound.subscribe(options) as Promise<SubscribeResult<Member>>,
+        subscribe: (options?: SubscribeOptions) => bound.subscribe(options) as Promise<RealtimeSubscribeResult<Member>>,
         unsubscribe: (options?: CallOptions) => bound.unsubscribe(options),
         dispose: () => bound.dispose(),
         onPresence: (handler: (change: PresenceChange<Member>) => void) => bound.onPresence(change => handler(change as PresenceChange<Member>)),
@@ -2043,17 +2043,17 @@ export function createRealtime(transport: RealtimeTransport, options: RealtimeOp
     ["updates"]: (room?: Int64): Channel_Updates_35759b3ca7da9a51 => {
       const bound = engine.room("updates", room);
       return Object.freeze({
-        subscribe: (options?: ResumableSubscribeOptions) => bound.subscribe(options) as Promise<ResumableSubscribeResult<never>>,
+        subscribe: (options?: RealtimeResumableSubscribeOptions) => bound.subscribe(options) as Promise<RealtimeResumableSubscribeResult<never>>,
         unsubscribe: (options?: CallOptions) => bound.unsubscribe(options),
         dispose: () => bound.dispose(),
         get position() { return bound.position; },
         get isSynced() { return bound.isSynced; },
-        syncToken: (options?: SettleOptions) => bound.syncToken(options),
-        settled: (options?: SettleOptions) => bound.settled(options),
-        synced: (token: SyncToken) => bound.synced(token),
-        onUnsynced: (handler: (reason: UnsyncedReason) => void) => bound.onUnsynced(handler),
+        syncToken: (options?: RealtimeSettleOptions) => bound.syncToken(options),
+        settled: (options?: RealtimeSettleOptions) => bound.settled(options),
+        synced: (token: RealtimeSyncToken) => bound.synced(token),
+        onUnsynced: (handler: (reason: RealtimeUnsyncedReason) => void) => bound.onUnsynced(handler),
         on: Object.freeze({
-          ["updated"]: (handler: ResumableEventHandler<Clientcontracts_PayloadReceived>) => bound.on("updated", (payload, info) => handler(payload as Clientcontracts_PayloadReceived, info as ResumableEventInfo)),
+          ["updated"]: (handler: RealtimeResumableEventHandler<Clientcontracts_PayloadReceived>) => bound.on("updated", (payload, info) => handler(payload as Clientcontracts_PayloadReceived, info as RealtimeResumableEventInfo)),
         }),
         publish: Object.freeze({
           ["relay"]: (payload: Clientcontracts_Payload, options?: PublishOptions) => bound.publish("relay", payload, options),

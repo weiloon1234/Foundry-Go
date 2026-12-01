@@ -138,23 +138,23 @@ export function typedConsumer(): void {
   channel.on.updated(async (value, info) => { const exact: string = value.exact; const aborted: boolean = info.signal.aborted; void [exact, aborted]; });
   void channel.publish.relay(payload, { onAccepted: () => {} });
   void realtime.channels.accounts("7").subscribe();
-  const resumed: Promise<sdk.ResumableSubscribeResult<never>> = channel.subscribe({ resume: channel.position ?? ("" as sdk.ResumePosition) });
+  const resumed: Promise<sdk.RealtimeResumableSubscribeResult<never>> = channel.subscribe({ resume: channel.position ?? ("" as sdk.RealtimeResumePosition) });
   void channel.subscribe({ replay: 2 });
-  const statuses: Promise<sdk.SubscriptionStatus> = channel.subscribe().then(result => result.status);
+  const statuses: Promise<sdk.RealtimeSubscriptionStatus> = channel.subscribe().then(result => result.status);
   const heads: Promise<string | undefined> = channel.subscribe().then(result => result.head);
-  const token: Promise<sdk.SyncToken> = channel.syncToken({ timeout: 1000 });
+  const token: Promise<sdk.RealtimeSyncToken> = channel.syncToken({ timeout: 1000 });
   void [resumed, statuses, heads, token, channel.isSynced, channel.settled(), channel.synced, channel.onUnsynced];
   // @ts-expect-error A position is the handle's, not a plain string.
   void channel.subscribe({ resume: "0193fd8c-2075-7000-8000-000000000042" });
   // @ts-expect-error A subscribe either replays or resumes.
-  void channel.subscribe({ replay: 1, resume: "" as sdk.ResumePosition });
+  void channel.subscribe({ replay: 1, resume: "" as sdk.RealtimeResumePosition });
   // @ts-expect-error A sync token is minted by the handle only.
   void channel.synced({} as { readonly token: true });
   const owned = realtime.channels.accounts("7");
   // @ts-expect-error A channel without history has no replay.
   void owned.subscribe({ replay: 1 });
   // @ts-expect-error A channel without history has no resume.
-  void owned.subscribe({ resume: "" as sdk.ResumePosition });
+  void owned.subscribe({ resume: "" as sdk.RealtimeResumePosition });
   // @ts-expect-error A channel without history has no position.
   void owned.position;
   // @ts-expect-error A channel without history has no sync token.

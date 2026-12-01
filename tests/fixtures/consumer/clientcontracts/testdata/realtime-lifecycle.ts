@@ -96,11 +96,11 @@ export function keepUpdatesSynced(
 // doc-example:begin realtime-manual-resume
 export async function syncUpdatesOnce(
   room: Updates,
-  resume: sdk.ResumePosition | undefined,
+  resume: sdk.RealtimeResumePosition | undefined,
   load: (signal: AbortSignal) => Promise<void>,
-  onUnsynced: (reason: sdk.UnsyncedReason) => void,
+  onUnsynced: (reason: sdk.RealtimeUnsyncedReason) => void,
   signal: AbortSignal,
-): Promise<sdk.SubscriptionStatus> {
+): Promise<sdk.RealtimeSubscriptionStatus> {
   const off = room.onUnsynced(onUnsynced);
   try {
     const answer = await room.subscribe(resume === undefined ? { replay: 0, signal } : { resume, signal });
