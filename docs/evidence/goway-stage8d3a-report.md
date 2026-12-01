@@ -25,11 +25,11 @@ Parsed imports across root, nested modules, tests and testdata leave only the **
 
 Generated Memo repeat-panic behavior and the arbitrary-compiler FoundryExplain bridge retire under decision 7. Native declaration and preflight tests cover their successors; the ledger explicitly records that these two contracts are not equivalent transfers. The old public package identity also retires. Native typed projections replace separately supplied generated getters. Benchmark workloads are identified separately in the ledger; historical timings are not relabelled as native measurements. Empty native junctions require an owner; owned empty membership retains the TRUE/FALSE SQL identities.
 
-Archived **160 dormant consumer negatives** byte-for-byte as `invalid.go.txt`; retirement digests remain checked. Twelve active consumer rules now have native counterparts. Twelve goway legacy conversion cases became native phase/owner cases, and two old text cases reuse their existing native counterparts. [Negative ports](goway-stage8d3a-negative-ports.tsv) records the exact replacements. The archive reader rejects duplicate active/archive sources and unsupported suffixes.
+Archived **160 dormant consumer negatives** byte-for-byte as `invalid.go.txt`; retirement digests remain checked. Twelve active consumer rules now have native counterparts. Twelve goway legacy conversion cases became native phase/owner cases, and two old text cases reuse their existing native counterparts. Negative ports records the exact replacements. The archive reader rejects duplicate active/archive sources and unsupported suffixes.
 
 ## Surface
 
-[Exact snapshot subtractions](goway-stage8d3a-surface-subtractions.tsv) record **39 removed lines**, including nine replaced alias spellings. Unrelated entries remain. [Source declarations](goway-stage8d3a-api-removals.tsv) record all **30 removed spellings**, including constants and APIs outside the ORM snapshot. No Query/Table methods were added.
+Exact snapshot subtractions record **39 removed lines**, including nine replaced alias spellings. Unrelated entries remain. Source declarations record all **30 removed spellings**, including constants and APIs outside the ORM snapshot. No Query/Table methods were added.
 
 | Removed route | Retained route |
 | --- | --- |

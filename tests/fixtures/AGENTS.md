@@ -33,10 +33,12 @@ See the [consumer guide](consumer/README.md) for existing scenario families.
 - Add compile-fail cases for promised owner/value/scope restrictions using the
   [existing catalog and harness](consumer/compiler_batch_test.go). Verify the intended
   type failure, not any unrelated compiler error or an invented success stub.
-- Keep the [Go-way catalogue mapping](../../blueprint/goway-data-layer/compilefail-mapping.tsv)
-  tied to executable new-API negatives and validate it with `python3 tools/goway_catalogue.py`.
-  Edit only owned rows/cases; explain merges or obsolescence with replacement evidence.
+- Edit only owned compile-fail cases; explain merges or obsolescence with replacement evidence.
   Never replace a compile-time rejection with a runtime check or a missing generated symbol.
+- The captures under `tests/oracle/testdata` and `goway/testdata/oracles` are the golden
+  corpus for the current data layer's SQL, bindings and persisted formats. They were
+  captured from the predecessor layer and cannot be recaptured from it; a change to them
+  needs the owner's word.
 - Preserve [frozen legacy evidence](goway/testdata/oracles/README.md): stable assertion
   IDs, transcripts, source provenance and publication receipts. Ordinary tests must
   not rewrite expectations or substitute ORM output for a legacy observation.

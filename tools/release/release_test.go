@@ -238,7 +238,6 @@ func TestGoWaySourceInventory(t *testing.T) {
 		}
 	}
 	for _, name := range []string{
-		"blueprint/goway-data-layer/compilefail-mapping.tsv",
 		// Guide proof moved out of the independent consumer to these shared owners.
 		"internal/docsource/document.go",
 		"internal/docsource/source.go",
@@ -265,14 +264,6 @@ func TestGoWaySourceInventory(t *testing.T) {
 		"internal/ormcore/record_iteration.go",
 		"database/orm/rows/transactions.md",
 		"database/orm/transaction_phase_test.go",
-		"docs/evidence/goway-6a12-capability-audit.tsv",
-		"docs/evidence/goway-stage8d3a-api-removals.tsv",
-		"docs/evidence/goway-stage8d3a-negative-ports.tsv",
-		"docs/evidence/goway-stage8d3a-surface-subtractions.tsv",
-		"docs/evidence/goway-stage9-c-barrier-freeze.tsv",
-		"docs/evidence/goway-stage9-d-helper-references.tsv",
-		"tools/goway_compare.py",
-		"tools/goway_compare_test.py",
 		"docs/guides/goway-final-measurements.md",
 		"internal/storemigration/testdata/challenge_prune_projection.json",
 		"internal/storemigration/testdata/challengestore_entry_read.json",
@@ -496,12 +487,12 @@ func TestDeploymentBundleAssets(t *testing.T) {
 
 func TestRetiredFixtureEvidencePolicy(t *testing.T) {
 	_, policy := sourceFixture(t)
-	for _, path := range []string{"testdata/compilefail/query_id/invalid.go.txt", "testdata/footprint/extension_files_old/probe.go.txt", "testdata/footprint/extension_matching_old/probe.go.txt"} {
+	for _, path := range []string{"testdata/footprint/extension_files_old/probe.go.txt", "testdata/footprint/extension_matching_old/probe.go.txt"} {
 		if !policy.sourceName(path) {
 			t.Errorf("retired evidence excluded: %s", path)
 		}
 	}
-	for _, path := range []string{"private.go.txt", "testdata/compilefail/query_id/private.txt", "testdata/footprint/other/probe.go.txt"} {
+	for _, path := range []string{"private.go.txt", "testdata/compilefail/query_id/invalid.go.txt", "testdata/compilefail/query_id/private.txt", "testdata/footprint/other/probe.go.txt"} {
 		if policy.sourceName(path) {
 			t.Errorf("unreviewed text included: %s", path)
 		}

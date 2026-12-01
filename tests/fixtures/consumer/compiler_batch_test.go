@@ -33,7 +33,7 @@ type compilerOutcome struct {
 
 func TestInvalidPublicContractsFailCompilation(t *testing.T) {
 	testkit.TrackExternalInputs(t)
-	checkCompilerCases(t, activeCompilerCases(t), runCompilerBatches)
+	checkCompilerCases(t, compilerCases(), runCompilerBatches)
 }
 
 func checkCompilerCases(t *testing.T, cases []compilerCase, run func(context.Context, []compilerCase) map[string]compilerOutcome) {

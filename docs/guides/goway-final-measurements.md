@@ -115,7 +115,7 @@ instantiations; they are not unique source functions or executable size.
 
 ## Whole application: 70 models, seed 1
 
-[The synthetic tool](../../tools/goway_synthetic.py) reuses the established
+The synthetic tool reuses the established
 `synthetic.json`, `measurement/measurement.json` and summary format from the
 program's `evidence/wholeapp-70-seed1` baseline. Manifest format 2 adds separate repository ownership and hashes. The measurement
 report retains its existing fields and adds test time; new sources use current
