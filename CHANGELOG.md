@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.60.1 — 2026-12-02
 
 - Deploy tools (tools generation 20): a feature unit's start removes the admission receipt, runtime
   pin and prepared view of every earlier start whose executor is proven gone, and issuing a validation
