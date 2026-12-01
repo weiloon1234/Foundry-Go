@@ -1137,6 +1137,15 @@ export function isOperationError<K extends keyof Operations>(operation: K, error
 	return nil
 }
 
+// The doc comments an application author reads on the generated handle of a channel with history.
+const (
+	resumableSubscribeDoc = "Register every handler (on.*, onUnsynced) before subscribe: an event that arrives with no handler registered counts as processed and moves the position. Pass `resume` with a position from an earlier handle to receive the events missed since, or `replay` for the last N events."
+	resumablePositionDoc  = "The last event this handle fully processed, only while synced (kept as it was after unsubscribe or close); otherwise undefined."
+	resumableSyncTokenDoc = "Waits for the handlers in flight, then returns the token for synced(). Rejects with settle_timeout when a handler ignores its signal, and with closed when the connection stops meanwhile."
+	resumableSyncedDoc    = "Declares the loaded state current: throws stale_sync when an unsync cause happened after the token was taken. The load must reflect at least the head the server answered."
+	resumableHandlerDoc   = "Runs once per event, one event at a time, only while synced. A replayed event may already be reflected (after a resubscribe, or a broadcast first received through another room): make the handler idempotent. Return a promise that covers all of its work, because the position moves when it settles; pass info.signal to the work it starts."
+)
+
 func (r *renderer) realtime() {
 	if r.document.Realtime == nil {
 		return
@@ -1160,13 +1169,13 @@ func (r *renderer) realtime() {
 		history := channel.Replay.Messages > 0
 		fmt.Fprintf(&r.out, "export interface %s {\n", name)
 		if history {
-			fmt.Fprintf(&r.out, "  subscribe(options?: %s): Promise<%s<%s>>;\n", r.ref("ResumableSubscribeOptions"), r.ref("ResumableSubscribeResult"), presence)
+			fmt.Fprintf(&r.out, "  /** %s */\n  subscribe(options?: %s): Promise<%s<%s>>;\n", resumableSubscribeDoc, r.ref("ResumableSubscribeOptions"), r.ref("ResumableSubscribeResult"), presence)
 		} else {
 			fmt.Fprintf(&r.out, "  subscribe(options?: %s): Promise<%s<%s>>;\n", r.ref("SubscribeOptions"), r.ref("SubscribeResult"), presence)
 		}
 		r.out.WriteString("  unsubscribe(options?: CallOptions): Promise<void>;\n  dispose(): void;\n")
 		if history {
-			fmt.Fprintf(&r.out, "  readonly position: %s | undefined;\n  readonly isSynced: boolean;\n  syncToken(options?: %s): Promise<%s>;\n  settled(options?: %s): Promise<void>;\n  synced(token: %s): void;\n  onUnsynced(handler: (reason: %s) => void): () => void;\n", r.ref("ResumePosition"), r.ref("SettleOptions"), r.ref("SyncToken"), r.ref("SettleOptions"), r.ref("SyncToken"), r.ref("UnsyncedReason"))
+			fmt.Fprintf(&r.out, "  /** %s */\n  readonly position: %s | undefined;\n  readonly isSynced: boolean;\n  /** %s */\n  syncToken(options?: %s): Promise<%s>;\n  settled(options?: %s): Promise<void>;\n  /** %s */\n  synced(token: %s): void;\n  onUnsynced(handler: (reason: %s) => void): () => void;\n", resumablePositionDoc, r.ref("ResumePosition"), resumableSyncTokenDoc, r.ref("SettleOptions"), r.ref("SyncToken"), r.ref("SettleOptions"), resumableSyncedDoc, r.ref("SyncToken"), r.ref("UnsyncedReason"))
 		}
 		if channel.Presence != "" {
 			fmt.Fprintf(&r.out, "  onPresence(handler: (change: %s<%s>) => void): () => void;\n", r.ref("PresenceChange"), presence)
@@ -1175,7 +1184,7 @@ func (r *renderer) realtime() {
 		for _, event := range channel.Events {
 			if event.Direction == websocket.ServerToClient {
 				if history {
-					fmt.Fprintf(&r.out, "    %s(handler: %s<%s>): () => void;\n", quote(event.Name), r.ref("ResumableEventHandler"), r.receivedName(event.Payload))
+					fmt.Fprintf(&r.out, "    /** %s */\n    %s(handler: %s<%s>): () => void;\n", resumableHandlerDoc, quote(event.Name), r.ref("ResumableEventHandler"), r.receivedName(event.Payload))
 				} else {
 					fmt.Fprintf(&r.out, "    %s(handler: (payload: %s, info: %s) => void): () => void;\n", quote(event.Name), r.receivedName(event.Payload), r.ref("EventInfo"))
 				}

@@ -94,7 +94,7 @@ export async function t_controls(): Promise<void> {
   t_u.synced(f); t_u.onUnsynced(reason => { const r: UnsyncedReason = reason; void r; });
   t_u.on.updated(async (payload, info) => { const s: AbortSignal = info.signal; void s; void payload; });
   t_c.on.said((payload, info) => { const i: EventInfo = info; void i; void payload; });
-  void followRealtime<Realtime, t_U>({ open: async () => t_rt, channel: realtime => realtime.channels.updates(), attach: () => {}, load: async () => {}, signal: t_signal });
+  void followRealtime<Realtime, t_U>({ open: async () => t_rt, channel: realtime => realtime.channels.updates(), attach: handle => { handle.on.updated(async () => {}); void handle.position; handle.onUnsynced(() => {}); }, load: async () => {}, signal: t_signal });
   const closed: Promise<RealtimeError> = t_rt.closed;
   void [a, b, c, d, e, closed];
 }
@@ -108,6 +108,9 @@ export async function t_wrong(): Promise<void> {
   await t_u.subscribe({ replay: 1, resume: t_position }); // @fail replay-together-with-resume
   await t_u.subscribe({ resume: "plain string" }); // @fail a-plain-string-is-no-position
   void followRealtime<Realtime, t_C>({ open: async () => t_rt, channel: realtime => realtime.channels.chat(), attach: () => {}, load: async () => {}, signal: t_signal }); // @fail followRealtime-needs-a-channel-with-history
+  void followRealtime<Realtime, t_U>({ open: async () => t_rt, channel: realtime => realtime.channels.updates(), attach: handle => { void handle.subscribe(); }, load: async () => {}, signal: t_signal }); // @fail attach-offers-no-subscribe
+  void followRealtime<Realtime, t_U>({ open: async () => t_rt, channel: realtime => realtime.channels.updates(), attach: handle => { handle.unsubscribe(); }, load: async () => {}, signal: t_signal }); // @fail attach-offers-no-unsubscribe
+  void followRealtime<Realtime, t_U>({ open: async () => t_rt, channel: realtime => realtime.channels.updates(), attach: handle => { handle.synced(undefined as unknown as SyncToken); }, load: async () => {}, signal: t_signal }); // @fail attach-offers-no-synced
   t_u.on.updated(() => {}); // @fail a-void-handler-on-a-channel-with-history
   t_u.on.updated((payload) => { void payload; }); // @fail a-handler-returning-nothing-on-a-channel-with-history
   const wrongToken: SyncToken = {}; // @fail a-sync-token-cannot-be-forged
@@ -125,6 +128,9 @@ var realtimeTypeErrors = map[string]string{
 	"replay-together-with-resume":                           "TS2322",
 	"a-plain-string-is-no-position":                         "TS2322",
 	"followRealtime-needs-a-channel-with-history":           "TS2740",
+	"attach-offers-no-subscribe":                            "TS2339",
+	"attach-offers-no-unsubscribe":                          "TS2339",
+	"attach-offers-no-synced":                               "TS2551",
 	"a-void-handler-on-a-channel-with-history":              "TS2345",
 	"a-handler-returning-nothing-on-a-channel-with-history": "TS2345",
 	"a-sync-token-cannot-be-forged":                         "TS2741",

@@ -23,10 +23,22 @@ export type ResumableSubscribeOptions =
   | { readonly replay?: number; readonly resume?: never; readonly signal?: AbortSignal }
   | { readonly resume: ResumePosition; readonly replay?: never; readonly signal?: AbortSignal };
 export interface PublishOptions { readonly signal?: AbortSignal; readonly onAccepted?: () => void }
+/**
+ * `replayed` is true for an event the server replayed after a subscribe. A replayed event may already be
+ * reflected in what the application holds: after a resubscribe, or for a broadcast this client first
+ * received through another room. Handlers of a channel with history must be idempotent.
+ */
 export interface EventInfo { readonly messageID: string; readonly replayed: boolean; readonly room?: string }
 /** Event info on a channel with history: `signal` aborts at every unsync cause and at close. */
 export interface ResumableEventInfo extends EventInfo { readonly signal: AbortSignal }
-/** Handlers of a channel with history return a promise that covers all of their work. */
+/**
+ * Handlers of a channel with history return a promise that covers all of their work: the position moves
+ * past the event only when that promise settles, so work left outside it can be lost on a resume. A
+ * handler runs once per event, one event at a time, only while the handle is synced. It must be
+ * idempotent (a replayed event may already be reflected, see EventInfo.replayed) and should pass
+ * `info.signal` to the work it starts. Register every handler before `subscribe`: an event that arrives
+ * with no handler registered counts as processed and moves the position.
+ */
 export type ResumableEventHandler<P> = (payload: P, info: ResumableEventInfo) => Promise<void>;
 export interface PresenceMember<T> { readonly id: string; readonly data: T; readonly connections: number }
 export interface PresenceChange<T> { readonly kind: "joined" | "left" | "updated"; readonly member: PresenceMember<T> }
@@ -36,13 +48,21 @@ export interface ResumableSubscribeResult<T = never> {
 }
 /** Bounds a wait for handlers in flight; `timeout` in ms, default 30000 (`settle_timeout` when it elapses). */
 export interface SettleOptions { readonly signal?: AbortSignal; readonly timeout?: number }
-/** The state of a channel with history that the runtime owns. A position is offered only while synced. */
+/**
+ * The state of a channel with history that the runtime owns. A position is offered only while synced.
+ * Register every handler (`on.*`, `onUnsynced`) before `subscribe`: an event with no handler registered
+ * moves the position. The load that follows `syncToken` must reflect at least the `head` the server
+ * answered, or a later resume can skip an event the load missed.
+ */
 export interface ResumableHandle {
   subscribe(options?: ResumableSubscribeOptions): Promise<ResumableSubscribeResult<unknown>>;
+  /** The last event this handle fully processed, only while synced (and kept as it was after unsubscribe or close); otherwise undefined. */
   readonly position: ResumePosition | undefined;
   readonly isSynced: boolean;
+  /** Waits for the handlers in flight, then returns the token for `synced`. Rejects with `settle_timeout` when a handler ignores its signal, and with `closed` when the connection stops meanwhile. */
   syncToken(options?: SettleOptions): Promise<SyncToken>;
   settled(options?: SettleOptions): Promise<void>;
+  /** Declares the loaded state current: throws `stale_sync` when an unsync cause happened after the token was taken. */
   synced(token: SyncToken): void;
   onUnsynced(handler: (reason: UnsyncedReason) => void): () => void;
 }
@@ -59,7 +79,7 @@ interface RealtimeHistoryState {
   mode: "new" | "synced" | "unsynced" | "ended"; generation: number;
   base: string | undefined; lastCompleted: string | undefined; frozen: string | undefined;
   readonly inbox: RealtimeQueuedEvent[]; flight: number; controller: AbortController | undefined; pumping: boolean;
-  readonly listeners: Set<(reason: UnsyncedReason) => void>; readonly waiters: Set<() => void>;
+  readonly listeners: Set<(reason: UnsyncedReason) => void>; readonly waiters: Set<(error?: RealtimeError) => void>;
 }
 interface RoomState {
   readonly channel: RealtimeChannel; readonly room?: string; readonly key: string;
@@ -135,14 +155,16 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
     if (reason === "overflow") history.inbox.length = 0;
     for (const listener of [...history.listeners]) invoke(() => listener(reason));
   };
-  const endHistory = (state: RoomState): void => {
+  const wakeSettled = (history: RealtimeHistoryState, error?: RealtimeError): void => { for (const wake of [...history.waiters]) wake(error); };
+  // A close passes its reason: waits for handlers that are pending then reject with it instead of running to their timeout.
+  const endHistory = (state: RoomState, error?: RealtimeError): void => {
     const history = state.history; if (!history) return;
     // P4 at this moment; readable afterwards.
     history.frozen = history.mode === "synced" ? history.lastCompleted ?? history.base : undefined;
     history.mode = "ended"; history.inbox.length = 0; advance(history);
+    if (error) wakeSettled(history, error);
   };
   const unsubscribed = (history: RealtimeHistoryState): boolean => history.mode === "new" || history.mode === "ended";
-  const wakeSettled = (history: RealtimeHistoryState): void => { for (const wake of [...history.waiters]) wake(); };
   const settled = (state: RoomState, settings: SettleOptions = {}): Promise<void> => {
     const history = historyOf(state);
     return new Promise<void>((resolve, rejectPromise) => {
@@ -150,7 +172,7 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
       if (history.flight === 0) { resolve(); return; }
       let bound: number; try { bound = timeoutMs(settings.timeout); } catch (error) { rejectPromise(error); return; }
       const done = (): void => { clearTimeout(timer); settings.signal?.removeEventListener("abort", abort); history.waiters.delete(wake); };
-      const wake = (): void => { done(); resolve(); };
+      const wake = (error?: RealtimeError): void => { done(); if (error) rejectPromise(error); else resolve(); };
       const abort = (): void => { done(); rejectPromise(settings.signal?.reason ?? new DOMException("Request aborted", "AbortError")); };
       const timer = setTimeout(() => { done(); rejectPromise(new RealtimeError("settle_timeout")); }, bound);
       history.waiters.add(wake); settings.signal?.addEventListener("abort", abort, { once: true });
@@ -199,13 +221,13 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
     try { detach?.(); } catch { /* Continue owned cleanup. */ }
     for (const operation of pending.values()) { operation.cleanup(); operation.reject(error); }
     pending.clear(); replayTarget = undefined;
-    for (const state of states.values()) { state.phase = "disposed"; state.handlers.clear(); state.presence.clear(); state.seen.clear(); endHistory(state); } states.clear();
+    for (const state of states.values()) { state.phase = "disposed"; state.handlers.clear(); state.presence.clear(); state.seen.clear(); endHistory(state, error); } states.clear();
     try { transport.close(); } catch { /* The client is already stopped. */ }
     resolveClosed(error);
   };
   const finish = (id: string, operation: PendingOperation, error?: Error, answer: RealtimeAnswer = { members: [], status: undefined, head: undefined }): void => {
     pending.delete(id); operation.cleanup();
-    if (operation.action === actions.subscribe) { operation.state.phase = error ? "idle" : "subscribed"; if (error && operation.state.history) operation.state.history.mode = "ended"; }
+    if (operation.action === actions.subscribe) { operation.state.phase = error ? "idle" : "subscribed"; if (error && operation.state.history) { operation.state.history.mode = "ended"; operation.state.history.frozen = undefined; } }
     if (operation.action === actions.unsubscribe) { operation.state.phase = error ? "subscribed" : "idle"; if (!error) endHistory(operation.state); }
     if (error) operation.reject(error); else operation.resolve(answer);
   };
@@ -268,8 +290,9 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
       const allowed = type === responses.error ? [...common, "code"] : type === responses.event ? ["v", "type", "channel", "room", "event", "message_id", "payload", "replayed"] : type === responses.subscribed ? [...common, "members", "status", "head"] : type === responses.resync ? ["v", "type", "channel", "room"] : [responses.presence_joined, responses.presence_left, responses.presence_updated].includes(type) ? ["v", "type", "channel", "room", "member"] : common;
       ownInput(frame, allowed, "");
       if (frame.room !== undefined && (typeof frame.room !== "string" || !frame.room || textBytes(frame.room) > protocol.max_room_bytes || /[\x00-\x1f\x7f-\x9f]/.test(frame.room))) reject("", "room");
-      // The answer and its replay arrive contiguously: a replay window ends at the next answer or error.
-      if (type === responses.subscribed || type === responses.unsubscribed || type === responses.error) replayTarget = undefined;
+      // The answer and its replay arrive contiguously: a replay window ends at the next answer or at an
+      // error that answers an operation. An error without an id (for example rate_limited) answers none.
+      if (type === responses.subscribed || type === responses.unsubscribed || type === responses.error && frame.id !== undefined) replayTarget = undefined;
       if (type === responses.error) {
         if (typeof frame.code !== "string" || !protocol.codes.includes(frame.code)) reject("", "protocol");
         const error = new RealtimeError(frame.code);
@@ -420,16 +443,39 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
 }
 export { createRealtimeEngine };
 
-/** Settings of followRealtime. Every wait is bounded by these; times are in milliseconds. */
+/**
+ * Settings of followRealtime. Every wait is bounded by these; times are in milliseconds and are validated
+ * when followRealtime is called: every timeout and `backoff.base` at least 1, `backoff.max` at least
+ * `backoff.base`, `maxReloads` at least 1; a violation rejects at once with a RealtimeError.
+ */
 export interface FollowOptions<R extends { close(): void; readonly closed: Promise<unknown> }, H extends ResumableHandle> {
   /** Ticket, socket and createRealtime: the application's part. */
   readonly open: (signal: AbortSignal) => Promise<R>;
   /** The handle of the channel with history, for example realtime => realtime.channels.updates(roomID). */
   readonly channel: (realtime: R) => H;
-  /** Register on.* and onPresence handlers. */
-  readonly attach: (handle: H) => void;
-  /** The HTTP read the events are hints for. */
+  /**
+   * Register on.* and onPresence handlers (and onUnsynced observers). It runs before subscribe, as every
+   * handler must be registered before then, and receives the handle without subscribe, unsubscribe,
+   * synced, syncToken, settled and dispose: the follower owns those. Handlers must be idempotent (a
+   * replayed event may already be reflected) and return a promise that covers all of their work.
+   */
+  readonly attach: (handle: Omit<H, "subscribe" | "unsubscribe" | "synced" | "syncToken" | "settled" | "dispose">) => void;
+  /**
+   * The HTTP read the events are hints for. It must reflect at least the state the server had when it
+   * answered the subscribe (the head), and it must stop when its signal aborts: the signal aborts when
+   * the load is abandoned (an unsync cause, its timeout, a closing socket, the end of the attempt). A load
+   * that ignores the signal is waited for (up to `timeouts.settle`, then `settle_timeout`) before the next
+   * load or connection starts, so it can never write after a newer load, but it stalls the follower.
+   */
   readonly load: (signal: AbortSignal) => Promise<void>;
+  /**
+   * Receives every error that ends an attempt, so the loop never retries without the application being
+   * able to see why: a failed open, subscribe or load, a timeout (`connect_timeout`, `subscribe_timeout`,
+   * `load_timeout`, `settle_timeout`), `unstable`, `overflow`, and the reason a connection stopped
+   * (`closed`, or the protocol or transport code such as `malformed` and `listen_failed`). The follower's
+   * own closing at the end of an attempt, and an abort of `signal`, are not reported. An error of the
+   * application (open, load, attach) is passed on unchanged; every other one is a RealtimeError with a code.
+   */
   readonly onError?: (error: Error) => void;
   /** Defaults: connect 15000, subscribe 15000, load 30000, settle 30000, stable 10000. */
   readonly timeouts?: { readonly connect?: number; readonly subscribe?: number; readonly load?: number; readonly settle?: number; readonly stable?: number };
@@ -473,15 +519,17 @@ function boundedWork<T>(work: (signal: AbortSignal) => Promise<T>, ms: number, p
  * application supplies connect and load. Settles when the signal aborts.
  */
 export async function followRealtime<R extends { close(): void; readonly closed: Promise<unknown> }, H extends ResumableHandle>(settings: FollowOptions<R, H>): Promise<void> {
-  const timeouts = { connect: timeoutMs(settings.timeouts?.connect ?? 15_000), subscribe: timeoutMs(settings.timeouts?.subscribe ?? 15_000), load: timeoutMs(settings.timeouts?.load ?? 30_000), settle: timeoutMs(settings.timeouts?.settle ?? 30_000), stable: timeoutMs(settings.timeouts?.stable ?? 10_000) };
-  const base = timeoutMs(settings.backoff?.base ?? 250), ceiling = timeoutMs(settings.backoff?.max ?? 30_000), maxReloads = settings.maxReloads ?? 5;
-  if (!Number.isSafeInteger(maxReloads) || maxReloads < 0) throw new RealtimeError("max_reloads");
+  // A zero delay would make the loop spin: every wait is at least one millisecond.
+  const positive = (value: number | undefined, fallback: number, code: string): number => { const ms = timeoutMs(value ?? fallback); if (ms < 1) throw new RealtimeError(code); return ms; };
+  const timeouts = { connect: positive(settings.timeouts?.connect, 15_000, "timeout"), subscribe: positive(settings.timeouts?.subscribe, 15_000, "timeout"), load: positive(settings.timeouts?.load, 30_000, "timeout"), settle: positive(settings.timeouts?.settle, 30_000, "timeout"), stable: positive(settings.timeouts?.stable, 10_000, "timeout") };
+  const base = positive(settings.backoff?.base, 250, "backoff"), ceiling = positive(settings.backoff?.max, 30_000, "backoff"), maxReloads = settings.maxReloads ?? 5;
+  if (ceiling < base) throw new RealtimeError("backoff");
+  if (!Number.isSafeInteger(maxReloads) || maxReloads < 1) throw new RealtimeError("max_reloads");
   const { signal } = settings;
   // Held across attempts; only the stable timer resets delay and reloads.
-  let position: ResumePosition | undefined, delay = base, reloads = 0, previous: H | undefined;
+  let position: ResumePosition | undefined, delay = base, reloads = 0, previous: H | undefined, outstanding: Promise<void> | undefined;
   const report = (error: unknown): void => {
-    // A closing socket is the loop's ordinary event, not a failure to report.
-    if (signal.aborted || error instanceof RealtimeError && error.code === "closed") return;
+    if (signal.aborted) return;
     try { settings.onError?.(error instanceof Error ? error : new RealtimeError("failed")); } catch { /* A faulty observer cannot stop the loop. */ }
   };
   // Full jitter, then double up to the ceiling: reconnects and reloads share one delay.
@@ -492,7 +540,9 @@ export async function followRealtime<R extends { close(): void; readonly closed:
   const attempt = async (): Promise<void> => {
     const scope = new AbortController(), stop = (): void => scope.abort();
     signal.addEventListener("abort", stop, { once: true }); if (signal.aborted) stop();
-    let realtime: R | undefined, handle: H | undefined, subscribed = false, ended = false, overflowed = false, closedByPeer = false;
+    let realtime: R | undefined, handle: H | undefined, subscribed = false, ended = false, overflowed = false, closedByPeer = false, failed = false;
+    // The error that ends the attempt: reported once, the first cause wins.
+    const fail = (error: unknown): void => { if (failed) return; failed = true; report(error); };
     let removeUnsynced: (() => void) | undefined, stableTimer: ReturnType<typeof setTimeout> | undefined, abandonLoad: (() => void) | undefined, wake: (() => void) | undefined;
     const changed = (): void => { const resolve = wake; wake = undefined; resolve?.(); };
     const untilChanged = (): Promise<void> => new Promise<void>(resolve => { wake = resolve; });
@@ -503,23 +553,34 @@ export async function followRealtime<R extends { close(): void; readonly closed:
     };
     scope.signal.addEventListener("abort", () => { abandonLoad?.(); changed(); }, { once: true });
     const live = (): boolean => !scope.signal.aborted && !closedByPeer && !overflowed;
+    // A load that was abandoned may still be running and writing: nothing newer starts until it settled.
+    const loadSettled = async (): Promise<boolean> => {
+      const running = outstanding; if (!running) return true;
+      try { await boundedWork(() => running, timeouts.settle, scope.signal, "settle_timeout"); return true; }
+      catch (error) { if (!scope.signal.aborted) fail(error); return false; }
+    };
     try {
       // 2. No connection and no load start while a handler of an earlier attempt can still write.
       if (previous) {
         try { await previous.settled({ signal: scope.signal, timeout: timeouts.settle }); }
-        catch (error) { if (!scope.signal.aborted) report(error); return; }
+        catch (error) { if (!scope.signal.aborted) fail(error); return; }
       }
+      if (!await loadSettled()) return;
       try { realtime = await boundedWork(open => settings.open(open), timeouts.connect, scope.signal, "connect_timeout", late => { try { late.close(); } catch { /* Already gone. */ } }); }
-      catch (error) { report(error); return; }
+      catch (error) { fail(error); return; }
       const opened = realtime;
-      opened.closed.then(() => { closedByPeer = true; abandonLoad?.(); changed(); });
+      // The reason a connection stopped is the attempt's error; the follower's own close (ended) is not.
+      opened.closed.then(reason => { if (ended) return; closedByPeer = true; fail(reason instanceof Error ? reason : new RealtimeError("closed")); abandonLoad?.(); changed(); });
+      // A connection that stopped before open returned (a transport whose listen failed) reports its reason first.
+      await Promise.resolve();
+      if (!live()) return;
       // 3. Bind before subscribing, so no cause is missed.
       handle = settings.channel(opened); const bound = handle;
-      settings.attach(bound);
-      removeUnsynced = bound.onUnsynced(reason => { if (reason === "overflow") overflowed = true; disarmStable(); abandonLoad?.(); changed(); });
+      settings.attach(bound as Parameters<typeof settings.attach>[0]);
+      removeUnsynced = bound.onUnsynced(reason => { if (reason === "overflow") { overflowed = true; fail(new RealtimeError("overflow")); } disarmStable(); abandonLoad?.(); changed(); });
       // 4. A fresh start sends replay 0: the load, not a replay, is the source of truth.
       try { await boundedWork(() => bound.subscribe(position === undefined ? { replay: 0 } : { resume: position }), timeouts.subscribe, scope.signal, "subscribe_timeout"); }
-      catch (error) { if (!closedByPeer) report(error); return; }
+      catch (error) { if (!closedByPeer) fail(error); return; }
       subscribed = true;
       // 5. Sync loop.
       let loaded = false;
@@ -531,12 +592,13 @@ export async function followRealtime<R extends { close(): void; readonly closed:
         // The handle is unsynced. Spacing: reloads are spaced like reconnects.
         if (loaded) {
           reloads++;
-          if (reloads > maxReloads) { report(new RealtimeError("unstable")); return; }
+          if (reloads > maxReloads) { fail(new RealtimeError("unstable")); return; }
           if (!await pause() || !live()) return;
         }
+        if (!await loadSettled() || !live()) return;
         let token: SyncToken;
         try { token = await bound.syncToken({ signal: scope.signal, timeout: timeouts.settle }); }
-        catch (error) { if (live()) report(error); return; }
+        catch (error) { if (live()) fail(error); return; }
         if (!live()) return;
         loaded = true;
         // The load is abandoned by the attempt, its timeout, the closing socket and the next unsync cause.
@@ -545,27 +607,29 @@ export async function followRealtime<R extends { close(): void; readonly closed:
         const loadTimer = setTimeout(() => { timedOut = true; loadScope.abort(); }, timeouts.load);
         let outcome: Error | undefined;
         try {
+          let work: Promise<void>; try { work = settings.load(loadScope.signal); } catch (error) { work = Promise.reject(error); }
+          const running = work.then(() => {}, () => {}); outstanding = running;
+          void running.then(() => { if (outstanding === running) outstanding = undefined; });
           outcome = await new Promise<Error | undefined>(resolve => {
             loadScope.signal.addEventListener("abort", () => resolve(undefined), { once: true });
-            let work: Promise<void>; try { work = settings.load(loadScope.signal); } catch (error) { work = Promise.reject(error); }
             work.then(() => resolve(undefined), error => resolve(error instanceof Error ? error : new RealtimeError("load_failed")));
           });
         } finally { clearTimeout(loadTimer); abandonLoad = undefined; }
         const abandoned = loadScope.signal.aborted;
         loadScope.abort();
-        if (timedOut) { report(new RealtimeError("load_timeout")); return; }
+        if (timedOut) { fail(new RealtimeError("load_timeout")); return; }
         if (!live()) return;
         if (abandoned) continue; // an unsync cause during the load: load again
-        if (outcome) { report(outcome); return; }
+        if (outcome) { fail(outcome); return; }
         try { bound.synced(token); }
         catch (error) {
           if (error instanceof RealtimeError && error.code === "stale_sync") continue;
-          report(error); return;
+          fail(error); return;
         }
         armStable();
       }
     } catch (error) {
-      report(error);
+      fail(error);
     } finally {
       // 6. End of the attempt, every path.
       ended = true; disarmStable(); removeUnsynced?.();
