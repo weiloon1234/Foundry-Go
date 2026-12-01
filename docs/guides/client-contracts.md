@@ -686,7 +686,6 @@ checks the declared/received row relationship, exact outputs, and absent keys.
 
 Surfaces without tables omit the `tables` constant. The framework runtime remains strictly decoupled from UI and state management libraries (such as Zustand, table sources, or display formatters).
 
-<a id="migrating-from-v02-to-v03"></a>
 ### Readable, deterministic names
 
 TypeScript contract generation names types with human-readable, deterministic identifiers (never `Go_<hash>`, `String_<hash>` or `ID_<hash>`):

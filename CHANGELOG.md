@@ -14,6 +14,15 @@
   A host that already refuses at a bound recovers with `tools-apply`, `reconcile` when the last attempt
   needs it, and a whole-instance deploy or rollback. The guide
   [host capabilities](docs/guides/host-capabilities.md#start-receipts-and-their-cleanup) describes the bounds.
+- Documents: the guides, the root and tool READMEs and the ORM README were audited sentence by sentence
+  against the code. About forty statements the code contradicts are corrected, among them API names in
+  prose (`http.Documentation`, `http.BodyExample`, `http.ResponseExample`, `RelativeRouteURL`,
+  `RelativeEndpointURL`, `SignedAuthenticated`, `orm.SetNull`, `orm.ContainsDocument`,
+  `orm.ContainedByDocument`), the status of a request cancelled during validation (503), the mail driver
+  list, the workflow member limit and the operations a feature instance refuses. Wording that described
+  history or plans states the present fact. Records of past acceptance runs, measurements without a
+  reproducing command and pointers to evidence that left the repository are removed; kept measurements
+  carry their command, conditions and date. No API or behaviour changes.
 
 ## v0.60.0 — 2026-12-01
 
@@ -3143,7 +3152,7 @@ Boss Club datatable code the prototype measured −28% compiled functions and �
 peak RSS. The framework-owned `devserver` supervises the development build loop.
 This release is breaking; see the entries below, the
 API migration table and the
-[readable-name migration](docs/guides/client-contracts.md#migrating-from-v02-to-v03).
+readable-name migration (in the client contracts guide of that release).
 The first immutable client contract cohort is `contracts-v0.3.0`.
 
 - Fixed: Generated table page families preserve concrete pagination metadata even
