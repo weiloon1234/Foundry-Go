@@ -3,32 +3,35 @@
 Foundry-Go owns the Python deployment tooling under `tools/deploy`. Applications
 own their identity, profiles, topology, and nonsecret application configuration.
 The bundle implements layout v2, dedicated shared services, role lifecycle,
-Cloudflare certificates, and off-host recovery. Container acceptance remains a
+Cloudflare certificates, and off-host recovery. Container acceptance is a
 release requirement; unit tests do not establish live package or provider behavior.
 
-For topology schema 2 and profile schema 3, follow the
-[host capabilities preview guide](host-capabilities.md). Its feature lifecycle
-refusals supersede the legacy maintenance, rollback, configuration and recovery
-operations described below.
+This guide covers a standard instance: topology schema 1 and an ordinary
+application. An instance with custom services or declared host capabilities
+(topology schema 2 and profile schema 3, which the tools register as a feature
+instance) follows the [host capabilities guide](host-capabilities.md) for its
+maintenance, rollback, configuration, backup and recovery operations, and for the
+operations a feature instance refuses. Bootstrap, tools upgrades, SSH, credentials,
+project identity and certificates below apply to both.
 
 <a id="agent-entry"></a>
 ## Agent entry
 
-- [Declare preview host capabilities](host-capabilities.md#recipe-declarations)
+- [Declare host capabilities](host-capabilities.md#recipe-declarations)
 - [Invoke pinned deployment tools](#recipe-deploy)
 - [Probe release storage](#recipe-storage-probe)
 - [Prepare readiness](production-operations.md#recipe-startup-readiness)
 
 ## Validate declarations offline
 
-Run the existing deploy target with `ACTION=validate` to check every profile in
+Run the deploy target with `ACTION=validate` to check every profile in
 `deploy/environments`:
 
 ```sh
 ACTION=validate make deploy
 ```
 
-To check one profile, use the existing `ENVIRONMENT` selector:
+To check one profile, use the `ENVIRONMENT` selector:
 
 ```sh
 ENVIRONMENT=production ACTION=validate make deploy
@@ -62,7 +65,7 @@ Topology checks include maintenance dependencies: a continuing role cannot requi
 or bind an endpoint of a stopped role, and HTTP must remain running. Invalid graphs
 report `maintenance_graph`. Bootstrap planning checks new or changed topologies
 before host inspection. An unchanged registered topology can resume bootstrap even
-if older tools accepted an invalid graph; release planning still rejects that
+if the tools that registered it accepted an invalid graph; release planning still rejects that
 graph before activation.
 It parses `config/deploy.toml` and renders declared service configuration through
 the runtime renderer with synthetic secret and binding values. Artifact checks
@@ -248,8 +251,8 @@ recovery honor that selection. Deploy reconciliation starts and enables all role
 only when the attempt reached the switch or health phase and its target release
 is active. Otherwise it restores the recorded role set without enabling units.
 A failed restart reconciliation records a terminal failure, allowing another
-restart, stop, or deploy. Older attempts without the new fields retain their
-previous behavior. Replaying a completed rollback or key rotation with the same
+restart, stop, or deploy. Attempts recorded without a role selection act on
+all roles. Replaying a completed rollback or key rotation with the same
 operation ID returns its recorded result without starting disabled roles.
 
 The local tooling uses Python 3.11 or later, Git, Bash, OpenSSH, and Docker with
@@ -285,9 +288,9 @@ builder image. Both started with an empty Go build cache. Expect roughly five ti
 the native build time. Acceptance and rehearsal host runs still require native
 platforms; this support applies to compiling and packaging releases.
 
-Caches now use `foundry-cache-<project-id>-<architecture>`. The old unsuffixed
-volume is left untouched. After confirming no old builder uses it, an operator
-can remove it with `docker volume rm foundry-cache-<project-id>`.
+Caches are named `foundry-cache-<project-id>-<architecture>`. A volume without the
+architecture suffix is never touched by the tool; after confirming no builder uses it,
+an operator can remove it with `docker volume rm foundry-cache-<project-id>`.
 
 The release builder pins Ubuntu, Go, and Node images by multi-architecture index
 digest in `tools/deploy/docker/build-inputs.json`. To add a Go version or Node
@@ -536,7 +539,7 @@ generation, and bundle digest. The current tool generation is 20. Hosts and clie
 must run generation 19 or later. Every manager-protocol action except `hello`,
 including reads, negotiates the actual client generation. `ACTION=report` uses the
 standalone report command, and `ACTION=logs FOLLOW=yes` runs `journalctl` directly;
-neither uses manager-protocol negotiation. An older bootstrap registration value
+neither uses manager-protocol negotiation. The generation recorded at bootstrap
 does not block a current client. When a generation-20 client invokes an action that
 a generation-19 host does not know, the client reports `host_upgrade_required` and
 instructs the operator to run `ACTION=tools-plan` then `ACTION=tools-apply`.
@@ -570,7 +573,8 @@ is interrupted, use `ACTION=upgrade-resume` with the same token and operation UU
 
 The installer replaces unit files for every ready instance using the new bundle's
 templates, then runs `systemctl daemon-reload`. Upgrade resume reloads even when
-the prior process already wrote the files. The templates have no `ExecStartPre`.
+the prior process already wrote the files. The `http`, `scheduler` and `worker` templates have no `ExecStartPre`; the custom
+service template has one.
 Tool upgrades preserve unit enablement and do not restart application roles.
 
 Tool plans bind the candidate inventory digest to the current host state.
@@ -580,7 +584,7 @@ than creating a second upgrade or downgrading the host. Bundle staging excludes
 Python bytecode and preserves the manifest's ownership of installed files.
 
 `tools-plan` lists the bundle digests to remove in `prune_bundles`. The first
-`tools-apply` of this release removes superseded bundles after saving the active
+`tools-apply` removes superseded bundles after saving the active
 selection and completing its upgrade journal. `tools-apply`, bootstrap and ordinary
 deploy report removed digests in `removed_bundles` and removed operation IDs in
 `removed_upgrade_journals`. Plans list the latter in `prune_upgrade_journals`.
@@ -909,8 +913,8 @@ New PostgreSQL and Redis allocations use the smaller of the server's `MemTotal`
 and its numeric cgroup v2 `memory.max` limit, in MiB (`M`). At least 1536 MiB is
 required. Recovery sizes for the replacement host. Allocations are recorded;
 resuming provisioning, deploying, or upgrading tools never resizes them.
-Existing v0.5.x allocations keep their recorded values, including the old
-PostgreSQL defaults, until an operator explicitly runs:
+Existing allocations keep their recorded values, including defaults from earlier tool
+generations, until an operator explicitly runs:
 
 ```sh
 ENVIRONMENT=production ACTION=capacity make deploy
@@ -1346,7 +1350,7 @@ never includes application output or logs; run `ACTION=migrate-status` to inspec
 why migration status is unavailable or how long the command takes.
 
 The report runs only when someone asks for it, and nothing alerts on a failed or missing
-backup or certificate renewal. Alerts are deferred.
+backup or certificate renewal. The tool sends no alerts.
 
 ## Container acceptance
 
@@ -1355,15 +1359,19 @@ backup or certificate renewal. Alerts are deferred.
 
 Framework CI covers native amd64 in the
 [Verify and security workflow](../../.github/workflows/verify.yml) on
-`ubuntu-24.04` runners. Four independent cells cover Ubuntu 24.04 and 26.04,
-each with `--fresh` and `--foreign --upgrade`, with fail-fast disabled and a
-60-minute timeout per cell. The matrix runs on pushes and manual dispatches.
-Pull requests and weekly schedules skip these longer service runs.
+`ubuntu-24.04` runners. Five independent cells cover Ubuntu 24.04 and 26.04,
+each with `--fresh` and `--foreign --upgrade`, plus a `--fresh --feature-preview`
+cell on 24.04, with fail-fast disabled and a 60-minute timeout per cell. The
+matrix runs on the weekly schedule, on manual dispatches, and on pushes that change
+a path under `tools/deploy/`, `tests/fixtures/deploy-acceptance/` or `.github/`
+(a push to a tag or `release/*` branch, a new or forced branch push, and a push whose
+changed files cannot be determined run it too). Pull requests skip these longer
+service runs.
 Each job builds its own archive, avoiding an artifact transfer and keeping
-each cell self-contained. The lead's native arm64 Mac covers the same matrix
-on arm64.
+each cell self-contained. A native arm64 run of the same matrix is a
+maintainer-run check.
 
-CI invokes the Makefile entry point with a new log directory:
+CI invokes the Makefile entry point with a log directory that does not exist:
 
 ```sh
 ACCEPTANCE_LOG_DIR="$RUNNER_TEMP/deploy-acceptance-logs" \
@@ -1371,10 +1379,10 @@ ACCEPTANCE_LOG_DIR="$RUNNER_TEMP/deploy-acceptance-logs" \
   DEPLOY_ACCEPTANCE_MODE=foreign-upgrade
 ```
 
-Use `DEPLOY_ACCEPTANCE_MODE=fresh` for the fresh-host cell. On failure, CI uploads
+Use `DEPLOY_ACCEPTANCE_MODE=fresh` for the fresh-host cell and `feature` for the feature-preview cell. On failure, CI uploads
 only top-level `.log`, `.txt`, and `.out` files for 14 days. It excludes `.private-*`
-files and directories, environment files, keys, and certificates. The existing
-runner cleanup still removes disposable containers, volumes, and private material.
+files and directories, environment files, keys, and certificates. The
+runner cleanup removes disposable containers, volumes, and private material.
 
 The runner accepts an application release archive and the integrated framework
 root, with Ubuntu 24.04 or 26.04, arm64 or amd64, and `--foreign` or `--fresh`.
@@ -1472,12 +1480,13 @@ provider acceptance.
 Python unit tests cover state machines and fault paths. Release-tool tests cover
 source packaging. Neither proves Ubuntu package side effects, live TLS/service
 behavior, restore correctness, or the application console contract. Those remain
-requirements of the CI amd64 and lead's arm64 container matrices before production use.
+requirements of the CI amd64 and the maintainer-run arm64 container matrices before production use.
 
 ## VM acceptance
 
-The `deploy-vm-amd64` jobs in `.github/workflows/verify.yml` run on pushes
-and manual dispatches, for Ubuntu 24.04 and 26.04. Per release, one `operator` job
+The `deploy-vm-amd64` jobs in `.github/workflows/verify.yml` run on the weekly
+schedule, on manual dispatches and on pushes that change a deployment path (the
+same rule as the container matrix; pull requests skip them), for Ubuntu 24.04 and 26.04. Per release, one `operator` job
 covers both topologies, and one `recovery` job runs per topology. Recovery has a
 90-minute job deadline and a 75-minute acceptance step. Operator retains its
 60-minute job deadline and 50-minute step. They boot the official Ubuntu
@@ -1798,7 +1807,7 @@ Runtime configuration comes from one derivation in
 
 | Runtime setting | Owner and use |
 | --- | --- |
-| `TRANSPORT__UPLOAD_DIRECTORY` | Existing small-upload root, now the small volume's `data` child |
+| `TRANSPORT__UPLOAD_DIRECTORY` | Small-upload root, the small volume's `data` child |
 | `APP__HTTP__UPLOADS__SMALL_DIRECTORY` | Typed small-request directory for `MultipartDirectory` |
 | `APP__HTTP__UPLOADS__REQUEST__DIRECTORY`, `MAX_ACTIVE`, `MAX_BYTES` | `http.UploadSettings.Request` passed to `NewUploadPool`; `MultipartAdmission` binds its directory |
 | `APP__HTTP__UPLOADS__BODY_BYTES`, `FILE_BYTES`, `TIMEOUT` | Encoded/file ceilings and total route deadline |

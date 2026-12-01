@@ -150,7 +150,7 @@ endpoint. Profile listener bindings select public ports, IPv4/IPv6 addresses,
 source CIDRs and external DNS instructions. The service never binds directly to
 the public address. Firewall proof, runtime-only opening, boot closure and stale
 nginx session handling are shared. Plain listeners need no certificate issuance,
-renewal or TLS probe; HTTP and edge-TLS certificates keep their existing lifecycle.
+renewal or TLS probe; HTTP and edge-TLS certificates keep their lifecycle.
 Previously retained TLS SANs remain available for rollback.
 
 See the [network integration handoff](tests/NETWORK_HANDOFF.md) for the
@@ -188,7 +188,7 @@ ACCEPTANCE_LOG_DIR="$RUNNER_TEMP/deploy-acceptance-logs" \
 
 The [acceptance fixture](../../tests/fixtures/deploy-acceptance/) supplies the archive
 for every phase. Its checked-in module uses `v0.0.0` with a local replacement for
-native tooling. `build_acceptance.py` uses the existing release packager to publish
+native tooling. `build_acceptance.py` uses the release packager to publish
 this checkout into a private file proxy, copies the fixture through the deploy source
 allowlist, and drops the replacement only in that copy. The copy requires the unique
 candidate version and retains the original Git provenance; the archive digest binds
@@ -250,9 +250,9 @@ network owners without changing app declarations.
 
 The preview uses the frozen topology-2, profile-3 and archive-2 contracts. Single
 instance custom services receive typed argv, hardened units, local probes,
-per-start configuration and protected bundle views. Wrappers, counts above one
-and ordinals other than one remain release-2 capability refusals. Topology-schema-1
-applications retain their existing paths on supported hosts.
+per-start configuration and protected bundle views. Wrappers (`wrapper`, `instances`)
+and UDP listeners are refused with `unsupported_capability`. Topology-schema-1
+applications keep their paths on supported hosts.
 
 `feature_lifecycle.py` owns provision/deploy/restart/stop orchestration. Provision
 passes declared package requirements to the reviewed package transaction. Deploy
@@ -279,7 +279,7 @@ upgrades; preview retains that bundle. Bootstrap checks the pinned bundle, fixed
 runtime, coordinator files and edge ownership before network mutations.
 
 Package default masks remain in place until an owned service takes responsibility.
-Nginx receives its existing handoff after configuration validation. Redis releases
+Nginx receives its handoff after configuration validation. Redis releases
 only the journal-owned `redis-server@.service` mask after its shared allocation is
 durable, before preparing and starting `redis-server@foundry.service`. The stock
 `redis-server.service` stays masked. PostgreSQL uses a concrete Foundry unit and
@@ -311,28 +311,35 @@ Console calls made by the deploy tool use the HTTP descriptor with only
 in `ACTION=shell` receive no deployment bindings. The HTTP unit
 continues to receive its full descriptor. Application assembly must treat
 `fault.Missing` as no grant and use shared files only in granted roles.
-The app-facing declarations and loader do not change when later tool hardening ships.
+The app-facing declarations and loader are independent of tool hardening.
 
-The preview explicitly refuses with `capability_unavailable` naming the later
-release:
+A feature instance accepts `activate`, `rollback`, `restart`, `stop`, `config-set`,
+`down` and `up` (`check_operation` in `lib/feature_lifecycle.py`); `down` and `up` apply
+each role's `maintenance` policy. It refuses these operations with `capability_unavailable`
+and a message naming the operation (`UNSUPPORTED` in `lib/feature_lifecycle.py`):
 
-- Feature rollback, including feature-to-legacy rollback and `activate` of any
-  previously selected, noncurrent release. Selection history survives retention.
-- Configuration changes, key rotation, configuration holds and both `down`/`up`.
+- Key rotation (`keys-rotate`; `release.py` `keys_rotate` for a profile-3 instance).
+- Host capacity changes (`capacity-plan`, `capacity-apply`) on a host with a feature
+  instance, and any action outside the feature host's supported set, including
+  `backup-keys-rotate`, `backup-recipients-rotate` and `dns-token-rotate`
+  (`upgrades.py` host-capability check).
 - Reprovisioning a selected feature instance when its profile, package requirements
-  or owned network/boot files have changed; unchanged bootstrap remains inspectable.
-- Named lifecycle operations and interrupted-operation reconciliation/recovery.
-- Custom-service secret intake and bundle ABIs without package-version evidence.
+  or owned network/boot files have changed (`provision.py`); unchanged bootstrap
+  remains inspectable.
+- Reconciliation other than of a closed health-phase failure: `ACTION=reconcile` releases
+  only that state (`operation_reconcile_unavailable` otherwise), and a request that
+  meets an interrupted operation refuses (`feature_lifecycle.py` `request_operation`).
+- Release and artifact pruning (`release.py` `prune`).
 - Helper-bundle pruning: automatic retention returns a capability diagnostic and
-  retains every bundle and upgrade journal. Each start removes the receipts, pins and
-  views of earlier starts of its unit whose executors are proven gone; a bound held by
-  entries that cannot be proven gone refuses the operation before anything is stopped.
-- Host capacity changes involving features until their owner integrates.
+  retains every bundle and upgrade journal (`upgrades.py` `_prune_bundles`). Each
+  start removes the receipts, pins and views of earlier starts of its unit whose
+  executors are proven gone; a bound held by entries that cannot be proven gone refuses
+  the operation before anything is stopped.
+- A service bundle whose consuming roles lack matching package-version evidence, and
+  activation that would install newly required packages (`feature_lifecycle.py`).
 
-Feature `down` and `up` both refuse before mutation. The current whole-instance
-transition cannot preserve `maintenance: serve` roles while proving partial closure
-and safely resuming only stopped roles. Policy-aware maintenance must implement
-both directions before either is enabled; legacy maintenance is unchanged.
+Selection history survives retention.
+
 Public opening requires all three adapters in `listeners.py`, reached through
 `lib/feature_network.py`:
 
@@ -350,13 +357,12 @@ cleanup even after executor death. Activation verifies the loaded cleanup owner
 before effects. Without a durable success receipt matching committed admission,
 the selected registry record and the operation journal, cleanup withdraws exposure,
 stops every transition workload and proves exit and closure. Its durable unresolved
-record blocks subsequent starts, including validation starts; reconciliation stays
-refused in preview. An ingress-only observation never counts as complete closure.
+record blocks subsequent starts, including validation starts; only closed health-phase
+cleanup is reconciled. An ingress-only observation never counts as complete closure.
 
 Artifact/release staging lives in `/opt/foundry/<instance>/operations/<operation>`
 outside the release inventory. Verified completion removes only that operation's
-staging. Interrupted operations retain staging under their cleanup owner. Selective
-helper retention remains later work; all feature tool bundles are still retained.
+staging. Interrupted operations retain staging under their cleanup owner. All feature tool bundles are retained.
 
 The opt-in real-systemd scenario uses a newly built ordinary deploy-acceptance
 archive. It adds one artifact-backed relay and a declared package, verifies the
@@ -382,7 +388,7 @@ Use matching `amd64`/`linux/amd64` arguments for that architecture. This is a
 container-only acceptance scenario; ordinary Python tests never invoke it.
 
 The integrated runner also executes `tests/acceptance_uploads.py` after edge
-acceptance. It uses the existing fixture, rendered nginx and service sandbox,
+acceptance. It uses the acceptance fixture, rendered nginx and service sandbox,
 150 seconds of silent storage publication, slow clients and dedicated quota
 volumes.
-Resource and live R2 certification remain separate lead-run gates.
+Resource and live R2 certification are separate gates.

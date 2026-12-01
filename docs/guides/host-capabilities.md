@@ -1,7 +1,7 @@
 # Host capabilities
 
-Foundry-Go v0.32.0 completes B24 release 1: deploy an application and
-single-instance custom services. Hosts and clients run generation 19 or later. The framework
+Foundry-Go deploys an application and custom services, single-instance or in numbered
+copies. Hosts and clients run generation 19 or later. The framework
 installs declared distribution packages, verifies
 pinned artifacts, prepares service-local configuration and bundle views, and
 starts roles through admission in readiness order. Applications receive typed
@@ -12,47 +12,46 @@ boot admission, reports, logs and whole-instance stop are integrated.
 This guide describes topology schema 2 and profile schema 3. Topology schema 1
 remains supported for ordinary applications. Current tools are generation 20;
 hosts and deploy clients must both be generation 19 or later. Systemd enablement
-is authoritative; tools do not adopt enablement from older preview state.
-The application declarations and existing binding API remain compatible.
+is authoritative. The application declarations and binding API are compatible.
 Every feature in this guide is available from generation 19 on, including outbound PROXY
 protocol, managed Cloudflare DNS, numbered copies, copy-scoped secrets, and config
-trees. Stored instance generation floors remain readable. New selections carry
+trees. Stored instance generation floors remain readable. Selections carry
 forward the higher of the stored floor and the protocol client floor.
 Tools upgrades advance and verify the boot coordinator before publishing any of
-these new registry or profile shapes. A stale pin refuses application-state writes.
+these registry or profile shapes. A stale pin refuses application-state writes.
 See the [deployment guide](deployment.md) for SSH setup, credentials, project
 identity, HTTP certificates and the ordinary application release layout.
 
 <a id="agent-entry"></a>
 ## Agent entry
 
-- [Check release 1 capabilities and limitations](#recipe-preview)
+- [Check capabilities and limitations](#recipe-preview)
 - [Declare the app and relay](#recipe-declarations)
 - [Connect a Wayland compositor and consumer](#recipe-unix-sockets)
 - [Load application bindings](#recipe-bindings)
 - [Prepare and operate the host](#recipe-host)
 
 <a id="recipe-preview"></a>
-## Release 1 capabilities and limitations
+## Capabilities and limitations
 
 Feature execution fails explicitly when an unsupported operation is requested.
-It does not fall back to the legacy lifecycle. Release 1 lifts the v0.31.0
-refusals for service-secret intake/delivery, configuration changes and holds,
-rollback to feature or legacy releases, release reactivation, maintenance down/up,
-backup configuration/run, restore drills and replacement-host recovery. The
-following limitations remain; unsupported lifecycle operations return
+It does not fall back to the legacy lifecycle. Feature instances support
+service-secret intake and delivery, configuration changes and holds, rollback to
+feature or legacy releases, release reactivation, maintenance down/up, backup
+configuration and runs, restore drills and replacement-host recovery. The
+following are limitations; unsupported lifecycle operations return
 `capability_unavailable`.
 
-| Remaining limitation | Consequence |
+| Limitation | Consequence |
 | --- | --- |
-| Encryption key rotation | The dedicated `keys rotate` action remains unsupported for feature instances. Generic edits cannot change the keyring contract. |
+| Encryption key rotation | The dedicated `keys rotate` action is unsupported for feature instances. Generic edits cannot change the keyring contract. |
 | Changed reprovisioning of a selected instance | Changes to its profile, package requirements or owned network/boot files refuse. Unchanged re-bootstrap is supported. |
 | Newly required packages at activation | Bootstrap installs packages; deployment cannot silently add missing packages. |
-| Named lifecycle operations | `ROLE`/`COPY` scope restart, stop and logs; dependency and maintenance checks still apply. |
+| Role and copy scope | Only `restart`, `stop` and `logs` take a `ROLE`/`COPY` scope; dependency and maintenance checks still apply. |
 | Automatic reconciliation of interrupted lifecycle operations | Unresolved cleanup blocks later starts. Explicit `reconcile` can release a proven closed full-instance health failure to stopped; other interruptions still require investigation. |
 | Bundle ABI without package-version evidence | Bundle consumers must use package executables with one matching observed service package version. An artifact executable cannot supply this ABI proof. |
-| Feature release/artifact pruning and helper-bundle pruning | Explicit feature pruning refuses. Automatic helper retention keeps every helper bundle and upgrade journal with a retention notice. Invocation/view limits still apply; reaching a limit refuses further starts. |
-| Host capacity changes involving features | Capacity changes are unsupported for feature instances. Legacy neighbors retain their existing supported operations. |
+| Feature release/artifact pruning and helper-bundle pruning | Explicit feature pruning refuses. Automatic helper retention keeps every helper bundle and upgrade journal with a retention notice. Start receipts and views are bounded and [clean up after themselves](#start-receipts-and-their-cleanup). |
+| Host capacity changes involving features | Capacity changes are unsupported for feature instances. Legacy neighbors keep their supported operations. |
 
 ### Operator commands
 
@@ -88,40 +87,38 @@ Deliberate refusals return `capability_unavailable` before mutation. The exhaust
 server-action regression checks both fresh and registered feature gates; the
 operator acceptance phase runs bootstrap inspect/prepare, reviewed deployment,
 status, logs and report through the real CLI and installed launcher, on its own
-fresh container. Existing direct-request acceptance phases remain separate.
+fresh container. The direct-request acceptance phases are separate.
 
 ### Recover a closed health failure
 
-In v0.38.6, an activation failure during `health` could leave every role stopped
-and the operation's cleanup record `closed`. The admission owner blocked that
-record, while the feature action gate refused reconciliation. This combination
-prevented same-host deploy, rollback, and restart even after cleanup proved exit
-and network closure.
-
-From v0.39.1, `ACTION=reconcile` supports this specific state. The last attempt
+An activation failure during `health` can leave every role stopped and the
+operation's cleanup record `closed`. The admission owner blocks that record, so
+same-host deploy, rollback, and restart refuse until cleanup is reconciled.
+`ACTION=reconcile` handles this specific state. The last attempt
 must have `outcome: needs_reconciliation`, `error: operation_cleanup_pending`,
 and `phase: health`. The deploy, rollback, or restart must cover the whole instance.
 The selected release, runtime resolution, transition, and `cleanup-closure.json`
 must agree. The closure receipt must prove backend exit and old-reference
 isolation. Reconciliation checks every affected unit and the operation unit for
 main processes, control processes, queued jobs, and cgroup members. It then
-rechecks network closure through the existing network owner.
+rechecks network closure through the network owner.
 
 Other unresolved cleanup owners, incomplete or mismatched evidence, partial
 transitions, and uncertain DNS writes or public admission refuse reconciliation.
 Migration, seed, configuration, and replacement-host recovery interruptions are
 outside this path. A refusal reports its specific code and retains the blocker.
 
-To recover an affected production instance, use the application's existing deploy
+To recover an affected production instance, use the application's deploy
 configuration:
 
-1. Pin the application to Foundry-Go v0.39.1 and review the host tool upgrade:
+1. Pin the application to a Foundry-Go release at the current tools generation, so its client
+   and the host tools both carry `ACTION=reconcile`, and review the host tool upgrade:
 
    ```sh
    ENVIRONMENT=production ACTION=tools-plan make deploy
    ```
 
-2. Apply that plan with its token and a new operation UUID:
+2. Apply that plan with its token and a fresh operation UUID:
 
    ```sh
    ENVIRONMENT=production ACTION=tools-apply PLAN_TOKEN='<reviewed-token>' \
@@ -157,17 +154,17 @@ configuration:
 
    Alternatively, build the corrected release with `ENVIRONMENT=production make
    release`, then run `ENVIRONMENT=production ACTION=deploy make deploy`. Both
-   paths use the recorded intended running set, existing enablement, and
+   paths use the recorded intended running set, the systemd enablement, and
    maintenance holds. They do not leave all roles stopped merely because cleanup
    stopped them. Use a new operation UUID rather than replaying the failed deploy.
 
-The tool upgrade installs the new library without changing `runtime_v1.py` or
-requiring another exact-bytes bridge. Existing invocations retain their pinned
-bundle. The next reviewed deployment installs units pinned to the new library.
+A tool upgrade installs the library without changing `runtime_v1.py` or
+requiring an exact-bytes bridge. Existing invocations keep their pinned
+bundle. The next reviewed deployment installs units pinned to the installed library.
 
 ### Diagnose a runtime helper refusal
 
-Typed helper refusals now include the action and a fixed error identifier:
+Typed helper refusals include the action and a fixed error identifier:
 
 ```text
 feature_runtime_refused: running: operation_cleanup_pending
@@ -260,22 +257,19 @@ coordinator verifies the enabled, unheld set before opening traffic. A declared
 `requires` dependency does not add systemd `Wants=` or `Requires=` links that could
 start a disabled unit.
 
-The next privileged instance action migrates a committed v0.31.0 preview by
-enabling its running units without starting anything. It does not enable stopped
-units. `ACTION=status` includes the migration receipt. A pending deployment must
-be reconciled before that migration. Selective secret rotations preserve unchanged
+Selective secret rotations preserve unchanged
 units and their exposure. Boot coordinators validate their per-role generation and
 load the current whole-instance selection. During a pending transition, retention
 allows only the exact existing live workload to continue. A replacement invocation
 needs a validation permit covering its unit and addresses; retaining an earlier
 launch origin does not grant permission to start.
 
-| Declaration outside release 1 | Later capability |
+| Unsupported declaration | Result |
 | --- | --- |
-| Supervising wrappers | B24 release 3 |
-| Outbound PROXY v2 and inbound PROXY to nginx | Unsupported; outbound v1 is supported |
-| UDP listeners | Planned for B24 release 2; unsupported in release 1 |
-| Artifact formats other than `file` and `tar.gz` | Unsupported format; no later numbered release is promised |
+| Supervising wrappers (`wrapper`, `instances`) | `unsupported_capability` |
+| Outbound PROXY v2 and inbound PROXY to nginx | Unsupported; outbound v1 is supported (v2 refuses with `unsupported_capability`) |
+| UDP listeners | `unsupported_capability` |
+| Artifact formats other than `file` and `tar.gz` | `unsupported_capability` |
 
 These declaration failures use schema/capability validation errors rather than
 silently dropping fields. In particular, plain TCP **is** supported: declare
@@ -378,8 +372,8 @@ dependencies remain refused. Each selected custom role receives systemd
 `IPAddressDeny=any` and `IPAddressAllow=localhost`. Its fixed runtime helper reads
 back the effective unit policy and verifies attached ingress and egress cgroup BPF
 programs before dispatch. Missing support, permissions or matching policy refuses
-with `rehearsal_isolation`. Only IPv4/IPv6 loopback is allowed; public routes stay
-closed. HTTP retains its existing rehearsal behaviour, and legacy rehearsal is
+with `network_confinement`. Only IPv4/IPv6 loopback is allowed; public routes stay
+closed. HTTP rehearsal behaves as for an ordinary application, and legacy rehearsal is
 unchanged. The systemd policy follows the
 [IP filtering contract](https://www.freedesktop.org/software/systemd/man/255/systemd.resource-control.html#IPAddressAllow=).
 
@@ -652,8 +646,8 @@ paths under `deploy/bin/`.
   members. `file` exports exactly one executable; `tar.gz` can also export
   `bundles`, a map of names to relative directories. Optional `modules` names
   members beneath those directories. Bundles require `provenance` with
-  `source_revision`, `build_inputs`, `license` and `service_abi` strings; release 1
-  requires `service_abi` to match the observed consuming package version.
+  `source_revision`, `build_inputs`, `license` and `service_abi` strings; the
+  deploy requires `service_abi` to match the observed consuming package version.
 - **Bundle views:** a role's `artifact_mounts` maps local names to
   `{"artifact":"assets","bundle":"templates","area":"config","path":"templates"}`
   (or area `data`). A binding `{"bundle":"<mount-name>"}` or argv
@@ -666,7 +660,7 @@ paths under `deploy/bin/`.
   socket path. `config`
   names a declared configuration. `state_path` and `runtime_path` contain relative
   paths; `config_root`, `data_root` and `copy_number` use the value `self`
-  (the only deployable copy is currently 1).
+  (`copy_number` resolves to the placed copy's ordinal).
   `secret_file` supplies a private file path, never secret bytes.
   Maximum 128 arguments, 32 KiB combined values, 4096 bytes per literal.
 - **Listeners:** TCP uses `bind: "loopback"` or `"public"`. Loopback listeners
@@ -699,8 +693,7 @@ paths under `deploy/bin/`.
 - **Recovery rehearsal:** custom executable roles may declare the strict boolean
   `recovery_rehearsal_safe`, default false. It allows planning an HTTP prerequisite
   under isolation; it neither starts unrelated roles nor authorizes public exposure.
-- **Maintenance:** `continue` or `stop`; the existing `serve` spelling remains
-  accepted for compatibility. HTTP continues by default; other feature roles stop.
+- **Maintenance:** `continue` or `stop`; the `serve` spelling is accepted as `continue`. HTTP continues by default; other feature roles stop.
   HTTP must continue. Every `requires` prerequisite and endpoint-binding provider
   of a continuing role must also continue. Invalid graphs name the consumer,
   provider and binding before deployment. Endpoint bindings do not add startup
@@ -1163,11 +1156,11 @@ has the new pin. Application registry writes refuse a stale coordinator or a
 stored instance floor above its parser generation. Tools-upgrade intent writes may
 precede the advance only while application state remains unchanged.
 
-A count of zero means unplaced. Wrappers remain outside release 2a.
+A count of zero means unplaced. Wrappers are unsupported.
 
 Copies have stable ordinals from 1 through the count. `ROLE=relay` selects every
 placed relay copy. Each copy gets its own systemd unit, private TCP allocation,
-config view, seed files, and persistent state directory. Copy 1 keeps the existing
+config view, seed files, and persistent state directory. Copy 1 uses the singleton
 paths; later copies use `relay@2`, `relay@3`, and so on under the instance's service
 runtime and state trees. Unix listeners keep the declared socket name for copy 1
 and append `@2`, `@3`, and so on for later copies. Shrinking and growing never
@@ -1450,7 +1443,7 @@ Addresses always come from the profile, never SSH or a provider lookup.
 The certificate owner supplies the token from its root-only
 `/etc/foundry/cloudflare/zones/<zone-id>.ini`. The zone must match the instance's
 certificate `zone_ref`. Bootstrap takes `secrets.cloudflare_dns_token` through
-private SSH stdin. Feature instances currently retain that token: `ACTION=dns-token-rotate`
+private SSH stdin. Feature instances retain that token: `ACTION=dns-token-rotate`
 refuses until a coordinated managed-record credential rotation exists.
 There is no DNS token field in a profile and no service access to this token.
 
@@ -1586,7 +1579,7 @@ The live test skips unless `FOUNDRY_TEST_CLOUDFLARE_REQUIRED=1`. Supply
 the test zone or a subdomain of it. The test creates random names under
 `foundry-dns-test.<domain>` and deletes only IDs with its own creation receipt and
 matching random hostname. It never resets the zone. The container feature scenario
-also invokes `tests/acceptance_dns.py` against the controlled loopback provider.
+also invokes `tools/deploy/tests/acceptance_dns.py` (from `acceptance_feature.py`) against the controlled loopback provider.
 Ordinary application rehearsal continues to use external local DNS.
 
 ### Select and inspect numbered copies
@@ -1832,14 +1825,13 @@ their declared `cloud.compatible` block without gaining capabilities.
 Multipart conditions require a passing certification record for the exact pinned
 stand-in image. The pinned VersityGW v1.10.0 is uncertified: its
 `ListMultipartUploads` response omits the requested `EncodingType=url` and fails
-S3 listing conformance. Rehearsal of R2 policies above `PartBytes` currently
-requires the explicit `allow_single_request_conditions` opt-in below and reports
+S3 listing conformance. Rehearsal of R2 policies above `PartBytes` requires the explicit `allow_single_request_conditions` opt-in below and reports
 reduced fidelity. Production R2 behavior is unaffected.
 
 Without the opt-in, rehearsal refuses any bound disk that declares multipart
 conditions before creating containers. The error names the disk, the listing
-conformance gap, and the exact opt-in to add. A future stand-in upgrade must pass
-the certification before the opt-in can be removed.
+conformance gap, and the exact opt-in to add. The opt-in can be removed only when the
+stand-in image passes the certification.
 
 To accept reduced fidelity for specific disks, add this optional field to the
 private rehearsal binding file:
@@ -2259,7 +2251,7 @@ these runtime-only caches.
 
 ## Numbered copy consumers
 
-The release 2a consumer contract supports distinct secrets and endpoints for each
+The numbered-copy consumer contract supports distinct secrets and endpoints for each
 placed executable copy. Ordinals are dense from 1 through the role's count.
 Builtins remain singletons. Custom roles support counts up to 128, with at most
 256 placed units per instance.
@@ -2400,8 +2392,8 @@ template binding placeholders.
 
 Console calls retain the HTTP descriptor's copy endpoints, as they retain other
 HTTP bindings. They omit every `secret_file`, along with `shared_directories`.
-This keeps secret paths out of console descriptors while preserving the v0.35.0
-HTTP selection rule. The omission limits descriptor contents; it does not restrict
+This keeps secret paths out of console descriptors while preserving the HTTP
+selection rule. The omission limits descriptor contents; it does not restrict
 file access for processes using the shared instance account.
 
 ### One public port per copy
