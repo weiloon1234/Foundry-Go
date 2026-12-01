@@ -331,7 +331,7 @@ def takeover():
             result = activate(host, registry, entry, journal)
             activated.append(True)
             return result
-        # Wrappers assert boundaries, then delegate unchanged to real lane A code.
+        # Wrappers assert boundaries, then delegate unchanged to the real lifecycle code.
         with patch.object(feature_lifecycle, "prepare_recovery", side_effect=observed_prepare), \
                 patch.object(feature_lifecycle, "activate_recovery", side_effect=observed_activate):
             result = manager().execute(host, "recover-apply", {**payload, "old_server_gone": True})

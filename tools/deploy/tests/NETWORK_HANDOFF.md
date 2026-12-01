@@ -157,8 +157,8 @@ validator. Lane A/integration must resolve that boundary; these adapters do not
 bypass it or change the frozen contracts. The tests explicitly supply a fixture
 registry reader, so passing them does not claim full registry/lifecycle acceptance.
 
-`test_feature_network_adapters.py` calls the unedited checkpoint seam and admission
-owners in [the checkpoint fixture](network_fixtures/lane_a_3897443a/README.md).
+`test_feature_network_adapters.py` calls the live seam and admission
+owners (`admission`, `services`, `feature_network`).
 It covers read-only reservations/projection hashing, exact scope, active jobs and
 control processes, cgroup descendants, live admitted helpers, old nginx workers,
 old references, same-resolution restart, pending and committed opening, dead

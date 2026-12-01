@@ -856,7 +856,7 @@ def render_service_config(data, config, resolve, template_value):
 def prepare_bundle_views(host, views):
     """Before loading units, create only protected mountpoint skeletons.
 
-    Lane B verifies/retains the complete immutable artifact inventory. This step
+    The release verifier retains the complete immutable artifact inventory. This step
     verifies the exported members again at the mount seam.
     No mount command or global plugin installation is performed here.
     """

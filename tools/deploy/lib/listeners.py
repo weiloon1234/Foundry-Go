@@ -325,7 +325,7 @@ def ingress_evidence(operation_id, boot_id, old, candidate, units, retained_unit
 
 
 def complete_closure(evidence, candidate, *, backend_exit_sha256, reserved, old_references, wildcards=()):
-    """Lane A supplies fresh cgroup/job/control-process exit proof for this scope.
+    """The caller supplies fresh cgroup/job/control-process exit proof for this scope.
 
     Reference inventory includes HTTP, all old workers and unaffected upstreams.
     Reservations stay live until their owner proves those references retired.
@@ -385,16 +385,8 @@ def observe_dns(binding):
 
 
 def _feature_owners():
-    import importlib
-    from contracts import DeployError
-    try:
-        admission = importlib.import_module("admission")
-        services = importlib.import_module("services")
-    except ModuleNotFoundError as error:
-        if error.name not in ("admission", "services"):
-            raise
-        raise DeployError("capability_unavailable", "Install lane A's admission and service owners before using the network seam.") from None
-    require(hasattr(services, "UnitInventory"), "capability_unavailable", "The typed service inventory is required.")
+    import admission
+    import services
     return admission, services
 
 
@@ -490,7 +482,7 @@ def _feature_http(host, entry, inventory, history, *, closed, write=True):
 
 
 def feature_allocate(host, entry, topology, profile, operation_id, *, retained=None):
-    """Lane A checkpoint-2 seam: inspect/reserve in memory; perform no writes/reloads."""
+    """Lifecycle seam: inspect/reserve in memory; perform no writes/reloads."""
     import edge
     contract_uuid(operation_id)
     require(profile.instance_id == entry["profile"]["instance_id"], "network_scope", "Allocation belongs to another instance.")

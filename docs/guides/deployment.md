@@ -31,7 +31,7 @@ ACTION=validate make deploy
 To check one profile, use the existing `ENVIRONMENT` selector:
 
 ```sh
-ENVIRONMENT=staging ACTION=validate make deploy
+ENVIRONMENT=production ACTION=validate make deploy
 ```
 
 Sibling profiles are always checked for valid identities and duplicate instance
@@ -147,18 +147,17 @@ Otherwise the bootstrap plan stops with `host_upgrade_required`.
 Put a deployed instance into maintenance mode and resume it with:
 
 ```sh
-ENVIRONMENT=staging ACTION=down CONFIRM=yes make deploy
-ENVIRONMENT=staging ACTION=up CONFIRM=yes make deploy
+ENVIRONMENT=production ACTION=down CONFIRM=yes make deploy
+ENVIRONMENT=production ACTION=up CONFIRM=yes make deploy
 ```
 
 Both actions show status and require confirmation. The active application must be
-built on Foundry-Go v0.20.0 or later, register `application.MaintenanceCommands()`
+built on Foundry-Go v0.22.0 or later, register `application.MaintenanceCommands()`
 in its CLI registry, and configure a shared non-null `maintenance.store`.
 The commands publish to that store, so other applications sharing the same
-maintenance namespace also pause or resume. Generation-8 tools read the live shared
+maintenance namespace also pause or resume. The tools read the live shared
 record through `maintenance:status`, including changes made directly with artisan.
-Build releases on Foundry-Go v0.22.0 or later for this probe. Older releases without
-`maintenance:status` are treated as serving.
+A release without `maintenance:status` is treated as serving.
 
 `down` accepts these optional environment variables; `up` rejects all of them
 when set, including empty values:
@@ -174,7 +173,7 @@ when set, including empty values:
 For example:
 
 ```sh
-ENVIRONMENT=staging ACTION=down MESSAGE="Upgrading, back soon" RETRY=60 \
+ENVIRONMENT=production ACTION=down MESSAGE="Upgrading, back soon" RETRY=60 \
   ALLOW="203.0.113.0/24" EXCEPT="POST /hooks/*" BYPASS=yes CONFIRM=yes make deploy
 ```
 
@@ -322,8 +321,8 @@ travel through stdin, never command-line arguments.
 `LINES` accepts an integer from 1 to 2000, inclusive, for snapshots and follow mode.
 
 ```sh
-ENVIRONMENT=staging ACTION=logs ROLE=http LINES=500 make deploy
-ENVIRONMENT=staging ACTION=logs ROLE=worker LINES=200 FOLLOW=yes make deploy
+ENVIRONMENT=production ACTION=logs ROLE=http LINES=500 make deploy
+ENVIRONMENT=production ACTION=logs ROLE=worker LINES=200 FOLLOW=yes make deploy
 ```
 
 Snapshots return JSON without a terminal and print the journal text in a terminal.
@@ -339,9 +338,7 @@ failures still report an error. Follow mode makes no server JSON request and
 needs no `CONFIRM`.
 
 `FOLLOW` accepts only `yes` when supplied. Other actions reject both `LINES` and
-`FOLLOW`, including empty values. These options are part of generation 8 in
-v0.22.0; install the updated bundle with `tools-plan` and `tools-apply` to use
-`LINES` for snapshots.
+`FOLLOW`, including empty values.
 
 ### Migration status
 
@@ -353,7 +350,7 @@ report's probe writes. It requires root or passwordless `sudo -n`, needs no `CON
 and rejects `ROLE`, `COPY`, `LINES`, and `FOLLOW`.
 
 ```sh
-ENVIRONMENT=staging ACTION=migrate-status make deploy
+ENVIRONMENT=production ACTION=migrate-status make deploy
 ```
 
 When the status is readable, the action prints JSON with `instance`, `live_version`,
@@ -383,7 +380,7 @@ Upgrade the host to the current tool generation with `ACTION=tools-plan` and `AC
 before first use. Build and deploy a release on Foundry-Go v0.22.0 or later, then run:
 
 ```sh
-ENVIRONMENT=staging ACTION=shell make deploy
+ENVIRONMENT=production ACTION=shell make deploy
 ```
 
 The shell lands in `/opt/foundry/<instance>/current`. It uses your saved SSH target
@@ -681,7 +678,7 @@ roles; failed restoration remains a visible `role_recovery_pending` obligation.
 Uncertain migration or seeding outcomes still require explicit reconciliation.
 
 Production builds require a clean committed tree and use `git archive` of HEAD.
-Staging may use a dirty snapshot, recorded in release provenance. Build ownership
+Other environments may use a dirty snapshot, recorded in release provenance. Build ownership
 records prevent a second build from overwriting an orphaned container's output.
 No automatic cleanup removes an unproven active Docker writer.
 
@@ -806,7 +803,7 @@ For example, after preparing a private replacement backup JSON file:
 
 ```sh
 FOUNDRY_SECRET_BACKUP_S3_FILE=/private/path/backup.json \
-  make deploy ENVIRONMENT=staging ACTION=backup-keys-rotate
+  make deploy ENVIRONMENT=production ACTION=backup-keys-rotate
 ```
 
 Backup key replacement accepts only the existing endpoint, region and bucket.
@@ -1085,11 +1082,9 @@ Rollback does not trigger it.
 Use `ACTION=status make deploy` and check `state.backup.last_complete_id` to verify
 completion.
 
-For hosts deployed before v0.39.1, run
-`ACTION=backup-run BACKUP_KIND=full make deploy` now. `ACTION=report make deploy`
-reports `backup_missing` when backups are configured but no completed backup is
-recorded, with the command to create one. Recovery and rehearsal behavior is
-unchanged.
+`ACTION=report make deploy` reports `backup_missing` when backups are configured
+but no completed backup is recorded, with the command to create one
+(`ACTION=backup-run BACKUP_KIND=full make deploy`).
 
 The installed schedule runs a full database backup on Sunday at 02:00 UTC and
 a differential backup daily at 05:00 UTC. If no base backup exists, the first
@@ -1162,9 +1157,8 @@ selected.
 The Foundry cluster and pgBackRest run as the dedicated `foundry-postgres` OS
 account. PostgreSQL's `archive_command` invokes `pgbackrest archive-push` directly
 as that account with the Foundry configuration, as `pgbackrest check` requires.
-The obsolete `/etc/sudoers.d/foundry-backup-archive` bridge is removed before the
-direct command is selected. If rebinding fails, reconcile the pending upgrade
-to restore WAL archival. The shared distro `postgres` account receives no
+If the archive command cannot be rebound during
+an upgrade, reconcile the pending upgrade to restore WAL archival. The shared distro `postgres` account receives no
 repository credential access.
 
 Repository credentials and the encryption passphrase stay in private files.
@@ -1611,7 +1605,7 @@ path. Removing a required component makes the bundle incomplete before install.
 <a id="large-upload-ingress"></a>
 ## Large-upload ingress
 
-Tool generation 11 adds an optional `uploads` object to the environment profile.
+The environment profile accepts an optional `uploads` object.
 Install the bundle with reviewed `tools-plan` and `tools-apply` before bootstrap.
 The tool upgrade alone does not enable a route or modify an active application's
 configuration. Declare upload resources before the instance's first configuration.
@@ -1676,8 +1670,8 @@ Declare a resource-scoped endpoint with the router's single-segment syntax:
 "routes": ["/api/v1/resources/{resource}/media"]
 ```
 
-Upload templates and literal-only routes are available with generation-19 clients
-and hosts. Install the host bundle before bootstrap. Ordinary instances keep their
+Upload templates and literal-only routes are available with generation-19 or later
+clients and hosts. Install the host bundle before bootstrap. Ordinary instances keep their
 configured upload allocation fixed. Stored instance generation floors carry forward
 through rollback and recovery.
 

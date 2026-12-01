@@ -50,7 +50,7 @@ def validate_manifest(manifest, entry, *, reviewed=False):
     require(isinstance(manifest, dict), "invalid_release", "Release manifest must be an object.")
     feature = manifest.get("schema") == 2
     require(reviewed or feature == (entry["profile"].get("schema") == 3), "capability_unavailable",
-            "Feature-to-legacy release selection requires the post-preview B24 lifecycle release.")
+            "The release manifest schema does not match the instance profile schema.")
     declaration = None
     if feature:
         from contracts import ReleaseDeclaration

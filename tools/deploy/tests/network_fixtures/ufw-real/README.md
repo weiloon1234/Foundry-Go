@@ -1,7 +1,7 @@
 # Captured Ubuntu UFW layouts
 
 These 79 files are byte-for-byte copies of the operator's `ufw-real/` captures:
-75 from the second lane C review and four from the Docker feature-preview NAT
+75 from the second network review and four from the Docker feature-preview NAT
 follow-up. Capture timestamps appear in
 `iptables-save.txt` and `ip6tables-save.txt`. No rule, comment or output was edited.
 `SHA256SUMS` records the copied bytes. UFW's source files retain their original

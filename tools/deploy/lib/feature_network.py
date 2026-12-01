@@ -2,7 +2,6 @@
 
 No caller may treat ingress withdrawal as complete application closure.
 """
-import importlib
 from dataclasses import replace
 import hashlib
 from pathlib import Path
@@ -263,16 +262,9 @@ def prepare_boot(host):
 
 
 def capability():
-    try:
-        owner = importlib.import_module("listeners")
-    except ModuleNotFoundError as error:
-        if error.name != "listeners":
-            raise
-        owner = None
-    require(owner is not None and all(callable(getattr(owner, name, None)) for name in
-            ("feature_allocate", "feature_withdraw", "feature_close", "feature_open")),
-            "capability_unavailable", "Public activation requires the B24 lane C preview network integration release.")
-    return owner
+    """The network owner; tests replace it to observe the calls made through this seam."""
+    import listeners
+    return listeners
 
 
 def allocate(host, entry, topology, profile, operation_id, *, retained=None):

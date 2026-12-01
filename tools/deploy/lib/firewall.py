@@ -614,7 +614,7 @@ def _replace_runtime(host, binary, chain, rules):
 
 
 def open_runtime(host, instance_id, claims, bindings, *, closed_sha256, authorize, retained_claims=()):
-    """authorize re-observes lane A's admission/permits, backend identities and health.
+    """authorize re-observes the admission/permits, backend identities and health.
 
     A caller must journal opening intent first. Any unknown result remains pending;
     this function cannot commit admission. Reload/reboot destroys these allows.

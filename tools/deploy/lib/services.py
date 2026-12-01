@@ -290,7 +290,7 @@ class ServicePaths:
 
 @dataclass(frozen=True)
 class BundleView:
-    """Lane B supplies immutable inventoried exports; no discovery by directory scan."""
+    """The release archive supplies immutable inventoried exports; no discovery by directory scan."""
     name: str
     source: str
     destination: str

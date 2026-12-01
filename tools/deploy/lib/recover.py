@@ -116,11 +116,8 @@ def takeover_selection(inventory, snapshot):
 
 
 def _feature_owner():
-    """Lane A must implement closed preparation, admitted activation and private health."""
+    """The lifecycle owner of closed preparation, admitted activation and private health."""
     import feature_lifecycle
-    for name in ("prepare_recovery", "activate_recovery", "recovery_ready", "start_units", "stop_units"):
-        require(callable(getattr(feature_lifecycle, name, None)), "capability_unavailable",
-                f"Feature recovery requires lane A feature_lifecycle.{name}; no replacement services were started.")
     return feature_lifecycle
 
 
@@ -531,10 +528,7 @@ def _restore_runtime_access(host, entry, recovered):
     target = check_path(directory / "app.env", "file")
     host.owned_write(target, target.read_bytes(), mode=0o640, group=entry["name"] if group is None else group)
     if snapshot is not None and (directory / "service-secrets.json").exists():
-        snapshot_paths = getattr(runtime_config, "service_secret_snapshot_paths", None)
-        require(callable(snapshot_paths), "capability_unavailable",
-                "Feature secret recovery requires lane A runtime_config.service_secret_snapshot_paths.")
-        observed = {Path(path) for path in snapshot_paths(host, entry)} - {directory / "service-secrets.json"}
+        observed = {Path(path) for path in runtime_config.service_secret_snapshot_paths(host, entry)} - {directory / "service-secrets.json"}
         require(observed == {host.paths.p(path) for path in snapshot.get("service_secret_files", [])},
                 "recovery_members", "Restored service secret inventory differs from its configuration-owner snapshot.")
 

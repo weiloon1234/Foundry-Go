@@ -1,4 +1,4 @@
-"""Lane C checks called by the merged feature scenario; this module starts no containers."""
+"""Consumer checks called by the merged feature scenario; this module starts no containers."""
 from pathlib import Path
 import os
 import stat

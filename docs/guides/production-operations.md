@@ -63,7 +63,7 @@ app up
 app maintenance:status --format json
 ```
 
-Deploy-tool users can run `ENVIRONMENT=staging ACTION=down CONFIRM=yes make deploy`
+Deploy-tool users can run `ENVIRONMENT=production ACTION=down CONFIRM=yes make deploy`
 and `ACTION=up` to resume; see the [deployment guide](deployment.md) for optional
 parameters and tool upgrades. The `down` and `up` commands accept
 `--format json` for automation (`{"down":true}` or `{"down":false}`); only a

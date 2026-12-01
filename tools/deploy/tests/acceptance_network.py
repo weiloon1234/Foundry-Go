@@ -332,7 +332,7 @@ with stream:
 
 
 def preview_documents(mode, instance_id, *, selective=False, proxy_protocol=False):
-    """Fixture declarations only: no release, admission or lane A implementation."""
+    """Fixture declarations only: no release, admission or lifecycle implementation."""
     topology = t.parse_topology({"schema": 2, "roles": [
         {"name": "http", "kind": "builtin"},
         {"name": "relay", "kind": "executable", "executable": {"application": "echo"},
@@ -408,7 +408,7 @@ def prepare_firewall(host):
 
 @unittest.skipUnless(os.environ.get("FOUNDRY_NETWORK_PREVIEW") == "1", "Live network preview is opt-in")
 class NetworkPreviewAcceptance(unittest.TestCase):
-    """Real kernel/nginx tests. Fixture authority is not lane A admission proof."""
+    """Real kernel/nginx tests. Fixture authority is not lifecycle admission proof."""
     @classmethod
     def setUpClass(cls):
         c.require(os.environ.get("FOUNDRY_DISPOSABLE_HOST") == "1" and os.geteuid() == 0
@@ -796,7 +796,7 @@ class NetworkPreviewAcceptance(unittest.TestCase):
             self.reachable(False)
             host.owned_write(PREVIEW / "adapter-closure.json", json.dumps(c.record_document(evidence), sort_keys=True) + "\n")
 
-    @unittest.skip("Lane A owns the boot coordinator/unit ordering and fresh permits; only lane C cleanup is tested here")
+    @unittest.skip("The lifecycle owner owns the boot coordinator/unit ordering and fresh permits; only network cleanup is tested here")
     def test_boot_unit_coordination_by_lane_a(self):
         pass
 

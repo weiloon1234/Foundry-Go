@@ -1,4 +1,4 @@
-"""Lane C unit regressions; all host commands are fake and all files task-owned."""
+"""Network unit regressions; all host commands are fake and all files task-owned."""
 from dataclasses import replace
 import json
 from pathlib import Path

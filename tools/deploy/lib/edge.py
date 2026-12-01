@@ -391,7 +391,7 @@ def install_stream_include(host, *, reviewed_nginx_sha256):
 def gate_http(instance_id, rendered_http):
     """Gate a caller-rendered owned site, preserving HTTP/upload/proxy directives.
 
-    Lane A supplies its existing renderer's output using the selected resolution's
+    The caller supplies its existing renderer's output using the selected resolution's
     HTTP endpoint. Only feature instances call this function, including rollback
     to a legacy declaration after feature adoption. Legacy sites remain byte-identical.
     """
@@ -517,7 +517,7 @@ def check_boot(host, instance_id):
 
 
 def prepare_boot(host, instance_id):
-    """Called by lane A's boot coordinator before nginx and before any start permit.
+    """Called by the boot coordinator before nginx and before any start permit.
 
     Missing admission stays closed. This function never reads an archive to open a
     route and never touches legacy sites. Same-boot retries retain old references.
@@ -580,9 +580,9 @@ def withdraw(host, instance_id, roles):
 
 
 def open_runtime(host, profile, resolution, lineage, roles, *, topology, authorize):
-    """Lane A journals intent and revalidates health/authority through authorize.
+    """The caller journals intent and revalidates health/authority through authorize.
 
-    Firewall remains closed during this operation. Lane A opens it last and keeps
+    Firewall remains closed during this operation. The caller opens it last and keeps
     the operation pending on any unknown result. Per-role operations retain other
     routes and old workers; closure proof covers only the supplied scope.
     """

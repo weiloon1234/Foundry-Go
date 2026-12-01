@@ -776,7 +776,7 @@ def confined_network(host, registry):
 
 
 def declared_network(host, profile, *, topology, entry=None, resolution=None, closure=None, dns_observations=(), host_claims=None, host_confinement=None):
-    """Lane A may supply its selected resolution/closure; never read private envs.
+    """The caller may supply its selected resolution/closure; never read private envs.
 
     Without that selection a declared port is not silently accepted as owned.
     Historical closure records are labelled recorded, not a fresh start permit.

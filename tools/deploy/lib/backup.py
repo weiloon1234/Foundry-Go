@@ -141,9 +141,7 @@ def _feature_snapshot(host, entry, files):
     _, selection, inventory, launch = load(host, entry)
     require(record_document(selection) == entry.get("deployment_selection"),
             "backup_deployment_mismatch", "Registry and selected deployment differ.")
-    enabled_units = getattr(services, "enabled_units", None)
-    require(callable(enabled_units), "capability_unavailable", "Feature backup requires lane A services.enabled_units.")
-    selection = replace(selection, enabled_roles=unit_selection_names(enabled_units(host, inventory.units)))
+    selection = replace(selection, enabled_roles=unit_selection_names(services.enabled_units(host, inventory.units)))
     value = {"deployment": record_document(inventory.deployment), "resolution": record_document(inventory.resolution),
              "selection": record_document(selection), "declaration": launch["declaration"],
              "secret_paths": launch["secret_paths"]}
@@ -153,12 +151,9 @@ def _feature_snapshot(host, entry, files):
             "backup_deployment_mismatch", "Running release differs from the selected recovery descriptor.")
     canonical = instance_paths(entry["name"])["configuration"] + "/"
     prefix = "instances/" + entry["name"] + "/"
-    snapshot_paths = getattr(runtime_config, "service_secret_snapshot_paths", None)
     index = host.paths.instance_config(entry["name"]) / "service-secrets.json"
-    require(callable(snapshot_paths) or (not index.exists() and not any(value["secret_paths"].values())),
-            "capability_unavailable", "Feature secret backup requires lane A runtime_config.service_secret_snapshot_paths.")
     current_files = []
-    for path in snapshot_paths(host, entry) if callable(snapshot_paths) else ():
+    for path in runtime_config.service_secret_snapshot_paths(host, entry):
         path = check_path(Path(path), "file")
         require(path.is_relative_to(host.paths.instance_config(entry["name"])),
                 "backup_service_secrets", "Service secret snapshots must remain inside the configuration tree.")

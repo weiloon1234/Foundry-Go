@@ -1,4 +1,4 @@
-"""Exercise lane C through the exact checkpoint-2 seam, without host effects."""
+"""Exercise the network owner through the lifecycle seam, without host effects."""
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -145,7 +145,7 @@ class FeatureAdapterTests(unittest.TestCase):
                 patch.object(edge, "retain_global_references", side_effect=AssertionError("repeat reference mutation")):
             first = self.close()
             before = self.host.run.call_count
-            # Lane A can now have persisted closure_id on this same transition.
+            # The lifecycle owner can now have persisted closure_id on this same transition.
             self.transition = replace(self.transition, closure_id=first.id)
             second = self.close()
             self.assertGreater(self.host.run.call_count, before)

@@ -214,13 +214,6 @@ class FeaturePreviewTests(unittest.TestCase):
                 self.assertIn("shared_directories", c.read_json(source)["bindings"])
                 self.assertEqual(run.call_args.args[0][:4], ["runuser", "-u", self.entry["name"], "--"])
 
-    def test_network_absence_refuses_before_any_host_action(self):
-        with patch.object(network.importlib, "import_module", return_value=object()), self.assertRaises(c.DeployError) as raised:
-            lifecycle.request_operation(self.host, "activate", {}, {})
-        self.assertEqual(raised.exception.code, "capability_unavailable")
-        self.assertIn("lane C", raised.exception.detail)
-        self.assertFalse(self.host.paths.state.exists())
-
     def test_closure_cannot_be_synthesized_from_partial_network_observations(self):
         evidence = c.ClosureEvidence.parse(closure())
         transition = Mock(instance_id=INSTANCE, operation_id=OPERATION, affected_units=evidence.units)
