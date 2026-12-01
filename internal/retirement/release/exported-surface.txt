@@ -1,4 +1,4 @@
-# Recorded at release v0.58.0.
+# Recorded at release v0.59.0.
 # Exported API of the framework's importable packages: every non-internal,
 # non-main package of the root module, type-checked for linux/amd64,
 # darwin/arm64 and windows/amd64 with cgo off (the union of the three).
@@ -739,6 +739,8 @@ application	field	SettingsRealtimeConfigConfigKeySet.MaxConnections
 application	field	SettingsRealtimeConfigConfigKeySet.MaxConnectionsPerIP
 application	field	SettingsRealtimeConfigConfigKeySet.MaxConnectionsPerSubject
 application	field	SettingsRealtimeConfigConfigKeySet.MaxFrameBytes
+application	field	SettingsRealtimeConfigConfigKeySet.MaxHistoryBytes
+application	field	SettingsRealtimeConfigConfigKeySet.MaxHistoryScopes
 application	field	SettingsRealtimeConfigConfigKeySet.MaxMemberBytes
 application	field	SettingsRealtimeConfigConfigKeySet.MaxOperations
 application	field	SettingsRealtimeConfigConfigKeySet.MaxPresenceMembers
@@ -10904,6 +10906,8 @@ infrastructure	field	RealtimeConnectionSettingsClusterConfigKeySet.ConnectionTTL
 infrastructure	field	RealtimeConnectionSettingsClusterConfigKeySet.ExcludeRemoteConnections
 infrastructure	field	RealtimeConnectionSettingsClusterConfigKeySet.MaxConnections
 infrastructure	field	RealtimeConnectionSettingsClusterConfigKeySet.MaxConnectionsPerSubject
+infrastructure	field	RealtimeConnectionSettingsClusterConfigKeySet.MaxHistoryBytes
+infrastructure	field	RealtimeConnectionSettingsClusterConfigKeySet.MaxHistoryScopes
 infrastructure	field	RealtimeConnectionSettingsClusterConfigKeySet.Namespace
 infrastructure	field	RealtimeConnectionSettingsClusterConfigKeySet.OperationTimeout
 infrastructure	field	RealtimeConnectionSettingsClusterConfigKeySet.RetainConnectionsOnGap
@@ -13298,7 +13302,6 @@ redis	method*	JobBackend.JobWorkflow
 redis	method*	JobBackend.JobWorkflowStatus
 redis	method*	WebSocketBackend.Publish
 redis	method*	WebSocketBackend.Subscribe
-redis	method*	WebSocketBackend.WebSocketAppend
 redis	method*	WebSocketBackend.WebSocketCheck
 redis	method*	WebSocketBackend.WebSocketClose
 redis	method*	WebSocketBackend.WebSocketHistory
@@ -13306,6 +13309,7 @@ redis	method*	WebSocketBackend.WebSocketJoin
 redis	method*	WebSocketBackend.WebSocketLeave
 redis	method*	WebSocketBackend.WebSocketMembers
 redis	method*	WebSocketBackend.WebSocketOpen
+redis	method*	WebSocketBackend.WebSocketPublish
 redis	method*	WebSocketBackend.WebSocketTouch
 redis	type	Client
 redis	type	Config
@@ -15939,6 +15943,8 @@ websocket	const	Acknowledged
 websocket	const	AlreadySubscribed
 websocket	const	CapacityExceeded
 websocket	const	ClientToServer
+websocket	const	DefaultMaxHistoryBytes
+websocket	const	DefaultMaxHistoryScopes
 websocket	const	ErrorResponse
 websocket	const	EventResponse
 websocket	const	Forbidden
@@ -15959,11 +15965,19 @@ websocket	const	PresenceLeft
 websocket	const	PresenceUpdated
 websocket	const	ProtocolVersion
 websocket	const	RateLimited
+websocket	const	ResumeAccepted
+websocket	const	ResumeAfterBroadcast
+websocket	const	ResumeNotRequested
+websocket	const	ResumeNotRetained
+websocket	const	ResyncResponse
 websocket	const	ServerToClient
 websocket	const	Stopping
 websocket	const	Subprotocol
 websocket	const	Subscribe
 websocket	const	Subscribed
+websocket	const	SubscriptionFresh
+websocket	const	SubscriptionResumed
+websocket	const	SubscriptionResync
 websocket	const	TicketSubprotocolPrefix
 websocket	const	Unauthenticated
 websocket	const	Unavailable
@@ -15987,10 +16001,15 @@ websocket	field	ChannelSnapshot.Accepted
 websocket	field	ChannelSnapshot.Completed
 websocket	field	ChannelSnapshot.Delivered
 websocket	field	ChannelSnapshot.Failures
+websocket	field	ChannelSnapshot.HistoryEvictions
 websocket	field	ChannelSnapshot.ID
 websocket	field	ChannelSnapshot.Incoming
 websocket	field	ChannelSnapshot.Published
 websocket	field	ChannelSnapshot.Replayed
+websocket	field	ChannelSnapshot.ResumeReplayed
+websocket	field	ChannelSnapshot.Resumed
+websocket	field	ChannelSnapshot.Resyncs
+websocket	field	ChannelSnapshot.ScopeRepairs
 websocket	field	ChannelSnapshot.Subscriptions
 websocket	field	ClientDescription.Channels
 websocket	field	ClientDescription.Limits
@@ -16011,6 +16030,8 @@ websocket	field	ClusterConfig.ConnectionTTL
 websocket	field	ClusterConfig.ExcludeRemoteConnections
 websocket	field	ClusterConfig.MaxConnections
 websocket	field	ClusterConfig.MaxConnectionsPerSubject
+websocket	field	ClusterConfig.MaxHistoryBytes
+websocket	field	ClusterConfig.MaxHistoryScopes
 websocket	field	ClusterConfig.Namespace
 websocket	field	ClusterConfig.OperationTimeout
 websocket	field	ClusterConfig.RetainConnectionsOnGap
@@ -16037,6 +16058,8 @@ websocket	field	Config.MaxConnections
 websocket	field	Config.MaxConnectionsPerIP
 websocket	field	Config.MaxConnectionsPerSubject
 websocket	field	Config.MaxFrameBytes
+websocket	field	Config.MaxHistoryBytes
+websocket	field	Config.MaxHistoryScopes
 websocket	field	Config.MaxMemberBytes
 websocket	field	Config.MaxOperations
 websocket	field	Config.MaxPresenceMembers
@@ -16059,11 +16082,26 @@ websocket	field	Diagnostics.QueuedFrames
 websocket	field	Diagnostics.RateRejected
 websocket	field	Diagnostics.Revocations
 websocket	field	Diagnostics.Runtime
+websocket	field	EnvelopeTemplate.Head
+websocket	field	EnvelopeTemplate.Tail
 websocket	field	EventInfo.AcceptedAcknowledgement
 websocket	field	EventInfo.Direction
 websocket	field	EventInfo.Dynamic
 websocket	field	EventInfo.ID
 websocket	field	EventInfo.Payload
+websocket	field	HistoryEntry.Frame
+websocket	field	HistoryEntry.MessageID
+websocket	field	HistoryEntry.Revision
+websocket	field	HistoryRequest.Count
+websocket	field	HistoryRequest.Policy
+websocket	field	HistoryRequest.Resume
+websocket	field	HistoryRequest.Scope
+websocket	field	HistoryResult.Entries
+websocket	field	HistoryResult.Epoch
+websocket	field	HistoryResult.Head
+websocket	field	HistoryResult.ScopeRevision
+websocket	field	HistoryResult.Verdict
+websocket	field	HistoryResult.WholeRevision
 websocket	field	Hooks.Joined
 websocket	field	Hooks.Left
 websocket	field	LeaveContext.Connection
@@ -16093,6 +16131,7 @@ websocket	field	ProtocolInfo.MaxReplayMessages
 websocket	field	ProtocolInfo.MaxRoomBytes
 websocket	field	ProtocolInfo.Responses
 websocket	field	ProtocolInfo.Subprotocol
+websocket	field	ProtocolInfo.SubscriptionStatuses
 websocket	field	ProtocolInfo.TicketPrefix
 websocket	field	ProtocolInfo.Version
 websocket	field	ProtocolResponses.Accepted
@@ -16102,8 +16141,20 @@ websocket	field	ProtocolResponses.Event
 websocket	field	ProtocolResponses.PresenceJoined
 websocket	field	ProtocolResponses.PresenceLeft
 websocket	field	ProtocolResponses.PresenceUpdated
+websocket	field	ProtocolResponses.Resync
 websocket	field	ProtocolResponses.Subscribed
 websocket	field	ProtocolResponses.Unsubscribed
+websocket	field	PublishRequest.Envelope
+websocket	field	PublishRequest.Frame
+websocket	field	PublishRequest.MaxScopes
+websocket	field	PublishRequest.MessageID
+websocket	field	PublishRequest.Policy
+websocket	field	PublishRequest.Scope
+websocket	field	PublishResult.Epoch
+websocket	field	PublishResult.Evicted
+websocket	field	PublishResult.PrevRevision
+websocket	field	PublishResult.Repaired
+websocket	field	PublishResult.Revision
 websocket	field	ReplayConfig.Bytes
 websocket	field	ReplayConfig.Messages
 websocket	field	ReplayConfig.TTL
@@ -16113,11 +16164,13 @@ websocket	field	Request.Event
 websocket	field	Request.ID
 websocket	field	Request.Payload
 websocket	field	Request.Replay
+websocket	field	Request.Resume
 websocket	field	Request.Room
 websocket	field	Request.Version
 websocket	field	Response.Channel
 websocket	field	Response.Code
 websocket	field	Response.Event
+websocket	field	Response.Head
 websocket	field	Response.ID
 websocket	field	Response.Member
 websocket	field	Response.Members
@@ -16125,8 +16178,15 @@ websocket	field	Response.MessageID
 websocket	field	Response.Payload
 websocket	field	Response.Replayed
 websocket	field	Response.Room
+websocket	field	Response.Status
 websocket	field	Response.Type
 websocket	field	Response.Version
+websocket	field	ResyncCounts.Broadcast
+websocket	field	ResyncCounts.Budget
+websocket	field	ResyncCounts.LiveGap
+websocket	field	ResyncCounts.NoHistory
+websocket	field	ResyncCounts.NotRetained
+websocket	field	ResyncCounts.StreamGap
 websocket	field	Scope.Channel
 websocket	field	Scope.HasRoom
 websocket	field	Scope.Room
@@ -16142,11 +16202,16 @@ websocket	field	Snapshot.Distributed
 websocket	field	Snapshot.DroppedEnvelopes
 websocket	field	Snapshot.Failures
 websocket	field	Snapshot.Gaps
+websocket	field	Snapshot.HistoryEvictions
 websocket	field	Snapshot.OperationOverloads
 websocket	field	Snapshot.Publications
 websocket	field	Snapshot.QueuedBytes
 websocket	field	Snapshot.Rejected
 websocket	field	Snapshot.Resubscriptions
+websocket	field	Snapshot.ResumeReplayed
+websocket	field	Snapshot.Resumed
+websocket	field	Snapshot.Resyncs
+websocket	field	Snapshot.ScopeRepairs
 websocket	field	Snapshot.SlowConsumers
 websocket	field	Snapshot.Stopping
 websocket	field	Snapshot.Streaming
@@ -16179,6 +16244,7 @@ websocket	func	NewDistributed
 websocket	func	NewLocalConnection
 websocket	func	NewPublisher
 websocket	func	NewRegistry
+websocket	func	NotApplied
 websocket	func	NotPublished
 websocket	func	OwnedRooms
 websocket	func	Private
@@ -16205,7 +16271,6 @@ websocket	method	Channel.WithReplay
 websocket	method	ClientLimits.Validate
 websocket	method	ClusterBackend.Publish
 websocket	method	ClusterBackend.Subscribe
-websocket	method	ClusterBackend.WebSocketAppend
 websocket	method	ClusterBackend.WebSocketCheck
 websocket	method	ClusterBackend.WebSocketClose
 websocket	method	ClusterBackend.WebSocketHistory
@@ -16213,12 +16278,15 @@ websocket	method	ClusterBackend.WebSocketJoin
 websocket	method	ClusterBackend.WebSocketLeave
 websocket	method	ClusterBackend.WebSocketMembers
 websocket	method	ClusterBackend.WebSocketOpen
+websocket	method	ClusterBackend.WebSocketPublish
 websocket	method	ClusterBackend.WebSocketTouch
 websocket	method	ClusterConfig.Validate
+websocket	method	ClusterKey.History
 websocket	method	ClusterKey.Limits
 websocket	method	ClusterKey.Namespace
 websocket	method	ClusterKey.Policy
 websocket	method	ClusterKey.String
+websocket	method	ClusterKey.Topic
 websocket	method	ClusterKey.Validate
 websocket	method	ClusterLimits.Validate
 websocket	method	ClusterMembership.Validate
@@ -16229,6 +16297,7 @@ websocket	method	ConnectionID.IsZero
 websocket	method	ConnectionID.MarshalText
 websocket	method	ConnectionID.String
 websocket	method	ConnectionName.Validate
+websocket	method	EnvelopeTemplate.Fill
 websocket	method	Incoming.AcknowledgeAccepted
 websocket	method	Incoming.Authorize
 websocket	method	Incoming.Handle
@@ -16247,6 +16316,7 @@ websocket	method	PresenceChannel.Channel
 websocket	method	PresenceChannel.Count
 websocket	method	PresenceChannel.Members
 websocket	method	ReplayConfig.Validate
+websocket	method	ResyncCounts.Total
 websocket	method	Rooms.Description
 websocket	method	Rooms.Validate
 websocket	method	Scope.Hash
@@ -16298,9 +16368,13 @@ websocket	type	ConnectionName
 websocket	type	Connections
 websocket	type	Diagnostics
 websocket	type	Direction
+websocket	type	EnvelopeTemplate
 websocket	type	EventID
 websocket	type	EventInfo
 websocket	type	EventRegistration
+websocket	type	HistoryEntry
+websocket	type	HistoryRequest
+websocket	type	HistoryResult
 websocket	type	Hooks
 websocket	type	Hub
 websocket	type	Incoming
@@ -16320,6 +16394,8 @@ websocket	type	ProtocolInfo
 websocket	type	ProtocolResponses
 websocket	type	Publication
 websocket	type	PublishOption
+websocket	type	PublishRequest
+websocket	type	PublishResult
 websocket	type	Publisher
 websocket	type	PublisherSource
 websocket	type	Registration
@@ -16329,11 +16405,14 @@ websocket	type	Request
 websocket	type	RequestID
 websocket	type	Response
 websocket	type	ResponseType
+websocket	type	ResumeVerdict
+websocket	type	ResyncCounts
 websocket	type	Rooms
 websocket	type	Scope
 websocket	type	ServerConfig
 websocket	type	Snapshot
 websocket	type	SubjectReference
+websocket	type	SubscriptionStatus
 websocket	type	Target
 websocket	var	MembershipConflict
 websocket	var	PolicyConflict

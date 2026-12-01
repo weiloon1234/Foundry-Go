@@ -720,6 +720,7 @@ metadata	ValueSlot.SaveIn
 metadata	ValueSlot.Validate
 model	NewID
 redis	JobKeys
+redis	WebSocketBackend.WebSocketAppend
 redis/data	AllScores
 redis/raw	DecodeBytes
 schedule	Weekends
@@ -756,3 +757,4 @@ validation	AfterOrEqualNow
 validation	BeforeOrEqualField
 validation	Field.Rules
 validation	Rule.Check
+websocket	ClusterBackend.WebSocketAppend

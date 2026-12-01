@@ -1,4 +1,4 @@
-# Recorded at release v0.58.0.
+# Recorded at release v0.59.0.
 # Declarations that need a doc comment and still lack one, one per line:
 # package, kind (const, var or field) and name, separated by tabs, sorted.
 # Checked by internal/cmd/apicomments (make docs-check). The file only shrinks:
@@ -3408,11 +3408,9 @@ websocket	const	OperationTimedOut
 websocket	const	PresenceJoined
 websocket	const	PresenceLeft
 websocket	const	PresenceUpdated
-websocket	const	ProtocolVersion
 websocket	const	RateLimited
 websocket	const	ServerToClient
 websocket	const	Stopping
-websocket	const	Subprotocol
 websocket	const	Subscribe
 websocket	const	Subscribed
 websocket	const	Unauthenticated

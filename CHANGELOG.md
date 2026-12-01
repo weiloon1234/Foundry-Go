@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.59.0 — 2026-12-01
 
 - Breaking: realtime protocol 2 replaces protocol 1 for every application with realtime channels.
   `websocket.ProtocolVersion` is 2 and `websocket.Subprotocol` is `foundry.v2`; a frame with `v: 1` gets
