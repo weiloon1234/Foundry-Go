@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.61.0 — 2026-12-02
 
 - Breaking: the built-in validation message `validation.after_or_equal_now` is removed. The rule
   that produced it, `validation.AfterOrEqualNow`, was retired earlier and no rule produces the key, so
@@ -8,6 +8,12 @@
   refused at load as an unknown message key. Fix: delete `after_or_equal_now` from every locale's
   `validation.json` (the Starter keeps them at `lang/shared/<locale>/validation.json`), run
   `foundry generate`, and rebuild the client.
+- Comments: doc comments that named options under spellings that do not exist (`WithBodyLimit`,
+  `WithActorMiddleware`, `WithDocumentation`, `WithPermanentLinks`, `WithIgnoredParameters`,
+  `WithValidation`) name the functions (`BodyLimit`, `ActorMiddleware`, `Documentation`,
+  `PermanentLinks`, `IgnoredParameters`, `http.ValidateInput`). The note on the server's body limit
+  setting is one of them, so regenerating an application's settings updates that note. No API or
+  behaviour changes.
 
 ## v0.60.1 — 2026-12-02
 
