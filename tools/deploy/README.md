@@ -324,8 +324,9 @@ release:
 - Named lifecycle operations and interrupted-operation reconciliation/recovery.
 - Custom-service secret intake and bundle ABIs without package-version evidence.
 - Helper-bundle pruning: automatic retention returns a capability diagnostic and
-  retains every bundle and upgrade journal. Invocation/view bounds still apply;
-  reaching a bound refuses further starts until proven-exit cleanup ships.
+  retains every bundle and upgrade journal. Each start removes the receipts, pins and
+  views of earlier starts of its unit whose executors are proven gone; a bound held by
+  entries that cannot be proven gone refuses the operation before anything is stopped.
 - Host capacity changes involving features until their owner integrates.
 
 Feature `down` and `up` both refuse before mutation. The current whole-instance

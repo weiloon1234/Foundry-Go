@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Deploy tools (tools generation 20): a feature unit's start removes the admission receipt, runtime
+  pin and prepared view of every earlier start whose executor is proven gone, and issuing a validation
+  permit removes the permits of finished operations, so repeated restarts keep a unit within the 64-receipt,
+  32-view and 128-permit bounds. Deploy, rollback, restart, configuration change and
+  recovery activation check those bounds before anything is stopped and refuse with
+  `admission_retained`, `service_preparation_retained` or `admission_journal`, naming the unit and
+  the bound. `ACTION=status` of a feature instance returns `admission_use`; a root host report adds it
+  and the problem `admission_use_high` at three quarters of a bound. The bundle's digest changes:
+  apply it with `ACTION=tools-plan` and `ACTION=tools-apply` before the first deploy with a pin that carries it.
+  A host that already refuses at a bound recovers with `tools-apply`, `reconcile` when the last attempt
+  needs it, and a whole-instance deploy or rollback. The guide
+  [host capabilities](docs/guides/host-capabilities.md#start-receipts-and-their-cleanup) describes the bounds.
+
 ## v0.60.0 — 2026-12-01
 
 - Breaking: `websocket.ClusterConfig.ExcludeRemoteConnections` is removed. `ExceptConnection` and

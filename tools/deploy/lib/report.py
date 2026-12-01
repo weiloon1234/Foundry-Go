@@ -694,6 +694,18 @@ def instance_report(host, entry, deadline, problems, *, host_claims=(), host_con
                 problem(problems, finding["code"], instance_id)
             for finding in result["network"]["unexpected_exposure"]:
                 listener_problem(problems, finding)
+    if os.geteuid() == 0 and selected:
+        # Admission directories are root-private, so only a root report can count them.
+        from admission import use, use_high
+        try:
+            result["admission_use"] = use(host, instance_id, selected[2])
+        except ReportBudgetExceeded:
+            raise
+        except Exception:
+            # Optional observation: whatever fails here must not break the report.
+            result["admission_use"] = None
+        for detail in use_high(result["admission_use"]) if result["admission_use"] else ():
+            problem(problems, "admission_use_high", instance_id, detail=detail)
     copy_report_details(host, entry, topology, selected, result.get("network"), problems, deadline)
     result["services"] = services_document(topology)
     if not rehearsal and result["status"] != "stopped" and any(

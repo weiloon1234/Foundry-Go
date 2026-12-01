@@ -6,14 +6,17 @@ No start helper acquires the host lock. Writers take the short instance lock;
 readers hold it shared, then serialize claims with a short per-unit lock.
 """
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import fcntl
 import os
 import re
+import shutil
+import stat
+import sys
 from pathlib import Path
 import time
 
-from contracts import (AdmissionDisposition, ClosureEvidence, ClosureStage,
+from contracts import (AdmissionDisposition, ClosureEvidence, ClosureStage, DeployError,
                        DeploymentSelection, HelperInvocation, RuntimeResolution,
                        ValidationPermit, atomic_json, atomic_write, check_path,
                        contract_uuid, read_json, record_document, require, validate_attempt)
@@ -22,6 +25,13 @@ VALIDATION_PHASES = frozenset({"health"})
 TERMINAL_OUTCOMES = frozenset({"succeeded", "failed", "failed_applied", "reconciled"})
 MAX_PERMITS = 128
 MAX_ADMITTED_INVOCATIONS = 64
+MAX_ENTRIES = 4096
+# server/runtime_v1.py spells the same path: the trampoline imports nothing before pinning.
+# A unit test keeps the two equal.
+RUNTIME_PINS = "/run/foundry/runtime-pins"
+RECEIPT_ENTRY = re.compile(r"[a-f0-9]{32}\.json")
+VIEW_ENTRY = re.compile(r"(\.reaping-)?([a-f0-9]{32})")
+CURRENT_VIEW = re.compile(r"invocations/([a-f0-9]{32})")
 
 
 def protected_path(host, path, kind):
@@ -93,6 +103,59 @@ def executor_alive(host, expected):
         return False
 
 
+def _fsync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _entries(directory):
+    """Bounded listing; a missing directory is empty."""
+    if not directory.exists():
+        return []
+    result = []
+    for path in directory.iterdir():
+        result.append(path)
+        require(len(result) <= MAX_ENTRIES, "admission_journal",
+                "Start records exceed their inventory bound; a host boot clears them.")
+    return sorted(result)
+
+
+def _mode(path):
+    """File mode of an entry listed a moment ago; None when a concurrent start already renamed or removed it."""
+    try:
+        return os.lstat(path).st_mode
+    except FileNotFoundError:
+        return None
+
+
+def _warn(line):
+    sys.stderr.write(line + "\n")
+
+
+def views_removable():
+    """A root removal must never follow a link planted in a service-owned directory."""
+    return bool(getattr(shutil.rmtree, "avoids_symlink_attacks", False))
+
+
+@dataclass(frozen=True)
+class UnitRecords:
+    """The one classification of a unit's start records, shared by reaper, preflight and use."""
+    unit: object
+    receipts: dict
+    pins: dict
+    views: dict
+    currents: dict
+    debris: tuple
+    reapable: frozenset
+    blocked: bool
+
+    def view_paths(self, identifier):
+        return self.views.get(identifier, ())
+
+
 class AdmissionStore:
     def __init__(self, host, instance_id):
         self.host = host
@@ -136,7 +199,9 @@ class AdmissionStore:
         directory = protected_path(self.host, self.durable / "operations", "directory")
         require(directory.exists(), "admission_journal", "Admission requires operation evidence.")
         paths = list(directory.iterdir())
-        require(len(paths) <= 1024, "admission_journal", "Reconcile retained operation evidence before starting.")
+        require(len(paths) <= 1024, "admission_journal",
+                f"The instance has used its lifetime bound of 1024 operation records ({len(paths)} exist); nothing was stopped. "
+                "Only the framework maintainer can clear them.")
         result = {}
         for path in paths:
             require(path.suffix == ".json", "admission_journal", "Unknown operation evidence.")
@@ -164,7 +229,9 @@ class AdmissionStore:
         if not directory.exists():
             return {}
         paths = list(directory.iterdir())
-        require(len(paths) <= 1024, "operation_cleanup", "Reconcile retained cleanup owners before starting.")
+        require(len(paths) <= 1024, "operation_cleanup",
+                f"The instance has used its lifetime bound of 1024 cleanup owners ({len(paths)} exist); nothing was stopped. "
+                "Only the framework maintainer can clear them.")
         records = {}
         for path in paths:
             value = read_owned(self.host, path, lambda v: v)
@@ -324,8 +391,10 @@ class AdmissionStore:
             # Permit identity is create-only: reissuing it must never replenish claims.
             directory = protected_path(self.host, self.runtime / "permits" / permit.id, "directory")
             require(not directory.exists(), "admission_permit_exists", "Validation permit already exists.")
-            require(not directory.parent.exists() or len(list(directory.parent.iterdir())) < MAX_PERMITS,
-                    "admission_retained", "Retained permits require proven-exit cleanup.")
+            self._reap_permits(self._operations())
+            require(len(self._permit_directories()) < MAX_PERMITS, "admission_retained",
+                    f"The instance holds {MAX_PERMITS} validation permits (bound {MAX_PERMITS}) of unfinished operations. "
+                    "Run ACTION=reconcile for the unfinished operation, or reboot the host.")
             protected_directory(self.host, directory, 0o700)
             self._write(directory / "closure.json", evidence)
             self._write(directory / "permit.json", permit)
@@ -336,11 +405,7 @@ class AdmissionStore:
             path = protected_path(self.host, self.runtime / "permits" / contract_uuid(permit_id) / "permit.json", "file")
             if path.exists():
                 path.unlink()
-                fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
+                _fsync_directory(path.parent)
 
     def _selection(self):
         selection = read_owned(self.host, self.durable / "selection.json", DeploymentSelection.parse)
@@ -419,6 +484,9 @@ class AdmissionStore:
     def admit(self, invocation, *, permit_id=None):
         invocation = HelperInvocation.parse(record_document(invocation))
         with self._lock(shared=True), self._lock("unit-" + invocation.unit.record_key):
+            # Before _authorize on purpose: a refused start still frees what earlier starts left.
+            # Removing a large view runs under the shared instance lock; an exclusive writer may report admission_busy meanwhile.
+            self.reap_exited(invocation)
             resolution = self._authorize(invocation, permit_id)
             if permit_id is not None:
                 claim = protected_path(self.host, self.runtime / "permits" / permit_id /
@@ -433,8 +501,10 @@ class AdmissionStore:
                 require(read_owned(self.host, receipt, HelperInvocation.parse) == invocation,
                         "admission_invocation", "Invocation identity cannot change between helper phases.")
             else:
-                require(not receipt.parent.exists() or len(list(receipt.parent.iterdir())) < MAX_ADMITTED_INVOCATIONS,
-                        "admission_retained", "Retained invocations require proven-exit cleanup.")
+                held = len(self._receipt_entries(invocation.unit))
+                require(held < MAX_ADMITTED_INVOCATIONS, "admission_retained",
+                        f"Unit {invocation.unit.record_key} holds {held} admission receipts (bound {MAX_ADMITTED_INVOCATIONS}) "
+                        "of executors that cannot be proven exited. Reboot the host to clear them.")
                 self._write(receipt, invocation)
             return resolution
 
@@ -462,3 +532,270 @@ class AdmissionStore:
                 require(claim.exists() and claim.read_text() == invocation.process.invocation_id,
                         "admission_allowance_used", "Preparation must use its already-claimed allowance.")
             yield resolution
+
+    def _receipt_entries(self, unit):
+        directory = protected_path(self.host, self.runtime / "admitted" / unit.record_key, "directory")
+        return [path for path in _entries(directory) if RECEIPT_ENTRY.fullmatch(path.name)]
+
+    def _refused(self, unit):
+        raise DeployError("admission_journal", f"Admission evidence of unit {unit.record_key} is unreadable or foreign. "
+                          "A host boot clears it.")
+
+    def _record(self, path, parser, unit, identifier):
+        """Parse one start record; None when it vanished, a refusal when it matches the grammar but is not ours."""
+        try:
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                self._refused(unit)
+        except FileNotFoundError:
+            return None
+        try:
+            record = read_owned(self.host, path, parser)
+        except FileNotFoundError:
+            return None
+        except (DeployError, KeyError, TypeError, ValueError) as error:
+            if isinstance(error, DeployError) and error.code == "admission_missing" and not path.exists():
+                return None
+            self._refused(unit)
+        if record.unit != unit or record.process.invocation_id != identifier:
+            self._refused(unit)
+        return record
+
+    def _view_bases(self, unit):
+        """Resolution bases as remove_copy_runtime enumerates them; other names are not views."""
+        from services import ServicePaths
+        root = protected_path(self.host, self.host.paths.p("/run/foundry/services/" + unit.instance_id), "directory")
+        names = _entries(root)
+        bases = []
+        for path in names:
+            try:
+                identifier = contract_uuid(path.name)
+            except DeployError:
+                continue
+            base = self.host.paths.p(ServicePaths.for_unit(unit, identifier).base)
+            if base.exists():
+                bases.append((identifier, protected_path(self.host, base, "directory")))
+        return bases
+
+    def _scan(self, unit, resolution_id, calling=None, *, tolerant=False):
+        """Classify every start record of one unit: reapable, retained, debris or refused.
+
+        An invocation is reapable when it is not the caller and its receipt (or, with no receipt, its pin)
+        names an executor that is gone. Systemd never starts a unit while an invocation of it is alive, so at an
+        `admit` no other live invocation of this unit exists under any resolution. The liveness read is a second
+        barrier; it does not cover the window between `admit` and `bind_workload`, when the receipt still names
+        the exited admit helper: only that systemd ordering covers it, and the acceptance loop is its proof.
+        A view stays only while it is `current` in the base of `resolution_id`: a retained unit starts under its
+        origin resolution, which is then the resolution of the start in question.
+        A record of another boot names an executor that no longer exists, whatever its pid reads now.
+        """
+        boot = boot_id(self.host)
+        receipts, debris = {}, []
+        for path in _entries(protected_path(self.host, self.runtime / "admitted" / unit.record_key, "directory")):
+            if RECEIPT_ENTRY.fullmatch(path.name):
+                receipts[path.stem] = path
+            else:
+                mode = _mode(path)
+                if mode is not None and not stat.S_ISDIR(mode):
+                    debris.append(path)
+        pins = {path.stem: path for path in _entries(protected_path(
+                    self.host, self.host.paths.p(RUNTIME_PINS) / self.instance_id / unit.record_key, "directory"))
+                if RECEIPT_ENTRY.fullmatch(path.name)}
+        views, currents = {}, {}
+        for resolution, base in self._view_bases(unit):
+            link = base / "current"
+            if link.is_symlink():
+                target = CURRENT_VIEW.fullmatch(os.readlink(link))
+                if target:
+                    currents[resolution] = target.group(1)
+            invocations = base / "invocations"
+            for path in _entries(protected_path(self.host, invocations, "directory")):
+                match = VIEW_ENTRY.fullmatch(path.name)
+                mode = _mode(path) if match else None
+                if mode is not None:
+                    if not stat.S_ISDIR(mode):
+                        if tolerant:
+                            continue
+                        self._refused(unit)
+                    views.setdefault(match.group(2), []).append((resolution, path))
+        removable = views_removable()
+        reapable, blocked = set(), False
+        for identifier in sorted((set(receipts) | set(pins) | set(views)) - {calling}):
+            try:
+                record = None
+                if identifier in receipts:
+                    record = self._record(receipts[identifier], HelperInvocation.parse, unit, identifier)
+                if record is None and identifier in pins:
+                    record = self._record(pins[identifier], lambda value: HelperInvocation.parse(value["helper"]),
+                                          unit, identifier)
+            except DeployError as error:
+                if not tolerant or error.code != "admission_journal":
+                    raise
+                continue
+            mine = views.get(identifier, ())
+            if record is None:
+                # Without a receipt or pin only an unfinished removal of this reaper is provably ours.
+                if mine and all(path.name.startswith(".reaping-") for _, path in mine):
+                    reapable.add(identifier)
+            elif (record.boot_id == boot and executor_alive(self.host, record.process)
+                  or currents.get(resolution_id) == identifier):
+                continue
+            elif mine and not removable:
+                blocked = True
+            else:
+                reapable.add(identifier)
+        return UnitRecords(unit, receipts, pins, {k: tuple(v) for k, v in views.items()}, currents,
+                           tuple(debris), frozenset(reapable), blocked)
+
+    def reap_exited(self, invocation):
+        """Remove the receipt, pin and view of every earlier invocation of this unit that has exited.
+
+        Call under the unit lock. Order per invocation (every prefix is readable by every reader): rename
+        the view to `.reaping-<id>`, remove it, unlink the receipt, unlink the pin.
+        """
+        calling = invocation.process.invocation_id
+        try:
+            records = self._scan(invocation.unit, invocation.resolution_id, calling)
+            self._reap(records)
+        except OSError:
+            _warn("admission_reap_incomplete: earlier start records could not be removed; the start bound is checked against what remains")
+            return ()
+        if records.blocked:
+            _warn("admission_views_kept: this Python cannot remove views safely; earlier invocation views are kept")
+        return tuple(sorted(records.reapable))
+
+    def _reap(self, records):
+        for identifier in sorted(records.reapable):
+            for _, view in sorted(records.view_paths(identifier), key=lambda item: not item[1].name.startswith(".reaping-")):
+                pending = view if view.name.startswith(".reaping-") else view.with_name(".reaping-" + identifier)
+                if pending is not view:
+                    os.rename(view, pending)
+                    _fsync_directory(view.parent)
+                shutil.rmtree(pending)
+                _fsync_directory(view.parent)
+            for path in (records.receipts.get(identifier), records.pins.get(identifier)):
+                if path is not None:
+                    path.unlink(missing_ok=True)
+                    _fsync_directory(path.parent)
+        for path in records.debris:
+            path.unlink(missing_ok=True)
+        if records.debris:
+            _fsync_directory(records.debris[0].parent)
+
+    def _permit_directories(self):
+        directory = protected_path(self.host, self.runtime / "permits", "directory")
+        result = []
+        for path in _entries(directory):
+            try:
+                contract_uuid(path.name)
+            except DeployError:
+                continue
+            result.append(path)
+        return result
+
+    def _permit_scan(self, operations):
+        """Permit directories whose operation is terminal (or that hold no evidence) are reapable."""
+        active = self.runtime / "active-permit"
+        active = active.read_text() if active.exists() else None
+        reapable, retained = [], []
+        for path in self._permit_directories():
+            mode = _mode(path)
+            if mode is None:
+                continue
+            if path.name == active or not stat.S_ISDIR(mode):
+                retained.append(path)
+                continue
+            operation = None
+            for name, parser in (("permit.json", ValidationPermit.parse), ("closure.json", ClosureEvidence.parse)):
+                if (path / name).exists():
+                    try:
+                        operation = read_owned(self.host, path / name, parser).operation_id
+                    except (DeployError, KeyError, TypeError, ValueError):
+                        pass
+                    break
+            else:
+                reapable.append(path)
+                continue
+            if operation in operations and operations[operation]["outcome"] in TERMINAL_OUTCOMES:
+                reapable.append(path)
+            else:
+                retained.append(path)
+        return reapable, retained
+
+    def _reap_permits(self, operations):
+        """A terminal operation can never validate a permit again, so claims no longer matter."""
+        try:
+            for path in self._permit_scan(operations)[0]:
+                (path / "permit.json").unlink(missing_ok=True)
+                _fsync_directory(path)
+                names = sorted(entry.name for entry in path.iterdir())
+                for name in sorted(names, key=lambda item: item == "closure.json"):
+                    (path / name).unlink()
+                _fsync_directory(path)
+                path.rmdir()
+                _fsync_directory(path.parent)
+        except OSError:
+            _warn("admission_reap_incomplete: earlier permits could not be removed; the permit bound is checked against what remains")
+
+    def require_start_capacity(self, inventory, starting, *, new_cleanup_owner=False):
+        """Refuse before anything is stopped when a later start would meet a bound after reaping."""
+        from runtime_config import MAX_SERVICE_VIEWS
+        from topology import ExecutableRole
+        if new_cleanup_owner:
+            owners = self.cleanup_records()
+            require(len(owners) < 1024, "operation_cleanup",
+                    f"The instance has used its lifetime bound of 1024 cleanup owners ({len(owners)} exist); nothing was stopped. "
+                    "Only the framework maintainer can clear them.")
+        for unit in sorted(starting, key=lambda item: item.record_key):
+            records = self._scan(unit, inventory.resolution.id)
+            held = [path for identifier, path in records.receipts.items() if identifier not in records.reapable]
+            require(len(held) < MAX_ADMITTED_INVOCATIONS, "admission_retained",
+                    f"Unit {unit.record_key} holds {len(held)} admission receipts (bound {MAX_ADMITTED_INVOCATIONS}) "
+                    "of executors that cannot be proven exited; nothing was stopped. Reboot the host to clear them.")
+            if isinstance(inventory.roles[unit.role], ExecutableRole):
+                views = [1 for identifier, items in records.views.items() if identifier not in records.reapable
+                         for resolution, _ in items if resolution == inventory.resolution.id]
+                require(len(views) < MAX_SERVICE_VIEWS, "service_preparation_retained",
+                        f"Unit {unit.record_key} holds {len(views)} prepared views (bound {MAX_SERVICE_VIEWS}) "
+                        "of executors that cannot be proven exited; nothing was stopped. Reboot the host to clear them.")
+        if starting:
+            operations = self._operations() if (self.durable / "operations").exists() else {}
+            retained = self._permit_scan(operations)[1]
+            require(len(retained) < MAX_PERMITS, "admission_retained",
+                    f"The instance holds {len(retained)} validation permits (bound {MAX_PERMITS}) of unfinished operations; "
+                    "nothing was stopped. Run ACTION=reconcile for the unfinished operation, or reboot the host.")
+
+
+def _block(used, reclaimable, bound):
+    return {"used": used, "reclaimable": reclaimable, "bound": bound}
+
+
+def use(host, instance_id, inventory):
+    """What each start bound holds, by the classifier the reaper and the preflight use."""
+    from runtime_config import MAX_SERVICE_VIEWS
+    store = AdmissionStore(host, instance_id)
+    operations = store._operations() if (store.durable / "operations").exists() else {}
+    units = {}
+    for unit in sorted(inventory.units, key=lambda item: item.record_key):
+        records = store._scan(unit, inventory.resolution.id, tolerant=True)
+        used = [i for i in records.receipts if i not in records.reapable]
+        retained, reclaimable = {}, 0
+        for identifier, items in records.views.items():
+            for resolution, _ in items:
+                if identifier in records.reapable:
+                    reclaimable += 1
+                else:
+                    retained[resolution] = retained.get(resolution, 0) + 1
+        units[unit.record_key] = {
+            "receipts": _block(len(used), len(records.receipts) - len(used), MAX_ADMITTED_INVOCATIONS),
+            "views": _block(max(retained.values(), default=0), reclaimable, MAX_SERVICE_VIEWS)}
+    reapable, retained = store._permit_scan(operations)
+    count = lambda name: len(_entries(store.durable / name))
+    return {"units": units, "permits": _block(len(retained), len(reapable), MAX_PERMITS),
+            "operations": _block(count("operations"), 0, 1024), "cleanup_owners": _block(count("cleanup"), 0, 1024)}
+
+
+def use_high(block):
+    """Entries at three quarters of their bound; a healthy host holds one or two per unit."""
+    named = [(f"{key} {name}", item) for key, unit in block["units"].items() for name, item in unit.items()]
+    named += [(name.replace("_", " "), block[name]) for name in ("permits", "operations", "cleanup_owners")]
+    return [f"{label}: {item['used']} of {item['bound']}" for label, item in named if item["used"] * 4 >= item["bound"] * 3]

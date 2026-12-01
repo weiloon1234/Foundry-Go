@@ -909,11 +909,12 @@ def prepare_service(host, store, invocation, role, spec, release_root, members, 
 
     Call with the invocation-pinned UnitSpec and the selected release inventory.
     Seed leaves are service-owned; every ancestor and mountpoint is protected.
-    Failed/retained views count toward a hard bound until proven-exit cleanup.
+    Views of earlier invocations were removed by the admission of this start when their executors had
+    exited; only the views left (retained or live) count toward the hard bound.
     """
     from contracts import (PayloadMember, UnitSpec, atomic_json, atomic_write,
                            canonical_digest, record_document)
-    from admission import protected_directory, read_owned
+    from admission import VIEW_ENTRY, protected_directory, read_owned
     from services import ServicePaths, configuration_digest, resolve_argument, validate_views
     from topology import ExecutableRole
     spec = UnitSpec.parse(record_document(spec))
@@ -944,8 +945,11 @@ def prepare_service(host, store, invocation, role, spec, release_root, members, 
                     current.is_symlink() and os.readlink(current) == "invocations/" + view.name,
                     "service_preparation", "Prepared invocation is no longer selected.")
             return view
-        require(not view.exists() and len(list(invocations.iterdir())) < MAX_SERVICE_VIEWS,
-                "service_preparation_retained", "Failed/retained views need proven-exit cleanup before another start.")
+        held = len([path for path in invocations.iterdir() if VIEW_ENTRY.fullmatch(path.name)])
+        require(not view.exists() and held < MAX_SERVICE_VIEWS,
+                "service_preparation_retained",
+                f"Unit {invocation.unit.record_key} holds {held} prepared views (bound {MAX_SERVICE_VIEWS}) "
+                "of executors that cannot be proven exited. Reboot the host to clear them.")
         protected_directory(host, view)
         configs = _service_directory(host, view / "config")
         baselines = _service_directory(host, view / "baselines")

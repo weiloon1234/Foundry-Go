@@ -554,7 +554,15 @@ def _feature_exit(host, inventory, units):
     require(len(receipts) <= 4096, "network_backend_alive", "Admitted invocation inventory exceeds its bound.")
     from firewall import boot_id
     for path in receipts:
-        receipt = admission.read_owned(host, path, HelperInvocation.parse)
+        try:
+            receipt = admission.read_owned(host, path, HelperInvocation.parse)
+        except DeployError as error:
+            # A start's reaper may remove an exited helper's receipt after it was listed; that is gone, not unproven.
+            if error.code == "admission_missing" and not path.exists():
+                continue
+            raise
+        except FileNotFoundError:
+            continue
         require(receipt.unit.instance_id == inventory.profile.instance_id, "network_scope", "Foreign admitted invocation.")
         if receipt.unit in units and receipt.boot_id == boot_id(host):
             require(not admission.executor_alive(host, receipt.process), "network_backend_alive", "An admitted helper remains alive.")

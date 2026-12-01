@@ -230,8 +230,17 @@ def execute(host, action, request):
         live = maintenance.status(host, entry, release.release_path(host, entry, version)) if version else None
         from report import services_document
         observations = release.services(host, entry)
-        return {"instance": entry, "state": state, "maintenance": live,
-                "live_version": version, "services": services_document(observations)}
+        result = {"instance": entry, "state": state, "maintenance": live,
+                  "live_version": version, "services": services_document(observations)}
+        if "deployment_selection" in entry:
+            from admission import use
+            from feature_lifecycle import load
+            try:
+                result["admission_use"] = use(host, entry["profile"]["instance_id"], load(host, entry)[2])
+            except Exception:
+                # Optional observation: whatever fails here must not break the status answer.
+                result["admission_use"] = None
+        return result
     if action in ("down", "up"):
         require(request.get("confirm") is True, "confirmation_required", "Confirm the maintenance change.")
         extra = maintenance.arguments(action, {key: request[key] for key in maintenance.FIELDS if key in request})

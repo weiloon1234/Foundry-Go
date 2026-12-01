@@ -235,6 +235,57 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
                 lifecycle.recovery_ready(self.host, entry, self.journal)
         self.assertFalse(any('migrate' in command or 'db:seed' in command for command in self.host.commands))
 
+    def seed_receipts(self, store, inventory, identity, *, alive):
+        for number in (1, 2):
+            ident = format(number, '032x')
+            process = self.host.proc(7000 + number, ident, alive=True) if alive else c.ProcessIdentity(7000 + number, 42, ident)
+            receipt = c.HelperInvocation(admission.boot_id(self.host), identity, process, 'a' * 64, 'b' * 64,
+                                         inventory.resolution.id, 1, None)
+            store._write(store.runtime / 'admitted' / identity.record_key / (ident + '.json'), receipt)
+
+    def test_activation_preflight_refuses_a_full_receipt_bound_before_the_executor_or_any_grant(self):
+        registry, entry = self.target(running=('relay',))
+        with self.host.lock('host'):
+            self.prepare(registry, entry)
+            store, _, inventory, _ = lifecycle.load(self.host, entry)
+            self.seed_receipts(store, inventory, inventory.identity('relay'), alive=True)
+            with patch.object(admission, 'MAX_ADMITTED_INVOCATIONS', 2), \
+                    patch.object(operations, 'prepare', side_effect=AssertionError('executor owner reserved')), \
+                    patch.object(release, 'widen_redis_grants', side_effect=AssertionError('grants widened')):
+                with self.assertRaises(c.DeployError) as raised:
+                    lifecycle.activate_recovery(self.host, registry, entry, self.journal)
+            self.assertEqual('admission_retained', raised.exception.code)
+            self.assertEqual(self.host.started, [])
+
+    def test_activation_preflight_refuses_when_the_executor_owner_would_exceed_the_lifetime_bound(self):
+        registry, entry = self.target(running=('relay',))
+        with self.host.lock('host'):
+            self.prepare(registry, entry)
+            store, _, inventory, _ = lifecycle.load(self.host, entry)
+            owners = store.durable / 'cleanup'
+            owners.mkdir(parents=True, exist_ok=True)
+            for number in range(1024 - len(list(owners.iterdir()))):
+                operation = str(uuid.UUID(int=9000 + number, version=4))
+                (owners / (operation + '.json')).write_text(json.dumps(
+                    {'schema': 1, 'operation_id': operation, 'invocation_id': '0' * 32, 'status': 'complete'}))
+            with patch.object(operations, 'prepare', side_effect=AssertionError('executor owner reserved')):
+                with self.assertRaises(c.DeployError) as raised:
+                    lifecycle.activate_recovery(self.host, registry, entry, self.journal)
+            self.assertEqual('operation_cleanup', raised.exception.code)
+            self.assertEqual(self.host.started, [])
+
+    def test_activation_preflight_passes_when_the_bound_is_held_by_exited_receipts(self):
+        registry, entry = self.target(running=('relay',))
+        with self.host.lock('host'):
+            self.prepare(registry, entry)
+            store, _, inventory, _ = lifecycle.load(self.host, entry)
+            identity = inventory.identity('relay')
+            self.seed_receipts(store, inventory, identity, alive=False)
+            with patch.object(admission, 'MAX_ADMITTED_INVOCATIONS', 2):
+                lifecycle.activate_recovery(self.host, registry, entry, self.journal)
+            self.assertEqual(1, len(list((store.runtime / 'admitted' / identity.record_key).iterdir())))
+            self.assertTrue(lifecycle.recovery_ready(self.host, entry, self.journal))
+
     def test_empty_selection_stays_stopped_and_closed(self):
         registry, entry = self.target(running=())
         with self.host.lock('host'):

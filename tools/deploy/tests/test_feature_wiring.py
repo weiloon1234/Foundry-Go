@@ -21,7 +21,7 @@ import tarfile
 import tempfile
 import threading
 import time
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import unittest
 from unittest.mock import Mock, patch
 import uuid
@@ -1067,14 +1067,12 @@ class FeatureWiringTests(FeatureWiringFixture):
         self.assertNotIn(hashlib.sha256(b"replacement-canary\n").hexdigest(), public)
         self.assertNotIn("replacement-canary", json.dumps(self.host.commands))
 
-    def run_coordinator(self, unit):
-        # Exercise runtime-v1's actual generation/pinning boundary, with only its
-        # machine paths and root ownership mapped to this test-owned filesystem.
+    @contextmanager
+    def trampoline(self, unit):
+        """runtime-v1's actual generation/pinning boundary, with only its machine paths and root ownership mapped."""
         module_spec = importlib.util.spec_from_file_location("test_runtime_coordinator", TOOLS / "server/runtime_v1.py")
         runtime = importlib.util.module_from_spec(module_spec)
         module_spec.loader.exec_module(runtime)
-        content = self.host.paths.p("/etc/systemd/system/" + unit).read_text()
-        arguments = shlex.split(next(line.split("=", 1)[1] for line in content.splitlines() if line.startswith("ExecStart=")))[3:]
         self.host.owned_write(self.host.paths.p("/proc/self/cgroup"), "0::/system.slice/" + unit)
         self.host.owned_write(self.host.paths.p("/proc/self/stat"), "22 (coordinator) " + " ".join(["S"] + ["0"] * 18 + ["42"]))
         def mapped(value):
@@ -1087,9 +1085,208 @@ class FeatureWiringTests(FeatureWiringFixture):
                 patch.object(runtime, "owned", side_effect=lambda path: admission.protected_path(self.host, path, "file" if path.is_file() else "directory")), \
                 patch.object(runtime, "pin_directory", side_effect=lambda path: admission.protected_directory(self.host, path)), \
                 patch.object(runtime, "os", SimpleNamespace(**{**vars(os), "geteuid": lambda: 0})), \
-                patch.dict(os.environ, INVOCATION_ID=uuid.uuid4().hex), \
                 patch("host.Host", return_value=self.host):
+            yield runtime
+
+    def run_coordinator(self, unit):
+        content = self.host.paths.p("/etc/systemd/system/" + unit).read_text()
+        arguments = shlex.split(next(line.split("=", 1)[1] for line in content.splitlines() if line.startswith("ExecStart=")))[3:]
+        with self.trampoline(unit) as runtime, patch.dict(os.environ, INVOCATION_ID=uuid.uuid4().hex):
             self.assertEqual(runtime.main(arguments), 0)
+
+    def start_through_trampoline(self, unit):
+        """One systemd start of an executable unit: admit, prepare and running all enter through runtime-v1."""
+        registry = self.host.read_registry()
+        entry = next(iter(registry["instances"].values()))
+        _, _, selected, _ = lifecycle.load(self.host, entry)
+        role = next(role for role, name in selected.units.items() if name == unit)
+        text = self.host.paths.p("/etc/systemd/system/" + unit).read_text()
+        phases = {name: shlex.split(next(line.split("=", 1)[1].lstrip("+") for line in text.splitlines() if line.startswith(name + "=")))[-6:]
+                  for name in ("ExecCondition", "ExecStartPre", "ExecStartPost")}
+        previous = self.host.running.get(unit)
+        if previous:
+            self.host.proc(previous[0].pid, previous[0].invocation_id, alive=False)
+        self.host.sequence += 2
+        invocation = format(self.host.sequence, "032x")
+        self.host.proc(self.host.sequence, invocation)
+        self.host.owned_write(self.host.paths.p("/proc/self/cgroup"), "0::/system.slice/" + unit)
+        with self.trampoline(unit) as runtime, patch.dict(os.environ, INVOCATION_ID=invocation):
+            for action, name in (("admit", "ExecCondition"), ("prepare", "ExecStartPre")):
+                self.assertEqual(runtime.main([action, *phases[name]]), 0, action)
+            main = self.host.proc(self.host.sequence + 1, invocation, self.host.paths.p(selected.specs[role].executable), unit)
+            self.host.running[unit] = (main, selected, role)
+            self.host.start_times[unit] = str(int(self.host.clock.monotonic() * 1_000_000))
+            self.host.starting = unit
+            try:
+                self.assertEqual(runtime.main(["running", *phases["ExecStartPost"]]), 0)
+            finally:
+                self.host.starting = None
+        return invocation
+
+    def activate_with_independent_relay(self):
+        self.build_archive(secrets=True, independent=True)
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True,
+                     secrets={"configuration": {"FOUNDRY_SERVICE_SECRET__RELAY_TOKEN": "initial-canary"}})
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+
+    def test_one_unit_started_seventy_times_through_the_trampoline_keeps_a_bounded_record(self):
+        self.activate_with_independent_relay()
+        _, entry = self.host.require_identity(self.project, self.profile)
+        _, _, inventory, _ = lifecycle.load(self.host, entry)
+        identity = inventory.identity("relay")
+        unit = inventory.units[identity]
+        store = admission.AdmissionStore(self.host, self.profile["instance_id"])
+        for _ in range(admission.MAX_ADMITTED_INVOCATIONS + 6):
+            last = self.start_through_trampoline(unit)
+        self.assertEqual([last + ".json"], sorted(path.name for path in (store.runtime / "admitted/relay").iterdir())[-1:])
+        self.assertLessEqual(len(list((store.runtime / "admitted/relay").iterdir())), 2)
+        base = self.host.paths.p(services.ServicePaths.for_unit(identity, inventory.resolution.id).base)
+        self.assertLessEqual(len(list((base / "invocations").iterdir())), 2)
+        pins = self.host.paths.p("/run/foundry/runtime-pins") / self.profile["instance_id"] / "relay"
+        self.assertLessEqual(len(list(pins.iterdir())), 2)
+        use = admission.use(self.host, self.profile["instance_id"], inventory)["units"]["relay"]
+        self.assertLessEqual(use["receipts"]["used"], 2)
+
+    def test_status_of_a_feature_instance_reports_admission_use(self):
+        self.activate_with_independent_relay()
+        status = self.request("status")
+        block = status["admission_use"]
+        self.assertEqual(64, block["units"]["relay"]["receipts"]["bound"])
+        self.assertEqual(1, block["units"]["relay"]["receipts"]["used"])
+        self.assertEqual({"permits", "operations", "cleanup_owners", "units"}, set(block))
+        self.assertLessEqual(block["operations"]["used"], block["operations"]["bound"])
+
+    def seed_live_relay_receipt(self):
+        _, entry = self.host.require_identity(self.project, self.profile)
+        store, _, inventory, _ = lifecycle.load(self.host, entry)
+        survivor = c.HelperInvocation(admission.boot_id(self.host), inventory.identity("relay"), self.host.proc(7001, "7" * 32),
+                                      "a" * 64, "b" * 64, inventory.resolution.id, 1, None)
+        store._write(store.runtime / "admitted/relay" / ("7" * 32 + ".json"), survivor)
+
+    def test_a_named_restart_of_one_role_passes_at_a_bound_the_full_restart_refuses(self):
+        self.activate_with_independent_relay()
+        self.seed_live_relay_receipt()
+        with patch.object(admission, "MAX_ADMITTED_INVOCATIONS", 2):
+            with self.assertRaises(c.DeployError) as raised:
+                self.request("restart", operation_id=str(uuid.uuid4()))
+            self.assertEqual("admission_retained", raised.exception.code)
+            self.assertTrue(self.request("restart", role="http", operation_id=str(uuid.uuid4()))["ok"])
+
+    def test_a_stop_passes_at_a_bound_no_start_could_meet(self):
+        self.activate_with_independent_relay()
+        with patch.object(admission, "MAX_ADMITTED_INVOCATIONS", 0):
+            with self.assertRaises(c.DeployError) as raised:
+                self.request("restart", operation_id=str(uuid.uuid4()))
+            self.assertEqual("admission_retained", raised.exception.code)
+            self.assertEqual("stopped", self.request("stop", operation_id=str(uuid.uuid4()))["status"])
+
+    def test_the_admission_use_block_never_breaks_status_or_the_report(self):
+        self.activate_with_independent_relay()
+        with patch.object(admission, "use", side_effect=TypeError("unexpected")):
+            self.assertIsNone(self.request("status")["admission_use"])
+            with patch.object(report.os, "geteuid", return_value=0):
+                result = report.collect_report(self.host)
+        item = result["projects"][0]["instances"][0]
+        self.assertIsNone(item["admission_use"])
+        self.assertFalse([p for p in result["problems"] if p["code"].startswith("admission_")])
+
+    def test_root_report_shows_admission_use_and_flags_three_quarters_of_a_bound(self):
+        self.activate_with_independent_relay()
+        _, entry = self.host.require_identity(self.project, self.profile)
+        store, _, inventory, _ = lifecycle.load(self.host, entry)
+        identity = inventory.identity("relay")
+        def add(first, last):
+            for number in range(first, last):
+                ident = format(number, "032x")
+                receipt = c.HelperInvocation(admission.boot_id(self.host), identity, self.host.proc(7000 + number, ident),
+                                             "a" * 64, "b" * 64, inventory.resolution.id, 1, None)
+                store._write(store.runtime / "admitted/relay" / (ident + ".json"), receipt)
+        def observed(euid):
+            with patch.object(report.os, "geteuid", return_value=euid):
+                result = report.collect_report(self.host)
+            return result["projects"][0]["instances"][0], [p for p in result["problems"] if p["code"] == "admission_use_high"]
+        add(1, 47)
+        item, problems = observed(0)
+        self.assertEqual({"used": 47, "reclaimable": 0, "bound": 64}, item["admission_use"]["units"]["relay"]["receipts"])
+        self.assertEqual([], problems)
+        add(47, 48)
+        item, problems = observed(0)
+        self.assertEqual([{"code": "admission_use_high", "instance_id": self.profile["instance_id"],
+                           "detail": "relay receipts: 48 of 64"}], problems)
+        item, problems = observed(1000)
+        self.assertNotIn("admission_use", item)
+        self.assertEqual([], problems)
+
+    def test_transition_refuses_at_a_start_bound_before_anything_is_stopped(self):
+        self.activate_with_independent_relay()
+        registry, entry = self.host.require_identity(self.project, self.profile)
+        store, _, inventory, _ = lifecycle.load(self.host, entry)
+        identity = inventory.identity("relay")
+        survivor = c.HelperInvocation(admission.boot_id(self.host), identity, self.host.proc(7001, "7" * 32), "a" * 64, "b" * 64,
+                                      inventory.resolution.id, 1, None)
+        store._write(store.runtime / "admitted/relay" / ("7" * 32 + ".json"), survivor)
+        running = dict(self.host.running)
+        events = []
+        pre = admission.AdmissionStore.require_start_capacity
+        def preflight(this, *args, **kwargs):
+            events.append("preflight")
+            return pre(this, *args, **kwargs)
+        finish = release.finish
+        def finishing(*args, **kwargs):
+            events.append("finish")
+            return finish(*args, **kwargs)
+        save = self.host.save_state
+        def saving(*args, **kwargs):
+            events.append("save")
+            return save(*args, **kwargs)
+        enter = lifecycle.transition
+        def entering(*args, **kwargs):
+            events.append("transition")
+            return enter(*args, **kwargs)
+        operation = str(uuid.uuid4())
+        with patch.object(admission, "MAX_ADMITTED_INVOCATIONS", 2), \
+                patch.object(admission.AdmissionStore, "require_start_capacity", preflight), \
+                patch.object(release, "finish", finishing), patch.object(self.host, "save_state", saving), \
+                patch.object(lifecycle, "transition", entering), \
+                patch.object(lifecycle, "stop_units", side_effect=AssertionError("stopped")), \
+                patch.object(operations, "bind_transition", side_effect=AssertionError("bound")):
+            with self.assertRaises(c.DeployError) as raised:
+                self.request("restart", operation_id=operation)
+        self.assertEqual("admission_retained", raised.exception.code)
+        self.assertIn("nothing was stopped", raised.exception.detail)
+        self.assertEqual("finish", events[events.index("preflight") + 1])
+        self.assertNotIn("save", events[events.index("transition"):events.index("preflight")])
+        self.assertFalse((operations.directory(self.host, operation) / "transition.json").exists())
+        self.assertEqual(running, self.host.running)
+        state = self.host.load_state(entry)
+        self.assertEqual("failed", state["last_attempt"]["outcome"])
+        self.assertEqual("feature_validation_failed", state["last_attempt"]["error"])
+        store.require_cleanup_clear()
+        self.host.proc(7001, "7" * 32, alive=False)
+        self.assertTrue(self.request("restart", operation_id=str(uuid.uuid4()))["ok"])
+
+    def test_boot_pin_from_the_trampoline_parses_and_never_blocks_an_http_start(self):
+        self.test_service_secret_rotation_retains_http_and_private_values()
+        _, entry = self.host.require_identity(self.project, self.profile)
+        store, _, inventory, _ = lifecycle.load(self.host, entry)
+        lifecycle.stop_units(self.host, inventory)
+        self.host.owned_write(self.host.paths.p("/proc/sys/kernel/random/boot_id"), str(uuid.uuid4()))
+        feature_network.prepare_boot(self.host)
+        self.run_coordinator("foundry-admission-" + self.profile["instance_id"] + ".service")
+        pins = self.host.paths.p("/run/foundry/runtime-pins") / self.profile["instance_id"] / "http"
+        [pin] = [path for path in pins.iterdir() if path.name != "registration.lock"]
+        helper = c.HelperInvocation.parse(c.read_json(pin)["helper"])
+        self.assertEqual((pin.stem, helper.unit), (helper.process.invocation_id, inventory.identity("http")))
+        self.host.proc(helper.process.pid, pin.stem)
+        http = inventory.units[inventory.identity("http")]
+        for name in inventory.start_order(services.enabled_units(self.host, inventory.units)):
+            self.host.start(inventory.units[name])
+        self.assertTrue(pin.exists(), "a running boot helper's pin was reaped")
+        self.host.proc(helper.process.pid, pin.stem, alive=False)
+        self.host.proc(self.host.running[http][0].pid, self.host.running[http][0].invocation_id, alive=False)
+        self.host.start(http)
+        self.assertFalse(pin.exists())
 
     def test_reboot_after_selective_rotation_uses_per_role_generations(self):
         self.test_service_secret_rotation_retains_http_and_private_values()

@@ -281,6 +281,57 @@ These declaration failures use schema/capability validation errors rather than
 silently dropping fields. In particular, plain TCP **is** supported: declare
 `tls: "none"` explicitly and acknowledge application authentication.
 
+### Start receipts and their cleanup
+
+Every start of a feature unit writes one admission receipt under
+`/run/foundry/admission/<instance>/admitted/<unit>/`, one runtime pin under
+`/run/foundry/runtime-pins/<instance>/<unit>/`, and, for an executable role, one
+prepared view under `/run/foundry/services/<instance>/<resolution>/<unit>/invocations/`.
+The admission of the next start of the same unit removes the receipt, pin and view of
+every earlier start whose executor is proven gone, so a healthy host keeps at most two
+receipts per unit however many times the unit restarts. A view stays only while the
+`current` link of the resolution the start runs under selects it, so a unit holds at most
+two receipts, pins and views, however many deploys change its resolution. A host boot
+empties `/run` and starts every count at zero.
+
+The bounds are 64 receipts per unit, 32 views per unit and resolution, and 128
+validation permits per instance. Validation permits of finished operations are removed
+when the next permit is issued. At most 1024 operation journals and 1024 cleanup owners
+exist for the life of an instance, and nothing removes them: every refused operation
+uses one of each. An instance that has used all 1024 refuses further operations and needs
+the framework maintainer.
+
+A deploy, rollback, restart, stop, configuration change or recovery activation checks
+these bounds before it stops anything; a stop starts nothing, so no unit bound can
+refuse it. When a unit holds its bound in receipts or views of executors
+that cannot be proven gone, the operation is refused with `admission_retained` or
+`service_preparation_retained`, names the unit and the bound, and leaves the site
+running. A receipt or pin that matches its file name but cannot be read, or that names
+another unit, is never removed; it refuses the start with `admission_journal` and stays
+until a host boot clears it. Reboot the host to clear a bound held by entries that cannot
+be proven gone. A start refused at its own admission shows only its code in the unit's
+log (`feature_runtime_refused: admit: <code>`); a refused operation carries the full message.
+
+Read the use of each bound with `ACTION=status`, which returns `admission_use` for a
+feature instance: per unit the receipts and views, and per instance the permits,
+operations and cleanup owners, each as `used`, `reclaimable` and `bound`. `used` is what
+the next start cannot remove; `reclaimable` is what it removes. A report run as root adds
+the same block and the problem `admission_use_high` when a `used` count reaches three
+quarters of its bound. An unprivileged report cannot read the private admission files
+and shows neither.
+
+Apply the tools with `ACTION=tools-plan` and `ACTION=tools-apply` before the first
+deploy with a pin that carries them: a host whose tools do not carry this cleanup never removes receipts. A host
+that already refuses at the bound recovers without a reboot:
+
+1. `ACTION=tools-apply` of the bundle that carries this cleanup. It starts and stops
+   nothing, and renders every feature unit with that bundle's helper.
+2. `ACTION=reconcile` when the last attempt is `needs_reconciliation` (see the closed
+   health failure above); skip it when the last attempt is already `failed` or `reconciled`.
+3. A whole-instance deploy or rollback. A named restart is refused while the selection is
+   pending. The first start of each unit removes its exited receipts, views and pins,
+   then admits.
+
 ## Backup and replacement-host recovery
 
 The backup owner archives PostgreSQL and the age-encrypted configuration tree.

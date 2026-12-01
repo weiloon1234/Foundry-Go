@@ -129,6 +129,28 @@ class FeatureCleanupTests(FeatureWiringFixture):
         self.assertEqual(result["status"], "healthy")
         self.assertEqual(len(self.host.running), 2)
 
+    def test_host_stuck_at_the_receipt_bound_recovers_with_reconcile_and_a_deploy(self):
+        self.incident()
+        seeded = set()
+        for identity in self.inventory.units:
+            directory = self.store.runtime / "admitted" / identity.record_key
+            for number in range(admission.MAX_ADMITTED_INVOCATIONS - len(list(directory.iterdir()))):
+                ident = format(0xabc000 + number, "032x")
+                dead = c.HelperInvocation(admission.boot_id(self.host), identity, c.ProcessIdentity(8000 + number, 42, ident),
+                                          "a" * 64, "b" * 64, self.inventory.resolution.id, 1, None)
+                self.store._write(directory / (ident + ".json"), dead)
+                seeded.add(ident + ".json")
+            self.assertEqual(admission.MAX_ADMITTED_INVOCATIONS, len(list(directory.iterdir())))
+        self.request("reconcile", confirm=True)
+        result = self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        self.assertEqual(result["status"], "healthy")
+        self.assertEqual(len(self.host.running), 2)
+        for identity in self.inventory.units:
+            names = [path.name for path in (self.store.runtime / "admitted" / identity.record_key).iterdir()]
+            # The new start and, at most, the view an earlier resolution base still selects.
+            self.assertLessEqual(len(names), 2)
+            self.assertFalse(set(names) & seeded)
+
     def test_reconcile_preserves_deliberately_disabled_roles(self):
         self.incident(stopped_role="relay")
         self.request("reconcile", confirm=True)
