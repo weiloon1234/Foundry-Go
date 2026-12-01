@@ -36,6 +36,8 @@ func TestRedisWebSocketHistoryRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// why: every case loads a new script text (random namespace, variant texts) into the server's script cache; a shared
+	// server may evict other texts (a spurious rotation for their namespaces), so this is not run against production.
 	websockettest.RunHistory(t, trackedWebSocketBackend{ClusterBackend: backend, track: track}, namespace, websockettest.Levers{
 		Rotate: func(t *testing.T, key ws.ClusterKey) {
 			t.Helper()

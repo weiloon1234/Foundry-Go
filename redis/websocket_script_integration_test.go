@@ -928,6 +928,37 @@ func TestRedisWebSocketDeniedPublishRefusesCheckAndAppendBeforeAnyWrite(t *testi
 	}
 }
 
+func TestRedisWebSocketMetadataCreatingCallWithoutDelIsARefusalBeforeAnyWrite(t *testing.T) {
+	f := newHistoryFixture(t, true)
+	ctx := t.Context()
+	user := f.restricted([]string{"del"}, true)
+	// The text is cached by the server before the user calls it (SCRIPT LOAD writes no key), so the user's
+	// EVALSHA runs the script without a load that its missing DEL would refuse earlier.
+	program := installVariant(user.backend, f.key.String(), true, "no-del-"+rand.Text())
+	websocketOK(t, f.client.raw.ScriptLoad(ctx, program.source).Err())
+	request := publishRequestWith(t, f.key, room1, `{"n":1}`)
+	request.Policy = historyPolicy3
+	_, err := user.backend.WebSocketPublish(ctx, f.key, request)
+	if err == nil || !ws.NotPublished(err) || !errors.Is(err, fault.Conflict) {
+		t.Fatalf("the permission refusal is a definite refusal, not a script error: %v", err)
+	}
+	if names := user.recorder.names(); !slices.Equal(names, []string{"evalsha"}) {
+		t.Fatalf("sent %v, want the cached script alone", names)
+	}
+	if snapshot := f.snapshot(); len(snapshot) != 0 {
+		t.Fatalf("the refused call wrote: %v", snapshot)
+	}
+	websocketOK(t, user.admin.ACLSetUser(ctx, user.name, "+del").Err())
+	retry := publishRequestWith(t, f.key, room1, `{"n":2}`)
+	retry.Policy = historyPolicy3
+	if _, err := user.backend.WebSocketPublish(ctx, f.key, retry); err != nil {
+		t.Fatalf("the next permitted call must work: %v", err)
+	}
+	if f.client.raw.Exists(ctx, f.name("metadata")).Val() != 1 {
+		t.Fatal("the permitted call did not create the metadata")
+	}
+}
+
 func TestRedisWebSocketNamespaceWithoutHistoryRunsTodaysScriptWithTheCurrentGrants(t *testing.T) {
 	f := newHistoryFixture(t, false)
 	ctx := t.Context()

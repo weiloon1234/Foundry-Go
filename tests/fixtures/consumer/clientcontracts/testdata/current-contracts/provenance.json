@@ -1,5 +1,5 @@
 {
-  "base_commit": "db97f86db312b18084cc9020607ec3f7f970705b",
+  "base_commit": "d01f46e21d28e68446f8a21c52f397fca686af9d",
   "command": "make publish-client-contracts",
   "source_sha256": {
     "client_publication_test.go": "cf6500735eff69ad8930f0aa255ee7e248fb6fa8765694cc71b8054f481c4e9b",
@@ -10,8 +10,8 @@
   },
   "artifacts": {
     "client/.foundry-gen.json": {
-      "old_sha256": "c59b621f1e373acf043f15fa430f0dce014d79b383e17282769f666fe5d14288",
-      "new_sha256": "facf7776bcc30fda56782bca7c80ee942cdeca555e69621cf0277d9622d89578"
+      "old_sha256": "facf7776bcc30fda56782bca7c80ee942cdeca555e69621cf0277d9622d89578",
+      "new_sha256": "5eb446e67468965e5bc78e6d59e5683dc6a2847dff8a43a938a001229bfb6380"
     },
     "client/contracts_browser_foundry.gen.ts": {
       "old_sha256": "7c5d857ae1beb9a003c92986bebca6fed6a5c4d49ae73a876bfbbc284b189aea",
@@ -46,12 +46,12 @@
       "new_sha256": "ef0e950e8c577f14f8ddbcbd0da9d154d11da14beaeb320e8051e235f4de6edc"
     },
     "client/contracts_runtime_realtime_foundry.gen.ts": {
-      "old_sha256": "b00a181e049294c75c05a0f59649a6f61b892c6ad0ce8d7861a226af93332b34",
-      "new_sha256": "7e8fa3e83715de30e7f34e381e9fbfee562818a3284d668c3b0272cef966c533"
+      "old_sha256": "7e8fa3e83715de30e7f34e381e9fbfee562818a3284d668c3b0272cef966c533",
+      "new_sha256": "4dc227d6dc46598369c569c758fe7f760987a7bc151c783ac2b30f6fa2e7508e"
     },
     "reporting/.foundry-gen.json": {
-      "old_sha256": "990cdf3b8ebc89e1b0c906ff925b41179c48ea51f151ca8031c281d5cc84acc6",
-      "new_sha256": "030875d816510696cd2f4baae22b7f007066d93ab5299c213b1dffb4365df745"
+      "old_sha256": "030875d816510696cd2f4baae22b7f007066d93ab5299c213b1dffb4365df745",
+      "new_sha256": "5a744c05f67139eb9a283bb7d3232726ca44fa6762a3c5a5d32b03d4889a05f7"
     },
     "reporting/contracts_exports_foundry.gen.ts": {
       "old_sha256": "5ee6f96518d31bdb59f519dc94f495c77df4fe4e1ed2a0fd6e1c6266bb517e96",
@@ -78,8 +78,8 @@
       "new_sha256": "ef0e950e8c577f14f8ddbcbd0da9d154d11da14beaeb320e8051e235f4de6edc"
     },
     "reporting/contracts_runtime_realtime_foundry.gen.ts": {
-      "old_sha256": "b00a181e049294c75c05a0f59649a6f61b892c6ad0ce8d7861a226af93332b34",
-      "new_sha256": "7e8fa3e83715de30e7f34e381e9fbfee562818a3284d668c3b0272cef966c533"
+      "old_sha256": "7e8fa3e83715de30e7f34e381e9fbfee562818a3284d668c3b0272cef966c533",
+      "new_sha256": "4dc227d6dc46598369c569c758fe7f760987a7bc151c783ac2b30f6fa2e7508e"
     }
   }
 }

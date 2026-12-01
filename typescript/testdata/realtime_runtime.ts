@@ -573,6 +573,8 @@ interface t_RunSettings {
   backoff?: { base?: number; max?: number };
   maxReloads?: number;
   silent?: boolean;
+  // Replaces the recording observer; its return value is the application's own.
+  onError?: (error: Error) => void;
 }
 // Counts the abort listeners that are registered on a signal and not yet removed or fired.
 function t_spyListeners(signal: AbortSignal): () => number {
@@ -616,7 +618,7 @@ function t_start(net: t_Net, settings: t_RunSettings = {}): t_Run {
       run.loads++; run.loadSignals.push(signal);
       await settings.load?.(run, signal);
     },
-    ...(settings.silent === true ? {} : { onError: (error: Error) => { run.errors.push(t_code(error)); run.loadsAtError.push(run.loads); } }),
+    ...(settings.onError !== undefined ? { onError: settings.onError } : settings.silent === true ? {} : { onError: (error: Error) => { run.errors.push(t_code(error)); run.loadsAtError.push(run.loads); } }),
     ...(settings.timeouts === undefined ? {} : { timeouts: settings.timeouts }),
     ...(settings.backoff === undefined ? {} : { backoff: settings.backoff }),
     ...(settings.maxReloads === undefined ? {} : { maxReloads: settings.maxReloads }),
@@ -1412,6 +1414,75 @@ async function t_noHandlerStartsAfterTheClientClosedOrTheHandleEnded(): Promise<
   }
 }
 
+// Collects the promise rejections that nobody handled (Node reports them after the microtasks drain).
+function t_watchUnhandled(): { readonly seen: unknown[]; stop(): void } {
+  const host = Reflect.get(globalThis, "process") as { on(event: string, listener: (reason: unknown) => void): void; off(event: string, listener: (reason: unknown) => void): void };
+  const seen: unknown[] = [], listener = (reason: unknown): void => { seen.push(reason); };
+  host.on("unhandledRejection", listener);
+  return { seen, stop: () => { host.off("unhandledRejection", listener); } };
+}
+
+async function t_followerKeepsRunningWhenTheObserverThrowsOrRejects(): Promise<void> {
+  const unhandled = t_watchUnhandled();
+  try {
+    const rejecting = (_error: Error): Promise<never> => Promise.reject(new Error("observer rejects"));
+    const throwing = (_error: Error): void => { throw new Error("observer throws"); };
+    for (const [kind, onError] of [["rejects", rejecting], ["throws", throwing]] as const) {
+      let calls = 0;
+      await t_following(async () => {
+        const net = new t_Net(); net.brokenListen = index => index < 2;
+        const run = t_start(net, { ...t_fast, onError: error => { calls++; return onError(error); } });
+        await t_until(() => run.handle?.isSynced === true && net.opens === 3 && calls >= 2, kind + ": the follower keeps running after the observer failed: " + calls);
+        await new Promise<void>(resolve => t_realSetTimeout(resolve, 20));
+        t_check(unhandled.seen.length === 0, kind + ": an observer's failure is left unhandled: " + String(unhandled.seen.length));
+        return { net, run };
+      });
+    }
+  } finally { unhandled.stop(); }
+}
+
+async function t_unsubscribeAndAFailedSubscribeSettlePendingWaits(): Promise<void> {
+  // An unsubscribe: a syncToken and a settled that wait for the handler in flight end at once.
+  {
+    const { wire, realtime } = t_open(), room = realtime.channels.updates("r"), gate = t_gate();
+    t_ackUnsubscribe(wire);
+    room.on.updated(() => gate.promise);
+    await t_subscribe(wire, room, "resumed", t_id(9), { resume: t_position(5) });
+    t_event(wire, "r", t_id(1)); await t_flush();
+    const token = t_settlesWith(room.syncToken({ timeout: 2_000_000 }), "the syncToken"), wait = t_settlesWith(room.settled({ timeout: 2_000_000 }), "the settled");
+    await t_flush();
+    void room.unsubscribe();
+    t_check(await token === "not_subscribed" && await wait === "not_subscribed", "an unsubscribe rejects the pending waits with not_subscribed");
+    gate.release(); await t_flush();
+  }
+  // A failed subscribe after an unsubscribe while the old handler is still in flight.
+  {
+    const { wire, realtime } = t_open(), room = realtime.channels.updates("r"), gate = t_gate();
+    t_ackUnsubscribe(wire);
+    room.on.updated(() => gate.promise);
+    await t_subscribe(wire, room, "resumed", t_id(9), { resume: t_position(5) });
+    t_event(wire, "r", t_id(1)); await t_flush();
+    await room.unsubscribe();
+    const failed = t_settlesWith(room.subscribe(), "the subscribe");
+    const frame = wire.lastSubscribe();
+    const wait = t_settlesWith(room.settled({ timeout: 2_000_000 }), "the settled");
+    await t_flush();
+    wire.push({ type: "error", id: frame.id, ...t_scope(frame), code: "unavailable" });
+    t_check(await failed === "unavailable" && await wait === "not_subscribed", "a failed subscribe rejects the pending wait with not_subscribed");
+    gate.release(); await t_flush();
+  }
+}
+
+async function t_followerBackoffMaxDefaultsToAtLeastBase(): Promise<void> {
+  await t_following(async timers => {
+    const net = new t_Net(); net.brokenListen = index => index === 0;
+    const run = t_start(net, { backoff: { base: 60_000 } });
+    await t_until(() => timers.created.some(timer => timer.ms === 60_000), "the first backoff wait is the base: " + run.errors.join());
+    t_check(!run.errors.includes("backoff"), "a base above the default max is valid: " + run.errors.join());
+    return { net, run };
+  });
+}
+
 export const t_scenarios: Readonly<Record<string, () => Promise<void>>> = {
   t_freshIsUnsyncedUntilTheTokenIsSynced,
   t_resyncAnswerWithoutHeadHasNoPosition,
@@ -1457,6 +1528,9 @@ export const t_scenarios: Readonly<Record<string, () => Promise<void>>> = {
   t_aReplayedFrameForAnotherRoomThanItsTargetClosesTheEngine,
   t_theClosedPromiseResolvesOnceWithTheFirstReason,
   t_noHandlerStartsAfterTheClientClosedOrTheHandleEnded,
+  t_followerKeepsRunningWhenTheObserverThrowsOrRejects,
+  t_unsubscribeAndAFailedSubscribeSettlePendingWaits,
+  t_followerBackoffMaxDefaultsToAtLeastBase,
 };
 
 // Runs the named scenarios (all when none is named) one after the other and

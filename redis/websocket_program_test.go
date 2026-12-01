@@ -314,18 +314,34 @@ func TestAppendPreflightsEveryWriteCommandPhaseBSends(t *testing.T) {
 	if start < 0 || end < start {
 		t.Fatal("phase B markers not found")
 	}
+	// A command is preflighted on a kind of key: the scope's other keys share the order and data permissions.
+	kinds := map[string]string{"deadlines": "order", "info": "data", "key": "order", "scope_keys": "order"}
+	kind := func(key string) string {
+		if mapped, ok := kinds[key]; ok {
+			return mapped
+		}
+		return key
+	}
 	checked := map[string]bool{}
 	for _, match := range regexp.MustCompile(`redis\.acl_check_cmd\('([A-Z]+)', ([a-z_]+)`).FindAllStringSubmatch(text, -1) {
-		checked[match[1]] = true
+		checked[match[1]+" "+kind(match[2])] = true
 	}
 	sent := map[string]bool{}
-	for _, match := range regexp.MustCompile(`redis\.call\('([A-Z]+)'`).FindAllStringSubmatch(text[start:end], -1) {
-		sent[match[1]] = true
+	for _, match := range regexp.MustCompile(`redis\.call\('([A-Z]+)', ([a-z_]+)`).FindAllStringSubmatch(text[start:end], -1) {
+		sent[match[1]+" "+kind(match[2])] = true
 	}
-	for command := range sent {
-		if !checked[command] {
-			t.Fatalf("phase B sends %s without preflighting it", command)
+	if len(sent) == 0 {
+		t.Fatal("phase B sends no command pair")
+	}
+	for pair := range sent {
+		if !checked[pair] {
+			t.Fatalf("phase B sends %s without preflighting that command on that kind of key", pair)
 		}
+	}
+	// The call that creates the namespace metadata checks the permission to delete the epoch before it deletes it.
+	check, remove := strings.Index(text, "redis.acl_check_cmd('DEL', epoch_key)"), strings.Index(text, "redis.call('DEL', epoch_key)")
+	if check < 0 || remove < check {
+		t.Fatal("the metadata-creating call deletes the epoch key before checking the permission")
 	}
 	for _, scoped := range []string{"'PEXPIRE', connections", "'PEXPIRE', metadata", "'HSET', metadata", "'ZREM', index", "'PEXPIRE', index", "'DEL', index"} {
 		if !strings.Contains(text, "redis.acl_check_cmd("+scoped) {

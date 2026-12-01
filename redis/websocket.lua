@@ -61,6 +61,8 @@ end
 -- one is removed after every check that can refuse above and before the epoch is
 -- read, so a restarted revision counter never shares an epoch with the old one.
 -- It can only move state toward absent.
+-- The permission to delete it is checked first: a user without it gets the refusal, not a script error.
+if history and not previous and (type(redis.acl_check_cmd) ~= 'function' or not redis.acl_check_cmd('DEL', epoch_key)) then return {-7} end
 if history and not previous then redis.call('DEL', epoch_key) end
 local expiry = now + limits.ttl
 local changed = not previous

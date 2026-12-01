@@ -1256,7 +1256,7 @@ happen, and the loop reports the error that ended the attempt: one failure can b
 seen in both.
 `timeouts` (each a safe integer below 2,147,483,647) are `connect`, `subscribe`, `load`, `settle` and `stable` (15,000,
 15,000, 30,000, 30,000 and 10,000 ms by default), `backoff` is `base` and `max` (250
-and 30,000 ms) and `maxReloads` is 5. `followRealtime` validates them when called
+ms and the larger of 30,000 ms and `base`) and `maxReloads` is 5. `followRealtime` validates them when called
 and rejects at once with a `RealtimeError` unless every timeout and `backoff.base`
 is at least 1, `backoff.max` is at least `backoff.base` and `maxReloads` is at least
 1. `maxReloads` counts the reloads after the first load of an attempt. Reloads are spaced by the same delay as reconnects; the delay and the reload

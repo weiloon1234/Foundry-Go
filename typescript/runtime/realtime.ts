@@ -158,7 +158,7 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
     for (const listener of [...history.listeners]) invoke(() => listener(reason));
   };
   const wakeSettled = (history: RealtimeHistoryState, error?: RealtimeError): void => { for (const wake of [...history.waiters]) wake(error); };
-  // A close passes its reason: waits for handlers that are pending then reject with it instead of running to their timeout.
+  // A close, an unsubscribe and a failed subscribe pass their reason: waits for handlers that are pending then reject with it instead of running to their timeout.
   const endHistory = (state: RoomState, error?: RealtimeError): void => {
     const history = state.history; if (!history) return;
     // P4 at this moment; readable afterwards.
@@ -232,8 +232,8 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
   };
   const finish = (id: string, operation: PendingOperation, error?: Error, answer: RealtimeAnswer = { members: [], status: undefined, head: undefined }): void => {
     pending.delete(id); operation.cleanup();
-    if (operation.action === actions.subscribe) { operation.state.phase = error ? "idle" : "subscribed"; if (error && operation.state.history) { operation.state.history.mode = "ended"; operation.state.history.frozen = undefined; } }
-    if (operation.action === actions.unsubscribe) { operation.state.phase = error ? "subscribed" : "idle"; if (!error) endHistory(operation.state); }
+    if (operation.action === actions.subscribe) { operation.state.phase = error ? "idle" : "subscribed"; if (error && operation.state.history) { operation.state.history.mode = "ended"; operation.state.history.frozen = undefined; wakeSettled(operation.state.history, new RealtimeError("not_subscribed")); } }
+    if (operation.action === actions.unsubscribe) { operation.state.phase = error ? "subscribed" : "idle"; if (!error) endHistory(operation.state, new RealtimeError("not_subscribed")); }
     if (error) operation.reject(error); else operation.resolve(answer);
   };
   const request = (state: RoomState, action: string, event?: RealtimeEvent, payload?: unknown, settings: RealtimeRequestSettings = {}): Promise<RealtimeAnswer> => {
@@ -484,7 +484,7 @@ export interface FollowOptions<R extends { close(): void; readonly closed: Promi
   readonly onError?: (error: Error) => void;
   /** Defaults: connect 15000, subscribe 15000, load 30000, settle 30000, stable 10000. */
   readonly timeouts?: { readonly connect?: number; readonly subscribe?: number; readonly load?: number; readonly settle?: number; readonly stable?: number };
-  /** Defaults: base 250, max 30000. */
+  /** Defaults: base 250, max the larger of 30000 and `base`. */
   readonly backoff?: { readonly base?: number; readonly max?: number };
   /** Consecutive unsync-induced loads without stable time before an attempt ends; default 5. */
   readonly maxReloads?: number;
@@ -527,7 +527,7 @@ export async function followRealtime<R extends { close(): void; readonly closed:
   // A zero delay would make the loop spin: every wait is at least one millisecond.
   const positive = (value: number | undefined, fallback: number, code: string): number => { const ms = timeoutMs(value ?? fallback); if (ms < 1) throw new RealtimeError(code); return ms; };
   const timeouts = { connect: positive(settings.timeouts?.connect, 15_000, "timeout"), subscribe: positive(settings.timeouts?.subscribe, 15_000, "timeout"), load: positive(settings.timeouts?.load, 30_000, "timeout"), settle: positive(settings.timeouts?.settle, 30_000, "timeout"), stable: positive(settings.timeouts?.stable, 10_000, "timeout") };
-  const base = positive(settings.backoff?.base, 250, "backoff"), ceiling = positive(settings.backoff?.max, 30_000, "backoff"), maxReloads = settings.maxReloads ?? 5;
+  const base = positive(settings.backoff?.base, 250, "backoff"), ceiling = positive(settings.backoff?.max, Math.max(30_000, base), "backoff"), maxReloads = settings.maxReloads ?? 5;
   if (ceiling < base) throw new RealtimeError("backoff");
   if (!Number.isSafeInteger(maxReloads) || maxReloads < 1) throw new RealtimeError("max_reloads");
   const { signal } = settings;
@@ -535,7 +535,7 @@ export async function followRealtime<R extends { close(): void; readonly closed:
   let position: ResumePosition | undefined, delay = base, reloads = 0, previous: H | undefined, outstanding: Promise<void> | undefined;
   const report = (error: unknown): void => {
     if (signal.aborted) return;
-    try { settings.onError?.(error instanceof Error ? error : new RealtimeError("failed")); } catch { /* A faulty observer cannot stop the loop. */ }
+    try { void Promise.resolve(settings.onError?.(error instanceof Error ? error : new RealtimeError("failed"))).catch(() => {}); } catch { /* A faulty observer cannot stop the loop. */ }
   };
   // Full jitter, then double up to the ceiling: reconnects and reloads share one delay.
   const pause = (): Promise<boolean> => {
