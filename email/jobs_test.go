@@ -189,7 +189,7 @@ func TestQueuedAttachmentsRequireStableVersion(t *testing.T) {
 }
 
 // Fault-injection durable adapter; Redis durability is verified by the jobs
-// milestone. This fixture exercises real PostgreSQL commit visibility here.
+// tests. This fixture exercises real PostgreSQL commit visibility here.
 type emailDurablePeer struct{ *jobmemory.Backend }
 
 func (*emailDurablePeer) DurableAcceptance() bool { return true }

@@ -216,7 +216,7 @@ func TestFallbackAssetsSPAAndNavigation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Without a SPA, B30 owns missing HTML navigations, including a trailing slash.
+	// Without a SPA, the navigation fallback owns missing HTML navigations, including a trailing slash.
 	if got := fallbackRequest(base, "GET", "/lost/"); got.Header().Get("X-Navigation") != "yes" || got.Header().Get("X-Public") != "yes" {
 		t.Fatal("navigation missing", got.Header())
 	}

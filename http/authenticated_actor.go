@@ -22,7 +22,7 @@ func ActorKeys() keyspace.Codec[ActorKey] { return keyspace.StringKeys[ActorKey]
 // RateLimitByActor keys a quota by the authenticated model, so users behind one
 // address do not share a budget and one user cannot escape it by changing
 // address. Anonymous requests on optional routes fall back to the client IP
-// (IPv4 per address, IPv6 per /64). Install it with WithActorMiddleware: before
+// (IPv4 per address, IPv6 per /64). Install it with ActorMiddleware: before
 // authentication there is no scope, and the request fails instead of silently
 // falling back to IP limiting.
 func RateLimitByActor[M model.Identifiable](limiter ratelimit.Limiter[ActorKey], guard auth.Guard[M]) Middleware {

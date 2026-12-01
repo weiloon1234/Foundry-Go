@@ -181,7 +181,7 @@ type RouteInfo struct {
 	Assets          *AssetRouteInfo     `json:"assets,omitempty"`
 	SignedURL       *SignedURLInfo      `json:"signed_url,omitempty"`
 	Authentication  *AuthenticationInfo `json:"authentication,omitempty"`
-	// Documentation is exported API documentation; see WithDocumentation.
+	// Documentation is exported API documentation; see Documentation.
 	Documentation *RouteDocumentation `json:"documentation,omitempty"`
 	// Timeout and MaxBodyBytes report a route's own replacement for the kernel
 	// RequestTimeout and MaxBodyBytes. Zero inherits the kernel configuration.

@@ -109,7 +109,7 @@ func TestGeneratedDetailedErrorBoundaryAndRedaction(t *testing.T) {
 	}
 }
 
-// The real server knows Ready; this temporary client predates that enum case.
+// The real server knows Ready; this client is built without that enum case.
 func olderErrorClient(t *testing.T, source *manifest.Manifest) []byte {
 	t.Helper()
 	doc, err := source.Snapshot()

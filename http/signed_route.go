@@ -94,7 +94,7 @@ func SignedRouteURL[P any](r SignedRoute[P], ctx context.Context, origin Origin,
 	return signedRouteLink(r, ctx, origin, path, expires, signedURLForm{})
 }
 
-// WithPermanentLinks explicitly permits links without expiry for this route;
+// signedRouteWithPermanentLinks explicitly permits links without expiry for this route;
 // verification then accepts both expiring and permanent links. A permanent link
 // stays valid until its signing key leaves the rotation set, so prefer expiry.
 func signedRouteWithPermanentLinks[P any](r SignedRoute[P]) SignedRoute[P] {
@@ -102,7 +102,7 @@ func signedRouteWithPermanentLinks[P any](r SignedRoute[P]) SignedRoute[P] {
 	return r
 }
 
-// WithIgnoredParameters declares query parameters removed before verification,
+// signedRouteWithIgnoredParameters declares query parameters removed before verification,
 // such as analytics parameters appended by mail clients. They are not
 // authenticated, never reach typed query decoding and cannot be signed.
 func signedRouteWithIgnoredParameters[P any](r SignedRoute[P], names ...string) SignedRoute[P] {
@@ -115,7 +115,7 @@ func signedRouteWithIgnoredParameters[P any](r SignedRoute[P], names ...string) 
 }
 
 // PermanentRouteURL signs a link without expiry; the route must opt in with
-// WithPermanentLinks. Origin binding and every other rule are unchanged.
+// PermanentLinks. Origin binding and every other rule are unchanged.
 func PermanentRouteURL[P any](r SignedRoute[P], ctx context.Context, origin Origin, path P) (string, error) {
 	return signedRouteLink(r, ctx, origin, path, time.Time{}, signedURLForm{permanent: true})
 }

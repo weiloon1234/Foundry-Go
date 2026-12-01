@@ -44,7 +44,7 @@ type sourceArchives struct {
 }
 type writeTenant struct{}
 
-// The lead executes this retained PostgreSQL scenario; Lane B compiles and vets it.
+// Runs this PostgreSQL scenario in an isolated namespace.
 func TestSourceWritesPersistScopesConventionsAndRollback(t *testing.T) {
 	db := postgres.Isolate(t).Open(t)
 	ctx := context.WithValue(t.Context(), writeTenant{}, int64(1))

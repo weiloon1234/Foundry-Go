@@ -29,7 +29,7 @@ type Router struct {
 	errors         []ErrorDefinition
 	errorDetails   map[ErrorCode]*errorDetails
 	ticketPatterns map[string]bool
-	// bodyCeiling is the largest declared route body limit; see WithBodyLimit.
+	// bodyCeiling is the largest declared route body limit; see BodyLimit.
 	bodyCeiling int64
 }
 

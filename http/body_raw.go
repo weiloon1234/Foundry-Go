@@ -17,7 +17,7 @@ import (
 // maxRawMediaTypes bounds the media types one raw request body declares.
 const maxRawMediaTypes = 16
 
-// RawBodyLimits bounds a raw request body. The route's WithBodyLimit (or the
+// RawBodyLimits bounds a raw request body. The route's BodyLimit (or the
 // kernel MaxBodyBytes) still applies; raise both for large uploads. A zero
 // value is allowed on endpoints without a raw body.
 type RawBodyLimits struct {

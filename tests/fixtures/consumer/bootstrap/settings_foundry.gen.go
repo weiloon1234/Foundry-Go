@@ -383,7 +383,7 @@ type SettingsAppHTTPServerConfigKeySet struct {
 	//
 	// MaxBodyBytes is a positive default ceiling for known and streamed bodies.
 	// Increasing it does not preallocate a buffer; raw handlers own their reads.
-	// A matched route declared with WithBodyLimit replaces it for that route only.
+	// A matched route declared with BodyLimit replaces it for that route only.
 	//
 	MaxBodyBytes config.Key[Settings, int64]
 	// MaxConcurrentRequests selects app.http.server.max_concurrent_requests. Set accepts int.
@@ -746,7 +746,7 @@ type SettingsAppRealtimeHTTPConfigKeySet struct {
 	//
 	// MaxBodyBytes is a positive default ceiling for known and streamed bodies.
 	// Increasing it does not preallocate a buffer; raw handlers own their reads.
-	// A matched route declared with WithBodyLimit replaces it for that route only.
+	// A matched route declared with BodyLimit replaces it for that route only.
 	//
 	MaxBodyBytes config.Key[Settings, int64]
 	// MaxConcurrentRequests selects app.realtime.http.max_concurrent_requests. Set accepts int.

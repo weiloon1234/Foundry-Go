@@ -12,7 +12,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/testkit/postgres"
 )
 
-// Compiled by Lane B; execution belongs to the lead's isolated PostgreSQL gate.
+// Runs against PostgreSQL in an isolated namespace.
 func TestORMPruneRegistryRollbackAndMassAcknowledgement(t *testing.T) {
 	db := postgres.Isolate(t).Open(t)
 	ctx := t.Context()

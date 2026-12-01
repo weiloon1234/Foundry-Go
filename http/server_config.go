@@ -41,7 +41,7 @@ type ServerConfig struct {
 	MaxHeaderBytes int
 	// MaxBodyBytes is a positive default ceiling for known and streamed bodies.
 	// Increasing it does not preallocate a buffer; raw handlers own their reads.
-	// A matched route declared with WithBodyLimit replaces it for that route only.
+	// A matched route declared with BodyLimit replaces it for that route only.
 	MaxBodyBytes int64
 	// MaxConcurrentRequests bounds handlers that have actually entered the
 	// server, excluding routes with their own MultipartAdmission pool. Those

@@ -13,7 +13,7 @@ import (
 )
 
 // Hold direct caller propagation so the transaction lifetime cancels the query
-// first, reproducing the ordering that used to replace a deadline with Canceled.
+// first, reproducing the ordering that could replace a deadline with Canceled.
 type deferredQueryCancellation struct {
 	context.Context
 	allow <-chan struct{}

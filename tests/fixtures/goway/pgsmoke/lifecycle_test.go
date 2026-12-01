@@ -13,7 +13,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/testkit/postgres"
 )
 
-// Compiled/vetted in Lane B; the lead executes against PostgreSQL.
+// Runs against PostgreSQL.
 func TestLifecyclePersistedChangesRollbackAndCommit(t *testing.T) {
 	db := postgres.Isolate(t).Open(t)
 	ctx := t.Context()

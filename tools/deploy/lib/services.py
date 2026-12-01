@@ -456,7 +456,7 @@ def render_unit(inventory, name, entry, bundle_sha256, *, views=(), secret_paths
     import shared_directories
     shared_policy = shared_directories.sandbox(inventory.topology, spec.identity.instance_id, name.role)
     if isinstance(role, BuiltinRole):
-        # Keep the existing built-in policies, including B26 upload write paths.
+        # Keep the existing built-in policies, including upload write paths.
         from provision import _template
         legacy = {**entry, "topology": {"schema": 1, "roles": [{"name": "http"}]}}
         from topology import validate_topology

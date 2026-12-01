@@ -245,7 +245,7 @@ func TestStagingLineWithCarriageReturnSaysSo(t *testing.T) {
 }
 
 // A line the recorded copy does not hold was added after the release. Adding a
-// line for a real uncommented declaration used to pass; it fails now.
+// line for a real uncommented declaration fails.
 func TestHandAddedStagingLineFails(t *testing.T) {
 	declarations := []Declaration{
 		decl(KindField, "Spec.Old", problemMissing),

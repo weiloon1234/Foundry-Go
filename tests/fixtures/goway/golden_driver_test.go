@@ -213,7 +213,7 @@ func check(err error) {
 	}
 }
 
-// Compare persisted fields; Stage 1b prints each requested loaded slot explicitly.
+// Compare persisted fields; the golden output prints each requested loaded slot explicitly.
 // Get exposes Optional/Nullable presence; no private representation is printed.
 func (g *goldenCapture) show(v any) {
 	fmt.Fprintf(&g.output, "value: %s\n", oracleSnapshot(persisted(reflect.ValueOf(v))))
