@@ -130,11 +130,13 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
     try { void Promise.resolve(callback()).catch(() => notify(new RealtimeError("callback_failed"))); }
     catch { notify(new RealtimeError("callback_failed")); }
   };
-  const deliver = <T>(listeners: ReadonlySet<T> | undefined, callback: (listener: T) => void): void => {
+  // A handler that has not started does not start once the client is closed or the handle has ended.
+  const receiving = (state: RoomState): boolean => state.phase === "subscribed" || state.phase === "unsubscribing";
+  const deliver = <T>(state: RoomState, listeners: ReadonlySet<T> | undefined, callback: (listener: T) => void): void => {
     // Registration changes during a callback apply to subsequent frames. A
     // live Set iterator could repeatedly visit a removed and re-added listener.
     for (const listener of [...(listeners ?? [])]) {
-      if (stopped) return;
+      if (stopped || !receiving(state)) return;
       if (listeners?.has(listener)) invoke(() => callback(listener));
     }
   };
@@ -184,19 +186,22 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
     const generation = history.generation;
     const signal = (history.controller ??= new AbortController()).signal;
     const info: ResumableEventInfo = Object.freeze({ messageID: item.messageID, replayed: item.replayed, ...(item.room === undefined ? {} : { room: item.room }), signal });
-    let remaining = handlers.length, failed = false;
-    history.flight += handlers.length;
+    let remaining = 0, failed = false, skipped = false;
     const finishHandler = (error: boolean): void => {
       history.flight--; remaining--;
       if (error) {
         failed = true; notify(new RealtimeError("callback_failed"));
         // A late failure of an abandoned handler advances the generation too.
         unsync(state, "handler_failed");
-      } else if (remaining === 0 && !failed && generation === history.generation && item.own) history.lastCompleted = item.messageID;
+      } else if (remaining === 0 && !failed && !skipped && generation === history.generation && item.own) history.lastCompleted = item.messageID;
       if (history.flight === 0) wakeSettled(history);
       pump(state);
     };
+    // Handlers start one by one: once the handle has ended (close, unsubscribe, failed subscribe) the rest are
+    // skipped, and an event with a skipped handler never moves the position.
     for (const handler of handlers) {
+      if (history.mode === "ended") { skipped = true; break; }
+      remaining++; history.flight++;
       let result: Promise<unknown>;
       try { result = Promise.resolve(handler(item.payload, info)); } catch (error) { result = Promise.reject(error); }
       result.then(() => finishHandler(false), () => finishHandler(true));
@@ -372,14 +377,14 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
           target.seen.add(messageID);
           if (target.history) { enqueue(target, { name: event.name, payload, messageID, replayed, room, own: room === target.room }); continue; }
           const info: EventInfo = Object.freeze({ messageID, replayed, ...(room === undefined ? {} : { room }) });
-          deliver(target.handlers.get(event.name), handler => handler(payload, info));
+          deliver(target, target.handlers.get(event.name), handler => handler(payload, info));
         }
         return;
       }
       const kind = type === responses.presence_joined ? "joined" : type === responses.presence_left ? "left" : type === responses.presence_updated ? "updated" : undefined;
       if (!kind) reject("", "protocol"); const decoded = member(frame.member, channel, kind === "left");
       const change: PresenceChange<unknown> = Object.freeze({ kind, member: decoded });
-      for (const target of targets) if (target.room === frame.room) deliver(target.presence, handler => handler(change));
+      for (const target of targets) if (target.room === frame.room) deliver(target, target.presence, handler => handler(change));
     } catch (error) { const failure = error instanceof ContractError ? error : new RealtimeError("malformed"); notify(failure); close(new RealtimeError("malformed")); }
   };
   try { detach = transport.listen(receive, () => close(new RealtimeError("closed"))); if (stopped) detach(); }

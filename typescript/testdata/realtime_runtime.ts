@@ -1340,6 +1340,78 @@ async function t_theClosedPromiseResolvesOnceWithTheFirstReason(): Promise<void>
   t_check(await t_closedCode(createRealtime(wire, {})) === "listen_failed", "a transport that cannot listen resolves with listen_failed");
 }
 
+// ---- no handler starts after the client closed or the handle ended -----------------
+
+function t_ackUnsubscribe(wire: t_Wire): void {
+  wire.respond = frame => { if (frame.action === "unsubscribe") wire.push({ type: "unsubscribed", id: frame.id, ...t_scope(frame) }); };
+}
+
+async function t_noHandlerStartsAfterTheClientClosedOrTheHandleEnded(): Promise<void> {
+  // A first handler that closes the client: the second handler of the same event is never called.
+  {
+    const { wire, realtime } = t_open(), room = realtime.channels.updates("r"), gate = t_gate(), calls: string[] = [], signals: AbortSignal[] = [], waits: Promise<string>[] = [];
+    room.on.updated((_payload, info) => { calls.push("first"); signals.push(info.signal); waits.push(t_settlesWith(room.settled({ timeout: 2_000_000 }), "settled")); realtime.close(); return gate.promise; });
+    room.on.updated(async () => { calls.push("second"); });
+    await t_subscribe(wire, room, "resumed", t_id(9), { resume: t_position(5) });
+    t_event(wire, "r", t_id(1)); await t_flush();
+    t_check(calls.join() === "first" && t_at(signals, 0).aborted, "the second handler is not started after the first closed the client: " + calls.join());
+    t_check(await t_at(waits, 0) === "closed", "a settled that waited for the handler in flight rejects with closed");
+    gate.release(); await t_flush();
+    t_check(await t_settlesWith(room.settled(), "settled after the first handler ended") === "resolved", "nothing is left in flight");
+    t_check(calls.join() === "first" && room.position === t_id(5), "no later start, and the position did not advance: " + calls.join() + " " + String(room.position));
+  }
+  // A first handler that unsubscribes its handle (the answer arrives at once).
+  {
+    const { wire, realtime } = t_open(), room = realtime.channels.updates("r"), gate = t_gate(), calls: string[] = [];
+    t_ackUnsubscribe(wire);
+    room.on.updated(() => { calls.push("first"); void room.unsubscribe(); return gate.promise; });
+    room.on.updated(async () => { calls.push("second"); });
+    await t_subscribe(wire, room, "resumed", t_id(9), { resume: t_position(5) });
+    t_event(wire, "r", t_id(1)); await t_flush();
+    t_check(calls.join() === "first" && !room.isSynced, "the second handler is not started after the first unsubscribed: " + calls.join());
+    gate.release(); await t_flush();
+    t_check(await t_settlesWith(room.settled(), "settled") === "resolved", "nothing is left in flight");
+    t_check(calls.join() === "first" && room.position === t_id(5), "no later start, and the position did not advance: " + calls.join() + " " + String(room.position));
+  }
+  // The same for a channel without history.
+  {
+    const { wire, realtime } = t_open(), chat: t_Chat = realtime.channels.chat("r"), calls: string[] = [];
+    t_ackUnsubscribe(wire);
+    chat.on.said(() => { calls.push("first"); void chat.unsubscribe(); });
+    chat.on.said(() => { calls.push("second"); });
+    const result = chat.subscribe();
+    t_answer(wire, wire.lastSubscribe(), "fresh");
+    await result;
+    wire.push({ type: "event", channel: "chat", room: "r", event: "said", message_id: t_id(1), payload: "hi" });
+    t_check(calls.join() === "first", "a handler of a channel without history does not start after the first unsubscribed: " + calls.join());
+  }
+  {
+    const { wire, realtime } = t_open(), chat: t_Chat = realtime.channels.chat("r"), calls: string[] = [];
+    chat.on.said(() => { calls.push("first"); realtime.close(); });
+    chat.on.said(() => { calls.push("second"); });
+    const result = chat.subscribe();
+    t_answer(wire, wire.lastSubscribe(), "fresh");
+    await result;
+    wire.push({ type: "event", channel: "chat", room: "r", event: "said", message_id: t_id(1), payload: "hi" });
+    t_check(calls.join() === "first", "a handler of a channel without history does not start after the client closed: " + calls.join());
+  }
+  // An event drained from the inbox after synced: the first handler closes, then unsubscribes.
+  for (const ending of ["close", "unsubscribe"]) {
+    const { wire, realtime } = t_open(), room = realtime.channels.updates("r"), gate = t_gate(), calls: string[] = [];
+    t_ackUnsubscribe(wire);
+    room.on.updated((_payload, info) => { calls.push("first" + info.messageID.slice(-1)); if (ending === "close") realtime.close(); else void room.unsubscribe(); return gate.promise; });
+    room.on.updated(async (_payload, info) => { calls.push("second" + info.messageID.slice(-1)); });
+    await t_subscribe(wire, room, "fresh", t_id(7));
+    t_event(wire, "r", t_id(1)); t_event(wire, "r", t_id(2));
+    t_check(t_len(calls) === 0, "events wait for synced");
+    room.synced(await room.syncToken());
+    await t_flush();
+    t_check(calls.join() === "first1", ending + ": the drained event starts no handler after the end: " + calls.join());
+    gate.release(); await t_flush();
+    t_check(await t_settlesWith(room.settled(), "settled") === "resolved" && calls.join() === "first1" && room.position === t_id(7), ending + ": nothing left in flight, nothing more started, position kept: " + calls.join() + " " + String(room.position));
+  }
+}
+
 export const t_scenarios: Readonly<Record<string, () => Promise<void>>> = {
   t_freshIsUnsyncedUntilTheTokenIsSynced,
   t_resyncAnswerWithoutHeadHasNoPosition,
@@ -1384,6 +1456,7 @@ export const t_scenarios: Readonly<Record<string, () => Promise<void>>> = {
   t_framesWithAnUnknownMemberOrABadFlagCloseTheEngine,
   t_aReplayedFrameForAnotherRoomThanItsTargetClosesTheEngine,
   t_theClosedPromiseResolvesOnceWithTheFirstReason,
+  t_noHandlerStartsAfterTheClientClosedOrTheHandleEnded,
 };
 
 // Runs the named scenarios (all when none is named) one after the other and

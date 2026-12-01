@@ -583,14 +583,14 @@ const removeInitial = changingRoom.on.updated(async () => { initialCalls++; remo
 changingSocket.receive(eventJSON); await changingRoom.settled(); assert.equal(initialCalls, 1); assert.equal(addedCalls, 0);
 changingSocket.receive(eventJSON.replace('"message_id":"' + order + '"', '"message_id":"' + buyer + '"')); await changingRoom.settled();
 assert.equal(initialCalls, 1); assert.equal(addedCalls, 1);
-// A handler that closes the client: the other handlers of the same event already started with it and see an aborted signal.
-let closeSignal, afterClose = 0, afterCloseAborted;
+// A handler that closes the client: the handler in flight sees an aborted signal and no later handler is called.
+let closeSignal, afterClose = 0;
 changingRoom.on.updated(async (_, info) => { closeSignal = info.signal; changingClient.close(); });
-changingRoom.on.updated(async (_, info) => { afterClose++; afterCloseAborted = info.signal.aborted; });
+changingRoom.on.updated(async () => { afterClose++; });
 changingSocket.receive(eventJSON.replace('"message_id":"' + order + '"', '"message_id":"0193fd8c-2075-7000-8000-000000000003"'));
 await changingRoom.settled().catch(() => {});
 assert.equal(changingSocket.didClose, 1); assert.equal(closeSignal.aborted, true);
-assert.equal(afterClose, 1); assert.equal(afterCloseAborted, true);
+assert.equal(afterClose, 0);
 
 for (const badFrame of ["{", '{"v":2,"v":2}', { v: 1, type: "subscribed", id: "r1", channel: "updates", room: "7", status: "fresh" }, { v: 2, type: "subscribed", id: "r1", channel: "updates", room: "7" }, { v: 2, type: "ack", id: "wrong", channel: "updates", room: "7" }, { v: 2, type: "subscribed", id: "r1", channel: "updates", room: "different", status: "fresh" }]) {
   const fake = fakeSocket(), errors = [], client = sdk.createRealtime(fake.transport, { onError: error => errors.push(error) });
