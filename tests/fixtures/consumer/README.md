@@ -10,19 +10,16 @@ uses the same framework version as application imports. The
 See [team adoption](../../../docs/guides/team-adoption.md) for a new project.
 
 The [tooling consumer](tooling/commands.go), [HTTP/factory tests](tooling/tooling_test.go)
-and [local capability recipes](tooling/helpers_test.go) exercise milestone 23's
+and [local capability recipes](tooling/helpers_test.go) exercise the
 public command, inspection and test APIs. [Database recipes](tooling/database.go)
-preserve transaction requirements for query analysis. Twelve new compiler cases
-and eight editor scenarios accompany the implementation. Native verification,
-relevant races and the complete 915-case compiler/365-scenario editor gates passed;
-see the [tooling guide](../../../docs/guides/developer-tooling-and-testing.md).
+preserve transaction requirements for query analysis. See the [tooling guide](../../../docs/guides/developer-tooling-and-testing.md).
 
 The [articles consumer](articles/article.go) declares translated text,
 attachments and typed metadata as model extension slots, registers them with
 `Builder.Models` and exercises ORM deletion cleanup against PostgreSQL;
 see the [slot guide](../../../docs/guides/model-extension-slots.md).
 
-The Stage 9 foundations use model directives for their typed tables and retain explicit identity and extension declarations: [profiles](profiles/tables.go), [articles](articles/tables.go),
+These packages use model directives for their typed tables and retain explicit identity and extension declarations: [profiles](profiles/tables.go), [articles](articles/tables.go),
 [passwords](passwords/tables.go) and [multifactor](multifactor/tables.go).
 Each package exposes `Tables()` for startup checking and an ORM identity that
 preserves existing stored references. Profiles' service cleanup uses ORM hooks;
@@ -37,9 +34,6 @@ The current `//foundry:model` directive owns typed model tables; row projections
 The trigram tables compute schema-qualified names at runtime, so their
 [Declare(schema) builder](trigramqueries/tables.go) retains low-level declarations.
 DTO, enum, configuration, localization and client generation remain supported.
-The generic DTO, union, localization, upload and request-flow contracts are
-retained unchanged. The earlier cleanup barrier removed the legacy model/projection directives and
-obsolete generated output from each migrated owner through `make generate`.
 
 The [portal consumer](spaportals/portals.go) declares browser portals with
 `Builder.SPA` beside a root public mount, content-hashed bundles and a typed API
@@ -48,41 +42,35 @@ see [SPA fallbacks with application.New](../../../docs/guides/http-assets.md#spa
 
 The [plugin consumer](pluginusage/bootstrap.go) imports independent
 [base](../plugin_base/README.md) and [dependent](../plugin_dep/README.md) plugin
-modules with main-module replacements and `GOWORK=off`. Milestone 22 acceptance
-passed actual worker/event/route use, configuration, asset/scaffold publication,
-retained PostgreSQL migration history, ten new compiler-rejection cases and seven
-new editor probes. Independent ordinary/race and full regression checks passed;
-see the [plugin guide](../../../docs/guides/plugins.md).
+modules with main-module replacements and `GOWORK=off`. It exercises worker, event and route use, configuration,
+asset/scaffold publication and retained PostgreSQL migration history; see the [plugin guide](../../../docs/guides/plugins.md).
 
 The [reporting consumer](reporting/members.go) declares generated response
 projections, typed table columns, scoped authorization, joined/grouped reports,
 HTTP downloads and an ordinary export job. Its public PostgreSQL/auth/HTTP,
-worker retry/local-storage, race, sixteen compiler-rejection and six real-editor
-checks passed milestone 19 acceptance; see the [guide](../../../docs/guides/datatable.md).
+worker retry/local-storage, compiler-rejection and real-editor checks cover them; see the [guide](../../../docs/guides/datatable.md).
 [Member imports](reporting/member_import.go) stream CSV/XLSX uploads into a typed
 row with declared heading codecs, per-row validation and row-numbered failures.
 
 The [WebSocket consumer](realtime/orders.go) binds model-owned rooms, generated
 DTOs, typed event handlers and an injected domain service. Its native middleware
-and WebSocket kernel tests, typed relay/replay, eleven compiler-rejection cases
-and six editor scenarios passed milestone 15 acceptance.
+and WebSocket kernel tests, typed relay/replay, compiler-rejection cases
+and editor scenarios cover it.
 
 The [scheduler consumer](scheduling/reports.go) declares a daily report in an
 explicit business timezone and injects a domain service through the Scheduler
-module. Its kernel, race checks, typed compiler cases and editor probes passed
-milestone 13 acceptance.
+module. Its kernel tests, typed compiler cases and editor probes cover it.
 
 The [recovery HTTP consumer](recovering/routes.go) keeps model/purpose-owned tokens
 in generated bodies and completes reset/verification without logging in.
 [Public link requests](recovering/link_routes.go) compose the framework requester,
-recipient/IP limits and stored-address delivery. Their PostgreSQL/HTTP tests and
-generation passed milestone 10 acceptance. See the [recovery guide](../../../docs/guides/account-recovery.md).
+recipient/IP limits and stored-address delivery. Their PostgreSQL/HTTP tests
+cover them. See the [recovery guide](../../../docs/guides/account-recovery.md).
 
-The [MFA consumer](multifactor/routes.go) now composes encrypted enrollment,
+The [MFA consumer](multifactor/routes.go) composes encrypted enrollment,
 confirmation/recovery disclosure and pending browser/API credential completion.
 Its [PostgreSQL completion cases](multifactor/completion_postgres_test.go) and
-[HTTP cases](multifactor/http_postgres_test.go), together with generation, passed
-milestone 10 acceptance. The [guide](../../../docs/guides/mfa.md)
+[HTTP cases](multifactor/http_postgres_test.go) cover it. The [guide](../../../docs/guides/mfa.md)
 describes transaction, CSRF, secret delivery and failure boundaries.
 
 The [audit consumer](auditqueries/audit_postgres_test.go) checks automatic stored-value history, getters/setters, exact decimals, nested redaction, natural keys, special deletion, rollback, missing storage and bulk/per-row semantics. [Registration and domain code](auditqueries/domain.go) keep the consumer thin; the [audit guide](../../../docs/guides/audit.md) describes its public contracts.
@@ -133,8 +121,7 @@ contract tests](generated_test.go) verify queries, assignment presence, self-own
 IDs, natural keys and retained generated enums. The [catalog model directive](catalog/product.go),
 its [separate enum package](catalog/status/status.go), and the [package graph test](package_graph_test.go)
 exercise typed declarations across package boundaries. Generated model/DTO/config/enum
-outputs and `.foundry-gen.json` manifests remain generator-owned. The lead runs the
-Makefile generation barrier after consumer migration.
+outputs and `.foundry-gen.json` manifests remain generator-owned.
 
 The [configuration test](configuration_test.go) consumes the optional TOML adapter, loading typed scalar/collection settings and applying a typed override with source provenance. Its parser dependency follows the framework's pinned module version.
 
@@ -223,7 +210,7 @@ The [authentication consumer](authenticating/accounts.go) reuses native model
 references and typed queries, shares one provider between guards, checks concrete
 order policies and receives a concrete user in a guarded HTTP handler. Its test
 verifies one hydration per request. Credential adapters in this fixture are test
-inputs; session/token persistence belongs to later milestone 10 slices.
+inputs.
 
 The [session consumer](authenticating/sessions.go) borrows an existing PostgreSQL
 pool and typed model provider. It demonstrates verified issuance, model-owned
@@ -236,28 +223,27 @@ inspect session methods in this consumer workspace. Browser login and CSRF are
 not implemented by this fixture.
 
 
-Recovery models now persist a typed email revision. The `recovering` model's
+Recovery models persist a typed email revision. The `recovering` model's
 ordinary lifecycle hooks initialize it, rotate it when email changes, clear email
 verification and reject a late email change without updated state. Test sources
 cover restoration, direct draft attempts, rollback and concurrent recovery.
-The `authenticating` fixture now also registers typed model permissions and
-captures guard-derived attribution without another provider lookup. These cases passed the complete milestone 10 gate.
+The `authenticating` fixture also registers typed model permissions and
+captures guard-derived attribution without another provider lookup.
 
 
 The `authenticating/composed_routes.go` fixture combines concrete User guards,
 permissions, signed typed Order routes, generated Order queries, resource policies
 and native HTTP handlers. It preserves independent subject/resource types and
-keeps raw payloads out of DTO metadata. Consumer and type/editor acceptance cases passed the milestone 10 gate.
+keeps raw payloads out of DTO metadata.
 
 `multifactor/security.go` composes typed security notices with the existing event
 outbox and account retirement with ordinary generated deletion in one transaction.
-Its rollback/rejection/after-commit tests passed the milestone 10 gate.
+Its rollback/rejection/after-commit tests cover it.
 
 
-The `realtime` consumer now also declares bounded replay, typed relay/acceptance,
+The `realtime` consumer also declares bounded replay, typed relay/acceptance,
 shared local/distributed registry assembly, a trusted HTTP/job publisher, generated
-subject-reference revocation and guarded diagnostics. These additions passed
-milestone 15 verification and consumer review.
+subject-reference revocation and guarded diagnostics.
 
 
 The [mail provider configuration](mailing/testdata/mailers.toml) and its
@@ -267,45 +253,40 @@ environment secrets and safe failover through `application.New`.
 [stored model mail](articles/email_postgres_test.go) use one provider-independent
 message API without manually reading blobs.
 
-Milestone 16 adds [mailing](mailing/welcome.go): typed template data, immediate
+The [mailing consumer](mailing/welcome.go) covers typed template data, immediate
 sending, a foundation mailer module, an ordinary email job declaration and shared
 transactional enqueue, plus a generated recipient DTO using the shared address
-contract. Its five compiler rejections, three editor probes and native module/DTO
-tests passed milestone 16 acceptance.
+contract. Its compiler rejections, editor probes and native module/DTO
+tests cover it.
 
-Milestone 17 adds [notifying](notifying/orders.go): generated input/inbox DTOs,
+The [notifying consumer](notifying/orders.go) covers generated input/inbox DTOs,
 typed model recipient declarations, database/email/private realtime channel
 bindings, captured transaction-aware jobs, and an authenticated inbox accessor.
-Its public PostgreSQL consumer, seven compiler rejections and three real-gopls
-probes passed focused checks and the full native milestone acceptance gate.
+Its public PostgreSQL consumer, compiler rejections and real-gopls
+probes cover it.
 
 
-Milestone 18 adds [profiles](profiles/profile.go): handwritten profile and generated DTO declarations,
+The [profiles consumer](profiles/profile.go) covers handwritten profile and generated DTO declarations,
 image and localized collection policy, typed metadata/settings/translations,
 explicit country seeding, and ORM owner lifecycle cleanup. Its public
-PostgreSQL and race checks, 15 compiler rejections, seven actual-gopls probes and
-the full native milestone gate passed. Parent rollback preserves extension rows
+PostgreSQL checks, compiler rejections and actual-gopls probes cover it. Parent rollback preserves extension rows
 and files; committed force deletion schedules conditional object cleanup.
 
 The [localization fixture](localization/messages.go) declares typed message
 arguments and enum labels and composes validation, permission and HTTP locale
-APIs. Milestone 20 generation, public consumer/race, compiler/editor checks and
-the full native acceptance gate passed. Its [locale preference test](localization/locale_preference_test.go)
+APIs. Its [locale preference test](localization/locale_preference_test.go)
 resolves a subject's locale from the request, a stored preference and
 `Accept-Language` through `i18n.LocaleResolver`.
 
 The [outgoing HTTP fixture](outgoing/client.go) wraps one named client, generated
 request/response DTOs, callback-scoped streaming and the bounded fake transport.
-Its milestone 20 generation, public consumer/race, compiler/editor checks and
-the full native acceptance gate passed.
-## Client contract acceptance
+
+## Client contracts
 
 `clientcontracts` assembles real HTTP, authenticated/presence WebSocket, rendered
 notification, reporting, localization and permission descriptors into the shared
 manifest. It exports OpenAPI and a dependency-free TypeScript module, with strict
-positive/negative type cases and real network interoperability. This milestone
-21 generation, full native verification, strict TypeScript, real HTTP/WebSocket,
-compiler/editor, publication/recovery and relevant race checks passed. See the
+positive/negative type cases and real network interoperability. See the
 [client contract guide](../../../docs/guides/client-contracts.md) for native Node
 and pinned compiler configuration. The root compiler rejection catalogue and
 actual-gopls scenarios also include the public manifest/export APIs.
@@ -333,17 +314,16 @@ startup warnings, portable operation, explicit native errors and required-native
 startup failure in isolated processes. Codec dependencies remain inside Foundry.
 Typed compiler cases cover backend and crop-interest declarations.
 
-The follow-on ORM consumers include `multifactor`, `idempotenthttp`,
+The ORM consumers include `multifactor`, `idempotenthttp`,
 `isolatedhttp` and `teamworkflow`. Their existing tests retain credential
 freshness, transaction/rollback, idempotency, tenant binding, omitted/null/value
 and response assertions. Profiles also exercises the three bounded ORM
-extension-matching functions. Their model directives and obsolete generated files
-have been removed. The `testdata/legacy-model.json` snapshots preserve the legacy
-SQL, reference and extension expectations captured before removal.
+extension-matching functions. The `testdata/legacy-model.json` snapshots hold their
+SQL, reference and extension expectations.
 
 ## Typed model declarations
 
-The root model read, write, pagination, codec, changes and observer examples now
+The root model read, write, pagination, codec, changes and observer examples
 use `models.Users`, `models.WriteRecords` and the other generated model tables.
 The package graph checks typed fields and assignments imported from `catalog`;
 `TestModulePinnedFoundryTool` still exercises retained config generation through
@@ -356,19 +336,13 @@ The route resolvers use `ByColumn`, `ThroughRelation` and
 `ThroughSelectedRelation`, preserving uniqueness, soft-delete visibility and
 retrieval hooks.
 
-The legacy `model_draft` footprint was frozen before replacing its body with an
-assignment-list probe named `model_assignments` in the budget catalogue. The
-other three probe bodies and ceilings are unchanged. 
-
 The root relation, pivot and aggregate PostgreSQL tests use ORM declarations.
 `orm.LoadFrom` and `orm.LoadMissingFrom` carry custom relation limits from their
 query when loading existing parents. Statement counts, duplicate-parent budgets,
-cardinality failures and atomic publication assertions remain intact. Generated
-model directives and ownership manifests remain until the lead's final barrier.
+cardinality failures and atomic publication assertions remain intact.
 
 The existing `make typescript-check` wiring still selects both real client and
-optional form-adapter tests in `clientcontracts`; its public wire artifacts and
-TypeScript sources are unchanged. The lead runs that integration gate.
+optional form-adapter tests in `clientcontracts`.
 
 `reporting.NumericLevelRoutes` exercises `datatable.Routes` with distinct HTTP
 operator and table authority types. The reporting client cohort covers framework
@@ -378,5 +352,5 @@ retain all three checks.
 
 The reporting ticket examples use `http.TicketAuthenticated`, `TicketEndpoint.URL`
 and `datatable.TokenTickets`. Downloads are guarded in manifest 8 and retain the
-actor scope through deferred row loading. `datatable_routes_ticket_actor` now
-rejects another model's token adapter; the existing catalogue count is unchanged.
+actor scope through deferred row loading. `datatable_routes_ticket_actor`
+rejects another model's token adapter.

@@ -94,9 +94,10 @@ Span admission, completion and snapshots do not share one recorder lock:
 admission uses an atomic counter, series live in hash-selected shards whose
 counters are atomic, the recent ring locks individual slots, and snapshots sort
 after releasing every lock. Trace and span IDs come from pooled ChaCha8 streams
-seeded from the operating system's cryptographic source. On an Apple M4 Max
-(3 hot series, default configuration, no exporters) the parallel span benchmark
-measured about 430/195/295/505 ns per span at 1/4/8/16 CPUs (`BenchmarkParallelSpans`).
+seeded from the operating system's cryptographic source. `BenchmarkParallelSpans`
+(`go test -bench ParallelSpans -cpu 1,4,8,16 ./observability`) measures span
+admission across CPU counts with 3 hot series, the default configuration except
+`MaxRecent` 128, and no exporters.
 
 ## Runtime, process and collector metrics
 
