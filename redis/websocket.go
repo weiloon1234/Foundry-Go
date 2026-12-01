@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	driver "github.com/redis/go-redis/v9"
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -198,7 +199,9 @@ func isRedisReply(err error) bool {
 // one sticky connection, reading every reply before the next command is sent.
 // DEL and EVAL are never sent unless MULTI was answered OK, and a pipeline is
 // not used: a pipelined sequence would send them outside any transaction when
-// MULTI is refused.
+// MULTI is refused. A transaction that ends without EXEC sent or DISCARD
+// answered OK leaves the connection inside MULTI, so that connection is removed
+// from the pool instead of being returned to it.
 func loadWithRotation(ctx context.Context, client *driver.Client, program websocketProgram, keys []string, args []any) (any, error) {
 	conn := client.Conn()
 	defer conn.Close()
@@ -208,13 +211,20 @@ func loadWithRotation(ctx context.Context, client *driver.Client, program websoc
 		}
 		return nil, err
 	}
+	open := true
+	defer func() {
+		if open {
+			discardConnection(conn)
+		}
+	}()
 	if err := conn.Do(ctx, "del", program.epochKey).Err(); err != nil {
-		return refusedQueue(ctx, conn, err)
+		return refusedQueue(ctx, conn, err, &open)
 	}
 	if err := conn.Eval(ctx, program.source, keys, args...).Err(); err != nil {
-		return refusedQueue(ctx, conn, err)
+		return refusedQueue(ctx, conn, err, &open)
 	}
-	replies, err := conn.Do(ctx, "exec").Slice() // after EXEC is sent no transaction is open, whatever the reply
+	open = false // after EXEC is sent no transaction is open, whatever the reply
+	replies, err := conn.Do(ctx, "exec").Slice()
 	switch {
 	case err == nil:
 		return execReplies(replies)
@@ -226,14 +236,27 @@ func loadWithRotation(ctx context.Context, client *driver.Client, program websoc
 }
 
 // refusedQueue ends a transaction whose DEL or EVAL was refused at queue time:
-// a Redis refusal sends DISCARD (best effort) and is a definite refusal; any
-// other error is returned as it is.
-func refusedQueue(ctx context.Context, conn *driver.Conn, err error) (any, error) {
+// a Redis refusal sends DISCARD and is a definite refusal, and only a DISCARD
+// answered OK closes the transaction (open stays set otherwise); any other
+// error is returned as it is.
+func refusedQueue(ctx context.Context, conn *driver.Conn, err error, open *bool) (any, error) {
 	if !isRedisReply(err) {
+		*open = false // go-redis has already removed a connection that failed with anything but a Redis reply
 		return nil, err
 	}
-	_ = conn.Do(ctx, "discard").Err()
+	if conn.Do(ctx, "discard").Err() == nil {
+		*open = false
+	}
 	return scriptLoadRefused{err}, nil
+}
+
+// discardConnection removes the sticky connection from the pool: go-redis keeps
+// a connection after a Redis error reply but removes it after a timeout, and a
+// write past its deadline fails at once, so the PING is never sent.
+func discardConnection(conn *driver.Conn) {
+	ctx, cancel := context.WithDeadline(context.Background(), time.Unix(0, 0))
+	defer cancel()
+	_ = conn.Do(ctx, "ping").Err()
 }
 
 // execReplies reads the replies of an executed block: element 0 is the DEL's
@@ -621,7 +644,8 @@ func historyResult(key websocket.ClusterKey, request websocket.HistoryRequest, r
 	case len(reply.Entries) > request.Policy.Messages:
 		return invalid("Redis WebSocket history exceeds its count bound")
 	}
-	result := websocket.HistoryResult{Epoch: reply.Epoch, Verdict: websocket.ResumeVerdict(reply.Verdict), ScopeRevision: reply.ScopeRev, WholeRevision: reply.WholeRev}
+	verdict := websocket.ResumeVerdict(reply.Verdict)
+	result := websocket.HistoryResult{Epoch: reply.Epoch, Verdict: verdict, ScopeRevision: reply.ScopeRev, WholeRevision: reply.WholeRev}
 	if reply.Head != "" {
 		head, err := model.ParseID[websocket.Publication](reply.Head)
 		if err != nil || head.String() != reply.Head {
@@ -641,6 +665,15 @@ func historyResult(key websocket.ClusterKey, request websocket.HistoryRequest, r
 		}
 		previous = entry.Rev
 		result.Entries = append(result.Entries, websocket.HistoryEntry{MessageID: id, Revision: entry.Rev, Frame: []byte(entry.Frame)})
+	}
+	if last := len(result.Entries) - 1; last >= 0 {
+		newest := result.Entries[last]
+		if newest.Revision > max(reply.ScopeRev, reply.WholeRev) {
+			return invalid("Redis WebSocket history entry is newer than the scope revisions")
+		}
+		if (!request.Scope.HasRoom || verdict == websocket.ResumeAccepted) && (newest.MessageID != result.Head || newest.Revision != reply.ScopeRev) {
+			return invalid("Redis WebSocket history head contradicts its newest entry")
+		}
 	}
 	return result, nil
 }

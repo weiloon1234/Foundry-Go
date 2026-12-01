@@ -306,3 +306,30 @@ func TestWebSocketClientNeverRetriesAStateMutation(t *testing.T) {
 		t.Fatalf("the Redis client is built with MaxRetries %d", got)
 	}
 }
+
+func TestAppendPreflightsEveryWriteCommandPhaseBSends(t *testing.T) {
+	text := string(websocketScript)
+	start := strings.Index(text, "-- Phase B.")
+	end := strings.Index(text, "-- history: a fresh read")
+	if start < 0 || end < start {
+		t.Fatal("phase B markers not found")
+	}
+	checked := map[string]bool{}
+	for _, match := range regexp.MustCompile(`redis\.acl_check_cmd\('([A-Z]+)', ([a-z_]+)`).FindAllStringSubmatch(text, -1) {
+		checked[match[1]] = true
+	}
+	sent := map[string]bool{}
+	for _, match := range regexp.MustCompile(`redis\.call\('([A-Z]+)'`).FindAllStringSubmatch(text[start:end], -1) {
+		sent[match[1]] = true
+	}
+	for command := range sent {
+		if !checked[command] {
+			t.Fatalf("phase B sends %s without preflighting it", command)
+		}
+	}
+	for _, scoped := range []string{"'PEXPIRE', connections", "'PEXPIRE', metadata", "'HSET', metadata", "'ZREM', index", "'PEXPIRE', index", "'DEL', index"} {
+		if !strings.Contains(text, "redis.acl_check_cmd("+scoped) {
+			t.Fatalf("no preflight of %s", scoped)
+		}
+	}
+}

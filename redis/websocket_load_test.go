@@ -408,6 +408,7 @@ func TestHistoryAnswersAreValidatedAgainstTheirRequest(t *testing.T) {
 	}
 	scope := ws.Scope{Channel: "orders"}
 	fresh, resume := ws.HistoryRequest{Scope: scope, Policy: policy, Count: 2}, ws.HistoryRequest{Scope: scope, Policy: policy, Resume: one}
+	room := ws.HistoryRequest{Scope: ws.Scope{Channel: "orders", Room: "7", HasRoom: true}, Policy: policy, Count: 2}
 	valid := []struct {
 		request ws.HistoryRequest
 		reply   string
@@ -418,6 +419,8 @@ func TestHistoryAnswersAreValidatedAgainstTheirRequest(t *testing.T) {
 		{resume, reply(scriptedEpoch, 1, two, 5, 5, entry(two, 5))},
 		{resume, reply(scriptedEpoch, 2, ws.MessageID{}, 0, 0)},
 		{resume, reply(scriptedEpoch, 3, two, 5, 5)},
+		{room, reply(scriptedEpoch, 0, one, 4, 9, entry(one, 4), entry(two, 9))},
+		{room, reply(scriptedEpoch, 0, ws.MessageID{}, 0, 9, entry(two, 9))},
 	}
 	for i, test := range valid {
 		var wire websocketReply
@@ -447,6 +450,11 @@ func TestHistoryAnswersAreValidatedAgainstTheirRequest(t *testing.T) {
 		{"entries not ascending", fresh, reply(scriptedEpoch, 0, two, 5, 5, entry(one, 5), entry(two, 5))},
 		{"a zero revision", fresh, reply(scriptedEpoch, 0, two, 5, 5, entry(one, 0))},
 		{"an id that is not canonical", fresh, strings.Replace(reply(scriptedEpoch, 0, two, 5, 5, entry(one, 1)), one.String(), strings.ToUpper(one.String()), 1)},
+		{"a head that is not the newest entry", fresh, reply(scriptedEpoch, 0, one, 5, 5, entry(one, 4), entry(two, 5))},
+		{"a scope revision that is not the newest entry's", fresh, reply(scriptedEpoch, 0, two, 6, 6, entry(one, 4), entry(two, 5))},
+		{"an accepted resume whose head is not the newest entry", resume, reply(scriptedEpoch, 1, one, 5, 5, entry(two, 5))},
+		{"an accepted resume whose revision is not the newest entry's", resume, reply(scriptedEpoch, 1, two, 6, 6, entry(two, 5))},
+		{"an entry newer than both scope revisions", room, reply(scriptedEpoch, 0, one, 4, 8, entry(one, 4), entry(two, 9))},
 		{"an empty frame", fresh, reply(scriptedEpoch, 0, two, 5, 5, strings.Replace(entry(one, 1), `"{}"`, `""`, 1))},
 	}
 	for _, test := range invalid {

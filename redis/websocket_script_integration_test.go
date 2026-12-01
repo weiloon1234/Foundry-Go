@@ -984,3 +984,24 @@ func commandCalls(t *testing.T, raw *driver.Client) map[string]int64 {
 	}
 	return out
 }
+
+func TestRedisWebSocketRefusedLoadWithARefusedDiscardNeverLeavesAConnectionInsideMulti(t *testing.T) {
+	f := newHistoryFixture(t, true)
+	ctx := t.Context()
+	user := f.restricted([]string{"del", "discard"}, true)
+	installVariant(user.backend, f.key.String(), true, "no-discard-"+rand.Text())
+	request := publishRequest(t, f.key, room1)
+	request.Policy = historyPolicy3
+	_, err := user.backend.WebSocketPublish(ctx, f.key, request)
+	if err == nil || !ws.NotPublished(err) || !errors.Is(err, fault.Conflict) {
+		t.Fatalf("a refused load is a definite refusal: %v", err)
+	}
+	if names := user.recorder.names(); !slices.Equal(names, []string{"evalsha", "multi", "del", "discard", "ping"}) {
+		t.Fatalf("sent %v: after a refused DISCARD the adapter ends the connection with a PING on an expired deadline", names)
+	}
+	for i := 0; i <= int(f.config.MaxConnections); i++ {
+		if reply, err := user.client.raw.Ping(ctx).Result(); err != nil || reply != "PONG" {
+			t.Fatalf("call %d on the same client answered %q, %v", i, reply, err)
+		}
+	}
+}

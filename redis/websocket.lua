@@ -60,7 +60,7 @@ end
 -- A call that creates metadata starts a new namespace: the epoch of any earlier
 -- one is removed after every check that can refuse above and before the epoch is
 -- read, so a restarted revision counter never shares an epoch with the old one.
--- This is the preamble's only write; it can only move state toward absent.
+-- It can only move state toward absent.
 if history and not previous then redis.call('DEL', epoch_key) end
 local expiry = now + limits.ttl
 local changed = not previous
@@ -283,14 +283,20 @@ local function append_command()
     local order, deadlines, data, info = scope_keys(request.scope)
     local index = base .. ':scopes:' .. request.channel
     -- Redis 7 checks permissions without executing a command. Scripts have no
-    -- rollback, so every command phase B sends is preflighted here.
+    -- rollback, so each command phase B sends is preflighted once, on the key it
+    -- is most narrowly applied to: the first scope key of its kind, the index, the
+    -- epoch, metadata or connections. This assumes the keys of a namespace are
+    -- granted by one pattern, as the deploy tooling renders (a prefix).
     if type(redis.acl_check_cmd) ~= 'function' or not redis.acl_check_cmd('PUBLISH', topic, 'x')
-        or not redis.acl_check_cmd('ZADD', order, '1', 'x') or not redis.acl_check_cmd('ZADD', deadlines, '1', 'x')
-        or not redis.acl_check_cmd('HSET', data, 'x', 'x') or not redis.acl_check_cmd('HSET', info, 'x', 'x')
-        or not redis.acl_check_cmd('HSET', epoch_key, 'x', 'x') or not redis.acl_check_cmd('ZADD', index, '1', 'x')
-        or not redis.acl_check_cmd('ZREM', order, 'x') or not redis.acl_check_cmd('HDEL', data, 'x')
-        or not redis.acl_check_cmd('PEXPIRE', order, '1') or not redis.acl_check_cmd('PEXPIRE', epoch_key, '1')
-        or not redis.acl_check_cmd('DEL', order) or not redis.acl_check_cmd('DEL', epoch_key) then return {-7} end
+        or not redis.acl_check_cmd('ZADD', order, '1', 'x') or not redis.acl_check_cmd('ZADD', index, '1', 'x')
+        or not redis.acl_check_cmd('ZREM', order, 'x') or not redis.acl_check_cmd('ZREM', index, 'x')
+        or not redis.acl_check_cmd('HSET', data, 'x', 'x') or not redis.acl_check_cmd('HSET', epoch_key, 'x', 'x')
+        or not redis.acl_check_cmd('HSET', metadata, 'x', 'x') or not redis.acl_check_cmd('HDEL', data, 'x')
+        or not redis.acl_check_cmd('PEXPIRE', order, '1') or not redis.acl_check_cmd('PEXPIRE', index, '1')
+        or not redis.acl_check_cmd('PEXPIRE', epoch_key, '1') or not redis.acl_check_cmd('PEXPIRE', metadata, '1')
+        or not redis.acl_check_cmd('PEXPIRE', connections, '1')
+        or not redis.acl_check_cmd('DEL', order) or not redis.acl_check_cmd('DEL', index)
+        or not redis.acl_check_cmd('DEL', epoch_key) then return {-7} end
     local epoch, epoch_damaged = epoch_state()
     local settings = replay_settings()
     local state = scope_state(request.scope, epoch, settings)
@@ -477,7 +483,7 @@ redis.call('ZREMRANGEBYSCORE', connections, '-inf', now)
 if request.op == 'check' then
     if history then
         -- The fan-out topic must be publishable: a Redis user that cannot publish
-        -- stops a hub at its start. Nothing is written before this answer.
+        -- stops a hub at its start.
         if not topic_valid(ARGV[6]) then return {-1} end
         if type(redis.acl_check_cmd) ~= 'function' or not redis.acl_check_cmd('PUBLISH', ARGV[6], 'x') then return {-7} end
     end
