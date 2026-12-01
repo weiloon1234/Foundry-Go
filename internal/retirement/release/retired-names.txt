@@ -702,6 +702,7 @@ http/pagination	authenticatedPageEndpoint.WithAuthorization
 http/pagination	authenticatedPageEndpoint.WithPermissions
 http/pagination	authenticatedPageEndpoint.WithScopes
 imaging	Format.CanDecode
+infrastructure	RealtimeConnectionSettingsClusterConfigKeySet.ExcludeRemoteConnections
 jobs	DefaultOverlapOptions
 jobs	LegacyEnvelope
 metadata	DefineValue
@@ -758,3 +759,4 @@ validation	BeforeOrEqualField
 validation	Field.Rules
 validation	Rule.Check
 websocket	ClusterBackend.WebSocketAppend
+websocket	ClusterConfig.ExcludeRemoteConnections

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.60.0 — 2026-12-01
 
 - Breaking: `websocket.ClusterConfig.ExcludeRemoteConnections` is removed. `ExceptConnection` and
   `RelayToOthers` always carry the excluded connection in the fan-out envelope, so one rule covers a
@@ -32,7 +32,7 @@
   blueprint) and the dated release narratives from the master blueprint and `docs/compatibility.md`.
   The deploy seam documents under `tools/deploy/tests` stay. They remain in git history; tag `v0.59.1` is the last tree that carries them.
 
-## v0.59.1 — 2026-12-02
+## v0.59.1 — 2026-12-01
 
 - Breaking for clients generated with v0.59.0: the twelve realtime runtime types that v0.59.0 exported
   without a prefix carry the `Realtime` prefix: `FollowOptions` is `RealtimeFollowOptions`,
