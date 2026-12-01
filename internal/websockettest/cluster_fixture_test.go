@@ -7,7 +7,6 @@ import (
 	"time"
 
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
-	"github.com/weiloon1234/Foundry-Go/model"
 	ws "github.com/weiloon1234/Foundry-Go/websocket"
 )
 
@@ -66,32 +65,6 @@ func (r *historyRig) broadcast(text string) ws.MessageID {
 
 func (r *historyRig) scope(roomID string) ws.Scope {
 	return ws.Scope{Channel: r.orders.ID(), Room: roomID, HasRoom: true}
-}
-
-// zero is the replay count that makes a subscribe start live from now.
-var zero = 0
-
-// resume subscribes with a resume position and waits for the answer.
-func (p *peer) resume(t *testing.T, id ws.RequestID, channel ws.ChannelID, roomID *string, position ws.MessageID) ws.Response {
-	t.Helper()
-	p.send(t, ws.Request{Action: ws.Subscribe, ID: id, Channel: channel, Room: roomID, Resume: &position})
-	return p.next(t, ws.Subscribed)
-}
-
-// expectEvent reads the next event and checks its id and replayed marker.
-func (p *peer) expectEvent(t *testing.T, id ws.MessageID, replayed bool) {
-	t.Helper()
-	frame := p.next(t, ws.EventResponse)
-	if frame.MessageID != id || frame.Replayed != replayed {
-		t.Fatalf("event %s replayed=%v, want %s replayed=%v", frame.MessageID, frame.Replayed, id, replayed)
-	}
-}
-
-func newMessageID(t *testing.T) ws.MessageID {
-	t.Helper()
-	id, err := model.NewIDAt[ws.Publication](time.Now())
-	must(t, err)
-	return id
 }
 
 // recorded returns a copy of the n-th fan-out envelope the authority published.

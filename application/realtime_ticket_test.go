@@ -122,7 +122,7 @@ func TestRealtimeTicketsAuthenticateBrowserSocketsUntilRevocation(t *testing.T) 
 		if err := c.Send(dial, websocket.Request{Version: websocket.ProtocolVersion, Action: websocket.Subscribe, ID: id, Channel: "inbox", Room: &room}); err != nil {
 			t.Fatal(err)
 		}
-		if reply, err := c.Receive(dial); err != nil || reply.Type != websocket.Subscribed {
+		if reply, err := c.Receive(dial); err != nil || reply.Type != websocket.Subscribed || reply.Status != websocket.SubscriptionFresh {
 			t.Fatal("owned room was not joined", reply, err)
 		}
 	}

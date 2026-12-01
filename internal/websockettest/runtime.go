@@ -2,8 +2,11 @@ package websockettest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,12 +24,10 @@ import (
 
 // Run requires real Redis pub/sub and atomic membership/history operations.
 // Every case receives its own bounded namespace; no shared data is enumerated.
+// A history publication is one adapter call, so the duplicate-envelope technique
+// of duplicateBackend applies only to channels without history (RunHistory).
 func Run(t *testing.T, b ws.ClusterBackend, namespace keyspace.Namespace) {
-	config := func(suffix string) ws.ClusterConfig {
-		n := namespace
-		n.Environment += "-" + suffix
-		return ws.DefaultClusterConfig(n)
-	}
+	config := suffixedConfig(namespace)
 	t.Run("fanout_replay_and_relay", func(t *testing.T) {
 		joined := make(chan ws.ConnectionID, 8)
 		channel := ws.Public[RoomOwner]("chat", ws.DefineRooms(foundryhttp.IntegerPath[int64]())).WithReplay(ws.ReplayConfig{Messages: 3, Bytes: 4096, TTL: time.Second}).WithHooks(ws.Hooks[int64, ws.Anonymous]{Joined: func(_ context.Context, m ws.MessageContext[int64, ws.Anonymous]) error {
@@ -37,9 +38,8 @@ func Run(t *testing.T, b ws.ClusterBackend, namespace keyspace.Namespace) {
 		incoming := ws.DefineIncoming(channel, "relay", textContract[Payload]()).AcknowledgeAccepted()
 		r := registry(t, ws.Register(channel, outgoing.Registration(), incoming.Relay(outgoing)))
 		cluster := config("fanout")
-		duplicate := duplicateBackend{b}
-		first, second := serve(t, r, nil, duplicate, cluster), serve(t, r, nil, duplicate, cluster)
-		publisher, err := ws.NewPublisher(r, localConfig(), duplicate, cluster)
+		first, second := serve(t, r, nil, b, cluster), serve(t, r, nil, b, cluster)
+		publisher, err := ws.NewPublisher(r, localConfig(), b, cluster)
 		must(t, err)
 		t.Cleanup(func() { must(t, publisher.Close(context.Background())) })
 		a, c := first.dial(t, false), second.dial(t, false)
@@ -465,4 +465,837 @@ func (s *cleanupWaitStream) Close(ctx context.Context) error {
 	err := s.backend.hub.Stop(ctx)
 	s.backend.result <- err
 	return safeerror.Join("operation failed", err, s.Stream.Close(ctx))
+}
+
+func suffixedConfig(namespace keyspace.Namespace) func(string) ws.ClusterConfig {
+	return func(suffix string) ws.ClusterConfig {
+		n := namespace
+		n.Environment += "-" + suffix
+		return ws.DefaultClusterConfig(n)
+	}
+}
+
+// Levers are the backend-specific controls the history cases cannot take
+// through the public API. A backend supplies both; neither restarts, flushes or
+// reconfigures anything shared.
+type Levers struct {
+	// Rotate makes the namespace's incarnation change the way a script-cache load
+	// does: every scope of the key's namespace reads as absent and the next append
+	// starts a new epoch.
+	Rotate func(t *testing.T, key ws.ClusterKey)
+	// Age makes the retained history of scope older than ttl, the policy TTL of its
+	// channel. A fake sets the deadlines in the past; a real server waits.
+	Age func(t *testing.T, key ws.ClusterKey, scope ws.Scope, ttl time.Duration)
+}
+
+// RunHistory runs the retained-history and resume cases against any backend.
+// Every case has its own namespace and channel names, so a backend that keeps one
+// state for the whole run (the fake) and one that scopes keys by namespace (Redis)
+// see the same case alike. The cases use Run's helpers; the backend needs no
+// presence quotas or lease expiry.
+func RunHistory(t *testing.T, b ws.ClusterBackend, namespace keyspace.Namespace, levers Levers) {
+	if levers.Rotate == nil || levers.Age == nil {
+		t.Fatal("history cases need both levers")
+	}
+	config := suffixedConfig(namespace)
+	newCase := func(t *testing.T, name string, replay ws.ReplayConfig, mutate func(*ws.ClusterConfig)) *historyCase {
+		return newHistoryCase(t, b, config(name), levers, name, replay, true, mutate)
+	}
+	t.Run("history_resume_on_the_other_instance", func(t *testing.T) {
+		hc := newCase(t, "resume", defaultHistory, nil)
+		first, second, standalone := hc.serve(), hc.serve(), hc.publisher()
+		p := first.dial(t, false)
+		p.subscribe(t, "a", hc.orders.ID(), room("1"), &zero)
+		e1 := hc.publish(standalone, 1, "one")
+		p.expectEvent(t, e1, false)
+		e2 := hc.publish(second.hub, 1, "two")
+		p.expectEvent(t, e2, false)
+		p.close()
+		eventually(t, func() bool { return first.hub.Snapshot().Connections == 0 })
+		// Missed while disconnected: one event through a standalone publisher, one
+		// through the other instance. The client resumes on the other instance.
+		e3, e4 := hc.publish(standalone, 1, "three"), hc.publish(second.hub, 1, "four")
+		q := second.dial(t, false)
+		answer := q.resume(t, "r", hc.orders.ID(), room("1"), e2)
+		if answer.Status != ws.SubscriptionResumed || answer.Head != e4 {
+			t.Fatal("resume was not proven on the other instance", answer.Status, answer.Head)
+		}
+		q.expectEvent(t, e3, true)
+		q.expectEvent(t, e4, true)
+		e5 := hc.publish(first.hub, 1, "live")
+		q.expectEvent(t, e5, false)
+		q.barrier(t, hc.orders.ID(), room("1")) // no duplicate or resync is queued
+		if s := second.hub.Snapshot(); s.Resumed != 1 || s.ResumeReplayed != 2 || s.Resyncs.Total() != 0 {
+			t.Fatal("resume counters differ from the outcome", s.Resumed, s.ResumeReplayed, s.Resyncs)
+		}
+	})
+	t.Run("history_every_resync_reason_reachable_through_the_public_api", func(t *testing.T) {
+		hc := newCase(t, "reasons", defaultHistory, nil)
+		first, second := hc.serve(), hc.serve()
+		e1, e2 := hc.publish(first.hub, 1, "one"), hc.publish(first.hub, 1, "two")
+		if got := hc.probe(second, hc.orders.ID(), room("1"), newMessageID(t)); got.answer.Status != ws.SubscriptionResync || got.answer.Head != e2 || len(got.events) != 0 {
+			t.Fatal("an unknown id must answer resync with the scope's head and no replay", got.answer.Status, got.answer.Head)
+		}
+		if got := hc.probe(second, hc.orders.ID(), room("2"), e1); got.answer.Status != ws.SubscriptionResync || !got.answer.Head.IsZero() {
+			t.Fatal("a position of another room must answer resync", got.answer.Status)
+		}
+		if got := hc.probe(second, hc.plain.ID(), room("1"), e1); got.answer.Status != ws.SubscriptionResync {
+			t.Fatal("a channel without history never proves a position", got.answer.Status)
+		}
+		broadcast := hc.broadcast(first.hub, "all")
+		if got := hc.probe(second, hc.orders.ID(), room("1"), e2); got.answer.Status != ws.SubscriptionResync {
+			t.Fatal("a broadcast after the position must answer resync", got.answer.Status)
+		}
+		if got := hc.probe(second, hc.orders.ID(), nil, broadcast); got.answer.Status != ws.SubscriptionResumed {
+			t.Fatal("a whole-channel resume ignores broadcasts of its own", got.answer.Status)
+		}
+		s := second.hub.Snapshot()
+		if s.Resumed != 1 || s.Resyncs.NotRetained != 2 || s.Resyncs.NoHistory != 1 || s.Resyncs.Broadcast != 1 || s.Resyncs.Total() != 4 {
+			t.Fatal("reason counters differ from the outcomes", s.Resumed, s.Resyncs)
+		}
+	})
+	t.Run("history_replay_over_the_connection_budget_answers_resync_and_keeps_the_connection", func(t *testing.T) {
+		// The replay count always fits the outbound queue (construction checks it), so
+		// the budget that a replay can exceed is the queued bytes: every hub of the
+		// case queues at most 8 KiB per connection, and 40 frames are about 18 KiB.
+		hc := newCase(t, "budget", ws.ReplayConfig{Messages: 40, Bytes: 32 << 10, TTL: time.Minute}, nil)
+		hc.local.MaxFrameBytes, hc.local.MaxQueuedBytes, hc.local.Payload.Bytes, hc.local.MaxPresenceMembers = 8192, 8192, 2048, 4
+		first, second := hc.serve(), hc.serve()
+		var ids []ws.MessageID
+		for i := range 40 {
+			ids = append(ids, hc.publish(first.hub, 1, strings.Repeat("p", 300)+fmt.Sprint(i)))
+		}
+		q := second.dial(t, false)
+		if answer := q.resume(t, "big", hc.orders.ID(), room("1"), ids[0]); answer.Status != ws.SubscriptionResync {
+			t.Fatal("a replay over the budget must answer resync", answer.Status)
+		}
+		live := hc.publish(first.hub, 1, "live")
+		q.expectEvent(t, live, false) // the subscription exists, live from now, and nothing was replayed
+		if s := second.hub.Snapshot(); s.Resyncs.Budget != 1 || s.Resyncs.Total() != 1 || s.Connections != 1 || s.SlowConsumers != 0 {
+			t.Fatal("the budget resync disconnected or was miscounted", s)
+		}
+	})
+	t.Run("history_concurrent_publishers_keep_one_order_for_every_subscriber", func(t *testing.T) {
+		hc := newCase(t, "order", ws.ReplayConfig{Messages: 48, Bytes: 64 << 10, TTL: time.Minute}, nil)
+		first, second, third := hc.serve(), hc.serve(), hc.serve()
+		sources := []ws.PublisherSource{first.hub, second.hub, hc.publisher(), hc.publisher()}
+		a, c := first.dial(t, false), second.dial(t, false)
+		a.subscribe(t, "a", hc.orders.ID(), room("1"), &zero)
+		c.subscribe(t, "c", hc.orders.ID(), room("1"), &zero)
+		const each = 6
+		var wg sync.WaitGroup
+		for _, source := range sources {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range each {
+					if _, err := ws.Publish(t.Context(), source, hc.orders, int64(1), hc.out, Payload{"x"}); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		collect := func(p *peer) []ws.MessageID {
+			var ids []ws.MessageID
+			for range len(sources) * each {
+				ids = append(ids, p.next(t, ws.EventResponse).MessageID)
+			}
+			return ids
+		}
+		got := [][]ws.MessageID{collect(a), collect(c)}
+		if !slices.Equal(got[0], got[1]) {
+			t.Fatal("two subscribers saw different orders")
+		}
+		// That one order is the order the history keeps: a resume from the first
+		// event replays the rest in it.
+		replayed := hc.probe(third, hc.orders.ID(), room("1"), got[0][0])
+		if replayed.answer.Status != ws.SubscriptionResumed || !slices.Equal(replayed.ids(), got[0][1:]) {
+			t.Fatal("the retained history is not in the order subscribers saw", replayed.answer.Status)
+		}
+		a.barrier(t, hc.orders.ID(), room("1"))
+		c.barrier(t, hc.orders.ID(), room("1"))
+		if first.hub.Snapshot().Resyncs.Total()+second.hub.Snapshot().Resyncs.Total() != 0 {
+			t.Fatal("concurrent publishers caused a resync")
+		}
+	})
+	t.Run("history_trimming_by_count_answers_resync_and_never_trims_another_room", func(t *testing.T) {
+		hc := newCase(t, "trimcount", ws.ReplayConfig{Messages: 3, Bytes: 16 << 10, TTL: time.Minute}, nil)
+		first, second := hc.serve(), hc.serve()
+		var e []ws.MessageID
+		for i := range 5 {
+			e = append(e, hc.publish(first.hub, 1, fmt.Sprint("event-", i)))
+		}
+		for i, want := range []bool{false, false, true} { // e0 and e1 were trimmed, e2 is retained
+			got := hc.probe(second, hc.orders.ID(), room("1"), e[i])
+			if (got.answer.Status == ws.SubscriptionResumed) != want {
+				t.Fatalf("position e%d: status %s", i, got.answer.Status)
+			}
+			if want && !slices.Equal(got.ids(), e[3:]) {
+				t.Fatal("count trim replayed the wrong events")
+			}
+		}
+		var other []ws.MessageID
+		for i := range 6 { // traffic in room 2 trims room 2 only
+			other = append(other, hc.publish(first.hub, 2, fmt.Sprint("other-", i)))
+		}
+		if got := hc.probe(second, hc.orders.ID(), room("1"), e[2]); got.answer.Status != ws.SubscriptionResumed || !slices.Equal(got.ids(), e[3:]) {
+			t.Fatal("another room's traffic evicted this room's history", got.answer.Status)
+		}
+		if got := hc.probe(second, hc.orders.ID(), room("2"), other[0]); got.answer.Status != ws.SubscriptionResync {
+			t.Fatal("room 2 did not trim by count", got.answer.Status)
+		}
+	})
+	t.Run("history_trimming_by_bytes_answers_resync", func(t *testing.T) {
+		// A frame is about 570 bytes: two fit in 1500 bytes and three do not, while
+		// the count bound of 8 never applies.
+		hc := newCase(t, "trimbytes", ws.ReplayConfig{Messages: 8, Bytes: 1500, TTL: time.Minute}, nil)
+		first, second := hc.serve(), hc.serve()
+		var e []ws.MessageID
+		for range 4 {
+			e = append(e, hc.publish(first.hub, 1, strings.Repeat("b", 400)))
+		}
+		if got := hc.probe(second, hc.orders.ID(), room("1"), e[1]); got.answer.Status != ws.SubscriptionResync {
+			t.Fatal("the byte budget kept three frames", got.answer.Status)
+		}
+		if got := hc.probe(second, hc.orders.ID(), room("1"), e[2]); got.answer.Status != ws.SubscriptionResumed || !slices.Equal(got.ids(), e[3:]) {
+			t.Fatal("byte trim kept the wrong events", got.answer.Status)
+		}
+	})
+	t.Run("history_trimming_by_time_and_an_idle_scope_answer_resync_and_the_next_event_is_live", func(t *testing.T) {
+		ttl := time.Second // the shortest a real server is asked to wait for
+		hc := newCase(t, "trimtime", ws.ReplayConfig{Messages: 8, Bytes: 16 << 10, TTL: ttl}, nil)
+		first, second := hc.serve(), hc.serve()
+		p := first.dial(t, false)
+		p.subscribe(t, "live", hc.orders.ID(), room("1"), &zero)
+		e1, e2 := hc.publish(second.hub, 1, "one"), hc.publish(second.hub, 1, "two")
+		p.expectEvent(t, e1, false)
+		p.expectEvent(t, e2, false)
+		hc.levers.Age(t, hc.key(), hc.scope("1"), ttl)
+		if got := hc.probe(second, hc.orders.ID(), room("1"), e2); got.answer.Status != ws.SubscriptionResync || !got.answer.Head.IsZero() {
+			t.Fatal("a scope whose entries expired retains nothing", got.answer.Status, got.answer.Head)
+		}
+		e3 := hc.publish(second.hub, 1, "after the idle period")
+		p.expectEvent(t, e3, false)
+		p.barrier(t, hc.orders.ID(), room("1")) // the cold-start frame gave no resync
+		if first.hub.Snapshot().Resyncs.Total() != 0 {
+			t.Fatal("the first event after an idle period resynced a live subscriber")
+		}
+		if got := hc.probe(second, hc.orders.ID(), room("1"), e3); got.answer.Status != ws.SubscriptionResumed || len(got.events) != 0 {
+			t.Fatal("the next append did not restore resume", got.answer.Status)
+		}
+	})
+	t.Run("history_scope_cap_evicts_a_whole_scope_and_a_broadcast_watermark_outlives_it", func(t *testing.T) {
+		capped := func(c *ws.ClusterConfig) { c.MaxHistoryScopes = 2 }
+		hc := newCase(t, "cap", defaultHistory, capped)
+		first, second := hc.serve(), hc.serve()
+		r1 := hc.publish(first.hub, 1, "one")
+		tick()
+		r2 := hc.publish(first.hub, 2, "two")
+		tick()
+		r3 := hc.publish(first.hub, 3, "three")
+		for _, c := range []struct {
+			room     string
+			position ws.MessageID
+			want     ws.SubscriptionStatus
+		}{{"1", r1, ws.SubscriptionResync}, {"2", r2, ws.SubscriptionResumed}, {"3", r3, ws.SubscriptionResumed}} {
+			if got := hc.probe(second, hc.orders.ID(), room(c.room), c.position); got.answer.Status != c.want {
+				t.Fatalf("room %s after the cap: status %s, want %s", c.room, got.answer.Status, c.want)
+			}
+		}
+		if first.hub.Snapshot().HistoryEvictions != 1 {
+			t.Fatal("the publishing process did not count the eviction")
+		}
+
+		// The whole-channel scope is the oldest scope when a third scope arrives and
+		// is evicted whole; the broadcast it carried still blocks a room resume
+		// from before it, because the watermark does not live in the scope.
+		whole := newCase(t, "capwhole", defaultHistory, capped)
+		first, second = whole.serve(), whole.serve()
+		e1 := whole.publish(first.hub, 1, "one")
+		tick()
+		broadcast := whole.broadcast(first.hub, "all")
+		tick()
+		e1b := whole.publish(first.hub, 1, "refresh the room's scope")
+		tick()
+		whole.publish(first.hub, 2, "evicts the whole-channel scope")
+		if first.hub.Snapshot().HistoryEvictions != 1 {
+			t.Fatal("the whole-channel scope was not the one evicted")
+		}
+		if got := whole.probe(second, whole.orders.ID(), nil, broadcast); got.answer.Status != ws.SubscriptionResync {
+			t.Fatal("an evicted whole-channel scope resumed", got.answer.Status)
+		}
+		if got := whole.probe(second, whole.orders.ID(), room("1"), e1); got.answer.Status != ws.SubscriptionResync {
+			t.Fatal("a room resume from before a broadcast was accepted once the broadcast's scope was evicted", got.answer.Status)
+		}
+		if got := whole.probe(second, whole.orders.ID(), room("1"), e1b); got.answer.Status != ws.SubscriptionResumed {
+			t.Fatal("a room resume from after the broadcast was refused", got.answer.Status)
+		}
+	})
+	t.Run("history_a_broadcast_after_a_room_position_blocks_room_resume_until_a_newer_room_event", func(t *testing.T) {
+		hc := newCase(t, "broadcast", defaultHistory, nil)
+		first, second := hc.serve(), hc.serve()
+		hc.publish(first.hub, 1, "one")
+		e2 := hc.publish(first.hub, 1, "two")
+		broadcast := hc.broadcast(first.hub, "all")
+		if got := hc.probe(second, hc.orders.ID(), room("1"), e2); got.answer.Status != ws.SubscriptionResync {
+			t.Fatal("a broadcast after the position was not a resync", got.answer.Status)
+		}
+		if got := hc.probe(second, hc.orders.ID(), nil, broadcast); got.answer.Status != ws.SubscriptionResumed {
+			t.Fatal("the whole-channel position at the broadcast was refused", got.answer.Status)
+		}
+		e3 := hc.publish(first.hub, 1, "three")
+		if got := hc.probe(second, hc.orders.ID(), room("1"), e3); got.answer.Status != ws.SubscriptionResumed {
+			t.Fatal("a newer room event did not restore resume", got.answer.Status)
+		}
+		if got := hc.probe(second, hc.orders.ID(), room("1"), e2); got.answer.Status != ws.SubscriptionResync {
+			t.Fatal("an older position stayed behind the broadcast and resumed", got.answer.Status)
+		}
+		if second.hub.Snapshot().Resyncs.Broadcast != 2 {
+			t.Fatal("broadcast resyncs were miscounted", second.hub.Snapshot().Resyncs)
+		}
+	})
+	t.Run("history_a_client_that_leaves_mid_replay_resumes_from_its_last_processed_event", func(t *testing.T) {
+		// A replay larger than the connection's queue is answered resync (see the
+		// budget case) instead of disconnecting the consumer, so the slow consumer
+		// of this case is one that leaves after processing part of a replay.
+		hc := newCase(t, "partial", defaultHistory, nil)
+		first, second := hc.serve(), hc.serve()
+		e := []ws.MessageID{hc.publish(first.hub, 1, "0")}
+		for i := 1; i < 6; i++ {
+			e = append(e, hc.publish(first.hub, 1, fmt.Sprint(i)))
+		}
+		p := second.dial(t, false)
+		if answer := p.resume(t, "r", hc.orders.ID(), room("1"), e[0]); answer.Status != ws.SubscriptionResumed {
+			t.Fatal("first resume", answer.Status)
+		}
+		p.expectEvent(t, e[1], true)
+		p.expectEvent(t, e[2], true) // processed; the rest of the replay is still in flight
+		p.close()
+		eventually(t, func() bool { return second.hub.Snapshot().Connections == 0 })
+		q := first.dial(t, false)
+		if answer := q.resume(t, "again", hc.orders.ID(), room("1"), e[2]); answer.Status != ws.SubscriptionResumed {
+			t.Fatal("resume from the last processed event", answer.Status)
+		}
+		for _, id := range e[3:] {
+			q.expectEvent(t, id, true) // no gap, no duplicate
+		}
+		q.barrier(t, hc.orders.ID(), room("1"))
+	})
+	t.Run("history_subscribe_racing_a_publish_delivers_it_once", func(t *testing.T) {
+		hc := newCase(t, "race", defaultHistory, nil)
+		blocked := &raceBackend{ClusterBackend: hc.rec, entered: make(chan struct{}), release: make(chan struct{})}
+		defer blocked.unblock()
+		first, second := hc.serveWith(blocked), hc.serve()
+		p := second.dial(t, false)
+		p.subscribe(t, "a", hc.orders.ID(), room("1"), &zero)
+		e1 := hc.publish(second.hub, 1, "one")
+		p.expectEvent(t, e1, false)
+		p.close()
+		eventually(t, func() bool { return second.hub.Snapshot().Connections == 0 })
+		// The resume's history read is held while an event is published and reaches
+		// the first hub's stream as a pending frame.
+		q := first.dial(t, false)
+		position := e1
+		q.send(t, ws.Request{Action: ws.Subscribe, ID: "r", Channel: hc.orders.ID(), Room: room("1"), Resume: &position})
+		select {
+		case <-blocked.entered:
+		case <-time.After(4 * time.Second):
+			t.Fatal("the history read was not requested")
+		}
+		before := blocked.returned.Load()
+		e2 := hc.publish(second.hub, 1, "during the read")
+		blocked.settleStream(t, before)
+		blocked.unblock()
+		if answer := q.next(t, ws.Subscribed); answer.Status != ws.SubscriptionResumed {
+			t.Fatal("a subscribe racing a publish must resume", answer.Status)
+		}
+		q.expectEvent(t, e2, true)
+		e3 := hc.publish(second.hub, 1, "live")
+		q.expectEvent(t, e3, false)
+		q.barrier(t, hc.orders.ID(), room("1")) // no duplicate of e2, no resync
+		if first.hub.Snapshot().Resyncs.Total() != 0 {
+			t.Fatal("the race produced a resync")
+		}
+	})
+	t.Run("history_a_cancelled_publisher_never_diverges_history_from_publication", func(t *testing.T) {
+		hc := newCase(t, "cancel", ws.ReplayConfig{Messages: 48, Bytes: 64 << 10, TTL: time.Minute}, nil)
+		cancelling := &cancelBackend{ClusterBackend: hc.rec}
+		publishing, watching := hc.serveWith(cancelling), hc.serve()
+		p := watching.dial(t, false)
+		p.subscribe(t, "w", hc.orders.ID(), room("1"), &zero)
+		base := hc.publish(watching.hub, 1, "base")
+		p.expectEvent(t, base, false)
+		type attempt struct {
+			text string
+			err  error
+		}
+		var attempts []attempt
+		for i := range 24 {
+			ctx, cancel := context.WithCancel(t.Context())
+			mode := cancelMode(i % 4)
+			cancelling.arm(mode, time.Duration(i)*40*time.Microsecond, cancel)
+			if mode == cancelBeforeTheCall {
+				cancel()
+			}
+			text := fmt.Sprint("attempt-", i)
+			_, err := ws.Publish(ctx, publishing.hub, hc.orders, int64(1), hc.out, Payload{text})
+			cancel()
+			attempts = append(attempts, attempt{text, err})
+		}
+		// The stream is a FIFO: once this event arrives, every earlier publication
+		// that ran has arrived.
+		last := hc.publish(watching.hub, 1, "last")
+		received := map[string]bool{}
+		for {
+			frame := p.next(t, ws.EventResponse)
+			var payload Payload
+			must(t, json.Unmarshal(frame.Payload, &payload))
+			received[payload.Text] = true
+			if frame.MessageID == last {
+				break
+			}
+		}
+		retained := map[string]bool{}
+		got := hc.probe(watching, hc.orders.ID(), room("1"), base)
+		if got.answer.Status != ws.SubscriptionResumed {
+			t.Fatal("the history did not resume after cancelled publications", got.answer.Status)
+		}
+		for _, frame := range got.events {
+			var payload Payload
+			must(t, json.Unmarshal(frame.Payload, &payload))
+			retained[payload.Text] = true
+		}
+		for _, a := range attempts {
+			switch {
+			case received[a.text] != retained[a.text]:
+				t.Fatalf("%s: delivered=%v but retained=%v (error %v)", a.text, received[a.text], retained[a.text], a.err)
+			case a.err == nil && !retained[a.text]:
+				t.Fatalf("%s: a publication that reported success is missing", a.text)
+			case a.err != nil && ws.NotPublished(a.err) && retained[a.text]:
+				t.Fatalf("%s: a publication reported as not published exists", a.text)
+			}
+		}
+		if len(received) != len(retained) {
+			t.Fatal("an event is delivered or retained that no attempt published", len(received), len(retained))
+		}
+	})
+	t.Run("history_stream_loss_closes_sockets_and_a_resume_receives_the_missed_events", func(t *testing.T) {
+		hc := newCase(t, "lossclose", defaultHistory, nil)
+		gap := &gapBackend{ClusterBackend: hc.rec, fail: make(chan struct{})}
+		first, other := hc.serveWith(gap), hc.serve()
+		p := first.dial(t, false)
+		p.subscribe(t, "a", hc.orders.ID(), room("1"), &zero)
+		e1 := hc.publish(other.hub, 1, "one")
+		p.expectEvent(t, e1, false)
+		close(gap.fail)
+		select {
+		case <-p.done:
+		case <-time.After(4 * time.Second):
+			t.Fatal("the gapped socket stayed open")
+		}
+		e2 := hc.publish(other.hub, 1, "published around the gap")
+		eventually(t, func() bool { s := first.hub.Snapshot(); return s.Streaming && !s.Degraded && s.Resubscriptions == 1 })
+		q := first.dial(t, false)
+		if answer := q.resume(t, "r", hc.orders.ID(), room("1"), e1); answer.Status != ws.SubscriptionResumed || answer.Head != e2 {
+			t.Fatal("resume after the loss was not proven", answer.Status, answer.Head)
+		}
+		q.expectEvent(t, e2, true)
+		e3 := hc.publish(other.hub, 1, "after")
+		q.expectEvent(t, e3, false)
+		q.barrier(t, hc.orders.ID(), room("1"))
+	})
+	t.Run("history_stream_loss_with_retained_connections_pushes_resync_when_restored", func(t *testing.T) {
+		hc := newCase(t, "lossretain", defaultHistory, func(c *ws.ClusterConfig) { c.RetainConnectionsOnGap = true })
+		gap := &gapBackend{ClusterBackend: hc.rec, fail: make(chan struct{})}
+		first, other := hc.serveWith(gap), hc.serve()
+		p := first.dial(t, false)
+		p.subscribe(t, "a", hc.orders.ID(), room("1"), &zero)
+		p.expectEvent(t, hc.publish(other.hub, 1, "one"), false)
+		close(gap.fail)
+		eventually(t, func() bool { s := first.hub.Snapshot(); return s.Streaming && !s.Degraded && s.Resubscriptions == 1 })
+		p.next(t, ws.ResyncResponse) // pushed when the stream is back, not when it broke
+		e2 := hc.publish(other.hub, 1, "after")
+		p.expectEvent(t, e2, false) // the chain anchors at its next frame: no second resync
+		p.barrier(t, hc.orders.ID(), room("1"))
+		if s := first.hub.Snapshot(); s.Resyncs.StreamGap != 1 || s.Resyncs.Total() != 1 || s.Connections != 1 {
+			t.Fatal("retained connections: the restore was not one stream-gap resync", s.Resyncs)
+		}
+	})
+	t.Run("history_rotation_of_the_epoch_gives_one_live_resync_and_every_old_position_resyncs", func(t *testing.T) {
+		hc := newCase(t, "rotation", defaultHistory, nil)
+		first, second := hc.serve(), hc.serve()
+		p := first.dial(t, false)
+		p.subscribe(t, "a", hc.orders.ID(), room("1"), &zero)
+		e1 := hc.publish(second.hub, 1, "one")
+		p.expectEvent(t, e1, false)
+		broadcast := hc.broadcast(second.hub, "all")
+		p.expectEvent(t, broadcast, false)
+		hc.levers.Rotate(t, hc.key())
+		e2 := hc.publish(second.hub, 1, "two")
+		p.next(t, ws.ResyncResponse) // the incarnation changed on a healthy stream
+		p.expectEvent(t, e2, false)
+		e3 := hc.publish(second.hub, 1, "three")
+		p.expectEvent(t, e3, false)
+		p.barrier(t, hc.orders.ID(), room("1"))
+		if first.hub.Snapshot().Resyncs.LiveGap != 1 {
+			t.Fatal("the rotation was not exactly one live resync", first.hub.Snapshot().Resyncs)
+		}
+		if got := hc.probe(second, hc.orders.ID(), room("1"), e1); got.answer.Status != ws.SubscriptionResync {
+			t.Fatal("a position of the old epoch resumed", got.answer.Status)
+		}
+		if got := hc.probe(second, hc.orders.ID(), nil, broadcast); got.answer.Status != ws.SubscriptionResync {
+			t.Fatal("a whole-channel position of the old epoch resumed", got.answer.Status)
+		}
+		if got := hc.probe(second, hc.orders.ID(), room("1"), e2); got.answer.Status != ws.SubscriptionResumed || !slices.Equal(got.ids(), []ws.MessageID{e3}) {
+			t.Fatal("the new epoch does not resume", got.answer.Status)
+		}
+	})
+	t.Run("history_a_dropped_envelope_gives_one_resync_and_the_history_still_holds_the_event", func(t *testing.T) {
+		hc := newCase(t, "dropped", defaultHistory, nil)
+		dropping := &dropBackend{ClusterBackend: hc.rec}
+		first := hc.serveWith(dropping)
+		p := first.dial(t, false)
+		p.subscribe(t, "a", hc.orders.ID(), room("1"), &zero)
+		e1 := hc.publish(first.hub, 1, "one")
+		p.expectEvent(t, e1, false)
+		dropping.arm(1)
+		lost := hc.publish(first.hub, 1, "lost on the stream")
+		e3 := hc.publish(first.hub, 1, "three")
+		p.next(t, ws.ResyncResponse)
+		p.expectEvent(t, e3, false)
+		p.barrier(t, hc.orders.ID(), room("1"))
+		if first.hub.Snapshot().Resyncs.LiveGap != 1 {
+			t.Fatal("a lost frame was not exactly one live-gap resync", first.hub.Snapshot().Resyncs)
+		}
+		got := hc.probe(first, hc.orders.ID(), room("1"), e1)
+		if got.answer.Status != ws.SubscriptionResumed || !slices.Equal(got.ids(), []ws.MessageID{lost, e3}) {
+			t.Fatal("the event lost on the stream is not in the history", got.answer.Status)
+		}
+	})
+	t.Run("history_an_application_without_history_behaves_as_before", func(t *testing.T) {
+		hc := newHistoryCase(t, b, config("nohistory"), levers, "nohistory", ws.ReplayConfig{}, false, nil)
+		duplicating := duplicateBackend{hc.rec}
+		first, second := hc.serveWith(duplicating), hc.serveWith(duplicating)
+		p := first.dial(t, false)
+		if answer := p.subscribe(t, "a", hc.plain.ID(), room("1"), &zero); answer.Status != ws.SubscriptionFresh || !answer.Head.IsZero() {
+			t.Fatal("a channel without history starts fresh and has no head", answer.Status, answer.Head)
+		}
+		id, err := ws.Publish(t.Context(), second.hub, hc.plain, int64(1), hc.plainOut, Payload{"one"})
+		must(t, err)
+		p.expectEvent(t, id, false)
+		// The envelope is delivered twice by the duplicating backend: an ordering
+		// barrier shows the second copy is suppressed.
+		all, err := ws.Broadcast(t.Context(), second.hub, hc.plain, hc.plainOut, Payload{"all"})
+		must(t, err)
+		p.expectEvent(t, all, false)
+		q := second.dial(t, false)
+		if answer := q.resume(t, "r", hc.plain.ID(), room("1"), id); answer.Status != ws.SubscriptionResync || !answer.Head.IsZero() {
+			t.Fatal("a resume on a channel without history must answer resync", answer.Status)
+		}
+		if publishes, reads := hc.rec.history(); publishes != 0 || reads != 0 {
+			t.Fatal("an application without history used the history calls", publishes, reads)
+		}
+		if second.hub.Snapshot().Resyncs.NoHistory != 1 {
+			t.Fatal("the no-history resync was not counted", second.hub.Snapshot().Resyncs)
+		}
+	})
+}
+
+var defaultHistory = ws.ReplayConfig{Messages: 8, Bytes: 16 << 10, TTL: time.Minute}
+
+// tick separates two appends by more than the millisecond resolution in which a
+// real server orders scopes by expiry. It is the only wall-time wait outside Age.
+func tick() { time.Sleep(3 * time.Millisecond) }
+
+// historyCase is one case's channels, registry and cluster configuration over
+// the backend under test.
+type historyCase struct {
+	t        *testing.T
+	levers   Levers
+	rec      *recordingBackend
+	registry *ws.Registry
+	cluster  ws.ClusterConfig
+	local    ws.Config // every hub of the case has these bounds
+	orders   ws.Channel[RoomOwner, int64, ws.Anonymous]
+	plain    ws.Channel[RoomOwner, int64, ws.Anonymous]
+	out      ws.Outgoing[RoomOwner, Payload]
+	plainOut ws.Outgoing[RoomOwner, Payload]
+}
+
+// newHistoryCase names its channels after the case, so cases never share scopes.
+func newHistoryCase(t *testing.T, b ws.ClusterBackend, cluster ws.ClusterConfig, levers Levers, name string, replay ws.ReplayConfig, withHistory bool, mutate func(*ws.ClusterConfig)) *historyCase {
+	t.Helper()
+	hc := &historyCase{t: t, levers: levers, rec: &recordingBackend{ClusterBackend: b}, cluster: cluster, local: localConfig()}
+	hc.orders = ws.Public[RoomOwner](ws.ChannelID("orders"+name), ws.DefineRooms(foundryhttp.IntegerPath[int64]())).WithReplay(replay)
+	hc.plain = ws.Public[RoomOwner](ws.ChannelID("plain"+name), ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
+	hc.out = ws.DefineOutgoing(hc.orders, "updated", textContract[Payload]())
+	hc.plainOut = ws.DefineOutgoing(hc.plain, "updated", textContract[Payload]())
+	if withHistory {
+		hc.registry = registry(t, ws.Register(hc.orders, hc.out.Registration()), ws.Register(hc.plain, hc.plainOut.Registration()))
+	} else {
+		hc.registry = registry(t, ws.Register(hc.plain, hc.plainOut.Registration()))
+	}
+	if mutate != nil {
+		mutate(&hc.cluster)
+	}
+	return hc
+}
+
+func (hc *historyCase) serveWith(b ws.ClusterBackend) *server {
+	return serveLocal(hc.t, hc.registry, nil, b, hc.cluster, hc.local)
+}
+func (hc *historyCase) serve() *server { return hc.serveWith(hc.rec) }
+
+// publisher is a standalone process that publishes and serves nobody.
+func (hc *historyCase) publisher() *ws.Publisher {
+	hc.t.Helper()
+	p, err := ws.NewPublisher(hc.registry, localConfig(), hc.rec, hc.cluster)
+	must(hc.t, err)
+	hc.t.Cleanup(func() { must(hc.t, p.Close(context.Background())) })
+	return p
+}
+
+func (hc *historyCase) publish(source ws.PublisherSource, roomID int64, text string) ws.MessageID {
+	hc.t.Helper()
+	id, err := ws.Publish(hc.t.Context(), source, hc.orders, roomID, hc.out, Payload{text})
+	must(hc.t, err)
+	return id
+}
+
+func (hc *historyCase) broadcast(source ws.PublisherSource, text string) ws.MessageID {
+	hc.t.Helper()
+	id, err := ws.Broadcast(hc.t.Context(), source, hc.orders, hc.out, Payload{text})
+	must(hc.t, err)
+	return id
+}
+
+func (hc *historyCase) scope(roomID string) ws.Scope {
+	return ws.Scope{Channel: hc.orders.ID(), Room: roomID, HasRoom: true}
+}
+
+// key is the cluster key the hubs of this case announced to the backend.
+func (hc *historyCase) key() ws.ClusterKey { return hc.rec.clusterKey(hc.t) }
+
+// probed is the answer of a resume and every event replayed after it.
+type probed struct {
+	answer ws.Response
+	events []ws.Response
+}
+
+func (p probed) ids() []ws.MessageID {
+	ids := make([]ws.MessageID, len(p.events))
+	for i, event := range p.events {
+		ids[i] = event.MessageID
+	}
+	return ids
+}
+
+// probe resumes on a connection of its own and returns the answer with the
+// replayed events, in a quiet moment: it ends the subscription to read them all.
+func (hc *historyCase) probe(s *server, channel ws.ChannelID, roomID *string, position ws.MessageID) probed {
+	hc.t.Helper()
+	p := s.dial(hc.t, false)
+	result := probed{answer: p.resume(hc.t, "probe", channel, roomID, position)}
+	p.send(hc.t, ws.Request{Action: ws.Unsubscribe, ID: "probe-end", Channel: channel, Room: roomID})
+	timer := time.NewTimer(4 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case frame := <-p.frames:
+			switch frame.Type {
+			case ws.EventResponse:
+				if !frame.Replayed {
+					hc.t.Fatal("a probe received a live event")
+				}
+				result.events = append(result.events, frame)
+			case ws.Unsubscribed:
+				return result
+			default:
+				hc.t.Fatalf("a probe received %s", frame.Type)
+			}
+		case <-p.done:
+			hc.t.Fatal("the probe's connection closed")
+		case <-timer.C:
+			hc.t.Fatal("the probe's frames did not end")
+		}
+	}
+}
+
+// recordingBackend remembers the cluster key the hubs announce and counts the
+// history calls.
+type recordingBackend struct {
+	ws.ClusterBackend
+	mu               sync.Mutex
+	latest           ws.ClusterKey
+	announced        bool
+	publishes, reads int
+}
+
+func (r *recordingBackend) WebSocketCheck(ctx context.Context, key ws.ClusterKey) error {
+	r.mu.Lock()
+	r.latest, r.announced = key, true
+	r.mu.Unlock()
+	return r.ClusterBackend.WebSocketCheck(ctx, key)
+}
+
+func (r *recordingBackend) WebSocketPublish(ctx context.Context, key ws.ClusterKey, request ws.PublishRequest) (ws.PublishResult, error) {
+	r.mu.Lock()
+	r.publishes++
+	r.mu.Unlock()
+	return r.ClusterBackend.WebSocketPublish(ctx, key, request)
+}
+
+func (r *recordingBackend) WebSocketHistory(ctx context.Context, key ws.ClusterKey, request ws.HistoryRequest) (ws.HistoryResult, error) {
+	r.mu.Lock()
+	r.reads++
+	r.mu.Unlock()
+	return r.ClusterBackend.WebSocketHistory(ctx, key, request)
+}
+
+func (r *recordingBackend) history() (publishes, reads int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.publishes, r.reads
+}
+
+func (r *recordingBackend) clusterKey(t *testing.T) ws.ClusterKey {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.announced {
+		t.Fatal("no hub announced a cluster key yet")
+	}
+	return r.latest
+}
+
+// raceBackend holds the first history read of its hub, and counts the
+// fan-out messages that hub's stream has returned and finished processing.
+type raceBackend struct {
+	ws.ClusterBackend
+	entered, release chan struct{}
+	enter, once      sync.Once
+	returned, asked  atomic.Int64
+}
+
+func (b *raceBackend) unblock() { b.once.Do(func() { close(b.release) }) }
+
+func (b *raceBackend) WebSocketHistory(ctx context.Context, k ws.ClusterKey, r ws.HistoryRequest) (ws.HistoryResult, error) {
+	b.enter.Do(func() { close(b.entered) })
+	select {
+	case <-b.release:
+		return b.ClusterBackend.WebSocketHistory(ctx, k, r)
+	case <-ctx.Done():
+		return ws.HistoryResult{}, ctx.Err()
+	}
+}
+
+func (b *raceBackend) Subscribe(ctx context.Context, channels []pubsub.Channel, limits pubsub.Limits) (pubsub.Stream, error) {
+	stream, err := b.ClusterBackend.Subscribe(ctx, channels, limits)
+	if err != nil {
+		return nil, err
+	}
+	return &countedStream{Stream: stream, backend: b}, nil
+}
+
+type countedStream struct {
+	pubsub.Stream
+	backend *raceBackend
+}
+
+func (s *countedStream) Next(ctx context.Context) (pubsub.Message, error) {
+	s.backend.asked.Add(1)
+	message, err := s.Stream.Next(ctx)
+	if err == nil {
+		s.backend.returned.Add(1)
+	}
+	return message, err
+}
+
+// settleStream returns once the hub's receive loop has processed the envelope
+// of the publication the test just made: the loop asks for the next message only
+// after it finished the previous one, so asked > returned means every returned
+// message is processed, and the publication's message is one of them.
+func (b *raceBackend) settleStream(t *testing.T, before int64) {
+	t.Helper()
+	eventually(t, func() bool { return b.returned.Load() > before && b.asked.Load() > b.returned.Load() })
+}
+
+type cancelMode int
+
+const (
+	cancelBeforeTheCall cancelMode = iota
+	cancelEnteringTheAuthority
+	cancelWhileItRuns
+	cancelAfterItReturned
+)
+
+// cancelBackend cancels the caller's context at the armed point of the history
+// publication.
+type cancelBackend struct {
+	ws.ClusterBackend
+	mu     sync.Mutex
+	mode   cancelMode
+	delay  time.Duration
+	cancel context.CancelFunc
+}
+
+func (c *cancelBackend) arm(mode cancelMode, delay time.Duration, cancel context.CancelFunc) {
+	c.mu.Lock()
+	c.mode, c.delay, c.cancel = mode, delay, cancel
+	c.mu.Unlock()
+}
+
+func (c *cancelBackend) WebSocketPublish(ctx context.Context, key ws.ClusterKey, request ws.PublishRequest) (ws.PublishResult, error) {
+	c.mu.Lock()
+	mode, delay, cancel := c.mode, c.delay, c.cancel
+	c.mu.Unlock()
+	switch mode {
+	case cancelEnteringTheAuthority:
+		cancel()
+	case cancelWhileItRuns:
+		timer := time.AfterFunc(delay, cancel)
+		defer timer.Stop()
+	}
+	result, err := c.ClusterBackend.WebSocketPublish(ctx, key, request)
+	if mode == cancelAfterItReturned {
+		cancel()
+	}
+	return result, err
+}
+
+// dropBackend makes its hub's stream lose the next armed messages, like frames
+// lost on a healthy connection.
+type dropBackend struct {
+	ws.ClusterBackend
+	drop atomic.Int32
+}
+
+func (b *dropBackend) arm(n int32) { b.drop.Store(n) }
+
+func (b *dropBackend) Subscribe(ctx context.Context, channels []pubsub.Channel, limits pubsub.Limits) (pubsub.Stream, error) {
+	stream, err := b.ClusterBackend.Subscribe(ctx, channels, limits)
+	if err != nil {
+		return nil, err
+	}
+	return &dropStream{Stream: stream, backend: b}, nil
+}
+
+type dropStream struct {
+	pubsub.Stream
+	backend *dropBackend
+}
+
+func (s *dropStream) Next(ctx context.Context) (pubsub.Message, error) {
+	for {
+		message, err := s.Stream.Next(ctx)
+		if err != nil {
+			return message, err
+		}
+		if n := s.backend.drop.Load(); n > 0 && s.backend.drop.CompareAndSwap(n, n-1) {
+			continue
+		}
+		return message, nil
+	}
 }

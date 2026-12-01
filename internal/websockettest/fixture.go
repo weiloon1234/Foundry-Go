@@ -105,7 +105,13 @@ type server struct {
 
 func serve(t *testing.T, r *ws.Registry, a *foundryhttp.Authentication, b ws.ClusterBackend, cluster ws.ClusterConfig) *server {
 	t.Helper()
-	hub, err := ws.NewDistributed(r, a, localConfig(), b, cluster)
+	return serveLocal(t, r, a, b, cluster, localConfig())
+}
+
+// serveLocal is serve with the hub's own bounds chosen by the case.
+func serveLocal(t *testing.T, r *ws.Registry, a *foundryhttp.Authentication, b ws.ClusterBackend, cluster ws.ClusterConfig, local ws.Config) *server {
+	t.Helper()
+	hub, err := ws.NewDistributed(r, a, local, b, cluster)
 	must(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
@@ -209,3 +215,29 @@ func (p *peer) barrier(t *testing.T, ch ws.ChannelID, r *string) {
 	p.next(t, ws.Unsubscribed)
 }
 func payload(text string) json.RawMessage { data, _ := json.Marshal(Payload{text}); return data }
+
+// zero is the replay count that makes a subscribe start live from now.
+var zero = 0
+
+// resume subscribes with a resume position and waits for the answer.
+func (p *peer) resume(t *testing.T, id ws.RequestID, channel ws.ChannelID, roomID *string, position ws.MessageID) ws.Response {
+	t.Helper()
+	p.send(t, ws.Request{Action: ws.Subscribe, ID: id, Channel: channel, Room: roomID, Resume: &position})
+	return p.next(t, ws.Subscribed)
+}
+
+// expectEvent reads the next event and checks its id and replayed marker.
+func (p *peer) expectEvent(t *testing.T, id ws.MessageID, replayed bool) {
+	t.Helper()
+	frame := p.next(t, ws.EventResponse)
+	if frame.MessageID != id || frame.Replayed != replayed {
+		t.Fatalf("event %s replayed=%v, want %s replayed=%v", frame.MessageID, frame.Replayed, id, replayed)
+	}
+}
+
+func newMessageID(t *testing.T) ws.MessageID {
+	t.Helper()
+	id, err := model.NewIDAt[ws.Publication](time.Now())
+	must(t, err)
+	return id
+}
