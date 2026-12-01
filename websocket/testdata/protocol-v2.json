@@ -1,0 +1,46 @@
+[
+  {
+    "request": {"v": 2, "action": "subscribe", "id": "join-1", "channel": "chat", "room": "1"},
+    "response": {"v": 2, "type": "subscribed", "id": "join-1", "channel": "chat", "room": "1", "status": "fresh"}
+  },
+  {
+    "request": {"v": 2, "action": "message", "id": "send-1", "channel": "chat", "room": "1", "event": "send", "payload": {"text": "hello"}},
+    "response": {"v": 2, "type": "ack", "id": "send-1", "channel": "chat", "room": "1"}
+  },
+  {
+    "request": {"v": 2, "action": "unsubscribe", "id": "leave-1", "channel": "chat", "room": "1"},
+    "response": {"v": 2, "type": "unsubscribed", "id": "leave-1", "channel": "chat", "room": "1"}
+  },
+  {
+    "request": {"v": 2, "action": "subscribe", "id": "resume-chat", "channel": "chat", "room": "1", "resume": "0193fd8c-2075-7000-8000-000000000042"},
+    "response": {"v": 2, "type": "subscribed", "id": "resume-chat", "channel": "chat", "room": "1", "status": "resync"}
+  },
+  {
+    "request": {"v": 2, "action": "unsubscribe", "id": "leave-2", "channel": "chat", "room": "1"},
+    "response": {"v": 2, "type": "unsubscribed", "id": "leave-2", "channel": "chat", "room": "1"}
+  },
+  {
+    "request": {"v": 2, "action": "subscribe", "id": "join-orders", "channel": "orders", "room": "1", "replay": 0},
+    "response": {"v": 2, "type": "subscribed", "id": "join-orders", "channel": "orders", "room": "1", "status": "fresh"}
+  },
+  {
+    "request": {"v": 2, "action": "unsubscribe", "id": "leave-3", "channel": "orders", "room": "1"},
+    "response": {"v": 2, "type": "unsubscribed", "id": "leave-3", "channel": "orders", "room": "1"}
+  },
+  {
+    "request": {"v": 2, "action": "subscribe", "id": "resume-orders", "channel": "orders", "room": "1", "resume": "0193fd8c-2075-7000-8000-000000000043"},
+    "response": {"v": 2, "type": "subscribed", "id": "resume-orders", "channel": "orders", "room": "1", "status": "resync"}
+  },
+  {
+    "request": {"v": 2, "action": "unsubscribe", "id": "leave-4", "channel": "orders", "room": "1"},
+    "response": {"v": 2, "type": "unsubscribed", "id": "leave-4", "channel": "orders", "room": "1"}
+  },
+  {
+    "request": {"v": 2, "action": "subscribe", "id": "resume-replay", "channel": "orders", "room": "1", "replay": 1, "resume": "0193fd8c-2075-7000-8000-000000000043"},
+    "response": {"v": 2, "type": "error", "id": "resume-replay", "code": "malformed"}
+  },
+  {
+    "request": {"v": 2, "action": "subscribe", "id": "resume-text", "channel": "orders", "room": "1", "resume": "not-a-uuid"},
+    "response": {"v": 2, "type": "error", "id": "resume-text", "code": "malformed"}
+  }
+]

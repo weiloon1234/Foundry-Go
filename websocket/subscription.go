@@ -7,6 +7,9 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 	if request.Replay != nil {
 		replayCount = *request.Replay
 	}
+	if request.Resume != nil {
+		replayCount = 0 // a resume replays from its position, never a count
+	}
 	if replayCount > channel.replay.Messages {
 		return Response{}, codeFailure(Malformed)
 	}
@@ -116,7 +119,20 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 		member.connections[c.id] = true
 		changed = &MemberFrame{ID: subscription.member, Data: member.data, Connections: len(member.connections)}
 	}
-	response := Response{Type: Subscribed, ID: request.ID, Channel: request.Channel, Room: request.Room}
+	var read historyRead
+	if c.hub.cluster == nil {
+		read = c.hub.readHistoryLocked(key, channel.replay, request.Resume, replayCount)
+	} else {
+		read = historyRead{status: SubscriptionFresh, frames: history}
+		if request.Resume != nil {
+			// Distributed history is not read by position yet: a resume cannot be proven.
+			read.status, read.reason = SubscriptionResync, resyncNotRetained
+			if channel.replay.Messages == 0 {
+				read.reason = resyncNoHistory
+			}
+		}
+	}
+	response := Response{Type: Subscribed, ID: request.ID, Channel: request.Channel, Room: request.Room, Status: read.status, Head: read.head}
 	if channel.member != nil {
 		if c.hub.cluster == nil {
 			response.Members = c.hub.memberFrames(key)
@@ -133,15 +149,47 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 		c.cancel()
 		return Response{}, err
 	}
+	replayed := make([][]byte, 0, len(read.frames))
+	if read.status != SubscriptionResync {
+		bytes := int64(len(encoded))
+		for _, frame := range read.frames {
+			data, err := c.hub.encodeReplayed(frame.response)
+			if err != nil {
+				c.cancel()
+				return Response{}, err
+			}
+			replayed = append(replayed, data)
+			bytes += int64(len(data))
+		}
+		for _, frame := range pending.frames {
+			bytes += int64(len(frame.data))
+		}
+		// A resume or a replay that does not fit the queues answers resync
+		// instead of disconnecting the subscriber by its own replay.
+		if (request.Resume != nil || len(read.frames) > 0) && !c.fitsLocked(1+len(read.frames)+len(pending.frames), bytes) {
+			read.status, read.reason = SubscriptionResync, resyncBudget
+			response.Status = read.status
+			if encoded, err = c.hub.encode(response); err != nil {
+				c.cancel()
+				return Response{}, err
+			}
+		}
+	}
 	c.enqueueLocked(encoded)
-	if c.hub.cluster == nil {
-		history = c.hub.replayLocked(key, replayCount)
-	}
-	for _, frame := range history {
-		c.deliverPublicationLocked(frame.response, frame.data, true)
-	}
-	for _, frame := range pending.frames {
-		c.deliverPublicationLocked(frame.response, frame.data, false)
+	if read.status == SubscriptionResync {
+		// The subscription is live from now; the client reloads its state, which
+		// covers every event published before this answer.
+		c.hub.countResyncLocked(key.channel, read.reason)
+	} else {
+		for i, frame := range read.frames {
+			c.deliverReplayedLocked(frame.response, replayed[i], read.status == SubscriptionResumed)
+		}
+		for _, frame := range pending.frames {
+			c.deliverPublicationLocked(frame.response, frame.data)
+		}
+		if read.status == SubscriptionResumed {
+			c.hub.countResumedLocked(key.channel)
+		}
 	}
 	if changed != nil {
 		c.hub.presenceChangedLocked(key, kind, *changed)
@@ -150,6 +198,23 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 		c.hub.applyPresenceLocked(key, presence)
 	}
 	return Response{}, nil
+}
+
+// countResyncLocked counts a resync answer under its single reason, for the hub
+// and for the channel.
+func (h *Hub) countResyncLocked(channel ChannelID, reason resyncReason) {
+	h.counters.resyncs.add(reason)
+	if metric := h.metrics[channel]; metric != nil {
+		metric.resyncs.add(reason)
+	}
+}
+
+// countResumedLocked counts a subscription answered resumed.
+func (h *Hub) countResumedLocked(channel ChannelID) {
+	h.counters.resumed.Add(1)
+	if metric := h.metrics[channel]; metric != nil {
+		metric.resumed.Add(1)
+	}
 }
 func (c *connectionState) removeLocked(subscription *subscriptionState) {
 	delete(c.subscriptions, subscription.key)

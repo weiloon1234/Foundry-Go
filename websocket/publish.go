@@ -1,9 +1,8 @@
 package websocket
 
-import "time"
-
 import (
 	"context"
+	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
@@ -16,7 +15,7 @@ type PublishOption func(*publishOptions)
 type publishOptions struct{ except ConnectionID }
 
 // ExceptConnection skips live delivery to one connection, typically the sender
-// of a relayed message ("to others"). Recent replay still includes the event.
+// of a relayed message ("to others"). Recent history still includes the event.
 func ExceptConnection(id ConnectionID) PublishOption {
 	return func(o *publishOptions) { o.except = id }
 }
@@ -119,6 +118,9 @@ func publishAttempt[C, R, S, P any](ctx context.Context, source PublisherSource,
 		if err != nil {
 			return err
 		}
+		if replay := hub.registry.channels[channel.id].replay; replay.Messages > 0 && len(frame) > replay.Bytes {
+			return safeerror.NewFault(fault.Invalid, "publication exceeds its channel replay byte bound")
+		}
 		if hub.cluster != nil {
 			attempted = true
 			return hub.publishDistributed(ctx, response, frame, settings.except)
@@ -131,9 +133,7 @@ func publishAttempt[C, R, S, P any](ctx context.Context, source PublisherSource,
 		if hub.closing {
 			return codeFailure(Stopping)
 		}
-		if err := hub.retainLocked(response, frame); err != nil {
-			return err
-		}
+		hub.retainLocked(response, frame)
 		attempted = true
 		hub.routePublicationLocked(response, frame, settings.except)
 		hub.metrics[channel.id].published.Add(1)

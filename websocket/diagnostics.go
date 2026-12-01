@@ -12,6 +12,79 @@ import (
 
 type channelCounters struct {
 	incoming, accepted, completed, failures, published, delivered, replayed atomic.Uint64
+	historyCounters
+}
+
+// historyCounters are the resume outcome and history maintenance counters of a
+// hub and of each channel.
+type historyCounters struct {
+	resumed, resumeReplayed, historyEvictions, scopeRepairs atomic.Uint64
+	resyncs                                                 resyncCounters
+}
+
+// resyncReason is the closed list of reasons a subscription answers resync.
+// Reasons are counters only and never reach a client.
+type resyncReason uint8
+
+const (
+	// resyncNotRetained: the id is not retained in the scope (trimmed, expired,
+	// evicted, another scope or channel, a restarted hub, an invalid scope).
+	resyncNotRetained resyncReason = iota
+	// resyncNoHistory: the channel retains no history.
+	resyncNoHistory
+	// resyncBroadcast: a channel-wide broadcast was appended after the position.
+	resyncBroadcast
+	// resyncBudget: the replay does not fit the connection's or hub's queues.
+	resyncBudget
+	// resyncLiveGap: a live frame was lost or the incarnation changed.
+	resyncLiveGap
+	// resyncStreamGap: the fan-out stream broke during the handoff.
+	resyncStreamGap
+)
+
+type resyncCounters struct {
+	notRetained, noHistory, broadcast, budget, liveGap, streamGap atomic.Uint64
+}
+
+func (c *resyncCounters) add(reason resyncReason) {
+	switch reason {
+	case resyncNotRetained:
+		c.notRetained.Add(1)
+	case resyncNoHistory:
+		c.noHistory.Add(1)
+	case resyncBroadcast:
+		c.broadcast.Add(1)
+	case resyncBudget:
+		c.budget.Add(1)
+	case resyncLiveGap:
+		c.liveGap.Add(1)
+	case resyncStreamGap:
+		c.streamGap.Add(1)
+	}
+}
+func (c *resyncCounters) load() ResyncCounts {
+	return ResyncCounts{NotRetained: c.notRetained.Load(), NoHistory: c.noHistory.Load(), Broadcast: c.broadcast.Load(), Budget: c.budget.Load(), LiveGap: c.liveGap.Load(), StreamGap: c.streamGap.Load()}
+}
+
+// ResyncCounts counts the subscriptions that answered resync, by reason.
+type ResyncCounts struct {
+	// NotRetained: the id was not retained in the scope.
+	NotRetained uint64
+	// NoHistory: the channel retains no history.
+	NoHistory uint64
+	// Broadcast: a channel-wide broadcast was appended after the position.
+	Broadcast uint64
+	// Budget: the replay did not fit the connection or hub queue budgets.
+	Budget uint64
+	// LiveGap: a live frame was lost or the history incarnation changed.
+	LiveGap uint64
+	// StreamGap: the fan-out stream broke during a handoff.
+	StreamGap uint64
+}
+
+// Total returns the number of resync answers over every reason.
+func (r ResyncCounts) Total() uint64 {
+	return r.NotRetained + r.NoHistory + r.Broadcast + r.Budget + r.LiveGap + r.StreamGap
 }
 
 // ChannelSnapshot reports one channel's subscription count and message counters.
@@ -19,6 +92,13 @@ type ChannelSnapshot struct {
 	ID                                                                      ChannelID
 	Subscriptions                                                           int
 	Incoming, Accepted, Completed, Failures, Published, Delivered, Replayed uint64
+	// Resumed counts subscriptions answered resumed; ResumeReplayed the events
+	// those answers replayed. Resyncs counts resync answers by reason.
+	Resumed, ResumeReplayed uint64
+	Resyncs                 ResyncCounts
+	// HistoryEvictions counts scopes evicted whole by the scope cap or the byte
+	// budget; ScopeRepairs counts invalid scopes deleted by the publishing process.
+	HistoryEvictions, ScopeRepairs uint64
 }
 
 // Diagnostics reports hub resources, failure counters and per-channel statistics.
@@ -79,7 +159,8 @@ func (h *Hub) diagnostics() Diagnostics {
 	result.CleanupFailures = h.counters.cleanupFailures.Load()
 	for _, channel := range h.registry.ordered {
 		metric := h.metrics[channel.id]
-		result.Channels = append(result.Channels, ChannelSnapshot{ID: channel.id, Subscriptions: subscriptions[channel.id], Incoming: metric.incoming.Load(), Accepted: metric.accepted.Load(), Completed: metric.completed.Load(), Failures: metric.failures.Load(), Published: metric.published.Load(), Delivered: metric.delivered.Load(), Replayed: metric.replayed.Load()})
+		result.Channels = append(result.Channels, ChannelSnapshot{ID: channel.id, Subscriptions: subscriptions[channel.id], Incoming: metric.incoming.Load(), Accepted: metric.accepted.Load(), Completed: metric.completed.Load(), Failures: metric.failures.Load(), Published: metric.published.Load(), Delivered: metric.delivered.Load(), Replayed: metric.replayed.Load(),
+			Resumed: metric.resumed.Load(), ResumeReplayed: metric.resumeReplayed.Load(), Resyncs: metric.resyncs.load(), HistoryEvictions: metric.historyEvictions.Load(), ScopeRepairs: metric.scopeRepairs.Load()})
 	}
 	return result
 }

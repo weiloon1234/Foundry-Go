@@ -1,6 +1,7 @@
 package websocket
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"log/slog"
@@ -56,16 +57,23 @@ type Hub struct {
 	pendingSubscribers map[subscriptionKey]map[*connectionState]*pendingSubscription
 	subjects           map[MemberID]map[*connectionState]int
 	routeGeneration    uint64
-	history            map[ChannelID][]historyFrame
-	historyBytes       map[ChannelID]int
-	presence           map[subscriptionKey]map[MemberID]*presenceMember
-	clusterPresence    map[subscriptionKey]PresenceSnapshot
+	// Retained history is per scope: a channel's room, or the channel as a whole.
+	// historyOrder lists a channel's scopes least recently appended first, which
+	// is the order of their newest events' expiry. See replay.go.
+	history         map[subscriptionKey]*scopeHistory
+	historyOrder    map[ChannelID]*list.List
+	revision        uint64
+	broadcasts      map[ChannelID]uint64
+	historyBytes    int64
+	presence        map[subscriptionKey]map[MemberID]*presenceMember
+	clusterPresence map[subscriptionKey]PresenceSnapshot
 }
 
 type hubCounters struct {
 	accepted, rejected, publications, slowConsumers, failures              atomic.Uint64
 	heartbeatFailures, rateRejected, revocations, forcedDisconnects, gaps  atomic.Uint64
 	resubscriptions, droppedEnvelopes, cleanupFailures, operationOverloads atomic.Uint64
+	historyCounters
 }
 
 type operationKey struct{}
@@ -132,15 +140,16 @@ func newHub(registry *Registry, authentication *foundryhttp.Authentication, conf
 			}
 		}
 	}
-	historyBytes := 0
 	for _, d := range registry.ordered {
 		if d.replay.Messages > config.OutboundQueue-1 || d.replay.Messages > config.DeduplicationEntries {
 			return nil, safeerror.NewFault(fault.Invalid, "replay count exceeds the connection queue or deduplication bound")
 		}
-		historyBytes += d.replay.Bytes
 	}
-	if historyBytes > 256<<20 || int64(config.MaxConnections)*int64(config.DeduplicationEntries)*64 > 1<<30 {
-		return nil, safeerror.NewFault(fault.Invalid, "WebSocket history or deduplication budget exceeds its bound")
+	if int64(config.MaxConnections)*int64(config.DeduplicationEntries)*64 > 1<<30 {
+		return nil, safeerror.NewFault(fault.Invalid, "WebSocket deduplication budget exceeds its bound")
+	}
+	if err := validateHistoryBudget(registry.ordered, config.MaxHistoryScopes, config.MaxHistoryBytes, localScopeBytes); err != nil {
+		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	metrics := make(map[ChannelID]*channelCounters, len(registry.channels))
@@ -152,7 +161,7 @@ func newHub(registry *Registry, authentication *foundryhttp.Authentication, conf
 		connections: make(map[ConnectionID]*connectionState), ipConnections: make(map[netip.Addr]int),
 		subscribers: make(map[subscriptionKey]map[*connectionState]struct{}), channelKeys: make(map[ChannelID]map[subscriptionKey]struct{}),
 		pendingSubscribers: make(map[subscriptionKey]map[*connectionState]*pendingSubscription), subjects: make(map[MemberID]map[*connectionState]int),
-		history: make(map[ChannelID][]historyFrame), historyBytes: make(map[ChannelID]int), presence: make(map[subscriptionKey]map[MemberID]*presenceMember)}
+		history: make(map[subscriptionKey]*scopeHistory), historyOrder: make(map[ChannelID]*list.List), broadcasts: make(map[ChannelID]uint64), presence: make(map[subscriptionKey]map[MemberID]*presenceMember)}
 	if configured.logger != nil {
 		hub.logger.Store(configured.logger)
 	}
@@ -225,7 +234,9 @@ func (h *Hub) completeLocked() {
 	if h.closing && !h.closed && len(h.connections) == 0 && h.operations == 0 && h.background == 0 {
 		h.closed = true
 		clear(h.history)
-		clear(h.historyBytes)
+		clear(h.historyOrder)
+		clear(h.broadcasts)
+		h.historyBytes = 0
 		clear(h.clusterPresence)
 		close(h.done)
 	}
@@ -290,6 +301,13 @@ type Snapshot struct {
 	QueuedBytes                                                 int64
 	Accepted, Rejected, Publications, SlowConsumers, Failures   uint64
 	Gaps, Resubscriptions, DroppedEnvelopes, OperationOverloads uint64
+	// Resumed counts subscriptions answered resumed; ResumeReplayed the events
+	// those answers replayed. Resyncs counts resync answers by reason.
+	Resumed, ResumeReplayed uint64
+	Resyncs                 ResyncCounts
+	// HistoryEvictions counts scopes evicted whole by the scope cap or the byte
+	// budget; ScopeRepairs counts invalid scopes deleted by the publishing process.
+	HistoryEvictions, ScopeRepairs uint64
 }
 
 // Snapshot is local operational metadata. It contains no credentials or models.
@@ -308,7 +326,8 @@ func (h *Hub) snapshotLocked() Snapshot {
 	}
 	result := Snapshot{Distributed: h.cluster != nil, Degraded: h.degraded, BackgroundTasks: h.background, Stopping: h.closing, Connections: len(h.connections), Subscriptions: subscriptions, ActiveOperations: h.operations, QueuedBytes: h.queuedBytes.Load(),
 		Accepted: h.counters.accepted.Load(), Rejected: h.counters.rejected.Load(), Publications: h.counters.publications.Load(), SlowConsumers: h.counters.slowConsumers.Load(), Failures: h.counters.failures.Load(),
-		Gaps: h.counters.gaps.Load(), Resubscriptions: h.counters.resubscriptions.Load(), DroppedEnvelopes: h.counters.droppedEnvelopes.Load(), OperationOverloads: h.counters.operationOverloads.Load()}
+		Gaps: h.counters.gaps.Load(), Resubscriptions: h.counters.resubscriptions.Load(), DroppedEnvelopes: h.counters.droppedEnvelopes.Load(), OperationOverloads: h.counters.operationOverloads.Load(),
+		Resumed: h.counters.resumed.Load(), ResumeReplayed: h.counters.resumeReplayed.Load(), Resyncs: h.counters.resyncs.load(), HistoryEvictions: h.counters.historyEvictions.Load(), ScopeRepairs: h.counters.scopeRepairs.Load()}
 	result.Streaming = h.cluster == nil || h.cluster.streaming
 	return result
 }

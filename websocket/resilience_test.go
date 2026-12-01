@@ -39,7 +39,7 @@ func TestErrorsCarryRequestIDsWhenKnown(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	// Decoding stops at the unknown member, after the ID was read.
-	if err := peer.SendText(ctx, []byte(`{"v":1,"action":"subscribe","id":"malformed","channel":"chat","extra":1}`)); err != nil {
+	if err := peer.SendText(ctx, []byte(`{"v":2,"action":"subscribe","id":"malformed","channel":"chat","extra":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	if r := receive(t, peer, ws.ErrorResponse); r.Code != ws.Malformed || r.ID != "malformed" {

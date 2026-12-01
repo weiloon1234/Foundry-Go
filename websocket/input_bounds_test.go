@@ -69,7 +69,7 @@ func TestInboundOverflowClosesSocketButKeepsActiveHandlerOwned(t *testing.T) {
 	}))), nil, config)
 	peer := f.dial(t, nil)
 	subscribe(t, peer, "join", channel.ID(), nil)
-	request := ws.Request{Version: 1, Action: ws.Message, ID: "blocked", Channel: channel.ID(), Event: "block", Payload: json.RawMessage(`{"text":"wait"}`)}
+	request := ws.Request{Version: ws.ProtocolVersion, Action: ws.Message, ID: "blocked", Channel: channel.ID(), Event: "block", Payload: json.RawMessage(`{"text":"wait"}`)}
 	send(t, peer, request)
 	select {
 	case <-entered:

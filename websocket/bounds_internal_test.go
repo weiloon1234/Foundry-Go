@@ -230,10 +230,10 @@ func TestHubBudgetEvictsLargestQueueHolder(t *testing.T) {
 
 func TestRateLimitedReplyRecoversOnlyALeadingRequestID(t *testing.T) {
 	for frame, want := range map[string]RequestID{
-		`{"v":1,"action":"message","id":"r7","channel":"chat","payload":{"x":1}}`: "r7",
-		`{"id":"first","v":1}`:                                        "first",
-		`{"v":1,"payload":{"id":"nested"},"id":"late"}`:               "",
-		`{"v":1,"action":"a","channel":"c","event":"e","id":"fifth"}`: "",
+		`{"v":2,"action":"message","id":"r7","channel":"chat","payload":{"x":1}}`: "r7",
+		`{"id":"first","v":2}`:                                        "first",
+		`{"v":2,"payload":{"id":"nested"},"id":"late"}`:               "",
+		`{"v":2,"action":"a","channel":"c","event":"e","id":"fifth"}`: "",
 		`{"id":"Not Semantic"}`:                                       "",
 		`not json`:                                                    "",
 	} {

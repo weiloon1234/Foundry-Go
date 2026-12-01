@@ -27,6 +27,7 @@ type ProtocolResponses struct {
 	PresenceJoined  ResponseType `json:"presence_joined"`
 	PresenceLeft    ResponseType `json:"presence_left"`
 	PresenceUpdated ResponseType `json:"presence_updated"`
+	Resync          ResponseType `json:"resync"`
 }
 
 // ProtocolInfo is the versioned transport vocabulary used by runtime and client
@@ -40,6 +41,8 @@ type ProtocolInfo struct {
 	Actions           ProtocolActions   `json:"actions"`
 	Responses         ProtocolResponses `json:"responses"`
 	Codes             []Code            `json:"codes"`
+	// SubscriptionStatuses lists the continuity answers of a subscribed response.
+	SubscriptionStatuses []SubscriptionStatus `json:"subscription_statuses"`
 }
 
 // ProtocolDescription returns protocol constants, action names, response names and
@@ -47,9 +50,10 @@ type ProtocolInfo struct {
 func ProtocolDescription() ProtocolInfo {
 	return ProtocolInfo{
 		Version: ProtocolVersion, Subprotocol: Subprotocol, TicketPrefix: TicketSubprotocolPrefix, MaxRoomBytes: MaxRoomBytes, MaxReplayMessages: MaxReplayMessages,
-		Actions:   ProtocolActions{Subscribe, Unsubscribe, Message},
-		Responses: ProtocolResponses{Subscribed, Unsubscribed, Acknowledged, Accepted, ErrorResponse, EventResponse, PresenceJoined, PresenceLeft, PresenceUpdated},
-		Codes:     []Code{Malformed, UnsupportedVersion, UnknownChannel, UnknownEvent, WrongDirection, Unauthenticated, Forbidden, NotSubscribed, AlreadySubscribed, InvalidPayload, CapacityExceeded, OperationFailed, OperationTimedOut, Stopping, RateLimited, Unavailable},
+		Actions:              ProtocolActions{Subscribe, Unsubscribe, Message},
+		Responses:            ProtocolResponses{Subscribed, Unsubscribed, Acknowledged, Accepted, ErrorResponse, EventResponse, PresenceJoined, PresenceLeft, PresenceUpdated, ResyncResponse},
+		Codes:                []Code{Malformed, UnsupportedVersion, UnknownChannel, UnknownEvent, WrongDirection, Unauthenticated, Forbidden, NotSubscribed, AlreadySubscribed, InvalidPayload, CapacityExceeded, OperationFailed, OperationTimedOut, Stopping, RateLimited, Unavailable},
+		SubscriptionStatuses: []SubscriptionStatus{SubscriptionFresh, SubscriptionResumed, SubscriptionResync},
 	}
 }
 

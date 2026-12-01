@@ -82,8 +82,12 @@ func TestTypedRelayAndLocalReplayRoomBoundsAndExpiry(t *testing.T) {
 	}
 	peer := f.dial(t, nil)
 	subscribe(t, peer, "room", channel.ID(), room("1"))
-	if r := receive(t, peer, ws.EventResponse); !r.Replayed || r.Room == nil || *r.Room != "1" {
-		t.Fatal("replay crossed room or omitted marker")
+	// History is per scope: room 1 keeps both of its events although room 2
+	// published in between, and nothing of room 2 is replayed.
+	for range 2 {
+		if r := receive(t, peer, ws.EventResponse); !r.Replayed || r.Room == nil || *r.Room != "1" {
+			t.Fatal("replay crossed room or omitted marker")
+		}
 	}
 	// Subscribing to the whole channel does not replay room-specific traffic.
 	subscribe(t, peer, "whole", channel.ID(), nil)
