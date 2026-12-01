@@ -33,7 +33,7 @@ and 49 generated implementation files**. The oracle receipt remains `pending`;
 no records have been frozen or rewritten here.
 
 The exact source/owner/replacement inventory is in
-[goway-stage9-d-helper-references.tsv](goway-stage9-d-helper-references.tsv).
+goway-stage9-d-helper-references.tsv.
 The audit indexes actual generated types/functions using the catalogue owner,
 resolves imported aliases and same-package names, and masks comments/strings.
 The script and source hashes are recorded with the evidence. Receiver-boundary

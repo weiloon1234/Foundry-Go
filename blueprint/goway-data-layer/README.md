@@ -133,7 +133,7 @@ compilation and 5,069 → 5,065 for hydration. Median SQL compilation time chang
 −0.92% and hydration +1.11%; these are historical observations, not a latency
 speedup claim. Some archive/symbol byte counts grew despite stable function counts.
 
-The [synthetic harness](../../tools/goway_synthetic.py) measured 70 models,
+The synthetic harness measured 70 models,
 40 handlers and 5 reports (seed 1; Go 1.27.1, darwin/arm64, fresh caches, old then
 new). The system load average was 9 to 11 from a concurrent build, so the build
 time is one noisy observation; the sizes, function counts and memory are deterministic:
@@ -175,7 +175,7 @@ The task cache was reused; these are not cold-build time claims. MB/GB are decim
 The linear 70-model estimate was 90,758 functions, 376.0 MB and 4.68 GB RSS.
 N=20 handler medians also fell: 6,249 → 4,404 functions and 25.6 → 18.2 MB.
 
-The 70-model gate used the [synthetic harness](../../tools/goway_synthetic.py) with
+The 70-model gate used the synthetic harness with
 the same seed, sources, flags and machine as the Stage 2b run. It was a cold
 sequential build of the old app, then the new one. The old app reproduced the same
 archives and function counts, which makes it a valid control. Its compiler RSS
@@ -475,7 +475,7 @@ Typed raw hydration remains level 2; these phase types do not add a raw fragment
 
 ## Compile-fail catalogue
 
-The [mapping sheet](compilefail-mapping.tsv) covers all 1,026 existing cases. Its
+The mapping sheet covers all 1,026 existing cases. Its
 rule column retains the actual invalid expression and expected diagnostic from
 [the consumer catalogue](../../tests/fixtures/consumer/types_test.go). The case
 column names its `testdata/compilefail/<case>/invalid.go` source. `ported` names
@@ -485,7 +485,7 @@ migration in Stage 9. Retained identity/codec cases are explicitly called out ev
 though their APIs do not change. No rule is discarded merely because a generated
 helper disappears; no case currently requires `obsolete` or `merge`.
 
-[Catalogue validation](../../tools/goway_catalogue.py) checks exact coverage,
+Catalogue validation checks exact coverage,
 source/diagnostic drift, ported/merge references and a single table of valid
 area/stage pairs. An `unaffected` case cannot reference generated model/store
 symbols, including aliased imports. Its test also checks these summary counts,
@@ -616,7 +616,7 @@ ordinary/configured/full. Go-way performance uses the separate harness below.
 
 ## Synthetic whole-app harness
 
-[goway_synthetic.py](../../tools/goway_synthetic.py) writes equivalent `old/` and
+goway_synthetic.py writes equivalent `old/` and
 `new/` modules outside this repository, using this checkout through `replace`.
 The default seed is 1, with 70 models, 40 handlers and 5 joined reports. Each
 handler uses 2–5 models for filtered/ordered/limited reads, typed lookup, count,
@@ -1040,7 +1040,7 @@ switches on concrete DB, primary, session, transaction and enclosing-transaction
 owners; unknown wrappers use their supplied transaction. Relation collection
 publication and B5a codec bridges use the appropriate validated family without
 losing loaded-slot behavior or mutator-option rejection. The
-[capability sweep](../../docs/evidence/goway-6a12-capability-audit.tsv) records each use.
+capability sweep records each use.
 
 | New probe | Baseline functions | Unchanged ceiling |
 | --- | ---: | ---: |

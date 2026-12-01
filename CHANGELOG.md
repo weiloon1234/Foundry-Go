@@ -22,6 +22,10 @@
   `golang.org/x/net` 0.63.0; CI uses `actions/setup-go` 7.1.0; the type-check toolchain uses
   `@types/react` 19.3.3 and `vue` 3.5.46. `go-redis/v9` stays at 9.22.0: 9.23.0 makes every package
   that reaches the Redis client compile about 1,460 more functions, which the footprint budgets refuse.
+- Removed the one-time Go-way comparison tools (`tools/goway_compare.py`, `goway_synthetic.py`,
+  `goway_catalogue.py` and their tests), the compile-fail mapping sheet, six evidence TSV files and the
+  retired consumer compile-fail originals (160 `invalid.go.txt` inputs and their list); the frozen
+  captures stay as the golden corpus of the data layer.
 
 ## v0.59.1 — 2026-12-02
 

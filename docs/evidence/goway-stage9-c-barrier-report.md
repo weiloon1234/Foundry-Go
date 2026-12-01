@@ -29,7 +29,7 @@ The base still contains live legacy parity paths, not frozen SQL/binding/hydrati
 | Lane D (planned concurrent cutover) | `generated_test.go:109` calls `User.CurrentEmailDraft`; `package_graph_test.go:45` calls `Product.CreatorDraft`. Both helpers are restored until these root assertions move to ORM assignments. Root files and editor probes were not edited. |
 | Lead oracle freeze + C | C's SQL/hydration parity files listed below retain the other generated APIs and require frozen records. |
 
-The freeze queue below names each remaining legacy API root and legacy query constructor in the 26 C oracle files and two A callers. Paths are relative to `tests/fixtures/consumer/`. [The exact caller ledger](goway-stage9-c-barrier-freeze.tsv) includes file:line for every occurrence. Chained query/field/selection methods remain reached through these roots; the existing test bodies retain the full compilation and hydration assertions.
+The freeze queue below names each remaining legacy API root and legacy query constructor in the 26 C oracle files and two A callers. Paths are relative to `tests/fixtures/consumer/`. The exact caller ledger includes file:line for every occurrence. Chained query/field/selection methods remain reached through these roots; the existing test bodies retain the full compilation and hydration assertions.
 
 | Owner | Caller | Exact legacy symbols |
 | --- | --- | --- |

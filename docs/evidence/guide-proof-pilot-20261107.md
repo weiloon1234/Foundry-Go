@@ -443,7 +443,7 @@ questions in this handoff.
 
 - [CHANGELOG.md](../../CHANGELOG.md)
 - [Makefile](../../Makefile)
-- [blueprint/goway-data-layer/compilefail-mapping.tsv](../../blueprint/goway-data-layer/compilefail-mapping.tsv)
+- blueprint/goway-data-layer/compilefail-mapping.tsv
 - [docs/evidence/guide-proof-pilot-20261107.md](../../docs/evidence/guide-proof-pilot-20261107.md)
 - [docs/guides/account-recovery.md](../../docs/guides/account-recovery.md)
 - [docs/guides/attachments.md](../../docs/guides/attachments.md)

@@ -89,10 +89,6 @@ func (policy sourcePolicy) sourceName(path string) bool {
 	if strings.HasPrefix(relative, "tools/deploy/tests/network_fixtures/") {
 		return true
 	}
-	// Retired compiler inputs remain digest-checked evidence in the consumer.
-	if strings.HasPrefix(relative, "testdata/compilefail/") && name == "invalid.go.txt" {
-		return true
-	}
 	// Reviewed Go-way catalogue, snapshots and capability evidence, plus consumer
 	// fixtures. Keep allowances at exact paths rather than broadening extensions.
 	// The TOML is loaded by mailing/configured_test.go; SPA assets by portals.go.
@@ -124,7 +120,6 @@ func (policy sourcePolicy) sourceName(path string) bool {
 		"tools/deploy/docker/builder.Dockerfile",
 		"tools/deploy/local/host.Dockerfile",
 		"tools/deploy/local/acceptance.Dockerfile",
-		"blueprint/goway-data-layer/compilefail-mapping.tsv",
 		"internal/generate/testdata/models/basic.go.txt",
 		"internal/generate/testdata/models/basic.golden",
 		"internal/generate/testdata/models/compilefail/added.go.txt",
@@ -151,14 +146,8 @@ func (policy sourcePolicy) sourceName(path string) bool {
 		"internal/apicomment/uncommented.txt",
 		"internal/apicomment/release/uncommented.txt",
 		"typescript/testdata/reserved-names.txt",
-		"docs/evidence/goway-6a12-capability-audit.tsv",
-		"docs/evidence/goway-stage8d3a-api-removals.tsv",
-		"docs/evidence/goway-stage8d3a-negative-ports.tsv",
-		"docs/evidence/goway-stage8d3a-surface-subtractions.tsv",
 		"testdata/footprint/extension_files_old/probe.go.txt",
 		"testdata/footprint/extension_matching_old/probe.go.txt",
-		"docs/evidence/goway-stage9-c-barrier-freeze.tsv",
-		"docs/evidence/goway-stage9-d-helper-references.tsv",
 		"mailing/testdata/mailers.toml",
 		"spaportals/web/admin/assets/app-3f2a9c.js",
 		"spaportals/web/admin/logo.svg",
