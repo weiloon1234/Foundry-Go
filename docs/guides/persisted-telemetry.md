@@ -155,7 +155,7 @@ uses one hour for compatibility with existing configurations. The validation con
 | `MaxReceiptRows` | Positive; explicitly sized for the deployment |
 | Read limits | Positive; page offsets must fit; result caps cannot exceed their storage caps |
 | Alert sustain/recovery | 1–60 captures each when enabled |
-| Alert thresholds | Latency in `(0, 60s]`; finite ratios in `(0, 1]`; 1–1,000,000 minimum requests; 1–4096 authentication failures |
+| Alert thresholds | Latency in `(0, 60s]`; finite ratios in `(0, 1]`; 1–1,000,000 minimum requests; 1–4096 authentication failures, and at most half of the collector's `MaxEvents` |
 
 Enabled alerts require a distinct rule list and all thresholds, even when only
 some rules are selected. There are no hidden alert thresholds.

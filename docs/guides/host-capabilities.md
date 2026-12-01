@@ -59,7 +59,7 @@ following limitations remain; unsupported lifecycle operations return
 `make bootstrap ACTION=inspect` reads the host through staged candidate tools,
 including before its first registry exists. `ACTION=prepare` then reviews and
 applies bootstrap. `make release` builds locally; `ACTION=deploy` reviews and
-activates that archive. Tool generation is 19; v0.39.1 does not increase it.
+activates that archive. Tool generation is 20.
 
 “Supported” below means the feature owner handles the operation; ordinary identity,
 plan, readiness and capability-generation checks still apply. On a fresh host,

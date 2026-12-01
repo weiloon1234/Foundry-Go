@@ -26,10 +26,11 @@
   `goway_catalogue.py` and their tests), the compile-fail mapping sheet, six evidence TSV files and the
   retired consumer compile-fail originals (160 `invalid.go.txt` inputs and their list); the frozen
   captures stay as the golden corpus of the data layer.
-- Documentation: removed the dated review, audit, acceptance and handoff reports (the `docs/evidence` records, the
-  September 2026 reports and `docs/guides/goway-final-measurements.md`, the three audits in `docs/`, the
-  Go-way data-layer blueprint, the six deploy lane handoffs) and the dated release narratives from the master blueprint and
-  `docs/compatibility.md`. They remain in git history; tag `v0.59.1` is the last tree that carries them.
+- Documentation: removed the dated review, audit, acceptance and handoff reports (the `docs/evidence`
+  records except the one certification result deploy code names, the September 2026 reports and
+  `docs/guides/goway-final-measurements.md`, the three audits in `docs/`, the Go-way data-layer
+  blueprint) and the dated release narratives from the master blueprint and `docs/compatibility.md`.
+  The deploy seam documents under `tools/deploy/tests` stay. They remain in git history; tag `v0.59.1` is the last tree that carries them.
 
 ## v0.59.1 — 2026-12-02
 
