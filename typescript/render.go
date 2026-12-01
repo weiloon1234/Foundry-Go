@@ -902,7 +902,7 @@ var topLevelValueNames = map[string]bool{
 	"validateRequest": true, "isOperationError": true, "operation": true, "schema": true,
 	"decodeContract": true, "decodeReceived": true, "encodeContract": true,
 	"contractValue": true, "formatMessage": true, "formatFrontendMessage": true, "createRealtime": true,
-	"realtimeProtocols": true, "realtimeSubprotocol": true,
+	"realtimeProtocols": true, "realtimeSubprotocol": true, "followRealtime": true,
 	"schemas": true, "ErrorCode": true,
 	"API": true, "UnknownEnumValue": true, "JSONNumber": true,
 	"ContractError": true, "ResponseContractError": true,
@@ -1141,7 +1141,7 @@ func (r *renderer) realtime() {
 	if r.document.Realtime == nil {
 		return
 	}
-	for _, name := range []string{"RealtimeError", "RealtimeTransport", "RealtimeOptions", "SubscribeOptions", "PresenceMember", "CallOptions", "createRealtimeEngine"} {
+	for _, name := range []string{"RealtimeError", "RealtimeTransport", "RealtimeOptions", "CallOptions", "createRealtimeEngine"} {
 		r.ref(name)
 	}
 	fmt.Fprintf(&r.out, "\nexport const realtimeSubprotocol = %s;\n", quote(r.document.Realtime.Protocol.Subprotocol))
@@ -1154,14 +1154,31 @@ func (r *renderer) realtime() {
 		if channel.Presence != "" {
 			presence = r.receivedName(channel.Presence)
 		}
-		fmt.Fprintf(&r.out, "export interface %s {\n  subscribe(options?: SubscribeOptions): Promise<readonly PresenceMember<%s>[]>;\n  unsubscribe(options?: CallOptions): Promise<void>;\n  dispose(): void;\n", name, presence)
+		// A channel declaring history gets the handle of the resumable client:
+		// resume and positions exist only there, and its handlers return a
+		// promise that covers their work. Other channels offer neither.
+		history := channel.Replay.Messages > 0
+		fmt.Fprintf(&r.out, "export interface %s {\n", name)
+		if history {
+			fmt.Fprintf(&r.out, "  subscribe(options?: %s): Promise<%s<%s>>;\n", r.ref("ResumableSubscribeOptions"), r.ref("ResumableSubscribeResult"), presence)
+		} else {
+			fmt.Fprintf(&r.out, "  subscribe(options?: %s): Promise<%s<%s>>;\n", r.ref("SubscribeOptions"), r.ref("SubscribeResult"), presence)
+		}
+		r.out.WriteString("  unsubscribe(options?: CallOptions): Promise<void>;\n  dispose(): void;\n")
+		if history {
+			fmt.Fprintf(&r.out, "  readonly position: %s | undefined;\n  readonly isSynced: boolean;\n  syncToken(options?: %s): Promise<%s>;\n  settled(options?: %s): Promise<void>;\n  synced(token: %s): void;\n  onUnsynced(handler: (reason: %s) => void): () => void;\n", r.ref("ResumePosition"), r.ref("SettleOptions"), r.ref("SyncToken"), r.ref("SettleOptions"), r.ref("SyncToken"), r.ref("UnsyncedReason"))
+		}
 		if channel.Presence != "" {
 			fmt.Fprintf(&r.out, "  onPresence(handler: (change: %s<%s>) => void): () => void;\n", r.ref("PresenceChange"), presence)
 		}
 		r.out.WriteString("  readonly on: {\n")
 		for _, event := range channel.Events {
 			if event.Direction == websocket.ServerToClient {
-				fmt.Fprintf(&r.out, "    %s(handler: (payload: %s, info: %s) => void): () => void;\n", quote(event.Name), r.receivedName(event.Payload), r.ref("EventInfo"))
+				if history {
+					fmt.Fprintf(&r.out, "    %s(handler: %s<%s>): () => void;\n", quote(event.Name), r.ref("ResumableEventHandler"), r.receivedName(event.Payload))
+				} else {
+					fmt.Fprintf(&r.out, "    %s(handler: (payload: %s, info: %s) => void): () => void;\n", quote(event.Name), r.receivedName(event.Payload), r.ref("EventInfo"))
+				}
 			}
 		}
 		r.out.WriteString("  };\n  readonly publish: {\n")
@@ -1176,7 +1193,7 @@ func (r *renderer) realtime() {
 		}
 		r.out.WriteString("  };\n}\n")
 	}
-	r.out.WriteString("export interface Realtime {\n  close(): void;\n  readonly channels: {\n")
+	r.out.WriteString("export interface Realtime {\n  close(): void;\n  /** Resolves, never rejects, when the connection stops for any reason. */\n  readonly closed: Promise<RealtimeError>;\n  readonly channels: {\n")
 	for _, channel := range r.document.Realtime.Channels {
 		optional := "?"
 		if channel.OwnedRooms {
@@ -1184,7 +1201,7 @@ func (r *renderer) realtime() {
 		}
 		fmt.Fprintf(&r.out, "    %s(room%s: %s): Channel_%s;\n", quote(channel.Name), optional, r.typeName(channel.Room.Type), contractname.Symbol(string(channel.ID)))
 	}
-	r.out.WriteString("  };\n}\nexport function createRealtime(transport: RealtimeTransport, options: RealtimeOptions = {}): Realtime {\n  const engine = createRealtimeEngine(runtimeDocument(), transport, options);\n  return Object.freeze({ close: () => engine.close(), channels: Object.freeze({\n")
+	r.out.WriteString("  };\n}\nexport function createRealtime(transport: RealtimeTransport, options: RealtimeOptions = {}): Realtime {\n  const engine = createRealtimeEngine(runtimeDocument(), transport, options);\n  return Object.freeze({ close: () => engine.close(), closed: engine.closed, channels: Object.freeze({\n")
 	for _, channel := range r.document.Realtime.Channels {
 		optional := "?"
 		if channel.OwnedRooms {
@@ -1194,14 +1211,28 @@ func (r *renderer) realtime() {
 		if channel.Presence != "" {
 			presence = r.receivedName(channel.Presence)
 		}
-		fmt.Fprintf(&r.out, "    [%s]: (room%s: %s): Channel_%s => {\n      const bound = engine.room(%s, room);\n      return Object.freeze({\n        subscribe: (options?: SubscribeOptions) => bound.subscribe(options) as Promise<readonly PresenceMember<%s>[]>,\n        unsubscribe: (options?: CallOptions) => bound.unsubscribe(options),\n        dispose: () => bound.dispose(),\n", quote(channel.Name), optional, r.typeName(channel.Room.Type), contractname.Symbol(string(channel.ID)), quote(channel.Name), presence)
+		history := channel.Replay.Messages > 0
+		fmt.Fprintf(&r.out, "    [%s]: (room%s: %s): Channel_%s => {\n      const bound = engine.room(%s, room);\n      return Object.freeze({\n", quote(channel.Name), optional, r.typeName(channel.Room.Type), contractname.Symbol(string(channel.ID)), quote(channel.Name))
+		if history {
+			fmt.Fprintf(&r.out, "        subscribe: (options?: %s) => bound.subscribe(options) as Promise<%s<%s>>,\n", r.ref("ResumableSubscribeOptions"), r.ref("ResumableSubscribeResult"), presence)
+		} else {
+			fmt.Fprintf(&r.out, "        subscribe: (options?: %s) => bound.subscribe(options) as Promise<%s<%s>>,\n", r.ref("SubscribeOptions"), r.ref("SubscribeResult"), presence)
+		}
+		r.out.WriteString("        unsubscribe: (options?: CallOptions) => bound.unsubscribe(options),\n        dispose: () => bound.dispose(),\n")
+		if history {
+			fmt.Fprintf(&r.out, "        get position() { return bound.position; },\n        get isSynced() { return bound.isSynced; },\n        syncToken: (options?: %s) => bound.syncToken(options),\n        settled: (options?: %s) => bound.settled(options),\n        synced: (token: %s) => bound.synced(token),\n        onUnsynced: (handler: (reason: %s) => void) => bound.onUnsynced(handler),\n", r.ref("SettleOptions"), r.ref("SettleOptions"), r.ref("SyncToken"), r.ref("UnsyncedReason"))
+		}
 		if channel.Presence != "" {
 			fmt.Fprintf(&r.out, "        onPresence: (handler: (change: PresenceChange<%s>) => void) => bound.onPresence(change => handler(change as PresenceChange<%s>)),\n", presence, presence)
 		}
 		r.out.WriteString("        on: Object.freeze({\n")
 		for _, event := range channel.Events {
 			if event.Direction == websocket.ServerToClient {
-				fmt.Fprintf(&r.out, "          [%s]: (handler: (payload: %s, info: EventInfo) => void) => bound.on(%s, (payload, info) => handler(payload as %s, info)),\n", quote(event.Name), r.receivedName(event.Payload), quote(event.Name), r.receivedName(event.Payload))
+				if history {
+					fmt.Fprintf(&r.out, "          [%s]: (handler: %s<%s>) => bound.on(%s, (payload, info) => handler(payload as %s, info as %s)),\n", quote(event.Name), r.ref("ResumableEventHandler"), r.receivedName(event.Payload), quote(event.Name), r.receivedName(event.Payload), r.ref("ResumableEventInfo"))
+				} else {
+					fmt.Fprintf(&r.out, "          [%s]: (handler: (payload: %s, info: EventInfo) => void) => bound.on(%s, (payload, info) => handler(payload as %s, info)),\n", quote(event.Name), r.receivedName(event.Payload), quote(event.Name), r.receivedName(event.Payload))
+				}
 			}
 		}
 		r.out.WriteString("        }),\n        publish: Object.freeze({\n")

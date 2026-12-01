@@ -9,23 +9,76 @@ export interface RealtimeTransport {
 }
 /** Event and presence payloads decode tolerantly unless strictEvents is set; published payloads stay strict. */
 export interface RealtimeOptions extends CodecOptions { readonly onError?: (error: Error) => void; readonly strictEvents?: boolean }
-export interface SubscribeOptions { readonly replay?: number; readonly signal?: AbortSignal }
+declare const resumePositionBrand: unique symbol;
+/** A compile-time brand: the id of an event the application processed, as handed out by a handle. */
+export type ResumePosition = string & { readonly [resumePositionBrand]: true };
+declare const syncTokenBrand: unique symbol;
+/** Taken before a load, handed back to synced(): proves no unsync cause happened in between. */
+export interface SyncToken { readonly [syncTokenBrand]: true }
+export type SubscriptionStatus = "fresh" | "resumed" | "resync";
+export type UnsyncedReason = "fresh" | "resync" | "live_resync" | "handler_failed" | "overflow";
+/** Subscribe options of a channel without history: neither replay nor resume exists there. */
+export interface SubscribeOptions { readonly signal?: AbortSignal }
+export type ResumableSubscribeOptions =
+  | { readonly replay?: number; readonly resume?: never; readonly signal?: AbortSignal }
+  | { readonly resume: ResumePosition; readonly replay?: never; readonly signal?: AbortSignal };
 export interface PublishOptions { readonly signal?: AbortSignal; readonly onAccepted?: () => void }
 export interface EventInfo { readonly messageID: string; readonly replayed: boolean; readonly room?: string }
+/** Event info on a channel with history: `signal` aborts at every unsync cause and at close. */
+export interface ResumableEventInfo extends EventInfo { readonly signal: AbortSignal }
+/** Handlers of a channel with history return a promise that covers all of their work. */
+export type ResumableEventHandler<P> = (payload: P, info: ResumableEventInfo) => Promise<void>;
 export interface PresenceMember<T> { readonly id: string; readonly data: T; readonly connections: number }
 export interface PresenceChange<T> { readonly kind: "joined" | "left" | "updated"; readonly member: PresenceMember<T> }
+export interface SubscribeResult<T = never> { readonly status: "fresh"; readonly members: readonly PresenceMember<T>[] }
+export interface ResumableSubscribeResult<T = never> {
+  readonly status: SubscriptionStatus; readonly head: string | undefined; readonly members: readonly PresenceMember<T>[];
+}
+/** Bounds a wait for handlers in flight; `timeout` in ms, default 30000 (`settle_timeout` when it elapses). */
+export interface SettleOptions { readonly signal?: AbortSignal; readonly timeout?: number }
+/** The state of a channel with history that the runtime owns. A position is offered only while synced. */
+export interface ResumableHandle {
+  subscribe(options?: ResumableSubscribeOptions): Promise<ResumableSubscribeResult<unknown>>;
+  readonly position: ResumePosition | undefined;
+  readonly isSynced: boolean;
+  syncToken(options?: SettleOptions): Promise<SyncToken>;
+  settled(options?: SettleOptions): Promise<void>;
+  synced(token: SyncToken): void;
+  onUnsynced(handler: (reason: UnsyncedReason) => void): () => void;
+}
 export class RealtimeError extends Error {
   constructor(readonly code: string) { super("Realtime operation failed"); this.name = "RealtimeError"; }
+}
+interface RealtimeRequestSettings { readonly replay?: number; readonly resume?: string; readonly signal?: AbortSignal; readonly onAccepted?: () => void }
+type RealtimeEngineInfo = EventInfo & { readonly signal?: AbortSignal };
+interface RealtimeQueuedEvent { readonly name: string; readonly payload: unknown; readonly messageID: string; readonly replayed: boolean; readonly room: string | undefined; readonly own: boolean }
+// The sync state of a channel with history (one per RoomState). mode: "new"
+// while a subscribe is unanswered, "ended" after unsubscribe, close or a failed
+// subscribe; "synced" and "unsynced" while subscribed.
+interface RealtimeHistoryState {
+  mode: "new" | "synced" | "unsynced" | "ended"; generation: number;
+  base: string | undefined; lastCompleted: string | undefined; frozen: string | undefined;
+  readonly inbox: RealtimeQueuedEvent[]; flight: number; controller: AbortController | undefined; pumping: boolean;
+  readonly listeners: Set<(reason: UnsyncedReason) => void>; readonly waiters: Set<() => void>;
 }
 interface RoomState {
   readonly channel: RealtimeChannel; readonly room?: string; readonly key: string;
   phase: "idle" | "subscribing" | "subscribed" | "unsubscribing" | "disposed";
-  readonly handlers: Map<string, Set<(payload: unknown, info: EventInfo) => void>>;
+  readonly handlers: Map<string, Set<(payload: unknown, info: RealtimeEngineInfo) => unknown>>;
   readonly presence: Set<(change: PresenceChange<unknown>) => void>;
+  // Ids of the frames this state has seen; cleared on every subscribe of the state.
+  readonly seen: Set<string>;
+  readonly history?: RealtimeHistoryState;
 }
+interface RealtimeAnswer { readonly members: readonly PresenceMember<unknown>[]; readonly status: SubscriptionStatus | undefined; readonly head: string | undefined }
 interface PendingOperation {
-  readonly state: RoomState; readonly action: string; readonly event?: RealtimeEvent; readonly accepted?: () => void;
-  wasAccepted: boolean; readonly resolve: (members: readonly PresenceMember<unknown>[]) => void; readonly reject: (error: Error) => void; readonly cleanup: () => void;
+  readonly state: RoomState; readonly action: string; readonly event?: RealtimeEvent; readonly accepted?: () => void; readonly resume: string | undefined;
+  wasAccepted: boolean; readonly resolve: (answer: RealtimeAnswer) => void; readonly reject: (error: Error) => void; readonly cleanup: () => void;
+}
+const zeroUUID = /^0{8}-0{4}-0{4}-0{4}-0{12}$/;
+function timeoutMs(value = 30_000): number {
+  if (!Number.isSafeInteger(value) || value < 0 || value > 2_147_483_647) throw new RealtimeError("timeout");
+  return value;
 }
 function wireInteger(value: unknown): number {
   if (!(value instanceof JSONNumber) || !integerPattern.test(value.text)) reject("", "protocol");
@@ -37,8 +90,9 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
   // A node requires at least one wire byte. This also admits bounded presence
   // snapshots whose several payloads share one larger frame budget.
   const frameLimits: JSONLimits = { ...limits.payload, Bytes: limits.frame_bytes, Depth: runtimePolicy.maxDepth, Nodes: limits.frame_bytes, Steps: limits.frame_bytes * 2, Issues: 1 };
-  const states = new Map<string, RoomState>(), pending = new Map<string, PendingOperation>(), seen = new Set<string>();
-  let sequence = 0, stopped = false, detach: (() => void) | undefined;
+  const states = new Map<string, RoomState>(), pending = new Map<string, PendingOperation>(), tokens = new WeakMap<object, { readonly state: RoomState; readonly generation: number }>();
+  let sequence = 0, stopped = false, detach: (() => void) | undefined, replayTarget: RoomState | undefined, resolveClosed: (error: RealtimeError) => void = () => {};
+  const closed = new Promise<RealtimeError>(resolve => { resolveClosed = resolve; });
   // The server processes one frame at a time from a bounded inbound queue and
   // rate-limits every frame; stay within both instead of provoking disconnects.
   const inFlight = Math.max(1, Math.min(limits.subscriptions, limits.inbound_queue));
@@ -64,21 +118,98 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
       if (listeners?.has(listener)) invoke(() => callback(listener));
     }
   };
+  const historyOf = (state: RoomState): RealtimeHistoryState => state.history ?? reject("", "invalid_state");
+  // Every cause of "unsynced" advances the generation and aborts the signal of
+  // every handler in flight; a handler still running belongs to the generation
+  // that just ended.
+  const advance = (history: RealtimeHistoryState): void => {
+    history.generation++;
+    const controller = history.controller; history.controller = undefined;
+    controller?.abort();
+  };
+  const unsync = (state: RoomState, reason: UnsyncedReason): void => {
+    const history = historyOf(state);
+    advance(history);
+    if (history.mode !== "synced" && history.mode !== "unsynced") return; // not subscribed: tokens die, nothing to report
+    history.mode = "unsynced";
+    if (reason === "overflow") history.inbox.length = 0;
+    for (const listener of [...history.listeners]) invoke(() => listener(reason));
+  };
+  const endHistory = (state: RoomState): void => {
+    const history = state.history; if (!history) return;
+    // P4 at this moment; readable afterwards.
+    history.frozen = history.mode === "synced" ? history.lastCompleted ?? history.base : undefined;
+    history.mode = "ended"; history.inbox.length = 0; advance(history);
+  };
+  const unsubscribed = (history: RealtimeHistoryState): boolean => history.mode === "new" || history.mode === "ended";
+  const wakeSettled = (history: RealtimeHistoryState): void => { for (const wake of [...history.waiters]) wake(); };
+  const settled = (state: RoomState, settings: SettleOptions = {}): Promise<void> => {
+    const history = historyOf(state);
+    return new Promise<void>((resolve, rejectPromise) => {
+      try { checkAbort(settings.signal); } catch (error) { rejectPromise(error); return; }
+      if (history.flight === 0) { resolve(); return; }
+      let bound: number; try { bound = timeoutMs(settings.timeout); } catch (error) { rejectPromise(error); return; }
+      const done = (): void => { clearTimeout(timer); settings.signal?.removeEventListener("abort", abort); history.waiters.delete(wake); };
+      const wake = (): void => { done(); resolve(); };
+      const abort = (): void => { done(); rejectPromise(settings.signal?.reason ?? new DOMException("Request aborted", "AbortError")); };
+      const timer = setTimeout(() => { done(); rejectPromise(new RealtimeError("settle_timeout")); }, bound);
+      history.waiters.add(wake); settings.signal?.addEventListener("abort", abort, { once: true });
+    });
+  };
+  const startEvent = (state: RoomState, history: RealtimeHistoryState, item: RealtimeQueuedEvent): void => {
+    const handlers = [...(state.handlers.get(item.name) ?? [])];
+    if (!handlers.length) { if (item.own) history.lastCompleted = item.messageID; return; }
+    const generation = history.generation;
+    const signal = (history.controller ??= new AbortController()).signal;
+    const info: ResumableEventInfo = Object.freeze({ messageID: item.messageID, replayed: item.replayed, ...(item.room === undefined ? {} : { room: item.room }), signal });
+    let remaining = handlers.length, failed = false;
+    history.flight += handlers.length;
+    const finishHandler = (error: boolean): void => {
+      history.flight--; remaining--;
+      if (error) {
+        failed = true; notify(new RealtimeError("callback_failed"));
+        // A late failure of an abandoned handler advances the generation too.
+        unsync(state, "handler_failed");
+      } else if (remaining === 0 && !failed && generation === history.generation && item.own) history.lastCompleted = item.messageID;
+      if (history.flight === 0) wakeSettled(history);
+      pump(state);
+    };
+    for (const handler of handlers) {
+      let result: Promise<unknown>;
+      try { result = Promise.resolve(handler(item.payload, info)); } catch (error) { result = Promise.reject(error); }
+      result.then(() => finishHandler(false), () => finishHandler(true));
+    }
+  };
+  // One event at a time, and only while synced: the next event starts after
+  // every handler of the previous one settled.
+  const pump = (state: RoomState): void => {
+    const history = state.history; if (!history || history.pumping) return;
+    history.pumping = true;
+    try {
+      while (history.mode === "synced" && history.flight === 0 && history.inbox.length) startEvent(state, history, history.inbox.shift()!);
+    } finally { history.pumping = false; }
+  };
+  const enqueue = (state: RoomState, item: RealtimeQueuedEvent): void => {
+    const history = historyOf(state);
+    if (history.inbox.length >= limits.deduplication_entries) { unsync(state, "overflow"); return; }
+    history.inbox.push(item); pump(state);
+  };
   const close = (error = new RealtimeError("closed")): void => {
     if (stopped) return; stopped = true;
     try { detach?.(); } catch { /* Continue owned cleanup. */ }
     for (const operation of pending.values()) { operation.cleanup(); operation.reject(error); }
-    pending.clear(); seen.clear();
-    for (const state of states.values()) { state.phase = "disposed"; state.handlers.clear(); state.presence.clear(); } states.clear();
+    pending.clear(); replayTarget = undefined;
+    for (const state of states.values()) { state.phase = "disposed"; state.handlers.clear(); state.presence.clear(); state.seen.clear(); endHistory(state); } states.clear();
     try { transport.close(); } catch { /* The client is already stopped. */ }
+    resolveClosed(error);
   };
-  const finish = (id: string, operation: PendingOperation, error?: Error, members: readonly PresenceMember<unknown>[] = []): void => {
+  const finish = (id: string, operation: PendingOperation, error?: Error, answer: RealtimeAnswer = { members: [], status: undefined, head: undefined }): void => {
     pending.delete(id); operation.cleanup();
-    if (operation.action === actions.subscribe) operation.state.phase = error ? "idle" : "subscribed";
-    if (operation.action === actions.unsubscribe) operation.state.phase = error ? "subscribed" : "idle";
-    if (error) operation.reject(error); else operation.resolve(members);
+    if (operation.action === actions.subscribe) { operation.state.phase = error ? "idle" : "subscribed"; if (error && operation.state.history) operation.state.history.mode = "ended"; }
+    if (operation.action === actions.unsubscribe) { operation.state.phase = error ? "subscribed" : "idle"; if (!error) endHistory(operation.state); }
+    if (error) operation.reject(error); else operation.resolve(answer);
   };
-  const request = (state: RoomState, action: string, event?: RealtimeEvent, payload?: unknown, settings: SubscribeOptions & PublishOptions = {}): Promise<readonly PresenceMember<unknown>[]> => {
+  const request = (state: RoomState, action: string, event?: RealtimeEvent, payload?: unknown, settings: RealtimeRequestSettings = {}): Promise<RealtimeAnswer> => {
     checkAbort(settings.signal);
     if (stopped || state.phase === "disposed") return Promise.reject(new RealtimeError("closed"));
     if (pending.size >= inFlight || sequence === Number.MAX_SAFE_INTEGER) return Promise.reject(new RealtimeError("capacity_exceeded"));
@@ -90,17 +221,29 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
       frame.event = event.id; frame.payload = parseWire(codec.encode(event.payload, payload, limits.payload), limits.payload);
       if (settings.onAccepted && !event.accepted_acknowledgement) reject("", "accepted_not_declared");
     }
-    if (settings.replay !== undefined) {
-      if (action !== actions.subscribe || !Number.isInteger(settings.replay) || settings.replay < 0 || settings.replay > Math.min(state.channel.replay.messages, protocol.max_replay_messages)) reject("", "replay");
-      frame.replay = new JSONNumber(String(settings.replay));
+    let resume: string | undefined;
+    if (settings.replay !== undefined || settings.resume !== undefined) {
+      // Neither exists on a channel without history, and a position replaces replay.
+      if (action !== actions.subscribe || !state.history || settings.replay !== undefined && settings.resume !== undefined) reject("", "replay");
+      if (settings.resume !== undefined) {
+        if (typeof settings.resume !== "string" || !uuidPattern.test(settings.resume) || zeroUUID.test(settings.resume)) reject("", "resume");
+        resume = settings.resume.toLowerCase(); frame.resume = resume;
+      } else {
+        if (!Number.isInteger(settings.replay) || settings.replay! < 0 || settings.replay! > Math.min(state.channel.replay.messages, protocol.max_replay_messages)) reject("", "replay");
+        frame.replay = new JSONNumber(String(settings.replay));
+      }
     }
     const text = writeWire(frame, frameLimits), id = frame.id as string;
-    if (action === actions.subscribe) state.phase = "subscribing"; if (action === actions.unsubscribe) state.phase = "unsubscribing";
+    if (action === actions.subscribe) {
+      state.phase = "subscribing"; state.seen.clear();
+      const history = state.history; if (history) { history.mode = "new"; history.inbox.length = 0; }
+    }
+    if (action === actions.unsubscribe) state.phase = "unsubscribing";
     return new Promise((resolve, rejectPromise) => {
       const abort = (): void => { const error = new RealtimeError("aborted"); close(error); };
       const timer = setTimeout(() => { const error = new RealtimeError("operation_timed_out"); notify(error); close(error); }, limits.operation_ms);
       const cleanup = (): void => { clearTimeout(timer); settings.signal?.removeEventListener("abort", abort); };
-      pending.set(id, { state, action, ...(event ? { event } : {}), ...(settings.onAccepted ? { accepted: settings.onAccepted } : {}), wasAccepted: false, resolve, reject: rejectPromise, cleanup });
+      pending.set(id, { state, action, resume, ...(event ? { event } : {}), ...(settings.onAccepted ? { accepted: settings.onAccepted } : {}), wasAccepted: false, resolve, reject: rejectPromise, cleanup });
       settings.signal?.addEventListener("abort", abort, { once: true });
       if (settings.signal?.aborted) { abort(); return; }
       try { Promise.resolve(transport.send(text)).catch(() => { const error = new RealtimeError("send_failed"); notify(error); close(error); }); }
@@ -122,9 +265,11 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
       if (wireInteger(frame.v) !== protocol.version || typeof frame.type !== "string") reject("", "protocol");
       const type = frame.type;
       const common = ["v", "type", "id", "channel", "room"];
-      const allowed = type === responses.error ? [...common, "code"] : type === responses.event ? ["v", "type", "channel", "room", "event", "message_id", "payload", "replayed"] : type === responses.subscribed ? [...common, "members"] : [responses.presence_joined, responses.presence_left, responses.presence_updated].includes(type) ? ["v", "type", "channel", "room", "member"] : common;
+      const allowed = type === responses.error ? [...common, "code"] : type === responses.event ? ["v", "type", "channel", "room", "event", "message_id", "payload", "replayed"] : type === responses.subscribed ? [...common, "members", "status", "head"] : type === responses.resync ? ["v", "type", "channel", "room"] : [responses.presence_joined, responses.presence_left, responses.presence_updated].includes(type) ? ["v", "type", "channel", "room", "member"] : common;
       ownInput(frame, allowed, "");
       if (frame.room !== undefined && (typeof frame.room !== "string" || !frame.room || textBytes(frame.room) > protocol.max_room_bytes || /[\x00-\x1f\x7f-\x9f]/.test(frame.room))) reject("", "room");
+      // The answer and its replay arrive contiguously: a replay window ends at the next answer or error.
+      if (type === responses.subscribed || type === responses.unsubscribed || type === responses.error) replayTarget = undefined;
       if (type === responses.error) {
         if (typeof frame.code !== "string" || !protocol.codes.includes(frame.code)) reject("", "protocol");
         const error = new RealtimeError(frame.code);
@@ -151,20 +296,61 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
           if (!Array.isArray(frame.members) || frame.members.length > limits.presence_members || !operation.state.channel.presence) reject("", "presence");
           const ids = new Set<string>(); for (const value of frame.members) { const decoded = member(value, operation.state.channel); if (ids.has(decoded.id)) reject("", "presence"); ids.add(decoded.id); members.push(decoded); }
         }
-        finish(frame.id, operation, undefined, immutable(members)); return;
+        if (type === responses.subscribed) {
+          const state = operation.state, history = state.history;
+          if (typeof frame.status !== "string" || !protocol.subscription_statuses.includes(frame.status)) reject("", "protocol");
+          const status = frame.status as SubscriptionStatus;
+          let head: string | undefined;
+          if (frame.head !== undefined) {
+            if (!history || typeof frame.head !== "string" || !uuidPattern.test(frame.head) || zeroUUID.test(frame.head)) reject("", "protocol");
+            head = frame.head.toLowerCase();
+          }
+          // Only a resume can be answered "resumed"; a channel without history is always "fresh".
+          if (!history && status !== "fresh" || status === "resumed" && operation.resume === undefined) reject("", "protocol");
+          if (history) {
+            // P1: after "resumed" the position is the id that was sent; head is ignored.
+            // P2: after "fresh" or "resync" the handle is unsynced and head is only its base.
+            if (status === "resumed") { history.mode = "synced"; history.lastCompleted = operation.resume; history.base = operation.resume; }
+            else { history.lastCompleted = undefined; history.base = head; history.mode = "unsynced"; unsync(state, status); }
+          }
+          replayTarget = state;
+          finish(frame.id, operation, undefined, { members: immutable(members), status, head }); return;
+        }
+        finish(frame.id, operation, undefined, { members: immutable(members), status: undefined, head: undefined }); return;
       }
       const channel = description.channels.find(channel => channel.id === frame.channel);
       if (!channel) reject("", "channel");
-      const targets = [...states.values()].filter(state => state.channel.id === channel.id && (state.phase === "subscribed" || state.phase === "unsubscribing") && (frame.room === undefined || state.room === frame.room));
+      const subscribedPhase = (state: RoomState): boolean => state.channel.id === channel.id && (state.phase === "subscribed" || state.phase === "unsubscribing");
+      const targets = [...states.values()].filter(state => subscribedPhase(state) && (frame.room === undefined || state.room === frame.room));
       if (!targets.length) reject("", "not_subscribed");
+      if (type === responses.resync) {
+        // The hub lost continuity on a history channel: every affected handle must reload.
+        if (channel.replay.messages === 0) reject("", "protocol");
+        for (const target of targets) unsync(target, "live_resync");
+        return;
+      }
       if (type === responses.event) {
         const event = channel.events.find(event => event.id === frame.event);
-        if (!event || event.direction !== "server_to_client" || typeof frame.message_id !== "string" || !uuidPattern.test(frame.message_id) || /^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(frame.message_id) || frame.replayed !== undefined && typeof frame.replayed !== "boolean" || !Object.hasOwn(frame, "payload")) reject("", "event");
+        if (!event || event.direction !== "server_to_client" || typeof frame.message_id !== "string" || !uuidPattern.test(frame.message_id) || zeroUUID.test(frame.message_id) || frame.replayed !== undefined && typeof frame.replayed !== "boolean" || !Object.hasOwn(frame, "payload")) reject("", "event");
         const payload = immutable(codec.decode(event.payload, writeWire(frame.payload, limits.payload), limits.payload, options.strictEvents !== true));
-        const messageID = frame.message_id.toLowerCase(); if (seen.has(messageID)) return;
-        if (seen.size >= limits.deduplication_entries) seen.delete(seen.values().next().value!); seen.add(messageID);
-        const info: EventInfo = Object.freeze({ messageID, replayed: frame.replayed === true, ...(typeof frame.room === "string" ? { room: frame.room } : {}) });
-        for (const target of targets) deliver(target.handlers.get(event.name), handler => handler(payload, info));
+        const messageID = frame.message_id.toLowerCase(), replayed = frame.replayed === true, room = typeof frame.room === "string" ? frame.room : undefined;
+        // A replay answers one handle: the one whose "subscribed" arrived last. It is never routed by room alone.
+        let recipients = targets;
+        if (replayed) {
+          const target = replayTarget;
+          if (!target || !subscribedPhase(target) || room !== undefined && target.room !== room) {
+            const error = new RealtimeError("protocol"); notify(error); close(error); return;
+          }
+          recipients = [target];
+        } else replayTarget = undefined;
+        for (const target of recipients) {
+          if (target.seen.has(messageID)) continue;
+          if (target.seen.size >= limits.deduplication_entries) target.seen.delete(target.seen.values().next().value!);
+          target.seen.add(messageID);
+          if (target.history) { enqueue(target, { name: event.name, payload, messageID, replayed, room, own: room === target.room }); continue; }
+          const info: EventInfo = Object.freeze({ messageID, replayed, ...(room === undefined ? {} : { room }) });
+          deliver(target.handlers.get(event.name), handler => handler(payload, info));
+        }
         return;
       }
       const kind = type === responses.presence_joined ? "joined" : type === responses.presence_left ? "left" : type === responses.presence_updated ? "updated" : undefined;
@@ -176,7 +362,7 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
   try { detach = transport.listen(receive, () => close(new RealtimeError("closed"))); if (stopped) detach(); }
   catch { close(new RealtimeError("listen_failed")); }
   return {
-    close,
+    close, closed,
     room(name: string, input: unknown) {
       if (stopped) throw new RealtimeError("closed");
       const channel = description.channels.find(channel => channel.name === name); if (!channel) reject("", "channel");
@@ -185,13 +371,21 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
       if (room !== undefined && (!room || textBytes(room) > protocol.max_room_bytes || /[\x00-\x1f\x7f-\x9f]/.test(room))) reject("", "room");
       const key = JSON.stringify([channel.id, room ?? null]);
       let state = states.get(key);
-      if (!state) { if (states.size >= limits.subscriptions) throw new RealtimeError("capacity_exceeded"); state = { channel, ...(room === undefined ? {} : { room }), key, phase: "idle", handlers: new Map(), presence: new Set() }; states.set(key, state); }
+      if (!state) {
+        if (states.size >= limits.subscriptions) throw new RealtimeError("capacity_exceeded");
+        const history: RealtimeHistoryState | undefined = channel.replay.messages > 0 ? { mode: "new", generation: 0, base: undefined, lastCompleted: undefined, frozen: undefined, inbox: [], flight: 0, controller: undefined, pumping: false, listeners: new Set(), waiters: new Set() } : undefined;
+        state = { channel, ...(room === undefined ? {} : { room }), key, phase: "idle", handlers: new Map(), presence: new Set(), seen: new Set(), ...(history ? { history } : {}) }; states.set(key, state);
+      }
       const selected = state;
+      const running = (): RealtimeHistoryState => { const history = historyOf(selected); if (selected.phase === "disposed") throw new RealtimeError("closed"); return history; };
       return {
-        subscribe(settings: SubscribeOptions = {}) { return request(selected, actions.subscribe, undefined, undefined, settings); },
+        async subscribe(settings: RealtimeRequestSettings = {}) {
+          const answer = await request(selected, actions.subscribe, undefined, undefined, settings);
+          return selected.history ? immutable({ status: answer.status, head: answer.head, members: answer.members }) : immutable({ status: "fresh" as const, members: answer.members });
+        },
         async unsubscribe(settings: CallOptions = {}): Promise<void> { await request(selected, actions.unsubscribe, undefined, undefined, settings); },
         async publish(name: string, payload: unknown, settings: PublishOptions = {}): Promise<void> { const event = channel.events.find(event => event.name === name); if (!event) reject("", "event"); await request(selected, actions.message, event, payload, settings); },
-        on(name: string, handler: (payload: unknown, info: EventInfo) => void): () => void {
+        on(name: string, handler: (payload: unknown, info: RealtimeEngineInfo) => unknown): () => void {
           if (selected.phase === "disposed") throw new RealtimeError("closed");
           const event = channel.events.find(event => event.name === name); if (!event || event.direction !== "server_to_client") reject("", "event");
           let callbacks = selected.handlers.get(name); if (!callbacks) { callbacks = new Set(); selected.handlers.set(name, callbacks); }
@@ -199,8 +393,190 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
         },
         onPresence(handler: (change: PresenceChange<unknown>) => void): () => void { if (!channel.presence) reject("", "presence"); if (selected.phase === "disposed") throw new RealtimeError("closed"); if (selected.presence.size >= limits.subscriptions) throw new RealtimeError("capacity_exceeded"); selected.presence.add(handler); return () => { selected.presence.delete(handler); }; },
         dispose(): void { if (selected.phase !== "idle") throw new RealtimeError("unsubscribe_first"); selected.phase = "disposed"; selected.handlers.clear(); selected.presence.clear(); states.delete(key); },
+        // The handle of a channel with history (P4): a position only while synced.
+        get position(): ResumePosition | undefined {
+          const history = selected.history; if (!history) return undefined;
+          return (selected.phase === "disposed" || history.mode === "ended" ? history.frozen : history.mode === "synced" ? history.lastCompleted ?? history.base : undefined) as ResumePosition | undefined;
+        },
+        get isSynced(): boolean { return selected.history?.mode === "synced"; },
+        async syncToken(settings: SettleOptions = {}): Promise<SyncToken> {
+          const history = running(); if (unsubscribed(history)) throw new RealtimeError("not_subscribed");
+          await settled(selected, settings);
+          if (selected.phase === "disposed") throw new RealtimeError("closed");
+          if (unsubscribed(history)) throw new RealtimeError("not_subscribed");
+          const token = Object.freeze({}) as SyncToken; tokens.set(token, { state: selected, generation: history.generation }); return token;
+        },
+        settled(settings: SettleOptions = {}): Promise<void> { return settled(selected, settings); },
+        synced(token: SyncToken): void {
+          const history = running(); if (unsubscribed(history)) throw new RealtimeError("not_subscribed");
+          const issued = tokens.get(token);
+          if (!issued || issued.state !== selected || issued.generation !== history.generation) throw new RealtimeError("stale_sync");
+          if (history.mode === "unsynced") { history.mode = "synced"; pump(selected); }
+        },
+        onUnsynced(handler: (reason: UnsyncedReason) => void): () => void { const history = running(); history.listeners.add(handler); return () => { history.listeners.delete(handler); }; },
       };
     },
   };
 }
 export { createRealtimeEngine };
+
+/** Settings of followRealtime. Every wait is bounded by these; times are in milliseconds. */
+export interface FollowOptions<R extends { close(): void; readonly closed: Promise<unknown> }, H extends ResumableHandle> {
+  /** Ticket, socket and createRealtime: the application's part. */
+  readonly open: (signal: AbortSignal) => Promise<R>;
+  /** The handle of the channel with history, for example realtime => realtime.channels.updates(roomID). */
+  readonly channel: (realtime: R) => H;
+  /** Register on.* and onPresence handlers. */
+  readonly attach: (handle: H) => void;
+  /** The HTTP read the events are hints for. */
+  readonly load: (signal: AbortSignal) => Promise<void>;
+  readonly onError?: (error: Error) => void;
+  /** Defaults: connect 15000, subscribe 15000, load 30000, settle 30000, stable 10000. */
+  readonly timeouts?: { readonly connect?: number; readonly subscribe?: number; readonly load?: number; readonly settle?: number; readonly stable?: number };
+  /** Defaults: base 250, max 30000. */
+  readonly backoff?: { readonly base?: number; readonly max?: number };
+  /** Consecutive unsync-induced loads without stable time before an attempt ends; default 5. */
+  readonly maxReloads?: number;
+  readonly signal: AbortSignal;
+}
+// One wait: true when the time elapsed, false when the signal aborted. Its
+// timer is cleared on every path.
+function waitFor(ms: number, signal: AbortSignal): Promise<boolean> {
+  return new Promise<boolean>(resolve => {
+    if (signal.aborted) { resolve(false); return; }
+    const done = (elapsed: boolean): void => { clearTimeout(timer); signal.removeEventListener("abort", abort); resolve(elapsed); };
+    const abort = (): void => done(false);
+    const timer = setTimeout(() => done(true), ms);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+// Runs work under a time bound and a parent signal. A work promise that
+// settles after the bound or the abort has been lost is handed to late.
+function boundedWork<T>(work: (signal: AbortSignal) => Promise<T>, ms: number, parent: AbortSignal, code: string, late?: (value: T) => void): Promise<T> {
+  return new Promise<T>((resolve, rejectPromise) => {
+    const controller = new AbortController(); let over = false;
+    const end = (): void => { over = true; clearTimeout(timer); parent.removeEventListener("abort", abort); controller.abort(); };
+    const abort = (): void => { if (over) return; end(); rejectPromise(parent.reason ?? new DOMException("Request aborted", "AbortError")); };
+    const timer = setTimeout(() => { if (over) return; end(); rejectPromise(new RealtimeError(code)); }, ms);
+    if (parent.aborted) { abort(); return; }
+    parent.addEventListener("abort", abort, { once: true });
+    let started: Promise<T>; try { started = work(controller.signal); } catch (error) { started = Promise.reject(error); }
+    started.then(
+      value => { if (over) { late?.(value); return; } over = true; clearTimeout(timer); parent.removeEventListener("abort", abort); resolve(value); },
+      error => { if (over) return; over = true; clearTimeout(timer); parent.removeEventListener("abort", abort); rejectPromise(error); },
+    );
+  });
+}
+/**
+ * Owns the reconnect loop of one channel with history: connect, subscribe with
+ * the safe position, load while events wait, close on every path. The
+ * application supplies connect and load. Settles when the signal aborts.
+ */
+export async function followRealtime<R extends { close(): void; readonly closed: Promise<unknown> }, H extends ResumableHandle>(settings: FollowOptions<R, H>): Promise<void> {
+  const timeouts = { connect: timeoutMs(settings.timeouts?.connect ?? 15_000), subscribe: timeoutMs(settings.timeouts?.subscribe ?? 15_000), load: timeoutMs(settings.timeouts?.load ?? 30_000), settle: timeoutMs(settings.timeouts?.settle ?? 30_000), stable: timeoutMs(settings.timeouts?.stable ?? 10_000) };
+  const base = timeoutMs(settings.backoff?.base ?? 250), ceiling = timeoutMs(settings.backoff?.max ?? 30_000), maxReloads = settings.maxReloads ?? 5;
+  if (!Number.isSafeInteger(maxReloads) || maxReloads < 0) throw new RealtimeError("max_reloads");
+  const { signal } = settings;
+  // Held across attempts; only the stable timer resets delay and reloads.
+  let position: ResumePosition | undefined, delay = base, reloads = 0, previous: H | undefined;
+  const report = (error: unknown): void => {
+    // A closing socket is the loop's ordinary event, not a failure to report.
+    if (signal.aborted || error instanceof RealtimeError && error.code === "closed") return;
+    try { settings.onError?.(error instanceof Error ? error : new RealtimeError("failed")); } catch { /* A faulty observer cannot stop the loop. */ }
+  };
+  // Full jitter, then double up to the ceiling: reconnects and reloads share one delay.
+  const pause = (): Promise<boolean> => {
+    const ms = Math.round(Math.random() * delay); delay = Math.min(delay * 2, ceiling);
+    return waitFor(ms, signal);
+  };
+  const attempt = async (): Promise<void> => {
+    const scope = new AbortController(), stop = (): void => scope.abort();
+    signal.addEventListener("abort", stop, { once: true }); if (signal.aborted) stop();
+    let realtime: R | undefined, handle: H | undefined, subscribed = false, ended = false, overflowed = false, closedByPeer = false;
+    let removeUnsynced: (() => void) | undefined, stableTimer: ReturnType<typeof setTimeout> | undefined, abandonLoad: (() => void) | undefined, wake: (() => void) | undefined;
+    const changed = (): void => { const resolve = wake; wake = undefined; resolve?.(); };
+    const untilChanged = (): Promise<void> => new Promise<void>(resolve => { wake = resolve; });
+    const disarmStable = (): void => { if (stableTimer !== undefined) clearTimeout(stableTimer); stableTimer = undefined; };
+    const armStable = (): void => {
+      if (stableTimer !== undefined) return;
+      stableTimer = setTimeout(() => { stableTimer = undefined; if (!ended) { delay = base; reloads = 0; } }, timeouts.stable);
+    };
+    scope.signal.addEventListener("abort", () => { abandonLoad?.(); changed(); }, { once: true });
+    const live = (): boolean => !scope.signal.aborted && !closedByPeer && !overflowed;
+    try {
+      // 2. No connection and no load start while a handler of an earlier attempt can still write.
+      if (previous) {
+        try { await previous.settled({ signal: scope.signal, timeout: timeouts.settle }); }
+        catch (error) { if (!scope.signal.aborted) report(error); return; }
+      }
+      try { realtime = await boundedWork(open => settings.open(open), timeouts.connect, scope.signal, "connect_timeout", late => { try { late.close(); } catch { /* Already gone. */ } }); }
+      catch (error) { report(error); return; }
+      const opened = realtime;
+      opened.closed.then(() => { closedByPeer = true; abandonLoad?.(); changed(); });
+      // 3. Bind before subscribing, so no cause is missed.
+      handle = settings.channel(opened); const bound = handle;
+      settings.attach(bound);
+      removeUnsynced = bound.onUnsynced(reason => { if (reason === "overflow") overflowed = true; disarmStable(); abandonLoad?.(); changed(); });
+      // 4. A fresh start sends replay 0: the load, not a replay, is the source of truth.
+      try { await boundedWork(() => bound.subscribe(position === undefined ? { replay: 0 } : { resume: position }), timeouts.subscribe, scope.signal, "subscribe_timeout"); }
+      catch (error) { if (!closedByPeer) report(error); return; }
+      subscribed = true;
+      // 5. Sync loop.
+      let loaded = false;
+      while (live()) {
+        if (bound.isSynced) {
+          armStable();
+          await untilChanged(); continue;
+        }
+        // The handle is unsynced. Spacing: reloads are spaced like reconnects.
+        if (loaded) {
+          reloads++;
+          if (reloads > maxReloads) { report(new RealtimeError("unstable")); return; }
+          if (!await pause() || !live()) return;
+        }
+        let token: SyncToken;
+        try { token = await bound.syncToken({ signal: scope.signal, timeout: timeouts.settle }); }
+        catch (error) { if (live()) report(error); return; }
+        if (!live()) return;
+        loaded = true;
+        // The load is abandoned by the attempt, its timeout, the closing socket and the next unsync cause.
+        const loadScope = new AbortController(); let timedOut = false;
+        abandonLoad = () => loadScope.abort();
+        const loadTimer = setTimeout(() => { timedOut = true; loadScope.abort(); }, timeouts.load);
+        let outcome: Error | undefined;
+        try {
+          outcome = await new Promise<Error | undefined>(resolve => {
+            loadScope.signal.addEventListener("abort", () => resolve(undefined), { once: true });
+            let work: Promise<void>; try { work = settings.load(loadScope.signal); } catch (error) { work = Promise.reject(error); }
+            work.then(() => resolve(undefined), error => resolve(error instanceof Error ? error : new RealtimeError("load_failed")));
+          });
+        } finally { clearTimeout(loadTimer); abandonLoad = undefined; }
+        const abandoned = loadScope.signal.aborted;
+        loadScope.abort();
+        if (timedOut) { report(new RealtimeError("load_timeout")); return; }
+        if (!live()) return;
+        if (abandoned) continue; // an unsync cause during the load: load again
+        if (outcome) { report(outcome); return; }
+        try { bound.synced(token); }
+        catch (error) {
+          if (error instanceof RealtimeError && error.code === "stale_sync") continue;
+          report(error); return;
+        }
+        armStable();
+      }
+    } catch (error) {
+      report(error);
+    } finally {
+      // 6. End of the attempt, every path.
+      ended = true; disarmStable(); removeUnsynced?.();
+      if (handle) { if (subscribed) position = handle.position; previous = handle; }
+      try { realtime?.close(); } catch { /* Already closed. */ }
+      scope.abort(); signal.removeEventListener("abort", stop);
+    }
+  };
+  while (!signal.aborted) {
+    await attempt();
+    // 7. Backoff, abortable.
+    if (signal.aborted || !await pause()) return;
+  }
+}

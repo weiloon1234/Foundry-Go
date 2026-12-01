@@ -17,8 +17,8 @@ interface RealtimeChannel { readonly id: string; readonly name: string; readonly
 interface RealtimeDescription {
   readonly protocol: { readonly version: number; readonly subprotocol: string; readonly ticket_subprotocol_prefix: string; readonly max_room_bytes: number; readonly max_replay_messages: number;
     readonly actions: { readonly subscribe: string; readonly unsubscribe: string; readonly message: string };
-    readonly responses: { readonly subscribed: string; readonly unsubscribed: string; readonly acknowledged: string; readonly accepted: string; readonly error: string; readonly event: string; readonly presence_joined: string; readonly presence_left: string; readonly presence_updated: string };
-    readonly codes: readonly string[] };
+    readonly responses: { readonly subscribed: string; readonly unsubscribed: string; readonly acknowledged: string; readonly accepted: string; readonly error: string; readonly event: string; readonly presence_joined: string; readonly presence_left: string; readonly presence_updated: string; readonly resync: string };
+    readonly codes: readonly string[]; readonly subscription_statuses: readonly string[] };
   readonly limits: { readonly subscriptions: number; readonly frame_bytes: number; readonly presence_members: number; readonly member_bytes: number; readonly deduplication_entries: number; readonly operation_ms: number; readonly inbound_queue: number; readonly message_rate: { readonly requests: number; readonly window_ms: number }; readonly payload: JSONLimits };
   readonly channels: readonly RealtimeChannel[];
 }
