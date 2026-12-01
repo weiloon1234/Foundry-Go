@@ -2,8 +2,10 @@ package websockettest
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -128,6 +130,132 @@ func TestDuplicateStreamMessageIsDeliveredOnceAndGivesOneResync(t *testing.T) {
 	p.barrier(t, rig.orders.ID(), room("1"))
 	if rig.hub.hub.Snapshot().Resyncs.LiveGap != 1 {
 		t.Fatal("duplicate was not delivered once with a resync", rig.hub.hub.Snapshot().Resyncs)
+	}
+}
+
+func TestAFrameTheReadCoversThatArrivesAfterPromotionGivesNoResyncAndNoDuplicate(t *testing.T) {
+	rig := newRig(t, "chain-covered-late", nil)
+	p := rig.hub.dial(t, false)
+	rig.f.holdEnvelopes(2) // the stream still queues the envelopes of events the read will already show
+	first, second := rig.publish(1, "one"), rig.publish(1, "two")
+	answer := p.subscribe(t, "a", rig.orders.ID(), room("1"), nil)
+	if answer.Status != ws.SubscriptionFresh || answer.Head != second {
+		t.Fatal("the read did not cover both events", answer.Status)
+	}
+	p.expectEvent(t, first, true)
+	p.expectEvent(t, second, true)
+	rig.f.deliverHeld(t) // both covered envelopes reach the receive loop after promotion
+	third := rig.publish(1, "three")
+	p.expectEvent(t, third, false) // neither covered event is delivered again
+	p.barrier(t, rig.orders.ID(), room("1"))
+	if rig.hub.hub.Snapshot().Resyncs.Total() != 0 {
+		t.Fatal("a frame covered by the read caused a resync", rig.hub.hub.Snapshot().Resyncs)
+	}
+}
+
+func TestADuplicateAboveTheReadsHeadStillGivesExactlyOneResync(t *testing.T) {
+	rig := newRig(t, "chain-duplicate-floor", nil)
+	p := rig.hub.dial(t, false)
+	before := rig.publish(1, "before")
+	answer := p.subscribe(t, "a", rig.orders.ID(), room("1"), &zero) // anchors at the read's head with a floor
+	if answer.Status != ws.SubscriptionFresh {
+		t.Fatal(answer.Status)
+	}
+	second := rig.publish(1, "two")
+	p.expectEvent(t, second, false)
+	rig.f.injectEnvelope(t, rig.f.recorded(t, 0)) // at the floor: covered, so no resync
+	p.expectEvent(t, before, false)               // a replay-zero subscriber still sees the covered event once, live
+	rig.f.injectEnvelope(t, rig.f.recorded(t, 1)) // above the floor and not above the last frame: the anomaly
+	p.next(t, ws.ResyncResponse)
+	third := rig.publish(1, "three")
+	p.expectEvent(t, third, false) // the chain re-anchored: the next frame arrives quietly
+	p.barrier(t, rig.orders.ID(), room("1"))
+	if resyncs := rig.hub.hub.Snapshot().Resyncs; resyncs.LiveGap != 1 || resyncs.Total() != 1 {
+		t.Fatal("expected exactly one live gap", resyncs)
+	}
+}
+
+func TestAChainAnchoredFromAnEmptyReadTreatsAFirstFrameThatContinuesAsAGap(t *testing.T) {
+	rig := newRig(t, "chain-empty-first", nil)
+	p := rig.hub.dial(t, false)
+	if answer := p.subscribe(t, "a", rig.orders.ID(), room("1"), &zero); answer.Status != ws.SubscriptionFresh || !answer.Head.IsZero() {
+		t.Fatal("expected a fresh read without history", answer.Status)
+	}
+	// The scope's first frame was lost: the next one continues a frame this hub never saw.
+	rig.f.dropEnvelopes(1)
+	rig.publish(1, "lost")
+	second := rig.publish(1, "two")
+	p.next(t, ws.ResyncResponse)
+	p.expectEvent(t, second, false)
+	p.barrier(t, rig.orders.ID(), room("1"))
+	if resyncs := rig.hub.hub.Snapshot().Resyncs; resyncs.LiveGap != 1 {
+		t.Fatal("a first frame that continues was not a gap", resyncs)
+	}
+}
+
+func TestConcurrentPublishersToOneScopeReachEverySubscriberInOneOrderWithoutResync(t *testing.T) {
+	rig := newRig(t, "chain-concurrent", nil)
+	other := rig.serveAnother()
+	a, b := rig.hub.dial(t, false), other.dial(t, false)
+	a.subscribe(t, "a", rig.orders.ID(), room("1"), &zero)
+	b.subscribe(t, "b", rig.orders.ID(), room("1"), &zero)
+	const publishers, each = 4, 12
+	var wg sync.WaitGroup
+	for i := range publishers {
+		hub := rig.hub.hub
+		if i%2 == 1 {
+			hub = other.hub
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range each {
+				if _, err := ws.Publish(t.Context(), hub, rig.orders, int64(1), rig.out, Payload{"x"}); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	collect := func(p *peer) []ws.MessageID {
+		var ids []ws.MessageID
+		for range publishers * each {
+			ids = append(ids, p.next(t, ws.EventResponse).MessageID)
+		}
+		return ids
+	}
+	got := [][]ws.MessageID{collect(a), collect(b)}
+	for i, ids := range got {
+		for j := range ids {
+			if ids[j] != got[0][j] {
+				t.Fatal("subscribers saw different orders", i, j)
+			}
+		}
+	}
+	// That one order is the revision order the authority assigned.
+	var order []ws.MessageID
+	for _, envelope := range rig.f.envelopes(t, "publication") {
+		var frame string
+		must(t, json.Unmarshal(envelope["frame"], &frame))
+		raw, err := base64.StdEncoding.DecodeString(frame)
+		must(t, err)
+		decoded, err := ws.DecodePublication(raw, 1<<16)
+		must(t, err)
+		order = append(order, decoded.MessageID)
+	}
+	for j := range order {
+		if order[j] != got[0][j] {
+			t.Fatal("delivery order differs from the authority's revision order", j)
+		}
+	}
+	a.barrier(t, rig.orders.ID(), room("1"))
+	b.barrier(t, rig.orders.ID(), room("1"))
+	if resyncs := rig.hub.hub.Snapshot().Resyncs; resyncs.Total() != 0 {
+		t.Fatal("concurrent publishers caused a resync on the first hub", resyncs)
+	}
+	if resyncs := other.hub.Snapshot().Resyncs; resyncs.Total() != 0 {
+		t.Fatal("concurrent publishers caused a resync on the second hub", resyncs)
 	}
 }
 
@@ -434,7 +562,7 @@ func TestResumeIsProvenAcrossInstancesAndEveryUnprovableCaseAnswersResync(t *tes
 	p.expectEvent(t, e4, false)
 	p.barrier(t, rig.orders.ID(), room("1"))
 	q := second.dial(t, false)
-	if answer := q.resume(t, "unknown", rig.orders.ID(), room("1"), newMessageID(t)); answer.Status != ws.SubscriptionResync || !answer.Head.IsZero() == false {
+	if answer := q.resume(t, "unknown", rig.orders.ID(), room("1"), newMessageID(t)); answer.Status != ws.SubscriptionResync || answer.Head.IsZero() {
 		t.Fatal("an unknown id did not answer resync with the scope's head", answer.Status)
 	}
 	if answer := q.resume(t, "other-room", rig.orders.ID(), room("2"), e1); answer.Status != ws.SubscriptionResync || !answer.Head.IsZero() {
@@ -467,25 +595,53 @@ func TestResumeIsProvenAcrossInstancesAndEveryUnprovableCaseAnswersResync(t *tes
 
 func TestAnAdapterAnswerThatContradictsItsRequestIsRefused(t *testing.T) {
 	rig := newRig(t, "chain-contradiction", nil)
-	rig.publish(1, "one")
+	broadcast := rig.broadcast("all") // before the room events, so a room resume is not behind it
+	e1, e2 := rig.publish(1, "one"), rig.publish(1, "two")
 	liar := &lyingHistory{fakeCluster: rig.f}
 	hub := serve(t, rig.registry, nil, liar, rig.cluster)
 	p := hub.dial(t, false)
-	for _, lie := range []func(*ws.HistoryResult){
-		func(r *ws.HistoryResult) { r.Epoch = "not hex" },
-		func(r *ws.HistoryResult) { r.Verdict = ws.ResumeAccepted }, // a fresh read cannot accept a position
-		func(r *ws.HistoryResult) { r.ScopeRevision = 0 },           // head without a revision
-		func(r *ws.HistoryResult) { r.Entries = append(r.Entries, r.Entries...) },
+	fresh := func(r ws.Request) ws.Request { return r }
+	resumeRoom := func(r ws.Request) ws.Request { r.Resume = &e1; return r }
+	resumeWhole := func(r ws.Request) ws.Request { r.Room, r.Resume = nil, &broadcast; return r }
+	for _, lie := range []struct {
+		name    string
+		request func(ws.Request) ws.Request
+		edit    func(*ws.HistoryResult)
+	}{
+		{"invalid epoch", fresh, func(r *ws.HistoryResult) { r.Epoch = "not hex" }},
+		{"a fresh read cannot accept a position", fresh, func(r *ws.HistoryResult) { r.Verdict = ws.ResumeAccepted }},
+		{"head without a revision", fresh, func(r *ws.HistoryResult) { r.ScopeRevision = 0 }},
+		{"entries repeated", fresh, func(r *ws.HistoryResult) { r.Entries = append(r.Entries, r.Entries...) }},
+		{"an entry newer than the heads", fresh, func(r *ws.HistoryResult) { r.ScopeRevision, r.WholeRevision = 1, 1 }},
+		{"one id retained twice", fresh, func(r *ws.HistoryResult) {
+			r.Entries = []ws.HistoryEntry{r.Entries[0], {MessageID: r.Entries[0].MessageID, Revision: r.Entries[0].Revision + 1, Frame: r.Entries[0].Frame}}
+		}},
+		{"entries out of revision order", fresh, func(r *ws.HistoryResult) { r.Entries[0], r.Entries[1] = r.Entries[1], r.Entries[0] }},
+		{"a position accepted without an epoch", resumeRoom, func(r *ws.HistoryResult) { *r = ws.HistoryResult{Verdict: ws.ResumeAccepted} }},
+		{"a position accepted without a head", resumeRoom, func(r *ws.HistoryResult) {
+			r.Head, r.ScopeRevision, r.WholeRevision, r.Entries = ws.MessageID{}, 0, 0, nil
+		}},
+		{"no entry after a position that is not the head", resumeRoom, func(r *ws.HistoryResult) { r.Entries = nil }},
+		{"the last entry is not the head", resumeRoom, func(r *ws.HistoryResult) { r.Head = e1 }},
+		{"the last entry's revision is not the head's", resumeRoom, func(r *ws.HistoryResult) { r.ScopeRevision++ }},
+		{"a resume entry newer than the head", resumeRoom, func(r *ws.HistoryResult) { r.Entries[0].Revision = r.ScopeRevision + 1 }},
+		{"a broadcast after a whole-channel position", resumeWhole, func(r *ws.HistoryResult) { r.Verdict, r.Entries = ws.ResumeAfterBroadcast, nil }},
 	} {
-		liar.lie = lie
-		p.send(t, ws.Request{Action: ws.Subscribe, ID: "a", Channel: rig.orders.ID(), Room: room("1")})
+		liar.lie = lie.edit
+		p.send(t, lie.request(ws.Request{Action: ws.Subscribe, ID: "a", Channel: rig.orders.ID(), Room: room("1")}))
 		if code := p.next(t, ws.ErrorResponse).Code; code != ws.Unavailable {
-			t.Fatal("a contradictory history answer was accepted", code)
+			t.Fatal("a contradictory history answer was accepted: "+lie.name, code)
 		}
 	}
 	liar.lie = nil
 	if answer := p.subscribe(t, "honest", rig.orders.ID(), room("1"), nil); answer.Status != ws.SubscriptionFresh {
 		t.Fatal(answer.Status)
+	}
+	for _, id := range []ws.MessageID{broadcast, e1, e2} {
+		p.expectEvent(t, id, true)
+	}
+	if answer := p.resume(t, "honest-resume", rig.orders.ID(), room("2"), e2); answer.Status != ws.SubscriptionResync {
+		t.Fatal("a position of another scope is a resync", answer.Status)
 	}
 }
 

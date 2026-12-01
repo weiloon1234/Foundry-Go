@@ -63,6 +63,29 @@ func TestADefiniteRefusalIsNotPublishedAndALostReplyIsNot(t *testing.T) {
 	}
 }
 
+func TestEveryClassOfDefiniteRefusalKeepsItsNotPublishedMarker(t *testing.T) {
+	rig := newRig(t, "publish-classes", nil)
+	for name, class := range map[string]error{"capacity": ws.CapacityExceeded, "stopping": ws.Stopping, "other": fault.New(fault.Conflict, "refused")} {
+		rig.f.fail("publish", ws.NotApplied(class))
+		_, err := ws.Publish(t.Context(), rig.hub.hub, rig.orders, int64(1), rig.out, Payload{name})
+		if err == nil || !ws.NotPublished(err) {
+			t.Fatal("a definite refusal lost its marker: "+name, err)
+		}
+	}
+	// A plain capacity refusal is an unknown outcome: the adapter did not say nothing ran.
+	rig.f.fail("publish", ws.CapacityExceeded)
+	if _, err := ws.Publish(t.Context(), rig.hub.hub, rig.orders, int64(1), rig.out, Payload{"plain"}); err == nil || ws.NotPublished(err) {
+		t.Fatal("an unmarked refusal became definite", err)
+	}
+	// A context cancelled before the call: nothing ran.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	calls := rig.f.count("publish")
+	if _, err := ws.Publish(ctx, rig.hub.hub, rig.orders, int64(1), rig.out, Payload{"cancelled"}); !ws.NotPublished(err) || !errors.Is(err, context.Canceled) || rig.f.count("publish") != calls {
+		t.Fatal("a cancelled context was not a definite, unattempted refusal", err)
+	}
+}
+
 func TestHistoryEnvelopeIsTheTemplateFilledAndEveryRefusalBeforeTheCallIsNotPublished(t *testing.T) {
 	rig := newRig(t, "publish-envelope", nil)
 	p := rig.hub.dial(t, false)

@@ -226,11 +226,25 @@ type ClusterBackend interface {
 	WebSocketMembers(context.Context, ClusterKey, Scope) (PresenceSnapshot, error)
 	// WebSocketPublish appends a publication to its scope's history within the
 	// replay policy's bounds and publishes its fan-out envelope to the key's topic
-	// in the same atomic step: either both happened or neither did. A refusal that
-	// proves nothing was appended or published is wrapped by NotApplied.
+	// in the same atomic step: either both happened or neither did.
+	//
+	// A refusal that proves nothing was appended or published must be wrapped by
+	// NotApplied: an invalid request, a refused permission, a message id the scope
+	// already retains, and a script or transaction that was refused before it ran.
+	// Every other failure (a transport error, a timeout, a lost reply, an error
+	// reply the adapter cannot classify) is an unknown outcome and is returned
+	// plain: the append and the publication may have happened. A policy conflict
+	// stays terminal for the hub, wrapped or not.
+	//
+	// Revisions are one counter for the whole namespace, not one per scope: every
+	// append takes the next number, so the entries of a room and of its
+	// whole-channel scope are ordered against each other.
 	WebSocketPublish(context.Context, ClusterKey, PublishRequest) (PublishResult, error)
 	// WebSocketHistory reads the retained history of one scope: a fresh replay of
-	// the newest events or the events after a resume position.
+	// the newest events or the events after a resume position. It never writes
+	// history and never creates the namespace epoch. The hub refuses, as an
+	// unavailable authority, an answer that contradicts its request (see
+	// HistoryResult), so an adapter must return exactly what it retains.
 	WebSocketHistory(context.Context, ClusterKey, HistoryRequest) (HistoryResult, error)
 }
 
@@ -243,9 +257,10 @@ type HistoryEntry struct {
 	Frame []byte
 }
 
-// EnvelopeTemplate is the fan-out envelope of a history publication, built only
-// by package websocket. The adapter publishes Head followed by Tail filled with
-// the epoch, the revision and the previous revision of the scope.
+// EnvelopeTemplate is the fan-out envelope of a history publication. Package
+// websocket builds it; an adapter does not construct one. The adapter publishes
+// Head followed by Tail filled with the epoch, the revision and the previous
+// revision of the scope, in the same atomic step as the append.
 type EnvelopeTemplate struct {
 	// Head is the envelope as the hub's marshaller produces it, without its
 	// closing brace.
@@ -255,7 +270,9 @@ type EnvelopeTemplate struct {
 }
 
 // Fill returns the complete envelope for the given epoch, revision and previous
-// revision, exactly as the adapter publishes it.
+// revision. It is for Go adapters and fakes that publish through the hub's own
+// marshalling; the result is the same bytes a script produces by formatting Tail
+// after Head.
 func (e EnvelopeTemplate) Fill(epoch string, revision, previous uint64) []byte {
 	return []byte(e.Head + fmt.Sprintf(e.Tail, epoch, strconv.FormatUint(revision, 10), strconv.FormatUint(previous, 10)))
 }
@@ -264,12 +281,18 @@ func (e EnvelopeTemplate) Fill(epoch string, revision, previous uint64) []byte {
 type PublishRequest struct {
 	Scope  Scope
 	Policy ReplayConfig
-	// MessageID identifies the event; an adapter refuses an id its scope retains.
+	// MessageID identifies the event. An adapter refuses, as NotApplied, an id the
+	// scope still retains: ids are unique per scope and nothing was appended.
 	MessageID MessageID
 	// Frame is the history entry and the envelope's frame.
 	Frame []byte
-	// MaxScopes is the per-channel cap on scopes with retained history. It is an
-	// argument of the call and not part of the pinned policy.
+	// MaxScopes is the per-channel cap on scopes with retained history; the
+	// whole-channel scope counts. It is an argument of the call and not part of the
+	// pinned policy. When an append that starts a scope (one the channel does not
+	// yet retain) would exceed it, the adapter evicts, whole and in the same
+	// atomic step, the one scope of the channel whose newest entry expires first,
+	// and reports it in PublishResult.Evicted. An append to a retained scope never
+	// evicts.
 	MaxScopes int
 	// Envelope is published to ClusterKey.Topic.
 	Envelope EnvelopeTemplate
@@ -307,21 +330,38 @@ type HistoryRequest struct {
 	Scope  Scope
 	Policy ReplayConfig
 	// Count is the replay count of a fresh read; 0 for a resume or replay: 0.
+	// A fresh read of a room scope returns the merged tail of the room's own
+	// entries and the channel's whole-channel entries, ordered by revision and
+	// cut to the newest Count. A fresh read of a whole-channel scope returns its
+	// own tail.
 	Count int
-	// Resume is the position of a resume; the zero value means a fresh read.
+	// Resume is the position of a resume; the zero value means a fresh read. A
+	// resume returns only the scope's own entries after the position, never the
+	// whole-channel scope's: the hub proves those from the live chain.
 	Resume MessageID
 }
 
-// HistoryResult is the answer of a history read.
+// HistoryResult is the answer of a history read. The hub refuses an answer that
+// breaks any of these rules, as an unavailable authority and never as an answer:
+// ResumeNotRequested exactly for a fresh read; ResumeAccepted with an epoch and
+// a head, whose head is the resume position when no entry follows and otherwise
+// the last entry (same id, revision equal to ScopeRevision); ResumeAfterBroadcast
+// only for a room scope; entries only with ResumeNotRequested or ResumeAccepted,
+// at most the policy's count, at most twice its bytes in total, ascending by
+// revision, without a repeated id and none newer than the head (a resume) or the
+// newer of the two revisions (a fresh read); revisions in 1 to 2^53-1.
 type HistoryResult struct {
 	// Epoch is empty when the namespace has no epoch; every other field is then zero or empty.
+	// A resume with no epoch is ResumeNotRetained.
 	Epoch   string
 	Verdict ResumeVerdict
-	// Head is the newest retained event of Scope, zero if none; ScopeRevision is its revision.
+	// Head is the newest retained event of Scope, zero if none; ScopeRevision is
+	// its revision (zero exactly when Head is zero). Only the scope's own entries
+	// count: a room's Head never names a whole-channel event.
 	Head          MessageID
 	ScopeRevision uint64
 	// WholeRevision is the newest retained revision of the channel's whole-channel
-	// scope (equal to ScopeRevision for that scope).
+	// scope (equal to ScopeRevision for that scope, zero when it retains nothing).
 	WholeRevision uint64
 	// Entries are ascending by revision; empty unless the verdict is ResumeAccepted
 	// or the read was fresh.

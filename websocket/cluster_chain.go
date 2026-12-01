@@ -24,10 +24,19 @@ type framePosition struct {
 // chainState is one live chain a hub follows: the incarnation and the last
 // revision it processed for a scope. A chain that is not anchored takes the
 // position of its next frame. State is O(1) per chain; nothing is buffered.
+//
+// floor is the head of the history read the chain was anchored from: a frame of
+// the same incarnation at or below it is covered by that read, however late it
+// reaches the receive loop, and is dropped from the chain check. It is zero for
+// a chain anchored by a frame. awaitFirst marks a chain anchored from a read
+// that found no history at all: its first frame must start the scope
+// (prev_rev 0); anything else means an earlier frame was lost.
 type chainState struct {
-	epoch    string
-	lastRev  uint64
-	anchored bool
+	epoch      string
+	lastRev    uint64
+	anchored   bool
+	floor      uint64
+	awaitFirst bool
 }
 
 func validEpoch(epoch string) bool {
@@ -74,6 +83,10 @@ func (h *Hub) resyncKeyLocked(key subscriptionKey, reason resyncReason) {
 	}
 	frame, err := h.encode(Response{Type: ResyncResponse, Channel: key.channel, Room: key.roomPointer()})
 	if err != nil {
+		// A subscriber that cannot be told must not keep a stream it cannot trust.
+		for connection := range connections {
+			connection.cancel()
+		}
 		return
 	}
 	for connection := range connections {
@@ -124,7 +137,7 @@ func (h *Hub) resyncHistoryLocked(reason resyncReason) {
 // unanchorChainsLocked makes every chain take the position of its next frame.
 func (h *Hub) unanchorChainsLocked() {
 	for _, state := range h.chains {
-		state.anchored = false
+		state.anchored, state.floor, state.awaitFirst = false, 0, false
 	}
 }
 
@@ -152,15 +165,21 @@ func (h *Hub) checkChainLocked(response Response, position framePosition) {
 	}
 	switch {
 	case !state.anchored:
+		if state.awaitFirst && position.prev != 0 {
+			h.resyncChainLocked(key, resyncLiveGap)
+		}
 		state.epoch, state.lastRev, state.anchored = position.epoch, position.rev, true
+		state.floor, state.awaitFirst = 0, false
 	case position.epoch != state.epoch:
 		h.resyncChainLocked(key, resyncLiveGap)
-		state.epoch, state.lastRev = position.epoch, position.rev
+		state.epoch, state.lastRev, state.floor = position.epoch, position.rev, 0
+	case position.rev <= state.floor:
+		// Covered by the read the chain was anchored from: nothing to check.
 	case position.rev <= state.lastRev:
 		// An anomaly costs exactly one resync: the chain re-anchors at its next
 		// frame instead of taking the lower revision and breaking on it.
 		h.resyncChainLocked(key, resyncLiveGap)
-		state.anchored = false
+		state.anchored, state.floor = false, 0
 	case position.prev == state.lastRev || position.prev == 0:
 		state.lastRev = position.rev
 	default:
@@ -178,9 +197,6 @@ func (h *Hub) pruneChainsLocked(key subscriptionKey) {
 	}
 	if len(h.channelKeys[key.channel]) == 0 {
 		delete(h.chains, subscriptionKey{channel: key.channel})
-	}
-	if !key.hasRoom && len(h.subscribers[key]) == 0 && len(h.channelKeys[key.channel]) == 0 {
-		delete(h.chains, key)
 	}
 }
 
@@ -269,6 +285,11 @@ func (h *Hub) anchorChainsLocked(key subscriptionKey, read clusterRead, frames [
 			}
 		}
 		state.epoch, state.lastRev, state.anchored = epoch, rev, epoch != ""
+		state.floor, state.awaitFirst = 0, false
+		if epoch == read.epoch {
+			state.floor = head
+		}
+		state.awaitFirst = read.epoch == "" && epoch == ""
 	}
 	anchor(key, read.scopeRev)
 	if key.hasRoom {
@@ -296,12 +317,27 @@ func (h *Hub) decodeClusterRead(ctx context.Context, subscription *subscriptionS
 		return invalid("cluster replay exceeds its count bound")
 	case len(result.Entries) != 0 && result.Verdict != ResumeNotRequested && result.Verdict != ResumeAccepted:
 		return invalid("cluster history returned entries without a resumed position")
+	case result.Verdict == ResumeAfterBroadcast && !subscription.key.hasRoom:
+		return invalid("cluster history reports a broadcast after a whole-channel position")
+	case result.Verdict == ResumeAccepted && (result.Epoch == "" || result.Head.IsZero()):
+		return invalid("cluster history accepts a position it does not retain")
+	case result.Verdict == ResumeAccepted && len(result.Entries) == 0 && result.Head != request.Resume:
+		return invalid("cluster history accepts a position that is not its head")
+	case result.Verdict == ResumeAccepted && len(result.Entries) != 0 && (result.Entries[len(result.Entries)-1].MessageID != result.Head || result.Entries[len(result.Entries)-1].Revision != result.ScopeRevision):
+		return invalid("cluster history resume does not end at its head")
 	}
 	read := clusterRead{epoch: result.Epoch, verdict: result.Verdict, head: result.Head, scopeRev: result.ScopeRevision, wholeRev: result.WholeRevision}
 	if !subscription.key.hasRoom && read.wholeRev != read.scopeRev {
 		return invalid("cluster history revisions disagree for a whole-channel scope")
 	}
+	// Entries are never newer than the heads the handoff trusts: a resume holds
+	// only the scope's own entries, a fresh room read also the whole channel's.
+	newest := read.scopeRev
+	if read.verdict == ResumeNotRequested {
+		newest = max(newest, read.wholeRev)
+	}
 	bytes, previous := 0, uint64(0)
+	seen := make(map[MessageID]struct{}, len(result.Entries))
 	for _, entry := range result.Entries {
 		bytes += len(entry.Frame)
 		if bytes > 2*replay.Bytes {
@@ -310,6 +346,13 @@ func (h *Hub) decodeClusterRead(ctx context.Context, subscription *subscriptionS
 		if entry.Revision == 0 || entry.Revision > maxClusterRevision || entry.Revision <= previous {
 			return invalid("cluster history revisions are not ascending")
 		}
+		if entry.Revision > newest {
+			return invalid("cluster history entry is newer than its head")
+		}
+		if _, duplicate := seen[entry.MessageID]; duplicate {
+			return invalid("cluster history repeats a message id")
+		}
+		seen[entry.MessageID] = struct{}{}
 		previous = entry.Revision
 		frame := append([]byte(nil), entry.Frame...)
 		response, err := h.decodePublication(ctx, frame)

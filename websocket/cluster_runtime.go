@@ -217,6 +217,10 @@ func clusterCode(err error) Code {
 // only this operation with a retryable Unavailable code and marks the hub
 // degraded until an operation succeeds; a policy conflict is terminal.
 func (h *Hub) clusterCall(ctx context.Context, operation func(context.Context) error) error {
+	if err := ctx.Err(); err != nil {
+		// Nothing ran: a publication is definitely not published.
+		return NotApplied(err)
+	}
 	caller := ctx
 	ctx, cancel := context.WithTimeout(ctx, h.cluster.config.OperationTimeout)
 	defer cancel()
@@ -253,6 +257,9 @@ func (h *Hub) clusterCall(ctx context.Context, operation func(context.Context) e
 		h.clusterRecovered()
 		return nil
 	case denial != "":
+		if NotPublished(err) {
+			return NotApplied(codeFailure(denial))
+		}
 		return codeFailure(denial)
 	case caller.Err() != nil:
 		return err
@@ -488,7 +495,13 @@ func (h *Hub) receiveStream(ctx context.Context, stream pubsub.Stream) error {
 			return err
 		}
 		failed := callback.Invoke("WebSocket cluster envelope", func() error {
-			if message.Channel != topic || len(message.Data) > maximum {
+			if message.Channel != topic {
+				return safeerror.NewFault(fault.Invalid, "cluster delivered an invalid transport frame")
+			}
+			if len(message.Data) > maximum {
+				// Too large to read, so its version and chain are unknown: a
+				// frame of this namespace may have been lost.
+				h.lostFrame()
 				return safeerror.NewFault(fault.Invalid, "cluster delivered an invalid transport frame")
 			}
 			return h.receiveCluster(ctx, message.Data)

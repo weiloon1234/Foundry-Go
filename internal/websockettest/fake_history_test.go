@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"slices"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -28,11 +29,18 @@ type history struct {
 	watermark map[ws.ChannelID]uint64
 	// Fault hooks.
 	dropNext  int // history envelopes appended but never delivered
+	holdNext  int // history envelopes appended but kept back until deliverHeld
+	held      []heldEnvelope
 	loseReply int // publications that ran whose reply is lost
 	repair    int // publications that report a repaired scope
 	gates     map[string]*gate
 	// Observations.
 	requests []ws.PublishRequest
+}
+
+type heldEnvelope struct {
+	topic pubsub.Channel
+	data  []byte
 }
 
 type fakeScope struct {
@@ -85,6 +93,24 @@ func (f *fakeCluster) pause(ctx context.Context, op string, after bool) error {
 // dropEnvelopes makes the next n history publications append their entry but
 // never reach the stream, like a frame lost on a healthy connection.
 func (f *fakeCluster) dropEnvelopes(n int) { f.mu.Lock(); f.dropNext = n; f.mu.Unlock() }
+
+// holdEnvelopes makes the next n history publications append their entry but
+// keep their envelope back, like a frame still queued behind a slow stream; the
+// test releases them with deliverHeld.
+func (f *fakeCluster) holdEnvelopes(n int) { f.mu.Lock(); f.holdNext = n; f.mu.Unlock() }
+
+// deliverHeld publishes the envelopes held back, in the order they were appended.
+func (f *fakeCluster) deliverHeld(t *testing.T) {
+	t.Helper()
+	f.mu.Lock()
+	held := f.held
+	f.held = nil
+	f.mu.Unlock()
+	for _, envelope := range held {
+		_, err := f.Backend.Publish(t.Context(), envelope.topic, envelope.data)
+		must(t, err)
+	}
+}
 
 // loseReplies makes the next n publications run completely and then fail.
 func (f *fakeCluster) loseReplies(n int) { f.mu.Lock(); f.loseReply = n; f.mu.Unlock() }
@@ -227,18 +253,25 @@ func (f *fakeCluster) WebSocketPublish(ctx context.Context, key ws.ClusterKey, r
 	if f.dropNext > 0 {
 		f.dropNext--
 		deliver = false
+	} else if f.holdNext > 0 {
+		f.holdNext--
+		f.held = append(f.held, heldEnvelope{topic: key.Topic(), data: bytes.Clone(envelope)})
+		deliver = false
 	}
 	lose := f.loseReply > 0
 	if lose {
 		f.loseReply--
 	}
-	f.mu.Unlock()
 	if deliver {
-		// The script runs to completion whatever happens to the caller.
+		// The script publishes inside its atomic step: concurrent publishers
+		// reach the stream in revision order. It runs to completion whatever
+		// happens to the caller.
 		if _, err := f.Backend.Publish(context.WithoutCancel(ctx), key.Topic(), envelope); err != nil {
+			f.mu.Unlock()
 			return ws.PublishResult{}, err
 		}
 	}
+	f.mu.Unlock()
 	if lose {
 		return ws.PublishResult{}, fault.New(fault.Timeout, "simulated lost reply")
 	}

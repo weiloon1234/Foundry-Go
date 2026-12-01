@@ -1,14 +1,17 @@
 package websocket
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/model"
+	"github.com/weiloon1234/Foundry-Go/pubsub"
 )
 
 const (
@@ -139,8 +142,27 @@ func TestEventFrameOfAnotherProtocolVersionIsTheForeignFrameError(t *testing.T) 
 	if _, err := DecodePublication(frame(1), 4096); err != errFrameVersion {
 		t.Fatal("a v0.58 frame is not the foreign-version error", err)
 	}
-	if _, err := DecodePublication([]byte(`{"type":"event"}`), 4096); err == nil || err == errFrameVersion {
+	// A frame without "v" is invalid, not foreign, even when everything else is valid.
+	data, err := json.Marshal(Response{Version: ProtocolVersion, Type: EventResponse, Channel: "chat", Event: "updated", MessageID: id, Payload: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil {
+		t.Fatal(err)
+	}
+	delete(members, "v")
+	withoutVersion, err := json.Marshal(members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodePublication(withoutVersion, 4096); err == nil || err == errFrameVersion {
 		t.Fatal("a frame without a version must be invalid, not foreign", err)
+	}
+	members["v"] = json.RawMessage(`0`)
+	zeroVersion, _ := json.Marshal(members)
+	if _, err := DecodePublication(zeroVersion, 4096); err == nil || err == errFrameVersion {
+		t.Fatal("version 0 must be invalid, not foreign", err)
 	}
 }
 
@@ -166,15 +188,15 @@ func TestChainRulesFollowTheDesignInOrder(t *testing.T) {
 		want     chainState
 		resync   bool
 	}{
-		{"first frame anchors", framePosition{epochA, 5, 0}, chainState{epochA, 5, true}, false},
-		{"continues", framePosition{epochA, 6, 5}, chainState{epochA, 6, true}, false},
-		{"cold start inside a chain", framePosition{epochA, 7, 0}, chainState{epochA, 7, true}, false},
-		{"lost frame", framePosition{epochA, 9, 8}, chainState{epochA, 9, true}, true},
-		{"same revision again", framePosition{epochA, 9, 8}, chainState{epochA, 9, false}, true},
-		{"next frame re-anchors without a second resync", framePosition{epochA, 10, 9}, chainState{epochA, 10, true}, false},
-		{"older revision", framePosition{epochA, 4, 3}, chainState{epochA, 10, false}, true},
-		{"next frame re-anchors again", framePosition{epochA, 11, 10}, chainState{epochA, 11, true}, false},
-		{"epoch change", framePosition{epochB, 1, 0}, chainState{epochB, 1, true}, true},
+		{"first frame anchors", framePosition{epochA, 5, 0}, chainState{epochA, 5, true, 0, false}, false},
+		{"continues", framePosition{epochA, 6, 5}, chainState{epochA, 6, true, 0, false}, false},
+		{"cold start inside a chain", framePosition{epochA, 7, 0}, chainState{epochA, 7, true, 0, false}, false},
+		{"lost frame", framePosition{epochA, 9, 8}, chainState{epochA, 9, true, 0, false}, true},
+		{"same revision again", framePosition{epochA, 9, 8}, chainState{epochA, 9, false, 0, false}, true},
+		{"next frame re-anchors without a second resync", framePosition{epochA, 10, 9}, chainState{epochA, 10, true, 0, false}, false},
+		{"older revision", framePosition{epochA, 4, 3}, chainState{epochA, 10, false, 0, false}, true},
+		{"next frame re-anchors again", framePosition{epochA, 11, 10}, chainState{epochA, 11, true, 0, false}, false},
+		{"epoch change", framePosition{epochB, 1, 0}, chainState{epochB, 1, true, 0, false}, true},
 	}
 	h := chainHub()
 	h.chains[key] = &chainState{}
@@ -196,8 +218,159 @@ func TestChainRulesFollowTheDesignInOrder(t *testing.T) {
 	h.unanchorChainsLocked()
 	pending.lost = false
 	h.checkChainLocked(response, framePosition{epochA, 50, 40})
-	if *h.chains[key] != (chainState{epochA, 50, true}) || pending.lost {
+	if *h.chains[key] != (chainState{epochA, 50, true, 0, false}) || pending.lost {
 		t.Fatal("an unanchored chain did not anchor quietly", *h.chains[key])
+	}
+}
+
+func TestChainFloorDropsFramesTheAnchoringReadCoversAndNothingElse(t *testing.T) {
+	key := subscriptionKey{channel: "orders", room: "1", hasRoom: true}
+	response := roomResponse("orders", "1")
+	h := chainHub()
+	pending := &pendingSubscription{}
+	h.pendingSubscribers[key] = map[*connectionState]*pendingSubscription{{}: pending}
+	h.subscribers[key] = map[*connectionState]struct{}{}
+	h.anchorChainsLocked(key, clusterRead{epoch: epochA, scopeRev: 5, wholeRev: 3}, nil)
+	if *h.chains[key] != (chainState{epochA, 5, true, 5, false}) {
+		t.Fatal("the read's head was not recorded as the floor", *h.chains[key])
+	}
+	steps := []struct {
+		name     string
+		position framePosition
+		want     chainState
+		resync   bool
+	}{
+		{"a covered frame is dropped quietly", framePosition{epochA, 5, 4}, chainState{epochA, 5, true, 5, false}, false},
+		{"an older covered frame too", framePosition{epochA, 3, 2}, chainState{epochA, 5, true, 5, false}, false},
+		{"the next frame continues and keeps the floor", framePosition{epochA, 6, 5}, chainState{epochA, 6, true, 5, false}, false},
+		{"above the floor and not above the last is the anomaly", framePosition{epochA, 6, 5}, chainState{epochA, 6, false, 0, false}, true},
+		{"the next frame re-anchors and clears the floor", framePosition{epochA, 7, 6}, chainState{epochA, 7, true, 0, false}, false},
+		{"a frame at the old floor is now an anomaly", framePosition{epochA, 5, 4}, chainState{epochA, 7, false, 0, false}, true},
+	}
+	for _, step := range steps {
+		pending.lost = false
+		h.checkChainLocked(response, step.position)
+		if *h.chains[key] != step.want || pending.lost != step.resync {
+			t.Fatal(step.name, *h.chains[key], pending.lost)
+		}
+	}
+	// A new incarnation clears the floor.
+	h.anchorChainsLocked(subscriptionKey{channel: "orders", room: "2", hasRoom: true}, clusterRead{epoch: epochA, scopeRev: 9, wholeRev: 3}, nil)
+	other := subscriptionKey{channel: "orders", room: "2", hasRoom: true}
+	h.checkChainLocked(roomResponse("orders", "2"), framePosition{epochB, 2, 0})
+	if *h.chains[other] != (chainState{epochB, 2, true, 0, false}) {
+		t.Fatal("an epoch change kept the floor", *h.chains[other])
+	}
+	// A reset clears it.
+	h.anchorChainsLocked(subscriptionKey{channel: "orders", room: "3", hasRoom: true}, clusterRead{epoch: epochA, scopeRev: 9, wholeRev: 3}, nil)
+	h.unanchorChainsLocked()
+	for _, state := range h.chains {
+		if state.floor != 0 || state.anchored {
+			t.Fatal("a reset kept a floor", *state)
+		}
+	}
+}
+
+func TestChainAnchoredFromAnEmptyReadAcceptsOnlyAFirstFrameThatStartsTheScope(t *testing.T) {
+	key := subscriptionKey{channel: "orders", room: "1", hasRoom: true}
+	response := roomResponse("orders", "1")
+	for _, tc := range []struct {
+		name     string
+		position framePosition
+		resync   bool
+	}{
+		{"a frame that starts the scope", framePosition{epochA, 4, 0}, false},
+		{"a frame that continues an unseen one", framePosition{epochA, 5, 4}, true},
+	} {
+		h := chainHub()
+		pending := &pendingSubscription{}
+		h.pendingSubscribers[key] = map[*connectionState]*pendingSubscription{{}: pending}
+		h.anchorChainsLocked(key, clusterRead{}, nil)
+		if state := *h.chains[key]; state.anchored || !state.awaitFirst {
+			t.Fatal("an empty read did not leave the chain waiting for its first frame", state)
+		}
+		h.checkChainLocked(response, tc.position)
+		want := chainState{epochA, tc.position.rev, true, 0, false}
+		if *h.chains[key] != want || pending.lost != tc.resync {
+			t.Fatal(tc.name, *h.chains[key], pending.lost)
+		}
+	}
+	// A chain unanchored by a loss takes any first frame quietly.
+	h := chainHub()
+	h.chains[key] = &chainState{epochA, 3, true, 0, false}
+	h.unanchorChainsLocked()
+	pending := &pendingSubscription{}
+	h.pendingSubscribers[key] = map[*connectionState]*pendingSubscription{{}: pending}
+	h.checkChainLocked(response, framePosition{epochA, 9, 8})
+	if pending.lost || !h.chains[key].anchored {
+		t.Fatal("a chain unanchored by a loss demanded a first frame")
+	}
+}
+
+// lostFrameHub is a hub with one history channel whose room callback panics and
+// one subscription pending on it, enough to observe a lost-frame answer.
+func lostFrameHub(payloadBytes int) (*Hub, *pendingSubscription) {
+	h := chainHub()
+	topic, _ := clusterTopic(testNamespace())
+	h.config = Config{MaxFrameBytes: 1 << 16}
+	h.cluster = &clusterState{key: ClusterKey{policy: strings.Repeat("a", 64), topic: topic}, config: ClusterConfig{Buffer: pubsub.Limits{PayloadBytes: payloadBytes}}}
+	h.registry = &Registry{channels: map[ChannelID]*channelDefinition{"chat": {
+		replay: ReplayConfig{Messages: 1},
+		room:   func(context.Context, *string) error { panic("application room callback") },
+		events: map[EventID]*eventDefinition{"updated": {direction: ServerToClient, wire: func(context.Context, []byte, contract.JSONLimits) error { return nil }}},
+	}}}
+	pending := &pendingSubscription{}
+	h.pendingSubscribers[subscriptionKey{channel: "chat"}] = map[*connectionState]*pendingSubscription{{}: pending}
+	return h, pending
+}
+
+func TestAPanicInAnApplicationCallbackFailsTheEnvelopeAsALostFrame(t *testing.T) {
+	h, pending := lostFrameHub(1 << 16)
+	withPosition := func(m map[string]any) { m["epoch"], m["rev"], m["prev_rev"] = epochA, 5, 4 }
+	if err := h.receiveCluster(t.Context(), publicationEnvelope(t, withPosition)); err == nil || !pending.lost {
+		t.Fatal("a panic in a room callback was not a lost frame", err, pending.lost)
+	}
+	// An envelope of another registry policy is not: it names no chain of this hub.
+	h, pending = lostFrameHub(1 << 16)
+	other := func(m map[string]any) { withPosition(m); m["policy"] = strings.Repeat("b", 64) }
+	if err := h.receiveCluster(t.Context(), publicationEnvelope(t, other)); err == nil || pending.lost {
+		t.Fatal("an envelope of another policy touched a chain", err, pending.lost)
+	}
+}
+
+type oneMessageStream struct {
+	pubsub.Stream
+	message pubsub.Message
+	sent    bool
+}
+
+func (s *oneMessageStream) Next(ctx context.Context) (pubsub.Message, error) {
+	if !s.sent {
+		s.sent = true
+		return s.message, nil
+	}
+	<-ctx.Done()
+	return pubsub.Message{}, ctx.Err()
+}
+
+func TestAnEnvelopeOverTheTransportBoundIsALostFrame(t *testing.T) {
+	h, pending := lostFrameHub(16)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stream := &oneMessageStream{message: pubsub.Message{Channel: h.cluster.key.Topic(), Data: []byte(strings.Repeat("x", 17))}}
+	done := make(chan error, 1)
+	go func() { done <- h.receiveStream(ctx, stream) }()
+	deadline := time.Now().Add(4 * time.Second)
+	for h.counters.droppedEnvelopes.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-done
+	h.mu.Lock()
+	lost := pending.lost
+	h.mu.Unlock()
+	if !lost || h.counters.droppedEnvelopes.Load() != 1 {
+		t.Fatal("an oversized envelope was not a lost frame", lost)
 	}
 }
 
@@ -296,16 +469,16 @@ func TestAnchoringKeepsFollowedChainsAndAnchorsTheOthersAtTheLastFrame(t *testin
 	read := clusterRead{epoch: epochA, scopeRev: 10, wholeRev: 7}
 	frames := []historyFrame{{response: roomResponse("orders", "1"), position: framePosition{epochA, 12, 10}}, {response: roomResponse("orders", "1"), position: framePosition{epochA, 14, 12}}}
 	h.anchorChainsLocked(key, read, frames)
-	if *h.chains[key] != (chainState{epochA, 14, true}) {
+	if *h.chains[key] != (chainState{epochA, 14, true, 10, false}) {
 		t.Fatal("the room chain did not anchor at its last frame", *h.chains[key])
 	}
-	if *h.chains[whole] != (chainState{epochB, 99, true}) {
+	if *h.chains[whole] != (chainState{epochB, 99, true, 0, false}) {
 		t.Fatal("a followed chain was re-anchored", *h.chains[whole])
 	}
 	// No later frame: anchored at the read's head; no read epoch and no frame: unanchored.
 	other := subscriptionKey{channel: "orders", room: "2", hasRoom: true}
 	h.anchorChainsLocked(other, read, nil)
-	if *h.chains[other] != (chainState{epochA, 10, true}) {
+	if *h.chains[other] != (chainState{epochA, 10, true, 10, false}) {
 		t.Fatal("a chain without later frames did not anchor at the head", *h.chains[other])
 	}
 	third := subscriptionKey{channel: "orders", room: "3", hasRoom: true}

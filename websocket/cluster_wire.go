@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
@@ -301,24 +302,36 @@ func (h *Hub) decodePublication(ctx context.Context, data []byte) (Response, err
 // have been lost: continuity is unknown, so every history subscription of this
 // hub resyncs and every chain takes the position of its next frame.
 func (h *Hub) receiveCluster(ctx context.Context, data []byte) error {
+	var ignored bool
+	// A panic in an application callback (room or payload decoding) fails this
+	// envelope like any other failure of a frame of this version.
+	err := callback.Invoke("WebSocket cluster envelope", func() error {
+		var err error
+		ignored, err = h.processEnvelope(ctx, data)
+		return err
+	})
+	if err != nil && !ignored {
+		h.lostFrame()
+	}
+	return err
+}
+
+// processEnvelope decodes and applies one envelope. ignored reports a failure
+// that leaves every chain untouched: an envelope of another version or policy,
+// or an event frame of another protocol version.
+func (h *Hub) processEnvelope(ctx context.Context, data []byte) (ignored bool, err error) {
 	policy := h.cluster.key.Policy()
 	envelope, err := decodeEnvelope(data, h.cluster.config.Buffer.PayloadBytes)
 	if err != nil {
-		if !envelope.foreign(policy) {
-			h.lostFrame()
-		}
-		return err
+		return envelope.foreign(policy), err
 	}
 	if envelope.Version != clusterEnvelopeVersion || envelope.Policy != policy {
-		return safeerror.NewFault(fault.Conflict, "WebSocket cluster protocol or registry policy differs")
+		return true, safeerror.NewFault(fault.Conflict, "WebSocket cluster protocol or registry policy differs")
 	}
 	if err := h.applyEnvelope(ctx, envelope); err != nil {
-		if err != errFrameVersion {
-			h.lostFrame()
-		}
-		return err
+		return err == errFrameVersion, err
 	}
-	return nil
+	return false, nil
 }
 func (h *Hub) applyEnvelope(ctx context.Context, envelope clusterEnvelope) error {
 	if envelope.Instance.IsZero() {
@@ -428,7 +441,7 @@ func DecodePublication(data []byte, maxBytes int) (Response, error) {
 	if response.Version != 0 && response.Version != ProtocolVersion {
 		return Response{}, errFrameVersion
 	}
-	if response.Type != EventResponse || response.MessageID.IsZero() || response.ID != "" || response.Code != "" || len(response.Members) != 0 || response.Member != nil || response.Replayed {
+	if response.Version == 0 || response.Type != EventResponse || response.MessageID.IsZero() || response.ID != "" || response.Code != "" || len(response.Members) != 0 || response.Member != nil || response.Replayed {
 		return Response{}, safeerror.NewFault(fault.Invalid, "invalid distributed publication")
 	}
 
