@@ -53,7 +53,7 @@ Inspect the public symbol in the actual consumer before using a remembered API.
 For example, stored fields feed `expr.Value(field)` and aggregate descriptors in
 `database/orm/expr`. The
 [typed field migration table](typed-field-computations.md) records the exact
-changes. Private query-engine helpers and dated blueprint examples are not
+changes. Private query-engine helpers and blueprint examples are not
 consumer APIs. Current guides describe supported behavior.
 
 Use `make fmt` and `make fmt-check` in this checkout for the selected Go SDK's
@@ -81,7 +81,7 @@ scenario starts one fresh gopls process and performs completion, hover and
 lookup with separate owned overlays. Initialization and each operation have
 independent deadlines. No server or unsaved state crosses scenarios. Every
 existing assertion remains required; a completed response does not hide failed
-cleanup. This harness change does not alter the single-operation CLI contract.
+cleanup. The harness does not alter the single-operation CLI contract.
 
 The independent consumer's named compiler-rejection tests retain one catalogue.
 Selected cases run in bounded batches of twelve packages. Each case must have

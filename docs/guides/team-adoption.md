@@ -6,8 +6,8 @@ registrations. Start with `application.New(settings)` and the existing
 [configured consumer](consumer-startup-acceptance.md), then follow
 [staged route declarations](flat-routes.md) and the [endpoint recipe](http-endpoints.md#recipe-compose-endpoint) for authenticated database work.
 
-Use the current guides to select delivered APIs. Distribution
-still follows the release checks for the source you intend to publish.
+Use these guides to select APIs. Distribution
+follows the release checks for the source you intend to publish.
 
 Set `application.Settings.TimeZone` for the team's calendar defaults (UTC when
 omitted). Date helpers, schedules, logs and report presentation share it; see
@@ -120,17 +120,16 @@ setup. [Agent tooling](agent-language-tooling.md) queries the actual consumer gr
 
 PostgreSQL is the supported database. Redis connections target explicit standalone
 servers; Cluster and Sentinel routing are not implemented. MySQL/SQLite, Dart client generation,
-durable WebSocket recovery (the event log; resumable subscriptions already exist) and Pusher/Echo compatibility remain
-deferred extensions.
+durable WebSocket recovery (resumable subscriptions exist; there is no event log) and Pusher/Echo compatibility are not provided.
 Type checking protects declared Go contracts; validation, authorization and
 database constraints still enforce runtime input and business rules.
-The local-storage and file-cache adapters currently require macOS or Linux.
+The local-storage and file-cache adapters require macOS or Linux.
 Native acceptance was performed on macOS; run the application's integration and
 load tests on its actual deployment platform before a production rollout.
 
 Start the team's boilerplate with one real vertical slice: configuration, a
 persistent authenticated actor, an authorized typed endpoint, a forward migration
 and an isolated HTTP/database test. Use the existing bounded defaults and measure
-the team's own workload before selecting production capacity. Historical local
+the team's own workload before selecting production capacity. Local
 [measurements](developer-resource-measurements.md) describe their tested profiles,
 not an application throughput guarantee.

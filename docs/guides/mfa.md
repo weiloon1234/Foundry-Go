@@ -212,8 +212,7 @@ and generated DTO files in that directory.
 
 ## TOTP and provisioning
 
-The implementation uses HMAC-SHA1, six digits and a 30-second period, retaining
-Rust Foundry's interoperability choices. Its private matcher accepts a server
+The implementation uses HMAC-SHA1, six digits and a 30-second period. Its private matcher accepts a server
 window of zero or one adjacent step in each direction. It examines each allowed
 step and returns the highest matching step greater than the previously used step.
 The manager persists that step under the factor lock in the same transaction
@@ -229,7 +228,7 @@ secret. The format follows Google's [authenticator URI specification](https://gi
 
 ## Recovery factors
 
-Recovery generation and matching currently remain private to the MFA runtime.
+Recovery generation and matching are private to the MFA runtime.
 Each code has 256 random bits and shares session/token credential hashing. Only
 its distinct `RecoveryHash` persists. Hash sets are bounded to 16 and reject zero
 or duplicate entries. Matching compares hashes in constant time; consumption

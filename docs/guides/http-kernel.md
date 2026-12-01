@@ -137,7 +137,7 @@ closure stops admission without claiming those transferred connections have ende
 free slot waits in arrival order for at most min(`RequestTimeout`, 5s); if none
 frees, or its context ends first, it returns 503 `unavailable` (with
 `Retry-After: 1` for an exhausted wait). Shutdown ends waits immediately.
-Cancelled handlers retain their slot until actual return. Zero on either new field
+Cancelled handlers retain their slot until actual return. Zero on either field
 selects its default; both have a maximum of 1,048,576. These are configurable
 resource ceilings, not a claim that every maximum fits every host. Handler
 admission and drain tracking use atomic counters rather than a shared lock.

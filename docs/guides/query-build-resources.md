@@ -7,9 +7,8 @@ Models carry domain values; table handles carry declaration metadata. Keep engin
 state out of model method signatures and stored fields.
 
 The [footprint fixtures](../../tests/fixtures/goway/footprint_test.go) measure compiled
-function symbols before linker elimination. Every surviving ceiling stays fixed.
+function symbols before linker elimination.
 Measure the affected consumer archive with the same toolchain and build settings;
 a smaller linked binary alone does not prove a smaller generic compile footprint.
 
 See [typed field computations](typed-field-computations.md) and the [model projection guide](model-projections.md).
-The historical source names describe their measured revisions, not current APIs.

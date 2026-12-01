@@ -34,7 +34,7 @@ An unsupported tag request is an error.
 By default, links accept parseable HTTP, HTTPS or mailto URLs and reject relative URLs.
 `Config.AdditionalURLSchemes` accepts `[]sanitize.URLScheme{sanitize.URLSchemeTel}`
 to permit telephone links. `sanitize.New` rejects unknown schemes, duplicates and attempts
-to add the default schemes again. The closed additional-scheme set currently
+to add the default schemes again. The closed additional-scheme set
 contains only `URLSchemeTel` (`tel`); configuration values are case-sensitive.
 
 `Config.AllowRelativeURLs` permits path-relative and root-relative URLs such as

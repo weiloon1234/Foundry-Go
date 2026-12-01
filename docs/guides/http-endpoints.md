@@ -15,9 +15,8 @@
 
 Further reading: [Guards](authentication.md), [Middleware](http-middleware.md).
 
-**Typed endpoint and request-deadline APIs are available.** [Typed validation](validation.md)
-adds generated field rules and endpoint integration.
-[Route-model binding](http-model-binding.md), [pagination adapters](http-pagination.md) and additional validation/middleware are available.
+Related guides: [Typed validation](validation.md) covers generated field rules and endpoint integration;
+[route-model binding](http-model-binding.md), [pagination adapters](http-pagination.md) and [middleware](http-middleware.md) cover the rest of an endpoint's pipeline.
 
 An endpoint combines a route, query declaration, request body and response
 descriptor. Write each route-declaring call in its own statement, passing the
@@ -454,7 +453,7 @@ attempting a second response.
 same JSON graphs used at runtime. Router snapshots are ordered by route ID. Raw
 handlers remain in `Routes()` without acquiring guessed payload schemas.
 
-Current endpoint metadata includes JSON bodies/responses and query cardinality.
+Endpoint metadata includes JSON bodies/responses and query cardinality.
 Path/query scalar schemas reuse their typed codecs; the [normalized client manifest](client-contracts.md) exports the registered contracts. Model lookup uses the explicit binding adapter. Authorization and business validation do not follow merely from declared input types.
 
 ## Documentation and examples

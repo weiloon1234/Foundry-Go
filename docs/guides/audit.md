@@ -161,8 +161,8 @@ Use `Approved.Record(ctx, tx, recorder, payload)` for an event without a model s
 
 `audit.ModelRecord`, `audit.ActionRecord` and `audit.Activity` embed
 `audit.Metadata`. Its documented methods are `Sequence`, `Area`, `Origin`,
-`Correlation`, `Route` and `CreatedAt`; existing calls such as `row.Sequence()`
-remain valid. History readers populate the metadata from validated stored rows.
+`Correlation`, `Route` and `CreatedAt`; calls such as `row.Sequence()`
+work on any of the three types. History readers populate the metadata from validated stored rows.
 The zero value describes no stored row and returns zero or absent values.
 
 `attribution.WithContext` supplies immutable human/system and request provenance. Audit does not store authentication credentials or depend on an Actor wrapper. `audit.WithArea(ctx, area)` selects an area for subsequent history reads and writes; the recorder's configured area is the default. Areas are metadata/scoping, not an authorization mechanism. Applications must authorize access to audit history.

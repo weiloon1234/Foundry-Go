@@ -59,7 +59,7 @@ must not be used inside a credential-changing transaction.
 
 ## Password verification cannot outlive a reset into a new credential
 
-`auth.PasswordModel` now requires a `Lock(ctx, tx, priorModel)` callback. It uses
+`auth.PasswordModel` requires a `Lock(ctx, tx, priorModel)` callback. It uses
 the prior model's typed primary key with a scoped `orm.FirstLocked(ctx, tx, orm.Lock(q.Where(orm.Eq(key, id))))` read.
 Password verification still performs its normal login lookup and optional rehash.
 The resulting proof captures a check of that post-rehash snapshot.
@@ -132,14 +132,13 @@ commit rolls back; an after-commit failure reports the committed outcome even
 when no successful result is returned. Late cancellation retains any operational
 cause. No operation here automatically retries an uncertain outcome.
 
-These additions cover session/token invalidation through recovery and MFA factor
+Session/token invalidation covers recovery and MFA factor
 changes. [Recovery model hooks](account-recovery.md#transaction-and-concurrency-behavior)
-now maintain a typed persisted email revision: restoring an old address cannot
+maintain a typed persisted email revision: restoring an old address cannot
 revive a link from its previous revision. This changes only the locked model row;
-it does not acquire challenge locks in the reverse order. Recovery JSON/HTTP and
-public request orchestration are written too.
+it does not acquire challenge locks in the reverse order.
 
-The new `Provider.RecheckPassword` shares the issuance validator and returns the
+`Provider.RecheckPassword` shares the issuance validator and returns the
 current locked model to factor management. It retains model/key types and the
 original provider declaration; it does not convert a pending password result
 into full authentication. See [MFA prerequisites](mfa.md).

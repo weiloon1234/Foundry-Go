@@ -39,7 +39,7 @@ Empty or whitespace-only input rejects. Errors match `fault.Invalid` and contain
 no submitted input. `phone.Options{}` rejects extensions, because E.164 cannot
 retain them. To explicitly discard an extension, use
 `phone.Options{Extensions: phone.DiscardExtensions}` for both parsing and validation.
-Keep the approved `github.com/nyaruka/phonenumbers/v2 v2.0.15` metadata version
+Keep the `github.com/nyaruka/phonenumbers/v2` metadata version pinned in the root `go.mod`
 aligned across both operations; metadata upgrades can change accepted numbers.
 Only `phone` and its importers compile this dependency's metadata.
 

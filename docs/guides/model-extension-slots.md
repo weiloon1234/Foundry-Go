@@ -502,8 +502,8 @@ descriptors. Ordinary slot reads and writes continue to use the handle directly.
 
 ### Migrating a stored collection name
 
-An old attachment slot's `foundry:"name=public-media"` tag becomes the explicit
-`"public-media"` argument to `attachments.ManyOf` or `attachments.OneOf`. Remove
-the tag: the generator recognizes the slot type, which is not a persisted column. Keep the
+A slot's stored collection name is the explicit argument to
+`attachments.ManyOf` or `attachments.OneOf` (for example `"public-media"`), never a
+`foundry` tag: the generator recognizes the slot type, which is not a persisted column. Keep the
 owner identity and `StorageModel` unchanged as well as the collection name. A
 Go-field rename changes its binding, not that stored identity. See [attachment collections](attachments.md).

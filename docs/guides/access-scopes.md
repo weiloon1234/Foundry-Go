@@ -142,7 +142,7 @@ Optional anonymous endpoints do not accept `Scopes`. A session guard's credentia
 carry no scopes, so registration refuses `http.Scopes(...)` on its routes: name
 `http.Permissions(...)` or use `binding.AnyActor()`. Likewise, session issuance rejects a scoped
 proof so it cannot discard credential restrictions while converting the proof to an unscoped browser session.
-The trusted password/MFA login flow will issue its own verified session proof.
+The trusted password/MFA login flow issues its own verified session proof.
 
 ## Delivery boundary
 

@@ -314,6 +314,4 @@ its own manager to close. `Module` integrates this ownership with foundation;
 declare every borrowed dependency in `Requires` so shutdown drains in order.
 Default formatting omits captured payloads, routes and rendered content.
 
-No new dependency or external email provider send is required by notifications.
-Email transport support and the remaining real-provider smoke gap are documented
-in [email](email.md).
+Provider verification status is in [email](email.md).

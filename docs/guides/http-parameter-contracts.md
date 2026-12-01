@@ -1,6 +1,6 @@
 # Typed path and query contracts
 
-Path and query descriptions now include the scalar codec that actually performs
+Path and query descriptions include the scalar codec that actually performs
 parsing and formatting. Inspect a path with `PathParameters(path)`, a query with
 `QueryParameters(query)`, or the complete endpoint with `InspectEndpoint(endpoint)`.
 `EndpointInfo.Path` preserves pattern order and catch-all semantics.

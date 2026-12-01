@@ -105,6 +105,6 @@ already-committed header is rewritten.
 
 The [HTML frame policy](https://html.spec.whatwg.org/multipage/browsing-the-web.html#the-x-frame-options-header)
 and [Referrer Policy](https://www.w3.org/TR/referrer-policy/) standards define
-browser behavior. [Typed CSP and request nonces](http-content-security-policy.md) now accompany
+browser behavior. [Typed CSP and request nonces](http-content-security-policy.md) accompany
 this middleware. [Public origins and trusted-proxy HTTPS](http-public-urls.md)
 supply the explicit transport policy for HSTS.

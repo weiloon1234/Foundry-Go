@@ -246,7 +246,7 @@ share one: split them.
 
 `go run ./internal/cmd/apicomments`, part of `make docs-check`, prints a finding with rule
 `api-comment` for every required declaration without such a comment, at its location. The
-declarations that lack one today are listed in
+declarations that lack one are listed in
 [`internal/apicomment/uncommented.txt`](../../internal/apicomment/uncommented.txt), one
 `package`, kind and name per line, sorted. The file only shrinks: a missing comment that is
 not listed fails (new API is commented), a listed declaration that now has a comment, or
@@ -257,7 +257,7 @@ so a line added by hand is refused. Write the comment, then run
 `go run ./internal/cmd/apicomments --shrink`, which removes such lines, sorts the file and
 never adds one. The release commit records the copy with
 `go run ./internal/cmd/apicomments --release vX.Y.Z`
-([release checklist](../release-checklist.md)). The release target is an empty file.
+([release checklist](../release-checklist.md)). Both files only shrink; the aim is an empty file.
 
 <a id="recipe-reference-guides"></a>
 ## Reference pinned guides
@@ -1312,8 +1312,7 @@ successful `main` run then saves a fresh copy keyed by its commit
 (`.github/actions/save-go-cache`), keeping only the build cache entries that run
 used, so the cache follows the current source instead of growing. Pull requests
 and tags only restore, so they cannot evict `main`'s caches from the repository's
-10 GB cache budget. After the v0.2
-generic-method reduction and ORM test repartitioning, every cold `go vet ./...`
+10 GB cache budget. Every cold `go vet ./...`
 compile stays under 2 GB peak RSS (largest: `database/orm` at 1.82 GB and
 `database/orm/rows` at 1.54 GB), so the 7 GB macOS runners use default parallel
 compilation without `GOFLAGS=-p=1`; see the [CI budget](developer-resource-measurements.md#developer-and-ci-budgets).

@@ -123,8 +123,8 @@ describes owner-checked release and the limits of asynchronous failover.
 Memory and local Redis run shared ownership, contention, expiry, stale-owner and
 invalid-input contracts. Additional tests cover bounded capacity, wait cancellation,
 late/uncertain responses, heartbeat loss, callback panic/Goexit, reverse shutdown,
-corrupt Redis metadata and lost replies. Consumer tests, six compiler rejections
-and three actual gopls completion/hover/definition scenarios exercise typed usage.
+corrupt Redis metadata and lost replies. Consumer tests, compiler rejections
+and actual gopls completion/hover/definition scenarios exercise typed usage.
 
 [Rate limiting](rate-limiting.md) and [pub/sub](pubsub.md) reuse the same named Redis and coordination owners.
 

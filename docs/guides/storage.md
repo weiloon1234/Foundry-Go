@@ -319,7 +319,7 @@ managed subdirectories are created. This is an
 operator-controlled object store, **not a directory of plain uploaded files**.
 Back it up as a complete store. Use the HTTP storage bridge to serve content.
 
-Local support currently targets macOS and Linux. Other platforms return
+Local support targets macOS and Linux. Other platforms return
 `Unsupported`; no Windows/network-filesystem durability certification is claimed.
 Historical versions are not retained. A file opened before replacement can finish
 reading that inode; subsequent pinned opens fail when the validator changes.
@@ -586,9 +586,7 @@ is `0` for development. The grace must exceed the object-copy interval plus marg
 the copy. It covers replacement, variant cleanup, reconciliation and stale-writer
 cleanup. Schedule attachment reconciliation to finish deletion after the grace.
 
-Use `rclone copy`, never a deleting mirror, for the backup object copy. The backup
-bucket's `objects/` prefix is not pruned in this release: old objects accumulate,
-with corresponding storage costs. Treat a backup bundle as complete only when both
+Use `rclone copy`, never a deleting mirror, for the backup object copy. Treat a backup bundle as complete only when both
 its database recovery point and the last successful object copy are newer than the
 grace window; report stale or missing copies explicitly. The grace does not prove
 that a copy succeeded. See [attachment recovery](attachments.md#publication-and-recovery)
@@ -610,10 +608,10 @@ upload; cancellation, failed parts/abort, lost upload IDs and lost publication
 acknowledgements. Readback verifies the winning bytes. A separate 65 MiB test
 checks default 8 MiB serial parts, metadata/digest, cleanup and bounded allocations.
 
-The lead can run the same matrix as `TestRealR2ConditionalMultipart`
-using the existing `FOUNDRY_TEST_R2_*` test bucket, explicit prefix, endpoint and
+Run the same matrix as `TestRealR2ConditionalMultipart`
+using the `FOUNDRY_TEST_R2_*` test bucket, explicit prefix, endpoint and
 owner credentials described in [developer testing](developer-tooling-and-testing.md).
 It creates a random namespace under that test-only prefix and never provisions a
 bucket or changes access policy. Passing cases clean their namespace; failed cases
 retain evidence. Without credentials, the live test skips unless required mode is
-enabled. The live run certified multipart objects of 5242880 and 5242881 bytes and ranged reads of a 96 MiB object (it does not claim a 500 MiB run); the `conditional-delete` and `configured-public-read` cases skipped because R2 declares no conditional delete and no public base was configured.
+enabled.

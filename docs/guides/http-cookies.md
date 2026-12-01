@@ -175,5 +175,4 @@ it does not imply automatic response-schema inference.
 Native syntax follows [Go's Cookie API](https://pkg.go.dev/net/http#Cookie) and
 [RFC 6265](https://www.rfc-editor.org/rfc/rfc6265.html); modern scope guidance also
 appears in the [HTTP working group's current draft](https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html).
-Session/CSRF integration belongs to authentication. Signed URLs and the remaining
-transport work are separate additions.
+Session/CSRF integration belongs to authentication. Signed URLs are in [HTTP signed URLs](http-signed-urls.md).

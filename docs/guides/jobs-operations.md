@@ -248,7 +248,7 @@ keeps the raw record, envelope, deduplication identity, uniqueness window, and a
 accounting charges. The first-quarantine timestamp stays fixed. Ordinary expiry
 of a uniqueness window still occurs. Group cleanup never quarantines: it validates
 all members and removes them with their group. Missing members retain their group
-and fail closed, including groups partially retired by older releases.
+and fail closed, including groups partially retired by an earlier framework version.
 
 Use the application's existing command declaration:
 
@@ -333,8 +333,8 @@ can prune it on a schedule through the [housekeeping schedule](production-operat
 ## Redis queue storage layout
 
 Redis queues require layout 3. Empty queues initialize in layout 3. Unsupported
-layout markers fail closed without writes; this release has no layout migration
-command. Queues with a different stored policy still return `jobs.ErrQueuePolicy`.
+layout markers fail closed without writes; no layout migration
+command exists. Queues with a different stored policy still return `jobs.ErrQueuePolicy`.
 Do not reset layout markers or delete quarantine markers to bypass a rejection.
 
 Layout 3 reserves `:finished` for independent terminal maintenance. Terminal

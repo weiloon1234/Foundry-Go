@@ -189,7 +189,7 @@ Key grouping uses the declared comparable Go key after codec normalization. Data
 
 Eager loading uses separate SQL statements. Use a caller-owned transaction with appropriate isolation when parent/child snapshot consistency matters. The framework does not promise a common snapshot across pool reads or separate requests. SQL/codec/row-cleanup failures and context cancellation discard the complete collected result; caller-owned streaming side effects remain outside this guarantee.
 
-## Current delivery and verification
+## Coverage and verification
 
 The relation API covers belongs-to, has-one, has-many and many-to-many with typed pivots, nullable/self/natural keys, typed scopes, nested eager loading, explicit LoadFrom/LoadMissingFrom and bounded model iteration. [Typed relation aggregates](model-aggregates.md) use declared computed slots without loading related models. [Declared projections](model-projections.md) return independent result types for partial reads, grouped reports and scalar summaries. [Typed joins](model-joins.md) include inner/outer/self joins with explicit scoped fields.
 

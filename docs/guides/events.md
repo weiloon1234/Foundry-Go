@@ -234,8 +234,8 @@ connection = 'publications'
 
 `OutboxSettings.Events` is a `map[outbox.Destination]jobs.ConnectionName`. An empty
 connection selects the configured default; an unknown explicit connection fails.
-Applications embedding `application.Settings` regenerate their settings with the
-matching framework revision to expose this new configuration key.
+`OutboxSettings.Events` appears in an application's generated settings after
+`foundry generate` with the pinned framework.
 Every configured destination needs exactly one `EventOutbox` declaration, and
 every declaration needs a configured destination. Build rejects unknown or
 duplicate destinations/producer keys, missing or non-durable connections, disabled

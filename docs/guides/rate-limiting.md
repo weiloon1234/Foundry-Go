@@ -180,7 +180,7 @@ to send the same 429 headers.
 
 Every admitted or denied response gets `X-RateLimit-Limit`,
 `X-RateLimit-Remaining`, and `X-RateLimit-Reset`. Reset is seconds until the window
-ends, rounded up, matching Rust Foundry's duration convention. These X headers are
+ends, rounded up. These X headers are
 Foundry compatibility metadata, not a claim of standardized rate-limit headers.
 Confirmed denial returns the existing JSON `rate_limited` error (429) plus
 `Retry-After` in rounded-up whole seconds, as defined by
@@ -258,4 +258,4 @@ Shared memory/real-Redis tests cover weighted decisions, exact maximum counts,
 concurrency, policy conflicts, cancellation and independent resources. Additional
 tests cover window boundaries, namespaces, corrupt state, callback ownership,
 uncertain acknowledgements, HTTP behavior, wrong Go types and real gopls discovery.
-[Pub/sub](pubsub.md) and [authenticated actor quotas](authentication.md#middleware-after-authentication) are delivered integrations.
+[Pub/sub](pubsub.md) and [authenticated actor quotas](authentication.md#middleware-after-authentication) use the same limiter.

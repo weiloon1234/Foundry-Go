@@ -20,8 +20,7 @@ return foundryhttp.ApplyMiddleware(
 ```
 
 The excerpt uses the consumer's imports and declarations. Runtime configuration
-is copied during middleware assembly. Both gzip and Brotli reproduce Rust
-Foundry's enabled compression capabilities. Gzip uses Go's standard library;
+is copied during middleware assembly. Gzip uses Go's standard library;
 Brotli uses the stable writer API behind Foundry's private adapter.
 [Go gzip](https://pkg.go.dev/compress/gzip),
 [Brotli API](https://pkg.go.dev/github.com/andybalholm/brotli)
@@ -109,8 +108,7 @@ return foundryhttp.ApplyMiddleware(
 )
 ```
 
-The first middleware is outermost. This matches Rust Foundry's priority order
-and lets the automatic ETag describe the selected encoded bytes. Identity,
+The first middleware is outermost and lets the automatic ETag describe the selected encoded bytes. Identity,
 gzip and Brotli representations receive distinct strong validators. A tag from
 one representation must not validate another representation's bytes. Keeping
 compression outside automatic ETags would instead transform an already hashed

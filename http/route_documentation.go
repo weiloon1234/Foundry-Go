@@ -112,7 +112,7 @@ func BodyExample[P, Q, B, R any](e Endpoint[P, Q, B, R], body B) Endpoint[P, Q, 
 }
 
 // ResponseExample documents an example JSON response, encoded through the
-// endpoint's own response contract like WithBodyExample.
+// endpoint's own response contract like BodyExample.
 func ResponseExample[P, Q, B, R any](e Endpoint[P, Q, B, R], response R) Endpoint[P, Q, B, R] {
 	if e.response.kind != payloadJSON {
 		e.examples.err = safeerror.NewFault(fault.Invalid, "a response example requires a JSON response")

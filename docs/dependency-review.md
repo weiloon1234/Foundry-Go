@@ -8,6 +8,9 @@ MIT/BSD/Apache/ISC-style texts and the separate Go/AOM patent grants classified.
 Root [go.mod](../go.mod) and [go.sum](../go.sum) own runtime versions/checksums.
 Use those files for the current direct and indirect requirements rather than
 maintaining a second dependency count or version table in prose.
+Tool versions named below (gopls, govulncheck, the Go SDK) are those of the recorded
+review; the current pins are in `tools/gopls.version`, `tools/govulncheck.version` and
+the root `go.mod`.
 The candidate harness records the selected graph and hashes of its license,
 copying, notice and patent files for the actual build.
 
@@ -23,7 +26,7 @@ copying, notice and patent files for the actual build.
 | github.com/yuin/goldmark v1.8.7 | Direct dependency for the shared CommonMark/GFM AST reader used by documentation binding, rendering, retirement, references and links. Pure Go with no dependencies of its own. MIT licence, copyright 2019 Yusuke Inuzuka; retain its LICENSE in dependency notice inventories. |
 | TOML, semver, cron | Configuration parsing, plugin requirements and schedule parsing. Review malformed input bounds and compatibility, not only successful examples. |
 
-At the milestone 24 review (before Goldmark was added above), all 42 pinned root modules had cached top-level license/copying/notice files in
+In the recorded review (before Goldmark was added above), all 42 pinned root modules had cached top-level license/copying/notice files in
 the source inventory. MIT, BSD-style and Apache-2.0 texts predominate; this
 inventory preserves actual files and does not replace their terms. The gav1d
 source identifies a pure-Go AV1/AVIF implementation with architecture-specific
@@ -59,7 +62,7 @@ than calling them function-level reachability evidence. Repeat affected tests
 after upgrades and complete the final source gate. Missing scanner execution,
 unsupported toolchains or absent database access leave review incomplete.
 
-At the milestone 24 review, root runtime requirements were unchanged and no
+In the recorded review, root runtime requirements were unchanged and no
 dependency was installed during source preparation. During verification, the user explicitly approved installing
 govulncheck v1.8.0 into the private milestone tool directory. The release module
 now selects x/mod v0.41.0, already obtained with that scanner, after module-only
@@ -72,7 +75,7 @@ OpenPGP. Neither reported an affected function. Native import graphs (645 framew
 fixed version for this module-wide advisory; retained x/crypto primitives are
 used by auth/encryption, while OpenPGP is outside the implemented surface.
 
-The existing gopls v0.23.0 binary reported module-only
+The gopls v0.23.0 binary of the recorded review reported module-only
 [GO-2026-6179](https://pkg.go.dev/vuln/GO-2026-6179) and
 [GO-2026-6180](https://pkg.go.dev/vuln/GO-2026-6180) in x/mod v0.37.0, and
 [GO-2026-5970](https://pkg.go.dev/vuln/GO-2026-5970) in x/text v0.38.0.
@@ -80,8 +83,8 @@ No affected binary symbols were reported. This is binary-symbol evidence, not
 an assertion of source-level reachability analysis. The pinned development tool
 was retained and is not a runtime dependency; reassess these findings when
 upgrading/rebuilding it. Candidate module downloads use the patched Go 1.27.1
-SDK; release packaging uses x/mod v0.41.0. The selected runtime graph has x/text
-v0.42.0. No checksum files or dependency trees were deleted as remediation.
+SDK; release packaging uses x/mod v0.41.0. The selected runtime graph is
+recorded in the root `go.mod`. No checksum files or dependency trees were deleted as remediation.
 
 All Go scans used govulncheck v1.8.0 with database timestamp
 2026-09-15T18:39:25Z. JSON findings were inspected independently of command exit

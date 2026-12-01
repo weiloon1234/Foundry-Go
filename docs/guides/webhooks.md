@@ -264,7 +264,7 @@ declaration allows.
 Apply the framework migrations `foundry.webhook_capture/000001_create_webhook_captures`
 and `foundry.webhook_capture/000002_add_response_headers` with the ordinary
 migration command before relying on capture. Rolling the framework back keeps
-the table, and `webhook-captures prune --apply` empties the table.
+the table, and `webhook-captures prune --apply` deletes rows past the configured retention and row cap (`--before <time>` deletes rows older than that time).
 
 ### Privacy
 

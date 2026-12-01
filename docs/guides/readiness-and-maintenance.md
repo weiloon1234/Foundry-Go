@@ -41,7 +41,7 @@ check returns its context error and the result states gathered so far.
 
 Probes within one check run concurrently, each under its own `ProbeTimeout` and
 all under one `CheckTimeout`; results keep declaration order, so one slow
-dependency no longer delays the others. `MaxConcurrent` bounds accepted callbacks
+dependency does not delay the others. `MaxConcurrent` bounds accepted callbacks
 across every concurrent readiness request. A probe that ignores its timeout keeps
 its slot until it actually exits. Other probes wait for a slot within their own
 deadlines. `Close` seals admission; its context bounds the caller's wait. `Done`

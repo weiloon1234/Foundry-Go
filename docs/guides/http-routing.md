@@ -61,7 +61,7 @@ HTTP testing tools.
 control. Route inspection records that boundary as `Raw: true`; client exporters
 cannot infer a typed DTO from arbitrary response writes. [Typed endpoints](http-endpoints.md) reuse these route/path declarations with
 generated request/response descriptors, automatic validation and a concrete
-domain handler. The common generator now emits
+domain handler. The common generator emits
 the field selectors above from handwritten path structs, using the same runtime
 primitives and grammar.
 

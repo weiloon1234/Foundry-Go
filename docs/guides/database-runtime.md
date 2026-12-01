@@ -34,8 +34,7 @@ safe code/SQLSTATE. Connection strings and arbitrary driver error text are never
 logged. Direct `Open`/`Prepare` callers opt in with `database.WithStartupLog(logger)`.
 This adds no query timing, changes no retry classification or timeout, and creates
 no detached logging work. Custom log handlers must return promptly; panic/Goexit
-are contained while actual handler ownership is retained. These diagnostics can
-locate a future worker startup stall; they do not explain the historical B08 case.
+are contained while actual handler ownership is retained.
 
 ## Raw execution and typed hydration
 
@@ -96,7 +95,7 @@ Unconfirmed rollback and uncertain commit also discard the physical connection. 
 
 `tx.AfterCommit(func(context.Context) error { ... })` registers process-local work in order. It runs only after successful outer commit. For `DB.Transaction`, the connection is released first, allowing a callback to acquire another connection even with a one-connection pool. The transaction operation itself stays owned until callbacks finish, so pool shutdown still waits for them. Callbacks receive the original transaction caller's context; a successful commit does not extend a canceled request's deadline.
 
-Callback errors, panics, and Goexit are collected while later callbacks continue. A returned `database.Error` with `Outcome() == database.Committed` means persistence succeeded despite an after-commit/release failure. Do not retry the whole transaction on that error. These callbacks have no crash durability; durable job/event publication belongs to the later outbox layer.
+Callback errors, panics, and Goexit are collected while later callbacks continue. A returned `database.Error` with `Outcome() == database.Committed` means persistence succeeded despite an after-commit/release failure. Do not retry the whole transaction on that error. These callbacks have no crash durability; durable job/event publication belongs to the transactional outbox (`outbox`).
 
 ## Connection sessions
 
@@ -118,7 +117,7 @@ Adapters classify server-side cancellation (`QueryCanceled`, including `statemen
 
 `database.WithQueryObserver(func(ctx, database.QueryEvent))` receives every completed `Exec` and `Query` statement on pools, transactions and sessions: endpoint role, operation, SQL text as sent, duration (a query includes the caller's iteration until the stream closes), connection-acquisition wait, affected or returned row count, and code/SQLSTATE on failure. Argument values are never exposed. The observer runs synchronously; a panic is contained and never changes the statement result. `database.WithSlowQueryLog(logger, threshold)` logs statements at least that slow at Warn level with the same metadata and a statement fingerprint instead of SQL text. `database.WithSlowQueryThreshold(threshold)` does the same through the owning application's logger, bound by a database Module during boot; `postgres.RoutingConfig.SlowQueryThreshold` and the configured connection's `slow_query_threshold` key use it. Without instrumentation the funnel reads no clock.
 
-Standard-library driver protocol fixtures cover ownership, exhaustion, cancellation, row errors, callback rollback, after-commit failures, savepoint order/cleanup, commit ambiguity, session disposal, and application lifecycle integration. `make verify` and `make race` include them. `make test-postgres` additionally requires real PostgreSQL acceptance in both framework and consumer modules. See the [adapter guide](postgresql.md) for concrete coverage and limits. There is no database reset command.
+Standard-library driver protocol fixtures cover ownership, exhaustion, cancellation, row errors, callback rollback, after-commit failures, savepoint order/cleanup, commit ambiguity, session disposal, and application lifecycle integration. `make verify` and `make race` include them. `make test-postgres` additionally requires real PostgreSQL acceptance in the framework, consumer and Go-way fixture modules. See the [adapter guide](postgresql.md) for concrete coverage and limits. There is no database reset command.
 
 ## Query-plan inspection
 

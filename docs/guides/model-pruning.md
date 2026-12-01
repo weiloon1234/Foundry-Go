@@ -29,10 +29,10 @@ Expose the registry through `command.Resources.Prunables` in the [database comma
 
 ```text
 prune list [--format text|json]
-prune run [--format text|json] [--name app.sessions ...] [--batch-size N] [--max-batches N]
+prune run [--database name] [--format text|json] [--name app.sessions ...] [--batch-size N] [--max-batches N]
 ```
 
-Without `--name`, the command runs declarations in name order.
+Without `--name`, the command runs declarations in name order. `--database` names the connection the command uses.
 
 ## Scheduled pruning
 
