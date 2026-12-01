@@ -1104,10 +1104,12 @@ func (hc *historyCase) settleAll() {
 // before the call. A real authority offers nothing to count, so it uses the
 // stream's order: a live event of a channel without history that a throwaway
 // subscriber receives was preceded by every earlier envelope, because the stream
-// is a FIFO. The throwaway connection is gone again before settle returns, so
-// the hub's counters of connections stay as they were. It costs one websocket
-// connection, one subscribe (a cluster join), one pub/sub publish and one close
-// per hub.
+// is a FIFO. An earlier settle's event, published through another hub of the
+// case, can still be on its way to this hub and reach the subscriber first: it
+// is read past, and only the subscriber's own event ends the wait. The throwaway
+// connection is gone again before settle returns, so the hub's counters of
+// connections stay as they were. It costs one websocket connection, one
+// subscribe (a cluster join), one pub/sub publish and one close per hub.
 func (hc *historyCase) settle(s *server) {
 	hc.t.Helper()
 	before := s.hub.Snapshot().Connections
@@ -1115,7 +1117,15 @@ func (hc *historyCase) settle(s *server) {
 	p.subscribe(hc.t, "settle", hc.plain.ID(), room("9"), &zero)
 	id, err := ws.Publish(hc.t.Context(), s.hub, hc.plain, int64(9), hc.plainOut, Payload{"settle"})
 	must(hc.t, err)
-	p.expectEvent(hc.t, id, false)
+	for {
+		frame := p.next(hc.t, ws.EventResponse)
+		if frame.Replayed {
+			hc.t.Fatalf("settle received replayed event %s", frame.MessageID)
+		}
+		if frame.MessageID == id {
+			break
+		}
+	}
 	p.close()
 	eventually(hc.t, func() bool { return s.hub.Snapshot().Connections == before })
 }
