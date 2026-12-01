@@ -193,6 +193,10 @@ def activate(host, registry, entry, journal):
             if (root / 'complete.json').exists() and _ready(host, entry, journal):
                 return {'version': inventory.deployment.release}
             require(False, 'recovery_reconciliation', 'Recovery activation is unresolved; inspect its pinned cleanup owner. No startup was repeated.')
+        # Nothing is started or granted yet; a bound refusal here leaves the prepared host untouched.
+        _, _, running = selected_roles(intent, inventory)
+        admission.AdmissionStore(host, inventory.profile.instance_id).require_start_capacity(
+            inventory, running, new_cleanup_owner=True)
         owner = operations.prepare(host, registry, entry, request)
     with operation_lock.lend(host, intent['operation_id']):
         result = operations.launch(host, request, owner)

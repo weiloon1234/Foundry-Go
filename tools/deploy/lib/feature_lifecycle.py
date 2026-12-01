@@ -591,6 +591,8 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
                     for name, unit in previous.units.items()),
                 "stale_plan", "A running unit outside the stop scope would be excluded from the target selection.")
     attempt["running_roles"] = sorted(unit_selection_names(running))
+    # Every start bound is checked before the first state write and stop: a refusal later would leave the site down.
+    store.require_start_capacity(inventory, set() if stop_only else running & names)
     host.save_state(entry, state)
     selected = DeploymentSelection(inventory.profile.instance_id, minimum_generation, tuple(sorted(FEATURE_CAPABILITIES)),
                  inventory.resolution.id, None if old == inventory.resolution.id else old,

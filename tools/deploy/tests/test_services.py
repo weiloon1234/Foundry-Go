@@ -710,6 +710,70 @@ class ServicePreparationTests(unittest.TestCase):
                 self.prepare(next_start)
             self.assertTrue(first.exists())
 
+    def next_start(self, character):
+        return replace(self.invocation, process=replace(self.invocation.process, invocation_id=character * 32))
+
+    def test_next_start_removes_dead_views_of_every_resolution_base_but_keeps_the_current_target(self):
+        first = self.prepare()
+        other = c.UnitIdentity(INSTANCE, "relay", 1)
+        old_base = self.host.paths.p(services.ServicePaths.for_unit(other, OPERATION).base) / "invocations" / ("d" * 32)
+        admission.protected_directory(self.host, old_base)
+        old_receipt = replace(self.invocation, process=replace(self.invocation.process, invocation_id="d" * 32))
+        self.store._write(self.store._receipt(old_receipt), old_receipt)
+        second = self.prepare(self.next_start("e"))
+        self.assertTrue(first.exists(), "the view still selected by `current` while the next start admits")
+        self.assertFalse(old_base.exists())
+        third = self.prepare(self.next_start("f"))
+        self.assertFalse(first.exists())
+        self.assertTrue(second.exists() and third.exists())
+        self.assertEqual(["e" * 32, "f" * 32], sorted(path.name for path in third.parent.iterdir()))
+        receipts = self.store.runtime / "admitted/relay"
+        self.assertEqual(["e" * 32 + ".json", "f" * 32 + ".json"], sorted(path.name for path in receipts.iterdir()))
+
+    def test_view_bound_counts_only_what_the_reaper_left(self):
+        with patch.object(runtime_config, "MAX_SERVICE_VIEWS", 2):
+            for character in "abcdef":
+                self.prepare(self.next_start(character))
+            invocations = self.host.paths.p(self.paths.base) / "invocations"
+            self.assertEqual(["e" * 32, "f" * 32], sorted(path.name for path in invocations.iterdir()))
+
+    def test_debris_names_in_the_views_directory_do_not_count_toward_the_view_bound(self):
+        invocations = self.host.paths.p(self.paths.base) / "invocations"
+        admission.protected_directory(self.host, invocations)
+        for name in ("tmpab12cd", ".current-x", "notes"):
+            (invocations / name).write_text("debris")
+        with patch.object(runtime_config, "MAX_SERVICE_VIEWS", 1):
+            self.assertTrue(self.prepare().exists())
+
+    def test_partial_view_of_the_same_invocation_is_still_refused_after_the_reap(self):
+        invocation = self.next_start("e")
+        self.store.admit(invocation)
+        partial = self.host.paths.p(self.paths.base) / "invocations" / ("e" * 32)
+        admission.protected_directory(self.host, partial)
+        with self.assertRaises(c.DeployError) as error:
+            self.prepare(invocation)
+        self.assertEqual("service_preparation_retained", error.exception.code)
+        self.assertTrue(partial.exists())
+
+    def test_unfinished_removal_is_finished_by_the_next_start(self):
+        first = self.prepare()
+        pending = first.with_name(".reaping-" + first.name)
+        first.rename(pending)
+        (self.host.paths.p(self.paths.base) / "current").unlink()
+        self.prepare(self.next_start("e"))
+        self.assertFalse(pending.exists())
+
+    def test_removing_a_view_keeps_the_persistent_seed_it_links_to(self):
+        first = self.prepare()
+        seed = self.host.paths.p(self.paths.config("seed", "seed-once"))
+        seed.write_text("edited")
+        # Tree seeds link a persistent leaf into the view (runtime_config seed branch); the removal must not follow it.
+        (first / "config/link").symlink_to(os.path.relpath(seed, first / "config"))
+        self.prepare(self.next_start("e"))
+        self.prepare(self.next_start("f"))
+        self.assertFalse(first.exists())
+        self.assertEqual("edited", seed.read_text())
+
     def test_bundle_mountpoints_are_protected_and_tampering_is_rejected(self):
         root = self.host.paths.p("/opt/foundry/artifacts/extension")
         root.mkdir(parents=True)

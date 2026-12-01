@@ -135,3 +135,52 @@ class CopyClosureTests(unittest.TestCase):
                 survivor_path = store.runtime / "admitted" / survivor.unit.record_key / path.name
                 host.owned_write(survivor_path, json.dumps(c.record_document(survivor)), mode=0o600)
                 self.assertEqual(set(listeners._feature_exit(host, self.current, scoped)), {"relay@2"})
+
+    def test_receipt_reaped_between_listing_and_reading_is_gone_but_foreign_or_unreadable_ones_refuse(self):
+        with tempfile.TemporaryDirectory() as root:
+            host = Host(Paths(Path(root)))
+            unit = self.current.units[self.copy]
+            group = "/system.slice/" + unit
+            procs = host.paths.p("/sys/fs/cgroup" + group + "/cgroup.procs")
+            procs.parent.mkdir(parents=True)
+            procs.write_text("")
+            values = {"Id": unit, "LoadState": "loaded", "ActiveState": "inactive", "MainPID": "0",
+                      "ControlPID": "0", "ControlGroup": group, "Job": ""}
+            host.run = Mock(side_effect=lambda args, **kw: subprocess.CompletedProcess(
+                args, 0, "\n".join(k + "=" + v for k, v in values.items()), ""))
+            host.owned_write(host.paths.p("/proc/sys/kernel/random/boot_id"), BOOT)
+            store = admission.AdmissionStore(host, INSTANCE)
+            def write(identity, character):
+                receipt = c.HelperInvocation(BOOT, identity, c.ProcessIdentity(42, 123, character * 32),
+                                             DIGEST, DIGEST, self.current.resolution.id, 1, None)
+                path = store.runtime / "admitted" / identity.record_key / (character * 32 + ".json")
+                host.owned_write(path, json.dumps(c.record_document(receipt)), mode=0o600)
+                return path
+            scoped = {self.copy: unit}
+            gone = write(self.copy, "a")
+            original = admission.read_owned
+            def reaped(host_, path, parser):
+                if path == gone:
+                    path.unlink()
+                return original(host_, path, parser)
+            with patch.object(admission, "read_owned", reaped):
+                self.assertEqual(set(listeners._feature_exit(host, self.current, scoped)), {"relay@2"})
+            vanished = write(self.copy, "d")
+            def raising(host_, path, parser):
+                if path == vanished:
+                    raise FileNotFoundError(path)
+                return original(host_, path, parser)
+            with patch.object(admission, "read_owned", raising):
+                self.assertEqual(set(listeners._feature_exit(host, self.current, scoped)), {"relay@2"})
+            vanished.unlink()
+            unreadable = write(self.copy, "b")
+            unreadable.write_text("{not json")
+            with self.assertRaises(c.DeployError):
+                listeners._feature_exit(host, self.current, scoped)
+            unreadable.unlink()
+            foreign = write(c.UnitIdentity(OLD, "relay", 1), "c")
+            with self.assertRaises(c.DeployError) as caught:
+                listeners._feature_exit(host, self.current, scoped)
+            self.assertEqual(caught.exception.code, "network_scope")
+            self.assertTrue(foreign.exists())
+

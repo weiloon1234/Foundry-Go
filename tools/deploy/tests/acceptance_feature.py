@@ -680,6 +680,54 @@ def check_copy_consumers(host, entry, inventory, *, previous_paths=None):
         secret_variable="COPY_TOKEN_FILE", previous_paths=previous_paths, check_console=True)
 
 
+def assert_bounded_start_records(host, project, profile, inventory):
+    """Start records clean up after themselves: 66 real starts of one unit, past the 64 bound, stay admitted and bounded."""
+    import re
+    import time
+    import admission
+    import contracts
+    identity = inventory.identity("relay")
+    unit = inventory.units[identity]
+    store = admission.AdmissionStore(host, profile["instance_id"])
+    admitted = store.runtime / "admitted" / identity.record_key
+    base = Path(services.ServicePaths.for_unit(identity, inventory.resolution.id).base)
+
+    def restart():
+        # reset-failed clears the start rate limit the fast restarts would otherwise meet; restart returns after the start hooks.
+        run(["systemctl", "reset-failed", unit], check=False)
+        run(["systemctl", "restart", unit])
+        assert run(["systemctl", "is-active", unit]).stdout.strip() == "active"
+
+    def settle():
+        assert services.wait_ready(host, inventory, identity, time.monotonic() + 90)
+
+    def receipts():
+        return sorted(path.name for path in admitted.iterdir() if re.fullmatch(r"[a-f0-9]{32}\.json", path.name))
+
+    for _ in range(admission.MAX_ADMITTED_INVOCATIONS + 2):
+        restart()
+    settle()
+    assert services.wait_ready(host, inventory, inventory.identity("http"), time.monotonic() + 90)
+    current = run(["systemctl", "show", unit, "-p", "InvocationID", "--value"]).stdout.strip()
+    assert current + ".json" in receipts(), "The running start is not admitted"
+    assert len(receipts()) <= 2, receipts()
+    assert len([path for path in (base / "invocations").iterdir() if re.fullmatch(r"[a-f0-9]{32}", path.name)]) <= 2
+    use = json.loads(run([LAUNCHER, "status"], input=json.dumps(request(project, profile))).stdout)["admission_use"]["units"][identity.record_key]
+    assert use["receipts"]["used"] <= 2 and use["receipts"]["bound"] == admission.MAX_ADMITTED_INVOCATIONS, use
+    # Supplement, not a substitute for the real loop above: one restart reaps well-formed dead receipts at once.
+    live = contracts.read_json(admitted / (current + ".json"))
+    seeded = []
+    for number in range(admission.MAX_ADMITTED_INVOCATIONS - 1):
+        ident = format(0xacc000 + number, "032x")
+        dead = {**live, "process": {"pid": 4_190_000 + number, "start_ticks": 1, "invocation_id": ident}}
+        contracts.atomic_json(admitted / (ident + ".json"), dead, mode=0o600)
+        seeded.append(ident + ".json")
+    restart()
+    settle()
+    assert not set(seeded) & set(receipts()), "Dead receipts survived the next start"
+    assert len(receipts()) <= 2, receipts()
+
+
 def numbered_count_changes(host, project, profile, inventory, entry, source):
     import admission
     from copy_enablement import removed_enablement
@@ -856,6 +904,7 @@ def main():
         assert_shared_files(host, inventory, entry, reported)
         assert Path(endpoint.path).stat().st_ino != old_inode, "Restart did not replace the stale provider socket"
         public_observation(host, topology, profile, inventory=inventory, opened=True)
+        assert_bounded_start_records(host, project, profile, inventory)
         # Recreate the cache state seen after reboot, then use the real boot owners.
         import feature_lifecycle
         import feature_network
@@ -899,6 +948,12 @@ def main():
         assert services.wait_ready_set(host, inventory, inventory.units, time.monotonic() + 90)
         store.require_cleanup_clear()
         assert_numbered_copies(host, inventory, entry, len(inventory.copies(COPIES_ROLE)))
+        # Every copy count change above made a new resolution; each unit still holds at most two receipts.
+        import re
+        for identity in inventory.units:
+            admitted = store.runtime / "admitted" / identity.record_key
+            held = [path.name for path in admitted.iterdir() if re.fullmatch(r"[a-f0-9]{32}\.json", path.name)]
+            assert len(held) <= 2, (identity.record_key, held)
         public_observation(host, topology, profile, inventory=inventory, opened=True)
         assert action("stop", request(project, profile, operation_id=str(uuid.uuid4())))["status"] == "stopped"
         assert not services.enabled_units(host, inventory.units)
@@ -910,7 +965,7 @@ def main():
         shared_directories.discard(host, inventory.topology, profile["instance_id"],
                                    entry["allocations"]["uid"], entry["allocations"]["gid"])
         assert not Path(inventory.specs[inventory.identity("http")].bindings.shared_directories[0].path).exists()
-        print("PASS host capabilities: package, artifact, admission, templates, private/public/Unix app bindings, verified wildcard confinement, shared files with reader EROFS and writer ENOSPC, disposable backup exclusion, stale-socket restart, public TCP via nginx stream, numbered copies 3->4->2->4->2->3 with consumers, retained secrets/state, copy operations, backup and rollback enablement, report, restart, maintenance continuity and stop closure")
+        print("PASS host capabilities: package, artifact, admission, templates, private/public/Unix app bindings, verified wildcard confinement, shared files with reader EROFS and writer ENOSPC, disposable backup exclusion, stale-socket restart, public TCP via nginx stream, numbered copies 3->4->2->4->2->3 with consumers, retained secrets/state, copy operations, backup and rollback enablement, report, restart, 66 bounded real starts, maintenance continuity and stop closure")
 
 
 if __name__ == "__main__":
