@@ -565,7 +565,6 @@ func RunHistory(t *testing.T, b ws.ClusterBackend, namespace keyspace.Namespace,
 		for i := range 40 {
 			ids = append(ids, hc.publish(first.hub, 1, strings.Repeat("p", 300)+fmt.Sprint(i)))
 		}
-		hc.settle(second)
 		q := second.dial(t, false)
 		if answer := q.resume(t, "big", hc.orders.ID(), room("1"), ids[0]); answer.Status != ws.SubscriptionResync {
 			t.Fatal("a replay over the budget must answer resync", answer.Status)
@@ -598,6 +597,7 @@ func RunHistory(t *testing.T, b ws.ClusterBackend, namespace keyspace.Namespace,
 			}()
 		}
 		wg.Wait()
+		hc.settleAll() // the third hub follows the same stream: the probe below must not meet a late envelope
 		collect := func(p *peer) []ws.MessageID {
 			var ids []ws.MessageID
 			for range len(sources) * each {
@@ -1023,6 +1023,7 @@ type historyCase struct {
 	plain    ws.Channel[RoomOwner, int64, ws.Anonymous]
 	out      ws.Outgoing[RoomOwner, Payload]
 	plainOut ws.Outgoing[RoomOwner, Payload]
+	served   []*server // every hub the case started; publish and broadcast wait for each
 }
 
 // newHistoryCase names its channels after the case, so cases never share scopes.
@@ -1045,7 +1046,9 @@ func newHistoryCase(t *testing.T, b ws.ClusterBackend, cluster ws.ClusterConfig,
 }
 
 func (hc *historyCase) serveWith(b ws.ClusterBackend) *server {
-	return serveLocal(hc.t, hc.registry, nil, b, hc.cluster, hc.local)
+	s := serveLocal(hc.t, hc.registry, nil, b, hc.cluster, hc.local)
+	hc.served = append(hc.served, s)
+	return s
 }
 func (hc *historyCase) serve() *server { return hc.serveWith(hc.rec) }
 
@@ -1058,10 +1061,15 @@ func (hc *historyCase) publisher() *ws.Publisher {
 	return p
 }
 
+// publish publishes a room event and returns once every hub of the case has
+// processed its envelope (settleAll), so no case races an envelope still on its
+// way to a hub. A case that needs an envelope to be late publishes with
+// ws.Publish directly and says so.
 func (hc *historyCase) publish(source ws.PublisherSource, roomID int64, text string) ws.MessageID {
 	hc.t.Helper()
 	id, err := ws.Publish(hc.t.Context(), source, hc.orders, roomID, hc.out, Payload{text})
 	must(hc.t, err)
+	hc.settleAll()
 	return id
 }
 
@@ -1069,6 +1077,7 @@ func (hc *historyCase) broadcast(source ws.PublisherSource, text string) ws.Mess
 	hc.t.Helper()
 	id, err := ws.Broadcast(hc.t.Context(), source, hc.orders, hc.out, Payload{text})
 	must(hc.t, err)
+	hc.settleAll()
 	return id
 }
 
@@ -1079,13 +1088,26 @@ func (hc *historyCase) scope(roomID string) ws.Scope {
 // key is the cluster key the hubs of this case announced to the backend.
 func (hc *historyCase) key() ws.ClusterKey { return hc.rec.clusterKey(hc.t) }
 
+// settleAll settles every hub of the case that can still receive from the
+// stream: one that lost its stream or is stopping is skipped, since nothing more
+// reaches it.
+func (hc *historyCase) settleAll() {
+	hc.t.Helper()
+	for _, s := range hc.served {
+		if snapshot := s.hub.Snapshot(); snapshot.Streaming && !snapshot.Stopping {
+			hc.settle(s)
+		}
+	}
+}
+
 // settle returns once hub s has processed every fan-out envelope published
-// before the call: the stream is a FIFO, so a live event of a channel without
-// history that a throwaway subscriber receives was preceded by every earlier
-// envelope. Without it an envelope still queued behind the stream can reach a
-// subscription that was just promoted and be delivered live (it is covered by
-// the read, which does not stop it). The throwaway connection is gone again
-// before settle returns, so counters of connections stay as they were.
+// before the call. A real authority offers nothing to count, so it uses the
+// stream's order: a live event of a channel without history that a throwaway
+// subscriber receives was preceded by every earlier envelope, because the stream
+// is a FIFO. The throwaway connection is gone again before settle returns, so
+// the hub's counters of connections stay as they were. It costs one websocket
+// connection, one subscribe (a cluster join), one pub/sub publish and one close
+// per hub.
 func (hc *historyCase) settle(s *server) {
 	hc.t.Helper()
 	before := s.hub.Snapshot().Connections
@@ -1116,7 +1138,6 @@ func (p probed) ids() []ws.MessageID {
 // replayed events, in a quiet moment: it ends the subscription to read them all.
 func (hc *historyCase) probe(s *server, channel ws.ChannelID, roomID *string, position ws.MessageID) probed {
 	hc.t.Helper()
-	hc.settle(s) // an earlier event's envelope must not arrive after the probe's promotion
 	p := s.dial(hc.t, false)
 	result := probed{answer: p.resume(hc.t, "probe", channel, roomID, position)}
 	p.send(hc.t, ws.Request{Action: ws.Unsubscribe, ID: "probe-end", Channel: channel, Room: roomID})
