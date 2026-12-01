@@ -58,9 +58,7 @@ build/generation/editor measurements and dependency/security/license review
 passed. Explicit primary/read routing and generated binary ownership have
 connector, PostgreSQL, generator, compiler, consumer and editor evidence.
 
-See [production acceptance](../docs/production-acceptance.md),
-[parity reconciliation](../docs/guides/parity-reconciliation.md),
-[measurements](../docs/guides/developer-resource-measurements.md),
+See [measurements](../docs/guides/developer-resource-measurements.md),
 [release checks](../docs/release-checklist.md), [compatibility](../docs/compatibility.md)
 and [dependency review](../docs/dependency-review.md) for actual results and
 limits. Historical S3/R2 evidence is retained for unchanged adapter source;

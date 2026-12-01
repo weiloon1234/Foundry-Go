@@ -17,8 +17,7 @@ contains compiling public API examples.
 
 [Worker operations](jobs-operations.md) covers automatic failure logging,
 failed-job inspection, explicit retry tokens, application CLI registration and
-deployment ownership. The [boilerplate handoff](jobs-boilerplate-handoff.md)
-collects the integration steps for a separate application repository.
+deployment ownership.
 
 <a id="recipe-declare-job"></a>
 ## Concrete payloads and stable dispatch

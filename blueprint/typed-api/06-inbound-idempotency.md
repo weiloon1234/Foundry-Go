@@ -150,5 +150,4 @@ required key and replay metadata for OpenAPI and TypeScript. See the
 [concrete consumer guide](../../docs/guides/idempotent-operations.md).
 
 Implementation, tests and docs were completed before compilation. Native
-acceptance, cost measurements and the complete gate passed; see the
-[T06 evidence](../../docs/evidence/typed-api-t06.json). T07 remains outstanding.
+acceptance, cost measurements and the complete gate passed; see the master.

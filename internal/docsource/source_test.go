@@ -306,7 +306,6 @@ func TestEveryTeachingDocumentRequiresBindings(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			writeInput(t, root, name, "# Guide\n```go\nvar x = 1\n```\n\n```tsx\nconst view = <Input />;\n```\n")
-			writeInput(t, root, "docs/evidence/record.md", "```go\nvar historical = 1\n```\n")
 			writeInput(t, root, "blueprint/design.md", "```go\nvar planned = 1\n```\n")
 			docs, err := Load(root, nil)
 			if err != nil {

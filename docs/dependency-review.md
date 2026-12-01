@@ -1,7 +1,6 @@
 # Dependency review
 
-Milestone 24 completed the [recorded candidate review](production-acceptance.md).
-The isolated consumer selected 60 dependency modules including framework/plugins,
+The candidate review used an isolated consumer selected 60 dependency modules including framework/plugins,
 with no local replacement. Module integrity passed; all modules had license files.
 The inventory retained 73 license, notice, copying and patent file hashes, with
 MIT/BSD/Apache/ISC-style texts and the separate Go/AOM patent grants classified.

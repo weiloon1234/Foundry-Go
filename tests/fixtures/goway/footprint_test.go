@@ -23,7 +23,7 @@ type footprintBudget struct {
 	measured int
 }
 
-const footprintFailureAdvice = "a generic method, field or codec helper has expanded the reachable surface; inspect database/orm surface guards and blueprint/goway-data-layer/README.md, Goals and rules (R1–R9)"
+const footprintFailureAdvice = "a generic method, field or codec helper has expanded the reachable surface; inspect database/orm surface guards and database/orm/README.md, Compile-footprint rules (R1–R9)"
 
 // Budgets remeasured for v0.2 Compile Footprint on 2026-10-30 (Go 1.27.3 darwin/arm64).
 // T/t symbols in each package archive.

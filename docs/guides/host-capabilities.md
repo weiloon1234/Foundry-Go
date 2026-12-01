@@ -361,9 +361,6 @@ and apply. Resume with the same file and inputs. Successful takeover persists th
 server's validated effective `profile_update`; rehearsal never saves a profile.
 The original declaration stays in the archive, including after later backups.
 
-The [recovery handoff](../../tools/deploy/tests/RECOVERY_HANDOFF.md) describes the
-callback interfaces and the opt-in container acceptance scenario.
-
 <a id="recipe-declarations"></a>
 ## Declaration ownership
 

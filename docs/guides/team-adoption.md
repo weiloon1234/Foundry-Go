@@ -6,9 +6,7 @@ registrations. Start with `application.New(settings)` and the existing
 [configured consumer](consumer-startup-acceptance.md), then follow
 [staged route declarations](flat-routes.md) and the [endpoint recipe](http-endpoints.md#recipe-compose-endpoint) for authenticated database work.
 
-Use the current guides to select delivered APIs. The
-[September 27 readiness review](final-readiness-20260927.md) records verification,
-races and independent package consumption for its reviewed revision. Distribution
+Use the current guides to select delivered APIs. Distribution
 still follows the release checks for the source you intend to publish.
 
 Set `application.Settings.TimeZone` for the team's calendar defaults (UTC when

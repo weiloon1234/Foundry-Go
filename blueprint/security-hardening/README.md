@@ -1,11 +1,8 @@
 # Security hardening continuation
 
 Implementation and verification are accepted in the [master](../00-master-architecture-and-parity.md).
-The [acceptance report](../../docs/guides/security-hardening-20260924.md) links
-current-source evidence and the completed re-audit corrections.
 
-Implement the [2026-09-23 review](../../docs/guides/security-gap-review-20260923.md)
-as one acceptance scope. The [master](../00-master-architecture-and-parity.md) owns
+Implement the 2026-09-23 security review as one acceptance scope. The [master](../00-master-architecture-and-parity.md) owns
 status. S01 and G01–G04 are all required; conditional priorities in the review do
 not remove them from this user-authorized implementation.
 

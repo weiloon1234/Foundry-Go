@@ -2,8 +2,7 @@
 
 This continuation follows the Foundry-Go source assessment requested on 2026-09-18.
 Its objective is Laravel-like developer convenience with concrete Go types, native
-IDE support and measured runtime/build costs. The [audit](../../docs/typed-api-gap-audit.md)
-explains which claims were confirmed, partial or already addressed.
+IDE support and measured runtime/build costs.
 
 The [master](../00-master-architecture-and-parity.md#typed-api-delivery) owns status.
 This directory owns design and acceptance contracts. Read in order:

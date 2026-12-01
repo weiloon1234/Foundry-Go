@@ -8,8 +8,7 @@ The [consumer startup continuation](consumer-startup/README.md) builds configure
 typed application assembly on the delivered foundation. Its status is also owned
 by the master.
 
-The [typed API continuation](typed-api/README.md) follows the Go-only
-[source audit](../docs/typed-api-gap-audit.md), addressing generic DTOs, unions,
+The [typed API continuation](typed-api/README.md) addresses generic DTOs, unions,
 forms/request hooks, nested binding, isolated HTTP tests and inbound idempotency.
 
 The [security hardening continuation](security-hardening/README.md) implements the
@@ -19,11 +18,9 @@ The [model extension slot continuation](model-extension-slots/README.md) lets
 models declare translated text, attachments and typed schemaless values as typed
 fields over the delivered extension stores. Its status is also owned by the master.
 
-The [Go-way data-layer program](goway-data-layer/README.md) delivers native typed
-queries. Its Stage 8 retirement records describe the former query/draft generator.
-Current [model directives](../docs/guides/model-declarations.md) generate typed ORM
+The Go-way data-layer program delivered native typed queries and retired the former
+query/draft generator. Current [model directives](../docs/guides/model-declarations.md) generate typed ORM
 tables and identities; projections, queries and business behavior stay handwritten.
-Its blueprint includes the compiler-case mapping, emitter audit and measurement harness.
 
 ## How to implement a milestone
 

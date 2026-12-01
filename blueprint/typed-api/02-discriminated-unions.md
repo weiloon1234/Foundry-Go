@@ -59,8 +59,7 @@ ownership approach as `value.JSON`; typed accessors decode fresh values. This
 prevents mutation aliases and recursive custom encoder chains. Construction and
 accessor costs must be recorded alongside response costs. Local recursive union
 schemas use graph edges without recursive descriptor factories. Manifest format
-2 makes the added closed-union shape explicit. The [native acceptance evidence](../../docs/evidence/typed-api-t02.json) records
-verification, batched fixes, compiler/editor/client acceptance and measured costs.
+2 makes the added closed-union shape explicit.
 
 ## One graph and codec pipeline
 
