@@ -222,31 +222,7 @@ route with no scope and no permission. A rule value no constructor produced (nil
 zero `GuardAlternative`) is refused when the route registers, with a message that names
 the route (`GET /profile (profile): invalid: a guarded route requires an access rule: ...`).
 
-Migrate with the codemod, from the application directory while the application still
-builds against the previous release (it type-checks against the pinned dependency, not
-against its own version):
-
-```
-go run github.com/weiloon1234/Foundry-Go/tools/accessmigrate@<release> --dir . ./...
-```
-
-`--dry-run` prints the plan and writes nothing; `--tags a,b` also loads files behind
-build tags. It wraps inline `Scopes` and `Permissions` in `AllOf` (a wrapped rule that names only
-permissions is refused on a token guard's write route, as described under
-Open state-changing routes), keeps an `AnyOf` as
-the rule, folds a later `ConfigureAuthenticated` into the constructor that assigned the
-value (one assignment, one configure, in straight-line code of the same function; actor
-middleware stays in the configure call), and prints one line per call or declaration:
-`file:line:col: rewritten: ...` or `file:line:col: left: <reason>`. It also converts the
-two shapes applications use to build access options. A variable holding an options slice
-(`member := []http.GuardOption[User]{http.Scopes(s), http.Permissions(p)}`) becomes the
-rule (`member := http.AllOf(http.Scopes(s), http.Permissions(p))`), and every use
-`member...` becomes `member`; a helper whose every return is such a slice literal gets
-the result type `http.AccessRule[M]` and returns the `AllOf` (or the single `AnyOf`).
-A slice or helper is converted only when every use of it can be rewritten; otherwise
-both the declaration and each use are listed. Those lines are
-`left declaration:` or `rewritten declaration:` and are counted apart from calls. It
-never writes `AnyActor`. It leaves, and the developer decides, each with its recipe:
+Rewrite each call by hand; the compiler lists every call that still needs a rule. The decisions, each with its recipe:
 
 - **A route with no scopes and no permissions** (`http.Authenticated(e, b)`): on a token
   guard, use `http.Authenticated(e, b, b.AnyActor())` for an open read or
@@ -287,7 +263,7 @@ never writes `AnyActor`. It leaves, and the developer decides, each with its rec
   values of a type other than the calls above: write one rule, `http.AnyOf(http.AllOf(...), ...)`.
 - **Every call of the removed guard-taking constructors** (`RequireAuthentication`,
   `RequireRouteAuthentication`, `OptionalAuthentication`, `OptionalRouteAuthentication`):
-  the codemod cannot create the binding. Build it once, `b, err := http.BindGuard(a, g)`,
+  the binding is built once, `b, err := http.BindGuard(a, g)`,
   and write `http.Authenticated(e, b, rule)`, `http.RouteAuthenticated(r, b, rule)`,
   `http.OptionallyAuthenticated(e, b)` or `http.RouteOptionallyAuthenticated(r, b)`; the
   rule is the one the old call carried, wrapped in `AllOf`.
@@ -296,8 +272,7 @@ never writes `AnyActor`. It leaves, and the developer decides, each with its rec
   exportable table); `datatable.ReadAccess(config.Guard.AnyActor())` for a table every actor
   may read.
 
-Run the codemod before repinning, then repin, regenerate and build; each remaining call
-site fails to compile with `not enough arguments in call to http.Authenticated` (the
+Each call site that lacks a rule fails to compile with `not enough arguments in call to http.Authenticated` (the
 wanted arguments include `AccessRule[M]`) or `type RequirementOption[User] of
 http.Scopes(...) does not match inferred type AccessRule[User]`; the
 [authentication guide](guides/authentication.md#recipe-access-rule) shows both messages
@@ -1505,9 +1480,9 @@ and additive; see [assets and SPA routing](guides/http-assets.md).
 | Job payload `Version` | Keep handlers for retained producer versions until queued, delayed, retried and workflow work has drained or been deliberately migrated. |
 | Job envelope transport version | Format 3 (`jobs.CurrentEnvelopeVersion`) is the only accepted and emitted format; trace is optional. Convert v0.22.x format-1/2 data in queues, workflows, outbox rows and failed-job archives before activating v0.23.0. See [envelope activation requirements](guides/job-trace-rollout.md). |
 | WebSocket history layout | An application with a channel that declares history stores per-scope history in Redis layout 2; layout 2 and the previous layout refuse each other without writing (the new release reports `PolicyConflict` naming the layout; the previous release fails its calls with `fault.Invalid`, message `stored Redis WebSocket state is corrupt`, although nothing is corrupt and nothing is written, so do not repair it), so deploy under a new realtime namespace or wait for the old metadata to expire. An application without such a channel keeps its previous layout. See [resumable subscriptions](#resumable-realtime-subscriptions--protocol-2-manifest-14). |
-| WebSocket cluster policy | The namespace policy fingerprint includes cluster limits such as `MaxConnections` (default now 65,536). During a rolling upgrade, pin the previous value on new processes or deploy the new release under a new realtime namespace; mixed fingerprints are rejected as `PolicyConflict`. Fan-out envelopes stay readable by earlier releases: excluding the sender (`RelayToOthers`, `ExceptConnection` of a local connection) adds no envelope field. Excluding a connection on another instance does, and earlier releases stop their hub on such an envelope, so `ClusterConfig.ExcludeRemoteConnections` stays off (such publications fail with `fault.Invalid`) until every instance runs this release; alternatively deploy under a new namespace. This release drops a single envelope it cannot read instead of stopping. |
+| WebSocket cluster policy | The namespace policy fingerprint includes cluster limits such as `MaxConnections` (default now 65,536). During a rolling upgrade, pin the previous value on new processes or deploy the new release under a new realtime namespace; mixed fingerprints are rejected as `PolicyConflict`. The fan-out envelope carries a publication's excluded connection (`RelayToOthers`, `ExceptConnection`), so every instance of the namespace must run this release. A hub drops a single envelope it cannot read instead of stopping. |
 | Redis cache entries | Tagged cache payloads store their snapshot fingerprint. Entries written by an earlier release are misses that the next write replaces; for a rolling upgrade shared by old and new processes, deploy the new release under a new cache namespace. |
-| Redis rate-limit buckets | Fixed windows start at a per-key phase. Retired version-1 buckets are rejected without writes or automatic replacement. Use a new rate-limit namespace when old and new processes overlap; `Clear` is the explicit repair path for an owned address. See [Redis bucket validation and repair](guides/rate-limiting.md#redis-authority) and [typed namespaces](guides/rate-limiting.md). |
+| Redis rate-limit buckets | Fixed windows start at a per-key phase. A bucket that does not match the current shape is rejected without writes or automatic replacement; `Clear` is the explicit repair path for an owned address. See [Redis bucket validation and repair](guides/rate-limiting.md#redis-authority) and [typed namespaces](guides/rate-limiting.md). |
 | Redis job queue storage layout | Layout 3 only; unsupported layouts fail closed without writes. Embedded envelopes, terminal workflow members in the independent finished index, and groups without string catch/finally fields are invalid. Quarantine and current sparse-field defaults remain. See [storage layout](guides/jobs-operations.md#redis-queue-storage-layout). |
 | Job layout migration API | v0.16.0 removes `jobs.LayoutMigrator`, `jobs.ErrLegacyLayout`, `jobs.Dispatcher.MigrateLayout`, `redis.JobBackend.JobMigrateLayout`, and `jobs migrate-layout`. Remove consumer routing and calls. There are no aliases or replacement migration APIs. |
 | Queue storage inspection | v0.17.0 removes the remaining read-only Redis queue layout inspection API and its result types. Remove custom consumer calls. Runtime layout-3 enforcement is unchanged. |

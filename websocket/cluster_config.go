@@ -25,12 +25,6 @@ type ClusterConfig struct {
 	// default closes them with a retryable status so clients reconnect and
 	// request replay.
 	RetainConnectionsOnGap bool
-	// ExcludeRemoteConnections lets ExceptConnection name a connection hosted
-	// by another instance by carrying the exclusion in the fan-out envelope.
-	// Instances before this field reject such envelopes, so enable it only
-	// once every instance in the namespace runs a release that has it.
-	// Excluding a connection of this instance (RelayToOthers) never needs it.
-	ExcludeRemoteConnections bool
 	// MaxHistoryScopes caps the scopes (a channel's rooms and its whole-channel
 	// scope) that retain history, per channel. It is an argument of each
 	// publication and not part of the pinned policy, so raising it needs no

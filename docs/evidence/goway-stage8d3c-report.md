@@ -30,7 +30,7 @@ All other client and reporting artifacts match the historical cohort byte for by
 | `client/contracts_members_foundry.gen.ts` | `6593ec2e0c681379f94427582c11b7a48c5c47245e8f5c337bb8512e0948b926` | `42797e5e264faef943b5a6f883157b3c8ecd053bf0f9dcd2bd509fe4323639ad` |
 | `client/contracts_openapi_foundry.gen.json` | `88b03c554a21065aa30d732dfdaf148a3d98a1919ce37a968da07572b92b30de` | `2ecf0fdccbbf75a884e3fd40027ea4af448be57886295f618a5db94133e9de3a` |
 
-Full cohort provenance is [recorded here](../../tests/fixtures/consumer/clientcontracts/testdata/native-cursor-contracts/provenance.json).
+Full cohort provenance was recorded in the frozen capture `tests/fixtures/consumer/clientcontracts/testdata/native-cursor-contracts/provenance.json`, since removed.
 The [fixture census](goway-stage8d3c-census.json) records current test digests separately
 from frozen capture history. No frozen bundle, receipt or historical manifest changed.
 

@@ -358,8 +358,7 @@ shapes. See the [queue policy](../../jobs/queue_config.go) and
 
 ## Rollout and limits
 
-Every envelope uses format 3. Convert retained formats 1/2 before activating
-v0.23.0 as described in [job trace envelopes](job-trace-rollout.md).
+Every envelope uses format 3, as described in [job trace envelopes](job-trace-rollout.md).
 Queue policy identities remain unchanged. Current sparse records without retry
 metadata use cycle zero. Lua validates history array elements before any mutation,
 and every record read requires its stored or staged envelope.
