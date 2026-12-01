@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,6 +49,51 @@ func TestReservedNamesPreserveConsumerTypeNames(t *testing.T) {
 			}
 		}
 		t.Fatalf("reservedNames changed: added %v, removed %v; changing reserved names renames consumer types and needs a compatibility note before updating the sorted baseline", added, removed)
+	}
+}
+
+// frozenRealtimeExports are the unprefixed names the realtime runtime exported
+// at v0.58.0 (git show v0.58.0:typescript/runtime/realtime.ts, every export
+// whose name has no "Realtime"; each is in that tag's reserved-names.txt).
+// why: these names shipped before the rule and renaming them would break every application.
+var frozenRealtimeExports = []string{"EventInfo", "PresenceChange", "PresenceMember", "PublishOptions", "SubscribeOptions"}
+
+var exportClause = regexp.MustCompile(`(?m)^export\s*\{([^}]*)\}`)
+
+// TestRealtimeRuntimeExportsCarryTheRealtimePrefix keeps the realtime runtime
+// from taking a name an application may declare: every export names Realtime
+// or is one of the frozen v0.58.0 names.
+func TestRealtimeRuntimeExportsCarryTheRealtimePrefix(t *testing.T) {
+	data, err := runtimeSources.ReadFile("runtime/realtime.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := codeText(data)
+	exported := make(map[string]bool)
+	for _, match := range declaration.FindAllSubmatch(code, -1) {
+		if len(match[1]) > 0 {
+			exported[string(match[4])] = true
+		}
+	}
+	for _, match := range exportClause.FindAllSubmatch(code, -1) {
+		for _, name := range strings.Split(string(match[1]), ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				exported[name] = true
+			}
+		}
+	}
+	if len(exported) == 0 {
+		t.Fatal("no export found in the realtime runtime")
+	}
+	for _, name := range slices.Sorted(maps.Keys(exported)) {
+		if !strings.Contains(name, "Realtime") && !slices.Contains(frozenRealtimeExports, name) {
+			t.Errorf("realtime runtime exports %s: every export of typescript/runtime/realtime.ts must contain Realtime (an application may declare a type named %s and would be renamed); rename it, for example Realtime%s", name, name, name)
+		}
+	}
+	for _, name := range frozenRealtimeExports {
+		if !exported[name] {
+			t.Errorf("frozen name %s is no longer exported; remove it from frozenRealtimeExports only with a compatibility note", name)
+		}
 	}
 }
 

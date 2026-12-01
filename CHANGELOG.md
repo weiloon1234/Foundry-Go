@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- Breaking for clients generated with v0.59.0: the twelve realtime runtime types that v0.59.0 exported
+  without a prefix carry the `Realtime` prefix: `FollowOptions` is `RealtimeFollowOptions`,
+  `ResumableEventHandler` is `RealtimeResumableEventHandler`, `ResumableEventInfo` is
+  `RealtimeResumableEventInfo`, `ResumableHandle` is `RealtimeResumableHandle`,
+  `ResumableSubscribeOptions` is `RealtimeResumableSubscribeOptions`, `ResumableSubscribeResult` is
+  `RealtimeResumableSubscribeResult`, `ResumePosition` is `RealtimeResumePosition`, `SettleOptions` is
+  `RealtimeSettleOptions`, `SubscribeResult` is `RealtimeSubscribeResult`, `SubscriptionStatus` is
+  `RealtimeSubscriptionStatus`, `SyncToken` is `RealtimeSyncToken` and `UnsyncedReason` is
+  `RealtimeUnsyncedReason`. A reserved runtime name renames an application's own type of that name, so
+  an enum `SubscriptionStatus` became `Enums_SubscriptionStatus` under v0.59.0. A test now requires every
+  export of the realtime runtime to contain `Realtime`. Manifest version 14 and protocol 2 are unchanged.
+  Consumer migration: regenerate the client; code that imported one of the twelve names uses the prefixed
+  name; an application type that v0.59.0 renamed returns to its own name.
+
 ## v0.59.0 — 2026-12-01
 
 - Breaking: realtime protocol 2 replaces protocol 1 for every application with realtime channels.

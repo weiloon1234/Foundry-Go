@@ -82,16 +82,16 @@ type t_C = ReturnType<Realtime["channels"]["chat"]>;
 declare const t_rt: Realtime;
 declare const t_u: t_U;
 declare const t_c: t_C;
-declare const t_position: ResumePosition;
+declare const t_position: RealtimeResumePosition;
 declare const t_signal: AbortSignal;
 export async function t_controls(): Promise<void> {
-  const a: ResumableSubscribeResult = await t_u.subscribe({ resume: t_position });
-  const b: ResumableSubscribeResult = await t_u.subscribe({ replay: 0, signal: t_signal });
-  const c: SubscribeResult = await t_c.subscribe({ signal: t_signal });
-  const d: ResumableHandle = t_u;
-  const e: ResumePosition | undefined = t_u.position;
-  const f: SyncToken = await t_u.syncToken();
-  t_u.synced(f); t_u.onUnsynced(reason => { const r: UnsyncedReason = reason; void r; });
+  const a: RealtimeResumableSubscribeResult = await t_u.subscribe({ resume: t_position });
+  const b: RealtimeResumableSubscribeResult = await t_u.subscribe({ replay: 0, signal: t_signal });
+  const c: RealtimeSubscribeResult = await t_c.subscribe({ signal: t_signal });
+  const d: RealtimeResumableHandle = t_u;
+  const e: RealtimeResumePosition | undefined = t_u.position;
+  const f: RealtimeSyncToken = await t_u.syncToken();
+  t_u.synced(f); t_u.onUnsynced(reason => { const r: RealtimeUnsyncedReason = reason; void r; });
   t_u.on.updated(async (payload, info) => { const s: AbortSignal = info.signal; void s; void payload; });
   t_c.on.said((payload, info) => { const i: EventInfo = info; void i; void payload; });
   void followRealtime<Realtime, t_U>({ open: async () => t_rt, channel: realtime => realtime.channels.updates(), attach: handle => { handle.on.updated(async () => {}); void handle.position; handle.onUnsynced(() => {}); }, load: async () => {}, signal: t_signal });
@@ -110,10 +110,10 @@ export async function t_wrong(): Promise<void> {
   void followRealtime<Realtime, t_C>({ open: async () => t_rt, channel: realtime => realtime.channels.chat(), attach: () => {}, load: async () => {}, signal: t_signal }); // @fail followRealtime-needs-a-channel-with-history
   void followRealtime<Realtime, t_U>({ open: async () => t_rt, channel: realtime => realtime.channels.updates(), attach: handle => { void handle.subscribe(); }, load: async () => {}, signal: t_signal }); // @fail attach-offers-no-subscribe
   void followRealtime<Realtime, t_U>({ open: async () => t_rt, channel: realtime => realtime.channels.updates(), attach: handle => { handle.unsubscribe(); }, load: async () => {}, signal: t_signal }); // @fail attach-offers-no-unsubscribe
-  void followRealtime<Realtime, t_U>({ open: async () => t_rt, channel: realtime => realtime.channels.updates(), attach: handle => { handle.synced(undefined as unknown as SyncToken); }, load: async () => {}, signal: t_signal }); // @fail attach-offers-no-synced
+  void followRealtime<Realtime, t_U>({ open: async () => t_rt, channel: realtime => realtime.channels.updates(), attach: handle => { handle.synced(undefined as unknown as RealtimeSyncToken); }, load: async () => {}, signal: t_signal }); // @fail attach-offers-no-synced
   t_u.on.updated(() => {}); // @fail a-void-handler-on-a-channel-with-history
   t_u.on.updated((payload) => { void payload; }); // @fail a-handler-returning-nothing-on-a-channel-with-history
-  const wrongToken: SyncToken = {}; // @fail a-sync-token-cannot-be-forged
+  const wrongToken: RealtimeSyncToken = {}; // @fail a-sync-token-cannot-be-forged
 }
 `
 
@@ -194,4 +194,66 @@ func TestRealtimeTypesRefuseWhatTheDesignForbids(t *testing.T) {
 		}
 		t.Log(fmt.Sprintf("compiler output:\n%s", text))
 	}
+}
+
+// formerRealtimeNames are the names v0.59.0 first gave the realtime runtime
+// without a prefix; an application may own any of them.
+var formerRealtimeNames = []string{"FollowOptions", "ResumableEventHandler", "ResumableEventInfo", "ResumableHandle", "ResumableSubscribeOptions", "ResumableSubscribeResult", "ResumePosition", "SettleOptions", "SubscribeResult", "SubscriptionStatus", "SyncToken", "UnsyncedReason"}
+
+// TestApplicationTypesKeepTheNamesTheRealtimeRuntimeOnceTook declares
+// application schemas named like each former unprefixed realtime export and
+// requires the generated client to keep them unchanged, compile with the
+// runtime and still type a channel with history.
+func TestApplicationTypesKeepTheNamesTheRealtimeRuntimeOnceTook(t *testing.T) {
+	registry, err := websocket.NewRegistry(func() websocket.Registration {
+		updates := websocket.Public[struct{}]("updates", websocket.DefineRooms(foundryhttp.StringPath[string]())).WithReplay(websocket.ReplayConfig{Messages: 8, Bytes: 8192, TTL: time.Minute})
+		return websocket.Register(updates, websocket.DefineOutgoing(updates, "updated", contract.StringJSON[string]()).Registration())
+	}())
+	if err != nil {
+		t.Fatal(err)
+	}
+	description, err := websocket.DescribeClient(registry, websocket.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := contract.Type{ID: "app/billing.Holder", Kind: contract.ObjectKind}
+	types := []contract.Type{holder}
+	for _, name := range formerRealtimeNames {
+		id := contract.TypeID("app/billing." + name)
+		types = append(types, contract.Type{ID: id, Kind: contract.StringKind})
+		types[0].Properties = append(types[0].Properties, contract.Property{Name: strings.ToLower(name), Type: id, Required: true})
+	}
+	source, err := manifest.Build(t.Context(), manifest.Sources{Realtime: &description, Schemas: []contract.Schema{{Root: "app/billing.Holder", Types: types}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := Render(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range formerRealtimeNames {
+		for _, want := range []string{"export type " + name + " = string;", `readonly "app/billing.` + name + `": ` + name + ";"} {
+			if !strings.Contains(string(output), want) {
+				t.Errorf("application type %s lost its own name: missing %q", name, want)
+			}
+		}
+		if strings.Contains(string(output), "_"+name+" ") {
+			t.Errorf("application type %s was qualified", name)
+		}
+	}
+	const usage = `
+type t_U = ReturnType<Realtime["channels"]["updates"]>;
+export async function t_application(u: t_U, status: SubscriptionStatus, token: SyncToken, result: SubscribeResult, follow: FollowOptions): Promise<void> {
+  const answer: RealtimeResumableSubscribeResult = await u.subscribe();
+  const runtimeStatus: RealtimeSubscriptionStatus = answer.status;
+  const handle: RealtimeResumableHandle = u;
+  const runtimeToken: RealtimeSyncToken = await handle.syncToken();
+  void [status, token, result, follow, runtimeStatus, runtimeToken];
+}
+`
+	node, compiler := os.Getenv("FOUNDRY_TEST_NODE"), os.Getenv("FOUNDRY_TEST_TYPESCRIPT")
+	if node == "" || compiler == "" {
+		t.Skip("set FOUNDRY_TEST_NODE and FOUNDRY_TEST_TYPESCRIPT to compile the generated client")
+	}
+	runReleaseTypeScriptFiles(t, node, compiler, map[string][]byte{"input.ts": append(output, []byte("\n"+usage)...)}, `assert.equal(typeof sdk.t_application, "function");`)
 }

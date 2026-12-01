@@ -28,13 +28,21 @@ alongside it.
 - The generated TypeScript `subscribe()` resolves `{ status, members }` (a channel
   without history) or `{ status, head, members }` (a channel with history) instead of
   the members array. `SubscribeOptions` is `{ signal }`; `replay` and `resume` exist
-  only on channels with history (`ResumableSubscribeOptions`, never both) and are a
+  only on channels with history (`RealtimeResumableSubscribeOptions`, never both) and are a
   compile error elsewhere. An event handler of a channel with history returns a
   promise (a handler that returns nothing no longer compiles). New exports:
-  `followRealtime`, `ResumePosition`, `SyncToken`, `SubscriptionStatus`,
-  `UnsyncedReason`, `ResumableHandle` and related types; `Realtime.closed`; the
+  `followRealtime`, `RealtimeResumePosition`, `RealtimeSyncToken`,
+  `RealtimeSubscriptionStatus`, `RealtimeUnsyncedReason`, `RealtimeResumableHandle` and
+  related types; `Realtime.closed`; the
   handle gains `position`, `isSynced`, `syncToken`, `settled`, `synced` and
   `onUnsynced` on channels with history.
+- Breaking for clients generated with v0.59.0: the twelve realtime runtime types that v0.59.0
+  exported without a prefix carry the `Realtime` prefix (`FollowOptions`, `ResumableEventHandler`,
+  `ResumableEventInfo`, `ResumableHandle`, `ResumableSubscribeOptions`, `ResumableSubscribeResult`,
+  `ResumePosition`, `SettleOptions`, `SubscribeResult`, `SubscriptionStatus`, `SyncToken` and
+  `UnsyncedReason`, each now `Realtime<Name>`), because a reserved name renames an application type of
+  the same name. Consumer migration: regenerate the client; code that imported one of the twelve names
+  uses the prefixed name; an application type that v0.59.0 renamed returns to its own name.
 - `websocket.ClusterBackend`: `WebSocketPublish` replaces `WebSocketAppend`;
   `WebSocketHistory` takes a `HistoryRequest` and returns a `HistoryResult`;
   `websocket.NewClusterKey` takes a `history` flag; `websocket.NotApplied` marks an
