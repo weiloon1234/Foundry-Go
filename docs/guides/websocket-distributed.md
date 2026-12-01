@@ -393,13 +393,9 @@ error. Invalid or foreign-policy envelopes, including envelopes with members thi
 release does not know, are dropped alone and counted (`DroppedEnvelopes`, the first
 one logged) instead of stopping the hub.
 
-`ExceptConnection` and `RelayToOthers` exclude a connection of the publishing
-instance without adding anything to the fan-out envelope: the instance applies
-the exclusion when it routes its own publication's echo. Excluding a connection
-hosted by another instance needs the exclusion in the envelope, which releases
-before this one reject (and then stop their hub), so it fails with `fault.Invalid`
-(`websocket.NotPublished`) unless `ClusterConfig.ExcludeRemoteConnections` is set.
-Enable it only after every instance in the namespace runs a release that has it. Each envelope is decoded once in
+`ExceptConnection` and `RelayToOthers` carry the excluded connection in the
+fan-out envelope, so every instance skips live delivery to it, whichever
+instance hosts it. Each envelope is decoded once in
 the receive loop; presence changes only queue a debounced refresh that a separate
 bounded worker performs, which also reconciles every active scope once per lease
 renewal period. The hub logs degradation, stream loss/recovery and terminal faults

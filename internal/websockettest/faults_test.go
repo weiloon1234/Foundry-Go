@@ -484,7 +484,7 @@ func TestAdapterGoexitInReceiveResubscribes(t *testing.T) {
 	}
 }
 
-func TestExclusionsNeverReachOlderInstancesAndUnknownEnvelopesAreDropped(t *testing.T) {
+func TestExclusionsTravelInTheEnvelopeAndUnknownEnvelopesAreDropped(t *testing.T) {
 	channel := ws.Public[RoomOwner]("relays", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
 	out := ws.DefineOutgoing(channel, "updated", textContract[Payload]())
 	incoming := ws.DefineIncoming(channel, "relay", textContract[Payload]())
@@ -506,17 +506,25 @@ func TestExclusionsNeverReachOlderInstancesAndUnknownEnvelopesAreDropped(t *test
 	if receiver.next(t, ws.EventResponse).MessageID != barrier || relayed.MessageID == barrier {
 		t.Fatal("receiver missed the ordered publications")
 	}
+	carried := 0
 	for _, envelope := range f.envelopes(t, "publication") {
-		if _, carried := envelope["connection"]; carried {
-			t.Fatal("a local exclusion was sent in the fan-out envelope")
+		if _, excluded := envelope["connection"]; excluded {
+			carried++
 		}
 	}
-	// A connection of another instance can be excluded only once the fleet
-	// is known to understand the envelope field.
+	if carried != 1 {
+		t.Fatal("the relay's exclusion was not carried by exactly its own envelope", carried)
+	}
+	// A connection of another instance is excluded the same way.
 	elsewhere, err := model.NewIDAt[ws.Connection](time.Now())
 	must(t, err)
-	if _, err := ws.Publish(t.Context(), s.hub, channel, int64(1), out, Payload{"x"}, ws.ExceptConnection(elsewhere)); !ws.NotPublished(err) || !errors.Is(err, fault.Invalid) {
-		t.Fatal("remote exclusion was published without the fleet setting", err)
+	remote, err := ws.Publish(t.Context(), s.hub, channel, int64(1), out, Payload{"x"}, ws.ExceptConnection(elsewhere))
+	must(t, err)
+	if sender.next(t, ws.EventResponse).MessageID != remote || receiver.next(t, ws.EventResponse).MessageID != remote {
+		t.Fatal("a connection of another instance changed local delivery")
+	}
+	if envelopes := f.envelopes(t, "publication"); string(envelopes[len(envelopes)-1]["connection"]) != `"`+elsewhere.String()+`"` {
+		t.Fatal("the remote exclusion was not carried in the envelope")
 	}
 	// An envelope with a member this release does not know is dropped alone.
 	publications := f.envelopes(t, "publication")
@@ -535,16 +543,6 @@ func TestExclusionsNeverReachOlderInstancesAndUnknownEnvelopesAreDropped(t *test
 		t.Fatal("delivery did not continue after a dropped envelope")
 	}
 
-	upgraded := faultConfig("upgraded")
-	upgraded.ExcludeRemoteConnections = true
-	g := newFakeCluster(t)
-	fleet := serve(t, r, nil, g, upgraded)
-	if _, err := ws.Publish(t.Context(), fleet.hub, channel, int64(1), out, Payload{"x"}, ws.ExceptConnection(elsewhere)); err != nil {
-		t.Fatal(err)
-	}
-	if envelopes := g.envelopes(t, "publication"); len(envelopes) != 1 || string(envelopes[0]["connection"]) != `"`+elsewhere.String()+`"` {
-		t.Fatal("an upgraded fleet did not carry the remote exclusion")
-	}
 }
 
 var _ ws.ClusterBackend = (*fakeCluster)(nil)

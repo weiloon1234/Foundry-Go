@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Breaking: `websocket.ClusterConfig.ExcludeRemoteConnections` is removed. `ExceptConnection` and
+  `RelayToOthers` always carry the excluded connection in the fan-out envelope, so one rule covers a
+  connection of this instance and of another; the rolling-upgrade switch and the local echo exclusion it
+  guarded are gone, and the generated `cluster.exclude_remote_connections` setting key goes with it.
+  Consumer migration: delete the field from a `ClusterConfig` literal and regenerate the application's
+  settings.
+- Removed the one-time codemod `tools/accessmigrate` (every application already requires the access rule).
+- Removed the frozen client-contract captures `datatable-baseline` and `native-cursor-contracts` from the
+  consumer fixture.
+
 ## v0.59.1 — 2026-12-02
 
 - Breaking for clients generated with v0.59.0: the twelve realtime runtime types that v0.59.0 exported

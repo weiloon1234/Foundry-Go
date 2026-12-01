@@ -211,8 +211,7 @@ alignment and absolute expiry are checked before mutation. `SET ... PXAT` writes
 usage and expiry together; there is no separate increment/expiry step that can
 leave persistent unbounded counters. `PEXPIRETIME` verifies the stored expiry
 matches metadata. Wrong types, oversized values and malformed state fail without
-replacement; `Clear` is the explicit repair path for such an address. Buckets
-written in the retired version-1 format are rejected without replacement. Only
+replacement; `Clear` is the explicit repair path for such an address. Only
 the current shape defined in [`redis/rate_limit.lua`](../../redis/rate_limit.lua)
 is accepted. Valid current buckets retain the documented policy-conversion semantics.
 A backward server clock step inside a live bucket is clamped to that

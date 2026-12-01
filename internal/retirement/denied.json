@@ -3089,10 +3089,20 @@
       "replacement": "outer-join nullable row scopes"
     }
   ],
+  "infrastructure": [
+    {
+      "name": "RealtimeConnectionSettingsClusterConfigKeySet.ExcludeRemoteConnections",
+      "noReplacement": true
+    }
+  ],
   "websocket": [
     {
       "name": "ClusterBackend.WebSocketAppend",
       "replacement": "websocket.ClusterBackend.WebSocketPublish"
+    },
+    {
+      "name": "ClusterConfig.ExcludeRemoteConnections",
+      "noReplacement": true
     }
   ]
 }

@@ -56,24 +56,7 @@ type clusterState struct {
 	// presence worker; wake signals it without blocking the receive loop.
 	dirty map[subscriptionKey]struct{}
 	wake  chan struct{}
-	// exclusions keeps live-delivery exclusions of this instance's own
-	// connections for publications awaiting their fan-out echo, so the
-	// envelope itself never carries them (see ExcludeRemoteConnections).
-	exclusions     map[MessageID]ConnectionID
-	exclusionOrder []pendingExclusion
 }
-
-// pendingExclusion expires an exclusion whose echo was lost with its stream.
-type pendingExclusion struct {
-	id      MessageID
-	expires time.Time
-}
-
-// Local exclusions are bounded in count and lifetime.
-const (
-	maxLocalExclusions = 4096
-	exclusionLifetime  = time.Minute
-)
 
 // NewDistributed creates a hub and binds it to the supplied cluster adapter and policy.
 func NewDistributed(registry *Registry, authentication *foundryhttp.Authentication, config Config, backend ClusterBackend, cluster ClusterConfig, opts ...Option) (*Hub, error) {
@@ -139,7 +122,7 @@ func (h *Hub) configureCluster(backend ClusterBackend, config ClusterConfig) err
 	}
 	h.clusterPresence = make(map[subscriptionKey]PresenceSnapshot)
 	h.chains = make(map[subscriptionKey]*chainState)
-	h.cluster = &clusterState{backend: backend, config: config, key: key, instance: instance, ready: make(chan struct{}), dirty: make(map[subscriptionKey]struct{}), wake: make(chan struct{}, 1), exclusions: make(map[MessageID]ConnectionID)}
+	h.cluster = &clusterState{backend: backend, config: config, key: key, instance: instance, ready: make(chan struct{}), dirty: make(map[subscriptionKey]struct{}), wake: make(chan struct{}, 1)}
 	return nil
 }
 

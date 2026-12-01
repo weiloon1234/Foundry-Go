@@ -312,8 +312,7 @@ Direct typed writes (`Put`, `Add`, `Forget`, `Increment`, `Expire`) use the tagg
 script's resolve mode (`SnapshotWriteBackend`): it resolves or creates the versions
 and mutates the payload in the same script, so each costs one round trip.
 Tagged payloads store the concatenated snapshot versions (16 bytes per tag plus the
-namespace stamp) as their fingerprint so the script can compare them server-side;
-payloads written by earlier releases are obsolete misses that the next write replaces.
+namespace stamp) as their fingerprint so the script can compare them server-side.
 All selected metadata is validated before a single atomic replacement publishes an
 invalidation set. Corruption in a later tag cannot partially rotate earlier tags.
 The backend checks every snapshot again in the same script as the data operation.
@@ -337,8 +336,7 @@ not provide rollback after a runtime error.
 Metadata expires after 30 days without use. Every read or write refreshes it (when
 less than half the period remains), and a finite tagged write keeps it alive at
 least as long as the entry, so metadata never expires before a finite entry that
-depends on it. Metadata written by earlier releases without a TTL receives one on
-first use. Expired metadata is recreated with a fresh version, so an idle expiry
+depends on it. Metadata without a TTL receives one on first use. Expired metadata is recreated with a fresh version, so an idle expiry
 turns old entries into misses without resurrecting them; `Forever` payloads that
 are not read for 30 days therefore become misses and are reclaimed on their next
 access or replacement. Namespace rotation rewrites one metadata key in place and

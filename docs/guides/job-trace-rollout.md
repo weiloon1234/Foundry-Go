@@ -12,12 +12,6 @@ accept only format 3. Omitted versions, formats 1/2, unsupported versions,
 explicit null traces and malformed snapshots are invalid input. Unknown payload
 versions stay structurally valid and go through ordinary worker registration policy.
 
-Before activating v0.23.0, convert data written by v0.22.x in envelope formats 1/2
-to format 3 across queues, workflows, outbox rows and failed-job archives. Stop
-old writers during conversion and prevent older snapshots from reintroducing
-those formats. Semaklah's one-off conversion is performed by the lead during the
-deploy window, before activation; no public migration command is provided.
-
 Capture a `Pending` once and reuse it after ambiguous acceptance. Re-capturing the
 same ID under a different active trace produces a different envelope and can
 conflict with an accepted identity, just like changed payload or attribution.

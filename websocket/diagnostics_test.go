@@ -6,11 +6,9 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
-	"github.com/weiloon1234/Foundry-Go/model"
 )
 
 type privateSocketDiagnostic struct {
@@ -48,10 +46,6 @@ func TestWebSocketCodeDiagnosticsSurviveContainment(t *testing.T) {
 }
 
 func TestWebSocketPipelineDiagnosticsSurviveContainment(t *testing.T) {
-	connection, err := model.NewIDAt[Connection](time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, test := range []struct {
 		name, message  string
 		classification error
@@ -73,10 +67,6 @@ func TestWebSocketPipelineDiagnosticsSurviveContainment(t *testing.T) {
 		{"publication", "invalid: WebSocket publication requires a publisher", fault.Invalid, true, func() error {
 			_, err := Publish(t.Context(), nil, Channel[struct{}, string, Anonymous]{}, "room", Outgoing[struct{}, string]{}, "payload")
 			return err
-		}},
-		{"distributed exclusion", "invalid: excluding a connection of another instance requires ClusterConfig.ExcludeRemoteConnections", fault.Invalid, true, func() error {
-			hub := &Hub{registry: &Registry{channels: map[ChannelID]*channelDefinition{"chat": {}}}, cluster: &clusterState{}}
-			return hub.publishDistributed(t.Context(), Response{Channel: "chat"}, nil, connection)
 		}},
 	} {
 		for _, exit := range []bool{false, true} {

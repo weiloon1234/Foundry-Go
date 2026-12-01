@@ -12,8 +12,7 @@
 
 Workers support shared observations, maintenance admission and optional
 trace snapshots. Every envelope uses format 3 (`jobs.CurrentEnvelopeVersion`).
-Follow the [envelope activation requirements](job-trace-rollout.md), including
-stopped-writer conversion of retained older formats. Trace propagation is optional. The [independent consumer](../../tests/fixtures/consumer/background/)
+See [job trace envelopes](job-trace-rollout.md). Trace propagation is optional. The [independent consumer](../../tests/fixtures/consumer/background/)
 contains compiling public API examples.
 
 [Worker operations](jobs-operations.md) covers automatic failure logging,
@@ -294,8 +293,8 @@ same key can be queued while it runs; the window still bounds a job that never
 starts.
 
 These fields travel in the same format 3 (`jobs.CurrentEnvelopeVersion`) used
-by every envelope. Trace remains optional. See the
-[envelope activation requirements](job-trace-rollout.md) before upgrading retained work.
+by every envelope. Trace remains optional. See
+[job trace envelopes](job-trace-rollout.md).
 
 `HandlerOptions.Skip` runs after admission; `true` completes the attempt
 successfully without running middleware or the handler, for work that became

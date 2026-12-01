@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
@@ -99,14 +98,6 @@ func (h *Hub) sendClusterControl(ctx context.Context, envelope clusterEnvelope) 
 }
 func (h *Hub) publishDistributed(ctx context.Context, response Response, data []byte, except ConnectionID) error {
 	policy := h.registry.channels[response.Channel].replay
-	if !except.IsZero() && !h.cluster.config.ExcludeRemoteConnections {
-		// Earlier releases reject envelopes that carry an exclusion, so a local
-		// connection is excluded when this instance routes the echo instead.
-		if err := h.excludeLocally(response.MessageID, except); err != nil {
-			return NotApplied(err)
-		}
-		except = ConnectionID{}
-	}
 	var err error
 	if policy.Messages > 0 {
 		err = h.publishHistory(ctx, response, data, except, policy)
@@ -120,8 +111,6 @@ func (h *Hub) publishDistributed(ctx context.Context, response Response, data []
 		h.counters.publications.Add(1)
 		h.metrics[response.Channel].published.Add(1)
 	}
-	// A successful exclusion is consumed by the echo, which may arrive after
-	// this returns; expiry removes one whose echo is lost.
 	return err
 }
 
@@ -177,31 +166,6 @@ func (h *Hub) countHistoryMaintenance(channel ChannelID, total *atomic.Uint64, m
 	if counters := h.metrics[channel]; counters != nil {
 		metric(counters).Add(n)
 	}
-}
-
-// excludeLocally records an exclusion of this instance's own connection for
-// the publication's echo. A connection hosted elsewhere needs the envelope
-// field, which requires ExcludeRemoteConnections across the namespace.
-func (h *Hub) excludeLocally(id MessageID, connection ConnectionID) error {
-	now := time.Now()
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if _, local := h.connections[connection]; !local {
-		return safeerror.NewFault(fault.Invalid, "excluding a connection of another instance requires ClusterConfig.ExcludeRemoteConnections")
-	}
-	state := h.cluster
-	expired := 0
-	for expired < len(state.exclusionOrder) && !now.Before(state.exclusionOrder[expired].expires) {
-		delete(state.exclusions, state.exclusionOrder[expired].id)
-		expired++
-	}
-	state.exclusionOrder = state.exclusionOrder[expired:]
-	if len(state.exclusions) >= maxLocalExclusions {
-		return safeerror.NewFault(fault.Overloaded, "too many publications await their exclusion echo")
-	}
-	state.exclusions[id] = connection
-	state.exclusionOrder = append(state.exclusionOrder, pendingExclusion{id: id, expires: now.Add(exclusionLifetime)})
-	return nil
 }
 
 // decodeEnvelope decodes a cluster envelope once, including its nested scope.
@@ -355,16 +319,11 @@ func (h *Hub) applyEnvelope(ctx context.Context, envelope clusterEnvelope) error
 		position := envelope.position()
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		except := envelope.Connection
-		if local, ok := h.cluster.exclusions[response.MessageID]; ok && envelope.Instance == h.cluster.instance {
-			except = local
-			delete(h.cluster.exclusions, response.MessageID)
-		}
 		if !h.closing {
 			if envelope.positioned {
 				h.checkChainLocked(response, position)
 			}
-			h.routePublicationLocked(response, envelope.Frame, except, position)
+			h.routePublicationLocked(response, envelope.Frame, envelope.Connection, position)
 		}
 		return nil
 	case clusterDisconnectConnection:
