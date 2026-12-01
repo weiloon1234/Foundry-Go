@@ -1182,7 +1182,11 @@ The handle of a channel with history owns the state a resume depends on:
   pass it to the fetches the handler starts. A handler that throws or rejects makes
   the handle unsynced with `"handler_failed"` and its event is dropped, since the
   next load covers it. Handlers must be idempotent: a replayed event may already be
-  reflected in the loaded state.
+  reflected in the loaded state, and so may a live event at or before the `head` of
+  the `subscribed` answer (the answer and the stream travel separately). The
+  position is the id of the last event whose handlers completed, with no comparison
+  against older ids, so such an event moves it back; a later resume then replays
+  more, never less.
 - Register every handler (`on.*` and `onUnsynced`) before `subscribe`: an event that
   arrives with no handler registered counts as processed and moves the position.
 - `position` is the id of the last event of the handle's own scope whose handlers
