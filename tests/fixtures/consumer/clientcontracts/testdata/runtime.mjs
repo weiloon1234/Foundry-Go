@@ -383,23 +383,38 @@ function deferred() { let resolve, reject; const promise = new Promise((a, b) =>
 async function withDeadline(promise) { let timer; try { return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("fixture deadline")), 5000); })]); } finally { clearTimeout(timer); } }
 const errors = [], realtime = sdk.createRealtime(await socket(), { onError: error => errors.push(error) });
 const room = realtime.channels.updates("7"), event = deferred();
-room.on.updated((value, info) => event.resolve({ value, info }));
-assert.deepEqual(await room.subscribe(), []);
+room.on.updated(async (value, info) => event.resolve({ value, info }));
+const joined = await room.subscribe(); assert.equal(joined.status, "fresh"); assert.deepEqual(joined.members, []); assert.equal(joined.head, undefined);
+assert.equal(room.isSynced, false); assert.equal(room.position, undefined);
+room.synced(await room.syncToken()); assert.equal(room.isSynced, true); assert.equal(room.position, undefined);
 let accepted = 0; await room.publish.relay(payload, { onAccepted: () => { accepted++; } });
 const publication = await withDeadline(event.promise);
 assert.equal(accepted, 1); assert.equal(publication.value.counter, source.counter); assert.equal(publication.info.replayed, false);
+await room.settled(); assert.equal(room.position, publication.info.messageID);
 await room.unsubscribe(); room.dispose(); realtime.close(); assert.deepEqual(errors, []);
 const reconnect = sdk.createRealtime(await socket()); const replayRoom = reconnect.channels.updates("7"), replay = deferred();
-replayRoom.on.updated((value, info) => replay.resolve({ value, info })); await replayRoom.subscribe({ replay: 1 });
+replayRoom.on.updated(async (value, info) => replay.resolve({ value, info }));
+const replayJoin = await replayRoom.subscribe({ replay: 1 }); assert.equal(replayJoin.status, "fresh"); assert.equal(replayJoin.head, publication.info.messageID);
+replayRoom.synced(await replayRoom.syncToken());
 const historical = await withDeadline(replay.promise); assert.equal(historical.info.replayed, true); assert.equal(historical.value.large, source.large);
 await replayRoom.unsubscribe(); replayRoom.dispose(); reconnect.close();
 const anonymous = sdk.createRealtime(await socket());
 await assert.rejects(anonymous.channels.accounts("7").subscribe(), error => error instanceof sdk.RealtimeError && error.code === "unauthenticated"); anonymous.close();
 const privateClient = sdk.createRealtime(await socket("/ws-auth"));
 await assert.rejects(privateClient.channels.accounts("8").subscribe(), error => error instanceof sdk.RealtimeError && error.code === "forbidden");
-const account = privateClient.channels.accounts("7"); const members = await account.subscribe(); assert.equal(members.length, 1); assert.equal(members[0].data.display, "Visible member"); assert.equal(members[0].connections, 1);
+const account = privateClient.channels.accounts("7"); const accountJoin = await account.subscribe(); assert.equal(accountJoin.status, "fresh"); assert.equal("head" in accountJoin, false); const members = accountJoin.members; assert.equal(members.length, 1); assert.equal(members[0].data.display, "Visible member"); assert.equal(members[0].connections, 1);
 await account.unsubscribe(); account.dispose(); privateClient.close();
 
+async function until(check) { for (let i = 0; i < 500; i++) { if (check()) return; await new Promise(resolve => setTimeout(resolve, 10)); } throw new Error("fixture deadline"); }
+// A publisher connection that stays subscribed to one room of the real hub and reports each relayed event it hears.
+async function publisherOf(roomID) {
+  const connection = sdk.createRealtime(await socket()), handle = connection.channels.updates(roomID), heard = [];
+  handle.on.updated(async (_, info) => { heard.push(info.messageID); });
+  await handle.subscribe(); handle.synced(await handle.syncToken());
+  return { connection, async publish() {
+    const before = heard.length; await handle.publish.relay(payload); await until(() => heard.length > before); await handle.settled(); return heard.at(-1);
+  } };
+}
 function fakeSocket() {
   let receive, closed, didClose = 0; const sent = [];
   return { sent, get didClose() { return didClose; }, receive: frame => receive(typeof frame === "string" ? frame : JSON.stringify(frame)),
@@ -410,7 +425,7 @@ function fakeSocket() {
 
 // Exercise the rendered recipe through the generated SDK's actual room states.
 // Transport responses and assertion bookkeeping stay outside the recipe region.
-const { withUpdatesRoom } = await import(new URL("./realtime-lifecycle.js", pathToFileURL(process.argv[2])));
+const { withUpdatesRoom, keepUpdatesSynced, syncUpdatesOnce } = await import(new URL("./realtime-lifecycle.js", pathToFileURL(process.argv[2])));
 for (const outcome of ["success", "unsubscribe-error", "disconnected", "subscribe-error", "work-error"]) {
   const wire = fakeSocket(), workError = new Error("room work failed");
   let staleDeliveries = 0;
@@ -426,9 +441,9 @@ for (const outcome of ["success", "unsubscribe-error", "disconnected", "subscrib
       const rejected = request.action === "unsubscribe" && outcome === "unsubscribe-error"
         || request.action === "subscribe" && outcome === "subscribe-error";
       wire.receive({
-        v: 1, id: request.id, channel: request.channel, room: request.room,
+        v: 2, id: request.id, channel: request.channel, room: request.room,
         type: rejected ? "error" : request.action === "subscribe" ? "subscribed" : "unsubscribed",
-        ...(rejected ? { code: "rate_limited" } : {}),
+        ...(rejected ? { code: "rate_limited" } : request.action === "subscribe" ? { status: "fresh" } : {}),
       });
     },
   });
@@ -441,7 +456,8 @@ for (const outcome of ["success", "unsubscribe-error", "disconnected", "subscrib
       assert.equal(wire.didClose, 0);
       const replacement = owner.channels.updates("7");
       await replacement.subscribe();
-      const event = { v: 1, type: "event", channel: "updates", room: "7", event: "updated", message_id: order };
+      replacement.synced(await replacement.syncToken());
+      const event = { v: 2, type: "event", channel: "updates", room: "7", event: "updated", message_id: order };
       wire.receive(JSON.stringify(event).replace(/}$/, ',"payload":' + encoded + "}"));
       assert.equal(staleDeliveries, 0);
       await replacement.unsubscribe();
@@ -458,18 +474,83 @@ for (const outcome of ["success", "unsubscribe-error", "disconnected", "subscrib
   }
 }
 
+// A handle resumes from the id of the last event it processed, against the real hub.
+{
+  const publisher = await publisherOf("21"), first = await publisher.publish();
+  const unsyncedA = [], seenA = []; let loadsA = 0;
+  const a = sdk.createRealtime(await socket()), roomA = a.channels.updates("21");
+  roomA.on.updated(async (_, info) => { seenA.push([info.messageID, info.replayed]); });
+  const never = new AbortController().signal;
+  assert.equal(await syncUpdatesOnce(roomA, undefined, async () => { loadsA++; }, reason => unsyncedA.push(reason), never), "fresh");
+  assert.equal(loadsA, 1); assert.deepEqual(unsyncedA, ["fresh"]); assert.equal(roomA.isSynced, true);
+  assert.equal(roomA.position, first, "after the load the stream head is the position"); assert.deepEqual(seenA, []);
+  const second = await publisher.publish(); await until(() => seenA.length === 1); await roomA.settled();
+  assert.deepEqual(seenA, [[second, false]]); assert.equal(roomA.position, second);
+  a.close(); assert.equal(roomA.position, second, "a closed handle keeps the position it reached");
+  const third = await publisher.publish(), fourth = await publisher.publish();
+
+  // Resumed: only the missed events arrive, replayed and in order, and nothing is loaded.
+  const unsyncedC = [], seenC = []; let loadsC = 0;
+  const c = sdk.createRealtime(await socket()), roomC = c.channels.updates("21");
+  roomC.on.updated(async (_, info) => { seenC.push([info.messageID, info.replayed]); });
+  assert.equal(await syncUpdatesOnce(roomC, roomA.position, async () => { loadsC++; }, reason => unsyncedC.push(reason), never), "resumed");
+  await until(() => seenC.length === 2); await roomC.settled();
+  assert.deepEqual(seenC, [[third, true], [fourth, true]]); assert.equal(loadsC, 0); assert.deepEqual(unsyncedC, []);
+  assert.equal(roomC.isSynced, true); assert.equal(roomC.position, fourth);
+  c.close();
+
+  // Resync: a position the hub does not retain is answered with the head; events wait until the load is declared.
+  const seenD = [], d = sdk.createRealtime(await socket()), roomD = d.channels.updates("21");
+  roomD.on.updated(async (_, info) => { seenD.push([info.messageID, info.replayed]); });
+  const answer = await roomD.subscribe({ resume: "0193fd8c-2075-7000-8000-0000000000aa" });
+  assert.equal(answer.status, "resync"); assert.equal(answer.head, fourth);
+  assert.equal(roomD.isSynced, false); assert.equal(roomD.position, undefined);
+  const fifth = await publisher.publish(); await new Promise(resolve => setTimeout(resolve, 50)); assert.deepEqual(seenD, [], "an unsynced handle holds events");
+  const token = await roomD.syncToken(); roomD.synced(token); assert.equal(roomD.position, fourth);
+  await until(() => seenD.length === 1); await roomD.settled(); assert.deepEqual(seenD, [[fifth, false]]); assert.equal(roomD.position, fifth);
+  roomD.synced(token); assert.equal(roomD.isSynced, true, "a current token is accepted again");
+  d.close(); publisher.connection.close();
+}
+
+// followRealtime keeps a room current across a dropped connection: one load, then a resume replays what was missed.
+{
+  const publisher = await publisherOf("22"), seen = [], errors = []; let loads = 0, opens = 0, gate = Promise.resolve();
+  const sockets = [], NativeWebSocket = globalThis.WebSocket;
+  // The recipe offers a ticket entry; this fixture hub redeems none, so the shim offers the subprotocol alone and records each socket.
+  globalThis.WebSocket = class extends NativeWebSocket { constructor(url) { super(url, sdk.realtimeSubprotocol); sockets.push(this); } };
+  const abort = new AbortController();
+  try {
+    const following = keepUpdatesSynced(baseURL.replace(/^http/, "ws") + "/ws", "22", async () => { opens++; await gate; return "fixtureticket"; },
+      async () => { loads++; }, async (_, info) => { seen.push([info.messageID, info.replayed]); }, error => errors.push(error), abort.signal);
+    await until(() => loads === 1 && sockets.length === 1 && sockets[0].readyState === WebSocket.OPEN);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const live = await publisher.publish(); await until(() => seen.length === 1);
+    assert.deepEqual(seen, [[live, false]]);
+    let release; gate = new Promise(resolve => { release = resolve; });
+    sockets[0].close(); await until(() => sockets[0].readyState === WebSocket.CLOSED);
+    const missedOne = await publisher.publish(), missedTwo = await publisher.publish();
+    release(); await until(() => seen.length === 3);
+    assert.deepEqual(seen.slice(1), [[missedOne, true], [missedTwo, true]]);
+    assert.equal(loads, 1, "a resumed attempt loads nothing"); assert.equal(opens, 2);
+    assert.ok(errors.every(error => error instanceof sdk.RealtimeError), "the loop reports why an attempt ended");
+    abort.abort(); await following;
+    await until(() => sockets.every(native => native.readyState === WebSocket.CLOSED));
+  } finally { globalThis.WebSocket = NativeWebSocket; abort.abort(); publisher.connection.close(); }
+}
+
 const fake = fakeSocket(), client = sdk.createRealtime(fake.transport), selected = client.channels.updates("7");
 const joining = selected.subscribe(); const join = fake.sent.at(-1);
-fake.receive({ v: 1, type: "subscribed", id: join.id, channel: join.channel, room: join.room }); await joining;
+fake.receive({ v: 2, type: "subscribed", id: join.id, channel: join.channel, room: join.room, status: "fresh" }); await joining;
+selected.synced(await selected.syncToken());
 let delivered = 0, received, receivedInfo;
-selected.on.updated((value, info) => { delivered++; received = value; receivedInfo = info; });
-const frame = { v: 1, type: "event", channel: "updates", room: "7", event: "updated", message_id: order };
+selected.on.updated(async (value, info) => { delivered++; received = value; receivedInfo = info; });
+const frame = { v: 2, type: "event", channel: "updates", room: "7", event: "updated", message_id: order };
 const eventJSON = JSON.stringify(frame).replace(/}$/, ',"payload":' + encoded + "}"); fake.receive(eventJSON); fake.receive(eventJSON); assert.equal(delivered, 1);
 assert.ok(Object.isFrozen(received)); assert.ok(Object.isFrozen(received.tags)); assert.ok(Object.isFrozen(receivedInfo));
 let interim = 0, completed = false; const publishing = selected.publish.relay(payload, { onAccepted: () => interim++ }).then(() => { completed = true; });
-const pending = fake.sent.at(-1); fake.receive({ v: 1, type: "accepted", id: pending.id, channel: pending.channel, room: pending.room });
+const pending = fake.sent.at(-1); fake.receive({ v: 2, type: "accepted", id: pending.id, channel: pending.channel, room: pending.room });
 await Promise.resolve(); assert.equal(interim, 1); assert.equal(completed, false);
-fake.receive({ v: 1, type: "ack", id: pending.id, channel: pending.channel, room: pending.room }); await publishing;
+fake.receive({ v: 2, type: "ack", id: pending.id, channel: pending.channel, room: pending.room }); await publishing;
 client.close(); assert.equal(fake.didClose, 1);
 
 // Void callback contracts also accept async functions. Their failures must be
@@ -477,40 +558,49 @@ client.close(); assert.equal(fake.didClose, 1);
 const asyncSocket = fakeSocket(), callbackErrors = [];
 const asyncClient = sdk.createRealtime(asyncSocket.transport, { onError: async error => { callbackErrors.push(error.code); throw new Error("observer failure"); } });
 const asyncRoom = asyncClient.channels.updates("7"), asyncJoining = asyncRoom.subscribe();
-asyncSocket.receive({ v: 1, type: "subscribed", id: "r1", channel: "updates", room: "7" }); await asyncJoining;
+asyncSocket.receive({ v: 2, type: "subscribed", id: "r1", channel: "updates", room: "7", status: "fresh" }); await asyncJoining;
+asyncRoom.synced(await asyncRoom.syncToken());
+const asyncReasons = []; asyncRoom.onUnsynced(reason => asyncReasons.push(reason));
 asyncRoom.on.updated(async () => { throw new Error("listener failure"); });
 asyncSocket.receive(eventJSON);
 await new Promise(resolve => setTimeout(resolve, 0));
 assert.deepEqual(callbackErrors, ["callback_failed"]); assert.equal(asyncSocket.didClose, 0);
+assert.deepEqual(asyncReasons, ["handler_failed"]); assert.equal(asyncRoom.isSynced, false); assert.equal(asyncRoom.position, undefined);
 const asyncPublish = asyncRoom.publish.relay(payload, { onAccepted: async () => { throw new Error("acceptance observer failure"); } });
 const asyncMessage = asyncSocket.sent.at(-1);
-asyncSocket.receive({ v: 1, type: "accepted", id: asyncMessage.id, channel: "updates", room: "7" });
+asyncSocket.receive({ v: 2, type: "accepted", id: asyncMessage.id, channel: "updates", room: "7" });
 await new Promise(resolve => setTimeout(resolve, 0));
 assert.deepEqual(callbackErrors, ["callback_failed", "callback_failed"]);
-asyncSocket.receive({ v: 1, type: "ack", id: asyncMessage.id, channel: "updates", room: "7" }); await asyncPublish;
+asyncSocket.receive({ v: 2, type: "ack", id: asyncMessage.id, channel: "updates", room: "7" }); await asyncPublish;
 asyncClient.close(); assert.equal(asyncSocket.didClose, 1);
 
 const changingSocket = fakeSocket(), changingClient = sdk.createRealtime(changingSocket.transport), changingRoom = changingClient.channels.updates("7");
 const changingJoin = changingRoom.subscribe();
-changingSocket.receive({ v: 1, type: "subscribed", id: "r1", channel: "updates", room: "7" }); await changingJoin;
+changingSocket.receive({ v: 2, type: "subscribed", id: "r1", channel: "updates", room: "7", status: "fresh" }); await changingJoin;
+changingRoom.synced(await changingRoom.syncToken());
 let initialCalls = 0, addedCalls = 0;
-const removeInitial = changingRoom.on.updated(() => { initialCalls++; removeInitial(); changingRoom.on.updated(() => addedCalls++); });
-changingSocket.receive(eventJSON); assert.equal(initialCalls, 1); assert.equal(addedCalls, 0);
-changingSocket.receive(eventJSON.replace('"message_id":"' + order + '"', '"message_id":"' + buyer + '"'));
+const removeInitial = changingRoom.on.updated(async () => { initialCalls++; removeInitial(); changingRoom.on.updated(async () => { addedCalls++; }); });
+changingSocket.receive(eventJSON); await changingRoom.settled(); assert.equal(initialCalls, 1); assert.equal(addedCalls, 0);
+changingSocket.receive(eventJSON.replace('"message_id":"' + order + '"', '"message_id":"' + buyer + '"')); await changingRoom.settled();
 assert.equal(initialCalls, 1); assert.equal(addedCalls, 1);
-changingRoom.on.updated(() => changingClient.close());
-let afterClose = 0; changingRoom.on.updated(() => afterClose++);
+// A handler that closes the client: the handler in flight sees an aborted signal and no later handler is called.
+let closeSignal, afterClose = 0;
+changingRoom.on.updated(async (_, info) => { closeSignal = info.signal; changingClient.close(); });
+changingRoom.on.updated(async () => { afterClose++; });
 changingSocket.receive(eventJSON.replace('"message_id":"' + order + '"', '"message_id":"0193fd8c-2075-7000-8000-000000000003"'));
-assert.equal(afterClose, 0); assert.equal(changingSocket.didClose, 1);
+await changingRoom.settled().catch(() => {});
+assert.equal(changingSocket.didClose, 1); assert.equal(closeSignal.aborted, true);
+assert.equal(afterClose, 0);
 
-for (const badFrame of ["{", '{"v":1,"v":1}', { v: 2, type: "subscribed", id: "r1", channel: "updates", room: "7" }, { v: 1, type: "ack", id: "wrong", channel: "updates", room: "7" }, { v: 1, type: "subscribed", id: "r1", channel: "updates", room: "different" }]) {
+for (const badFrame of ["{", '{"v":2,"v":2}', { v: 1, type: "subscribed", id: "r1", channel: "updates", room: "7", status: "fresh" }, { v: 2, type: "subscribed", id: "r1", channel: "updates", room: "7" }, { v: 2, type: "ack", id: "wrong", channel: "updates", room: "7" }, { v: 2, type: "subscribed", id: "r1", channel: "updates", room: "different", status: "fresh" }]) {
   const fake = fakeSocket(), errors = [], client = sdk.createRealtime(fake.transport, { onError: error => errors.push(error) });
   const joining = client.channels.updates("7").subscribe(); const failed = assert.rejects(joining, sdk.RealtimeError); fake.receive(badFrame); await failed;
   assert.equal(fake.didClose, 1); assert.equal(errors.length, 1);
 }
 for (const corruption of ["payload", "direction"]) {
   const fake = fakeSocket(), errors = [], client = sdk.createRealtime(fake.transport, { onError: error => errors.push(error) }), room = client.channels.updates("7");
-  const ready = room.subscribe(); fake.receive({ v: 1, type: "subscribed", id: "r1", channel: "updates", room: "7" }); await ready;
+  const ready = room.subscribe(); fake.receive({ v: 2, type: "subscribed", id: "r1", channel: "updates", room: "7", status: "fresh" }); await ready;
+  room.synced(await room.syncToken());
   const badEvent = corruption === "payload" ? eventJSON.replace('"counter":18446744073709551615', '"counter":-1') : eventJSON.replace('"event":"updated"', '"event":"relay"');
   fake.receive(badEvent); assert.equal(fake.didClose, 1); assert.equal(errors.length, 1);
 }

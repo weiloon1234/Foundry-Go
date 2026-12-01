@@ -122,7 +122,7 @@ setup. [Agent tooling](agent-language-tooling.md) queries the actual consumer gr
 
 PostgreSQL is the supported database. Redis connections target explicit standalone
 servers; Cluster and Sentinel routing are not implemented. MySQL/SQLite, Dart client generation,
-durable WebSocket recovery and Pusher/Echo compatibility remain
+durable WebSocket recovery (the event log; resumable subscriptions already exist) and Pusher/Echo compatibility remain
 deferred extensions.
 Type checking protects declared Go contracts; validation, authorization and
 database constraints still enforce runtime input and business rules.

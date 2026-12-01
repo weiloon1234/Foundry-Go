@@ -31,7 +31,7 @@ func (h lostEntryAcknowledgement) ProcessHook(next driver.ProcessHook) driver.Pr
 		args := cmd.Args()
 		matched := runsScript(args, h.script)
 		err := next(ctx, cmd)
-		if matched && !scriptDidNotRun(err) {
+		if matched && !scriptMissing(err) {
 			h.calls.Add(1)
 			if err == nil {
 				return h.failure

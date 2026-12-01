@@ -25,6 +25,16 @@ func TestClientMetadataUsesActualConfigAndOwnedProtocol(t *testing.T) {
 	if info.Protocol.Version != ws.ProtocolVersion || info.Protocol.Actions.Message != ws.Message || info.Protocol.Responses.Acknowledged != ws.Acknowledged || info.Protocol.Subprotocol != ws.Subprotocol {
 		t.Fatal("protocol vocabulary diverged")
 	}
+	if info.Protocol.Version != 2 || info.Protocol.Subprotocol != "foundry.v2" || info.Protocol.Responses.Resync != ws.ResyncResponse || ws.ResyncResponse != "resync" {
+		t.Fatal("protocol 2 vocabulary missing")
+	}
+	if !reflect.DeepEqual(info.Protocol.SubscriptionStatuses, []ws.SubscriptionStatus{"fresh", "resumed", "resync"}) {
+		t.Fatal("subscription statuses diverged")
+	}
+	info.Protocol.SubscriptionStatuses[0] = "changed"
+	if ws.ProtocolDescription().SubscriptionStatuses[0] == "changed" {
+		t.Fatal("subscription statuses alias shared storage")
+	}
 	if info.Limits.Subscriptions != 17 || info.Limits.OperationMilliseconds != 333 || !reflect.DeepEqual(info.Limits.Payload, config.Payload) {
 		t.Fatal("configured limits replaced with defaults")
 	}

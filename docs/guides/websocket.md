@@ -13,8 +13,9 @@
 
 Typed declarations, a domain service and the WebSocket kernel make up a realtime
 feature. Distributed
-fan-out, TTL presence, revocation refresh and bounded replay are described in the
-[distributed runtime guide](websocket-distributed.md).
+fan-out, TTL presence, revocation refresh and bounded history are described in the
+[distributed runtime guide](websocket-distributed.md). A channel that declares
+history also offers [resumable subscriptions](#resumable-subscriptions).
 
 <a id="recipe-declare-channel"></a>
 ## Declare channels and events once
@@ -128,16 +129,22 @@ clients only through an authorized typed handler.
 Success records local publication/queue admission attempts. It does not certify
 that every peer received or processed a frame. `websocket.NotPublished(err)`
 reports an error that happened before anything was published or retained
-(validation, local admission, a closing hub, encoding), so a retry cannot
-duplicate the event; any other error may follow partial distributed publication
-or history. Full output queues disconnect slow
-connections. There is no global order, durable history or exactly-once guarantee.
+(validation, local admission, a closing hub, encoding) or that the cluster
+adapter refused definitely, so a retry cannot duplicate the event. Any other error
+is an unknown outcome. On a channel with history the publication appended its
+history and published, or it did neither: one Redis call does both. On a channel
+without history it may have reached some subscribers. Full output queues disconnect
+slow connections. There is no order across scopes or publishers beyond the
+[per-scope order](#resume-answers), and an event is not guaranteed to survive
+downtime: history is bounded by its retention and HTTP stays the truth.
 Routing visits only the subscribers indexed under the published room (or the
 channel's rooms for a broadcast), not every connection.
 
 `websocket.ExceptConnection(id)` skips live delivery to one connection, and
 `Incoming.RelayToOthers(outgoing)` relays a client event to every subscriber except
-its sender ("to others"); recent replay still includes the event. Trusted
+its sender ("to others"); recent replay still includes the event, so the excluded
+connection can receive it as `replayed: true` on a later resubscribe or resume that
+starts before it. Trusted
 publication, presence inspection and disconnect operations share
 `Config.MaxOperations` (default 1024), separate from socket capacity: callers wait
 briefly for a slot and then receive `fault.Overloaded` (HTTP 503) instead of an
@@ -255,15 +262,15 @@ WebSocket. `websocket.WithTickets(tokens...)` (in a configured application,
 HTTPS endpoint returns one from `tokens.IssueTicket(ctx)` through
 `http.TicketResponse` (see [tokens](tokens.md#websocket-handshake-tickets)); the
 browser offers `foundry.ticket.<ticket>` (`websocket.TicketSubprotocolPrefix`)
-beside `foundry.v1`, for example with the generated `realtimeProtocols(ticket)`.
+beside `foundry.v2`, for example with the generated `realtimeProtocols(ticket)`.
 
 The hub checks the origin first, then redeems the ticket, trying each listed guard
 in order until one knows it. An unknown, expired or replayed ticket gets 401; when
 no guard knows it and a redeemer could not decide, it gets 503, so the client may
 retry with a fresh ticket; more than one
-ticket, or a ticket without `foundry.v1`, gets 400. A ticket combined with a header
+ticket, or a ticket without `foundry.v2`, gets 400. A ticket combined with a header
 or cookie credential for the same guard source is ambiguous and gets 401. Only
-`foundry.v1` is negotiated and echoed.
+`foundry.v2` is negotiated and echoed.
 
 A redeemed ticket becomes a bound credential of its own guard (see
 [authentication](authentication.md)), so it authenticates only that guard's
@@ -282,7 +289,9 @@ revocation backstop and typed cluster disconnect.
 
 ## Origins and HTTP integration
 
-Clients must request the `foundry.v1` WebSocket subprotocol. Origin validation
+Clients must request the `foundry.v2` WebSocket subprotocol; a request that does
+not offer it gets 400, so a browser tab that still holds a bundle generated for
+protocol 1 cannot connect until it reloads the new bundle. Origin validation
 accepts same-origin requests or exact configured HTTP(S) `AdditionalOrigins`.
 Null/opaque origins, duplicate headers and wildcard trust are rejected. Native
 clients without `Origin` require explicit `AllowOriginless`. The shared HTTP
@@ -308,26 +317,35 @@ not become the socket deadline. The transport library is
 [coder/websocket](https://pkg.go.dev/github.com/coder/websocket); Foundry owns
 channel authorization, protocol, queues and application lifecycle.
 
-## Version-one frames
+## Protocol frames (version 2)
 
-The [recorded conversation](../../websocket/testdata/protocol-v1.json) is exercised
+The protocol version is 2 and the subprotocol is `foundry.v2`
+(`websocket.ProtocolVersion`, `websocket.Subprotocol`). A frame with another `v`
+gets `unsupported_version`. The
+[recorded conversation](../../websocket/testdata/protocol-v2.json) is exercised
 by a real-socket compatibility test. Frames are JSON text, with exact names:
 
 ```json
-{"v":1,"action":"subscribe","id":"join-1","channel":"chat","room":"1"}
-{"v":1,"action":"message","id":"send-1","channel":"chat","room":"1","event":"send","payload":{"text":"hello"}}
-{"v":1,"action":"unsubscribe","id":"leave-1","channel":"chat","room":"1"}
+{"v":2,"action":"subscribe","id":"join-1","channel":"chat","room":"1"}
+{"v":2,"action":"message","id":"send-1","channel":"chat","room":"1","event":"send","payload":{"text":"hello"}}
+{"v":2,"action":"unsubscribe","id":"leave-1","channel":"chat","room":"1"}
+{"v":2,"action":"subscribe","id":"join-2","channel":"orders","room":"1","resume":"0193fd8c-2075-7000-8000-000000000042"}
 ```
 
 `room` is omitted for the whole channel; null and empty are invalid. IDs are
 bounded semantic identifiers, up to 128 ASCII lowercase letters, digits, dots,
 underscores and hyphens, starting with a letter or digit. Request IDs correlate
-responses; reusing one does not prevent a second execution.
+responses; reusing one does not prevent a second execution. A subscribe may carry
+`replay` (a count) or `resume` (an event id, see
+[resumable subscriptions](#resumable-subscriptions)), never both; `resume` is
+valid only on subscribe.
 
-Server response types are `subscribed`, `unsubscribed`, `ack`, `error`, `event`
-and the three presence changes. Every response has `v: 1`. Replies carry the
+Server response types are `subscribed`, `unsubscribed`, `ack`, `accepted`, `error`, `event`,
+`resync` and the three presence changes. Every response has `v: 2`. Replies carry the
 request `id`, channel and optional room. Events carry the declared event and
-`message_id`. `ack` means the handler completed successfully; it does not mean
+`message_id`. `subscribed` always carries `status` (`fresh`, `resumed` or
+`resync`) and, on a channel with history, `head` when its scope retains an event.
+`ack` means the handler completed successfully; it does not mean
 that subscribers received publications made by that handler. Failed input,
 authorization and handler execution produce stable codes without underlying
 error strings, credential values or panic data.
@@ -343,6 +361,166 @@ error and does not run the join hook twice. Messages require the exact
 subscription and cannot invoke a server-only event. The `unavailable` code marks
 a retryable transient failure, such as a cluster authority timeout or exhausted
 management capacity; retry the same operation later.
+
+<a id="resumable-subscriptions"></a>
+## Resumable subscriptions
+
+A channel declared with `WithReplay` (`Orders` in the first example) keeps history,
+and a client that reconnects can resume from the last event it processed instead of
+reloading everything. Resuming is bounded by retention: it works while the history
+still holds that event, and otherwise the server says so with `resync` and the
+client reloads its state over HTTP. Events are hints and HTTP stays the truth.
+A client never sees a cursor, counter or epoch; the position it sends is the
+`message_id` of an event of the subscribed scope.
+
+### What a channel with history keeps
+
+History is kept per scope: one room, or the whole channel (events published with
+`Broadcast`) as a scope of its own. `ReplayConfig` bounds each scope, so traffic
+in one room cannot evict another room's events: `Messages` (1 to 1,024, and no more than `Config.DeduplicationEntries` and
+`OutboundQueue - 1`, which is 255 at the defaults), `Bytes`
+(1 to 4 MiB) and `TTL` (1 ms to 24 hours, whole milliseconds). A zero
+configuration keeps nothing. Entries leave a scope oldest first by count, bytes
+or TTL, or the whole scope leaves at once, so while an event is retained every
+later event of its scope is too. A room's plain `replay` merges the whole-channel
+scope with the room's own events in publication order, while `resume` replays
+only the room's own scope (a broadcast after the resume id answers `resync`). The `replay` integer of a subscribe and
+`resume` read the same history. An event whose encoded frame exceeds
+`ReplayConfig.Bytes` is refused at publication.
+
+### Subscribe answers
+
+Every `subscribed` carries a `status`:
+
+- `fresh`: the subscription starts live from now. Unless `replay` is 0, up to
+  `replay` retained events (the channel's count when omitted) follow, oldest
+  first, each with `replayed: true`.
+- `resumed`: the `resume` id is retained, and every retained event of the scope
+  after it follows once, oldest first, with `replayed: true`, then live events
+  without a gap in between.
+- `resync`: the server cannot prove the above. The subscription is established
+  and live from now, nothing is replayed, and the client reloads its state.
+
+`head` is the id of the most recent event the subscription's scope retains at the
+read, and is absent when the scope retains none. On `resumed` it is the last
+replayed event, or the resume id when nothing was missed. A room's `head` is
+never a broadcast. It tells the client where the stream stood when it
+subscribed; it is not a position to resume from until the client's state is known
+to reflect it (see the [client contracts guide](client-contracts.md#recipe-realtime-lifecycle)).
+
+```json
+{"v":2,"type":"subscribed","id":"join-2","channel":"orders","room":"1","status":"resumed","head":"0193fd8c-2075-7000-8000-000000000045"}
+{"v":2,"type":"resync","channel":"orders","room":"1"}
+```
+
+The second line is the `resync` frame: a distributed hub pushes it on an
+established subscription when it can no longer prove it delivered every event
+(see the [distributed guide](websocket-distributed.md#live-ordering-and-loss)).
+After it the subscription stays live and the client reloads. A local hub never
+pushes one.
+
+### Resume answers
+
+A resume answers `resumed` only when all of these hold at the read:
+
+- the id is retained in the subscription's own scope;
+- for a room, no broadcast of the channel was published after that id;
+- the replay fits the connection's queue and byte budgets and the hub's queued-byte
+  budget;
+- on a distributed hub, the stored history joins the live stream without a gap
+  or a change of incarnation.
+
+Anything else answers `resync`, never both. Each answer counts one reason:
+
+| Reason (`ResyncCounts` field) | When |
+| --- | --- |
+| `NotRetained` | The id is not retained in the scope: trimmed by count, bytes or TTL; its scope expired or was evicted; the id belongs to another room or channel or is unknown; the local hub restarted or the Redis history was lost or rotated. A scope that retains no event at all answers this too. |
+| `NoHistory` | The channel keeps no history. |
+| `Broadcast` | A broadcast was published after the room's position. A whole-channel resume is not affected by it. |
+| `Budget` | The replay, with the live frames buffered meanwhile, does not fit the connection's outbound queue and byte budgets or the hub's queued bytes. The connection stays open. A plain `replay` that does not fit answers `resync` too. |
+| `LiveGap` | Distributed: a live frame of the scope was lost or its history changed incarnation, seen at the handoff or on an established subscription. |
+| `StreamGap` | Distributed: the fan-out stream broke while subscribing, or, with `RetainConnectionsOnGap`, while the connection stayed open. |
+
+`ResyncCounts.Total()` sums them. `Snapshot` and `ChannelSnapshot` also count
+`Resumed`, `ResumeReplayed`, `HistoryEvictions` and `ScopeRepairs`; read the
+snapshot from `Hub.Snapshot()` and the per-channel one from `Diagnose`.
+
+What a resume cannot do, stated plainly:
+
+- A scope that retains no event cannot prove nothing was missed, so a resume
+  there answers `resync`: the scope was never published to, sat idle past its TTL
+  or was evicted. Resume helps on scopes with recent traffic; on a quiet scope the
+  client reloads, as applications do on every reconnect without it.
+- After a broadcast newer than a room's position, a room resume answers `resync`
+  until the room has processed a newer event of its own.
+- Recovery ends at the retention bounds, at a local hub restart, and after the
+  Redis history is lost or replaced (see the
+  [distributed guide](websocket-distributed.md#restarts-and-script-cache)).
+- A `replayed` event may be one the client already received: after a resubscribe
+  on one connection, or a broadcast first received through another room.
+  Handlers must be idempotent.
+- Order is per scope: every subscriber sees the events of one scope in the order
+  they were published, across replay, handoff and live delivery, or receives
+  `resync`. No order is promised across scopes, so a room and the whole channel
+  may interleave differently for different subscribers. Concurrent publishers to
+  one scope are ordered by the hub (local) or by the Redis script (distributed).
+
+Every subscribe, with or without `resume`, runs fresh authentication and
+channel or room authorization before the position is looked at; an unauthorized
+caller gets `unauthenticated` or `forbidden` and learns nothing about the id. A
+`resume` that is not a UUID, is null or zero, accompanies `replay`, or appears on
+`unsubscribe` or `message` is `malformed`; an unknown id that is well formed is
+accepted and answers `resync`. On a channel without history a `resume` answers
+`resync` with no `head`.
+
+### History limits
+
+Each scope is bounded by its `ReplayConfig`. Two more bounds apply to the
+whole hub. A local hub reads them from `websocket.Config`; a distributed hub and a
+publisher read them from `websocket.ClusterConfig` and ignore `Config`'s pair, which
+must still be in range:
+
+- `MaxHistoryScopes` (default 1,024, 1 to 262,144) caps the scopes with
+  retained history per channel, the whole-channel scope included. A scope
+  created beyond it evicts the scope whose most recent event expires first.
+- `MaxHistoryBytes` (default 256 MiB, 1 MiB to 64 GiB) is the budget for the
+  retained history of every channel.
+
+In a configured application these are `Settings.Realtime.Config.MaxHistoryScopes`
+and `MaxHistoryBytes` (`realtime.config.max_history_scopes` and
+`realtime.config.max_history_bytes`) and, for the Redis realtime connection,
+`Cluster.MaxHistoryScopes` and `Cluster.MaxHistoryBytes` of
+`infrastructure.RealtimeConnectionSettings` (`cluster.max_history_scopes` and
+`cluster.max_history_bytes`), which is the pair a distributed hub and a publisher
+use. Set the pair that your hub reads: raising `realtime.config.max_history_bytes`
+has no effect on a hub on the Redis connection.
+
+Construction (`websocket.New`, `websocket.NewDistributed`,
+`websocket.NewPublisher`) refuses a registry whose worst case exceeds
+`MaxHistoryBytes`. The worst case is the sum over the channels with history of
+`MaxHistoryScopes` times the scope estimate: `Bytes + 512 x Messages + 1 KiB` for
+a distributed hub and a publisher, and `2 x Bytes + 512 x Messages + 1 KiB` for a
+local hub, which also holds the decoded payload of each event. The error names
+the channel with the largest worst case, never a room, and the ways out: lower
+`ReplayConfig.Bytes` or `Messages` of that channel, lower `MaxHistoryScopes`, or
+raise `MaxHistoryBytes`. `MaxHistoryScopes` and `MaxHistoryBytes` are not part of
+the namespace policy and change with an ordinary deploy. A channel's `ReplayConfig`
+is part of it, so on a deployed distributed namespace lowering it needs the cutover
+of the [distributed guide](websocket-distributed.md#rolling-deploys-and-cutover).
+The estimate is used for this startup check and is not a bound that is enforced;
+`ReplayConfig` bounds each scope and `MaxHistoryScopes` each channel. At the
+defaults a distributed deployment fits when the estimates of all its channels with
+history sum to at most 256 KiB. The table is the distributed estimate:
+
+| `ReplayConfig` of one channel | Per scope | Worst case at 1,024 scopes | Largest `MaxHistoryScopes` for 256 MiB |
+| --- | --- | --- | --- |
+| 8 messages, 32 KiB | 37,888 B | 37.0 MiB | 7,084 |
+| 100 messages, 256 KiB | 314,368 B | 307.0 MiB, refused | 853 |
+| 1,024 messages, 4 MiB | 4,719,616 B | 4,609.0 MiB, refused | 56 |
+
+A user who can relay into more than `MaxHistoryScopes` rooms of one channel
+evicts other users' scopes on that channel, and their resumes answer `resync`.
+`HistoryEvictions` counts those evictions.
 
 ## Presence and lifecycle hooks
 

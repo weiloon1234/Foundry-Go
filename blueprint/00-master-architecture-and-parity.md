@@ -876,7 +876,7 @@ See [acceptance evidence](../docs/evidence/validation-messages-20260926.json).
 - Typed model APIs are the normal application boundary: CRUD, filters, relations, joins and advanced queries must not require raw SQL when Foundry can express the operation. Missing typed coverage is framework work. Parameterized SQL remains an explicit escape hatch for unsupported database capabilities; it does not carry the model API's compile-time guarantees.
 - Model-first authentication. Authentication strategies and providers are separate; one model can use multiple guards.
 - Local, AWS S3, and Cloudflare R2 are required storage targets.
-- WebSocket feature parity includes bounded replay, not durable reconnect recovery or Pusher/Echo protocol compatibility.
+- WebSocket feature parity includes bounded replay and resumable subscriptions bounded by retention (protocol 2), not an event log that survives arbitrary downtime or Pusher/Echo protocol compatibility.
 - Go DTOs and transport registrations own generated TypeScript and OpenAPI contracts. Browser models are not inferred from persistence models.
 - Rust source/wire compatibility is not a release promise for the new Go framework. Preserve useful behaviors; document redesigned semantics and version Go transport contracts.
 - Explicit registration and constructor injection; no process-global application singleton, magic runtime discovery, or exported map-based service locator.

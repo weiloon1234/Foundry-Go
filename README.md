@@ -52,7 +52,7 @@ available for advanced composition.
 | Caching and coordination | [Typed caches](docs/guides/caching.md), tags, namespace invalidation and stale-while-revalidate; [Redis data and commands](docs/guides/redis-commands.md), distributed leases and semaphores, [rate limits](docs/guides/rate-limiting.md) and pub/sub. |
 | Background work | [Jobs and workers](docs/guides/jobs.md) with job middleware, workflows and a sync driver, [failure archive and queue commands](docs/guides/jobs-operations.md), events with queued listeners, [scheduling](docs/guides/scheduler.md), [transactional outbox](docs/guides/outbox.md) and [HTTP idempotency](docs/guides/idempotent-operations.md). |
 | Storage and communication | [Local, S3, R2 and S3-compatible storage](docs/guides/storage.md), presigned uploads, attachments with image variants and imaging; [email](docs/guides/email.md) with failover transports, queued delivery and [notifications](docs/guides/notifications.md) with database inboxes, on-demand routes and private realtime delivery. |
-| Realtime | [Typed WebSocket channels](docs/guides/websocket.md), authorization and presence; [Redis-backed distributed fan-out](docs/guides/websocket-distributed.md) and bounded replay. |
+| Realtime | [Typed WebSocket channels](docs/guides/websocket.md), authorization and presence; [Redis-backed distributed fan-out](docs/guides/websocket-distributed.md) bounded replay and resumable subscriptions. |
 | Application support | [Localization](docs/guides/localization.md), [settings](docs/guides/settings.md), countries, model extensions, [datatables, CSV/XLSX reporting and imports](docs/guides/datatable.md), money and decimal rounding, and named [outbound HTTP clients](docs/guides/http-client.md). |
 | Operations | [Structured logging](docs/guides/logging.md), typed audit records, public liveness/readiness probes, redacted server-failure diagnostics, [observability](docs/guides/observability.md) with Prometheus metrics and OTLP traces, opt-in [persisted telemetry](docs/guides/persisted-telemetry.md), fleet-wide [maintenance mode](docs/guides/readiness-and-maintenance.md), an opt-in [housekeeping schedule](docs/guides/production-operations.md) and lifecycle-managed shutdown. |
 | Extensibility and tooling | [Typed plugins](docs/guides/plugins.md), CLI scaffolds, generation, inspection, doctor, development server supervision (`devserver`), and [testing helpers](docs/guides/developer-tooling-and-testing.md). [Agent/editor tooling](docs/guides/agent-language-tooling.md) inspects actual consumer APIs with gopls. |
@@ -102,8 +102,8 @@ The following are not implemented:
 
 - MySQL/SQLite adapters, Redis Cluster/Sentinel routing, Dart client generation,
   durable WebSocket recovery, binary WebSocket messages and Pusher/Echo compatibility.
-  Bounded realtime replay is already available, with different guarantees from
-  durable recovery. See [deferred extensions](blueprint/25-deferred-extensions.md).
+  Bounded realtime replay and resumable subscriptions are already available, with
+  different guarantees from durable recovery (the event log). See [deferred extensions](blueprint/25-deferred-extensions.md).
 - Go doc comments as OpenAPI schema descriptions and custom-header explanations.
   Route documentation (summary, description, tags, deprecation) and typed
   request/response examples are exported.

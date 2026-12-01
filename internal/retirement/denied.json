@@ -2819,6 +2819,10 @@
     {
       "name": "JobKeys",
       "noReplacement": true
+    },
+    {
+      "name": "WebSocketBackend.WebSocketAppend",
+      "replacement": "redis.WebSocketBackend.WebSocketPublish"
     }
   ],
   "redis/data": [
@@ -3083,6 +3087,12 @@
     {
       "name": "NullableRecordScope",
       "replacement": "outer-join nullable row scopes"
+    }
+  ],
+  "websocket": [
+    {
+      "name": "ClusterBackend.WebSocketAppend",
+      "replacement": "websocket.ClusterBackend.WebSocketPublish"
     }
   ]
 }

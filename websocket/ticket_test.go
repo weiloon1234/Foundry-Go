@@ -176,12 +176,12 @@ func TestTicketHandshakeAuthenticatesOnlyItsGuardAndRefreshRevokes(t *testing.T)
 		protocols []string
 		status    int
 	}{
-		"ticket in query":   {"?ticket=query-ticket", nil, []string{ws.Subprotocol}, 400},
-		"ticket without v1": {"", nil, []string{ws.TicketSubprotocolPrefix + "query-ticket"}, 400},
-		"two tickets":       {"", nil, []string{ws.Subprotocol, ws.TicketSubprotocolPrefix + "a", ws.TicketSubprotocolPrefix + "b"}, 400},
-		"ticket and header": {"", http.Header{"Authorization": []string{"Bearer valid-user"}}, []string{ws.Subprotocol, ws.TicketSubprotocolPrefix + "ambiguous"}, 401},
-		"empty ticket":      {"", nil, []string{ws.Subprotocol, ws.TicketSubprotocolPrefix}, 400},
-		"unknown ticket":    {"", nil, []string{ws.Subprotocol, ws.TicketSubprotocolPrefix + "missing"}, 401},
+		"ticket in query":            {"?ticket=query-ticket", nil, []string{ws.Subprotocol}, 400},
+		"ticket without subprotocol": {"", nil, []string{ws.TicketSubprotocolPrefix + "query-ticket"}, 400},
+		"two tickets":                {"", nil, []string{ws.Subprotocol, ws.TicketSubprotocolPrefix + "a", ws.TicketSubprotocolPrefix + "b"}, 400},
+		"ticket and header":          {"", http.Header{"Authorization": []string{"Bearer valid-user"}}, []string{ws.Subprotocol, ws.TicketSubprotocolPrefix + "ambiguous"}, 401},
+		"empty ticket":               {"", nil, []string{ws.Subprotocol, ws.TicketSubprotocolPrefix}, 400},
+		"unknown ticket":             {"", nil, []string{ws.Subprotocol, ws.TicketSubprotocolPrefix + "missing"}, 401},
 	} {
 		if status := f.handshakeStatus(t, test.suffix, test.headers, test.protocols...); status != test.status {
 			t.Fatalf("%s: status %d, want %d", name, status, test.status)

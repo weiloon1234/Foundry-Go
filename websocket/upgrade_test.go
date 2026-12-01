@@ -26,6 +26,7 @@ func TestUpgradeEnforcesOriginVersionAndQueryPolicy(t *testing.T) {
 		{"cross-origin", "", http.Header{"Origin": []string{"https://attacker.invalid"}}, []string{ws.Subprotocol}, 403},
 		{"null-origin", "", http.Header{"Origin": []string{"null"}}, []string{ws.Subprotocol}, 403},
 		{"repeated-origin", "", http.Header{"Origin": []string{f.server.URL, f.server.URL}}, []string{ws.Subprotocol}, 403},
+		{"previous-protocol", "", http.Header{"Origin": []string{f.server.URL}}, []string{"foundry.v1"}, 400},
 		{"no-protocol", "", http.Header{"Origin": []string{f.server.URL}}, nil, 400},
 		{"query-credential", "?token=private", http.Header{"Origin": []string{f.server.URL}}, []string{ws.Subprotocol}, 400},
 		{"empty-query", "?", http.Header{"Origin": []string{f.server.URL}}, []string{ws.Subprotocol}, 400},
@@ -46,7 +47,7 @@ func TestUpgradeEnforcesOriginVersionAndQueryPolicy(t *testing.T) {
 		})
 	}
 	peer := f.dial(t, nil)
-	for _, data := range []string{`{"v":2,"action":"subscribe","id":"v","channel":"chat"}`, `{"v":1,"action":"subscribe","id":"x","channel":"missing"}`, `{"v":1,"action":"subscribe","id":"x","channel":"chat","room":"01"}`} {
+	for _, data := range []string{`{"v":1,"action":"subscribe","id":"v","channel":"chat"}`, `{"v":2,"action":"subscribe","id":"x","channel":"missing"}`, `{"v":2,"action":"subscribe","id":"x","channel":"chat","room":"01"}`} {
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		err := peer.SendText(ctx, []byte(data))
 		cancel()

@@ -9,8 +9,11 @@ import (
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
-const ProtocolVersion = 1
-const Subprotocol = "foundry.v1"
+// ProtocolVersion is the client wire protocol version carried in every frame.
+const ProtocolVersion = 2
+
+// Subprotocol is the WebSocket subprotocol a client must offer.
+const Subprotocol = "foundry.v2"
 const MaxRoomBytes = 512
 const MaxReplayMessages = 1024
 
@@ -55,6 +58,9 @@ type Request struct {
 	Event   EventID         `json:"event,omitempty"`
 	Payload json.RawMessage `json:"payload,omitempty"`
 	Replay  *int            `json:"replay,omitempty"`
+	// Resume is the id of the last event of the subscribed scope that the
+	// client processed. It is valid only on subscribe and excludes Replay.
+	Resume *MessageID `json:"resume,omitempty"`
 }
 
 // Code identifies a protocol failure sent to clients.
@@ -97,6 +103,24 @@ const (
 	PresenceJoined  ResponseType = "presence_joined"
 	PresenceLeft    ResponseType = "presence_left"
 	PresenceUpdated ResponseType = "presence_updated"
+	// ResyncResponse tells a subscriber that the hub cannot prove it delivered
+	// every event of the subscription since the last frame; the client reloads
+	// its state over HTTP.
+	ResyncResponse ResponseType = "resync"
+)
+
+// SubscriptionStatus is the continuity answer of a subscribed response.
+type SubscriptionStatus string
+
+const (
+	// SubscriptionFresh means the subscription started live from now.
+	SubscriptionFresh SubscriptionStatus = "fresh"
+	// SubscriptionResumed means every retained event after the resume position
+	// was replayed in order, followed by live events without gap or duplicate.
+	SubscriptionResumed SubscriptionStatus = "resumed"
+	// SubscriptionResync means continuity cannot be proven; the subscription is
+	// live from now and the client refetches its state.
+	SubscriptionResync SubscriptionStatus = "resync"
 )
 
 // MemberID identifies a presence subject using an opaque digest.
@@ -122,9 +146,15 @@ type Response struct {
 	MessageID MessageID       `json:"message_id,omitzero"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
 	Code      Code            `json:"code,omitempty"`
-	Members   []MemberFrame   `json:"members,omitempty"`
-	Member    *MemberFrame    `json:"member,omitempty"`
-	Replayed  bool            `json:"replayed,omitempty"`
+	// Status is always present on subscribed.
+	Status SubscriptionStatus `json:"status,omitempty"`
+	// Head is the newest retained event id of the subscription's scope at the
+	// read, on channels with history that retain one; it is stream information,
+	// never a resume position by itself.
+	Head     MessageID     `json:"head,omitzero"`
+	Members  []MemberFrame `json:"members,omitempty"`
+	Member   *MemberFrame  `json:"member,omitempty"`
+	Replayed bool          `json:"replayed,omitempty"`
 }
 
 func validRoom(room string) bool {
@@ -166,6 +196,8 @@ func DecodeRequest(data []byte, maxBytes int) (Request, error) {
 			return into(&request.Payload)
 		case "replay":
 			return into(&request.Replay)
+		case "resume":
+			return into(&request.Resume)
 		}
 		return nil
 	})
@@ -180,6 +212,9 @@ func DecodeRequest(data []byte, maxBytes int) (Request, error) {
 		return request, codeFailure(UnsupportedVersion)
 	}
 	if present["replay"] && (request.Action != Subscribe || request.Replay == nil || *request.Replay < 0 || *request.Replay > MaxReplayMessages) {
+		return request, codeFailure(Malformed)
+	}
+	if present["resume"] && (request.Action != Subscribe || request.Resume == nil || request.Resume.IsZero() || present["replay"]) {
 		return request, codeFailure(Malformed)
 	}
 	if present["room"] && (request.Room == nil || !validRoom(*request.Room)) {

@@ -22,7 +22,7 @@ func websocketAuthority(t *testing.T) (*Client, *WebSocketBackend, ws.ClusterKey
 		t.Fatal(err)
 	}
 	limits := ws.ClusterLimits{Connections: 3, ConnectionsPerSubject: 2, Subscriptions: 4, PresenceMembers: 4, MemberBytes: 128, FrameBytes: 8192, ConnectionTTL: 200 * time.Millisecond, Retention: 2 * time.Second}
-	key, err := ws.NewClusterKey(namespace, strings.Repeat("a", 64), limits)
+	key, err := ws.NewClusterKey(namespace, strings.Repeat("a", 64), limits, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,50 +92,6 @@ func TestRedisWebSocketLeaseExpiryDoesNotResurrectOrDeleteForeignOwner(t *testin
 	}
 	websocketOK(t, backend.WebSocketClose(ctx, key, instance, two))
 	websocketOK(t, backend.WebSocketClose(ctx, key, instance, two))
-}
-func TestRedisWebSocketReplayCountBytesTTLAndIdempotentAppend(t *testing.T) {
-	_, backend, key, track := websocketAuthority(t)
-	ctx := t.Context()
-	channel := ws.ChannelID("history")
-	for _, suffix := range []string{"order", "expiry", "data", "metadata"} {
-		track(key.String() + ":history:" + string(channel) + ":" + suffix)
-	}
-	policy := ws.ReplayConfig{Messages: 2, Bytes: 1024, TTL: 100 * time.Millisecond}
-	frame := func(text string) []byte {
-		id := websocketID[ws.Publication](t)
-		data, err := json.Marshal(ws.Response{Version: 1, Type: ws.EventResponse, Channel: channel, Event: "updated", MessageID: id, Payload: json.RawMessage(`{"text":"` + text + `","integer":9007199254740993}`)})
-		websocketOK(t, err)
-		return data
-	}
-	one, two, three := frame("one"), frame("two"), frame("three")
-	for _, data := range [][]byte{one, two, two, three} {
-		websocketOK(t, backend.WebSocketAppend(ctx, key, channel, policy, data))
-	}
-	history, err := backend.WebSocketHistory(ctx, key, channel, policy)
-	websocketOK(t, err)
-	if len(history) != 2 || !bytes.Equal(history[0], two) || !bytes.Equal(history[1], three) {
-		t.Fatal("history count/order/precision changed")
-	}
-	changed := bytes.Replace(three, []byte("three"), []byte("other"), 1)
-	if err := backend.WebSocketAppend(ctx, key, channel, policy, changed); !errors.Is(err, fault.Invalid) {
-		t.Fatal("same identity changed payload", err)
-	}
-	time.Sleep(130 * time.Millisecond)
-	history, err = backend.WebSocketHistory(ctx, key, channel, policy)
-	websocketOK(t, err)
-	if len(history) != 0 {
-		t.Fatal("history outlived TTL")
-	}
-	// Byte budget evicts before message-count budget.
-	policy.Bytes = len(one) + len(two) - 1
-	for _, data := range [][]byte{one, two} {
-		websocketOK(t, backend.WebSocketAppend(ctx, key, channel, policy, data))
-	}
-	history, err = backend.WebSocketHistory(ctx, key, channel, policy)
-	websocketOK(t, err)
-	if len(history) != 1 || !bytes.Equal(history[0], two) {
-		t.Fatal("history byte budget bypass")
-	}
 }
 func TestRedisWebSocketRejectsCorruptMetadataAndPolicyWithoutResettingIt(t *testing.T) {
 	for _, test := range []struct {

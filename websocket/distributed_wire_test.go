@@ -15,7 +15,7 @@ func TestPublicationWireBoundsAndStrictFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	good, err := json.Marshal(Response{Version: 1, Type: EventResponse, Channel: "chat", Event: "updated", MessageID: id, Payload: json.RawMessage(`{"ok":true}`)})
+	good, err := json.Marshal(Response{Version: ProtocolVersion, Type: EventResponse, Channel: "chat", Event: "updated", MessageID: id, Payload: json.RawMessage(`{"ok":true}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestPublicationWireBoundsAndStrictFields(t *testing.T) {
 			t.Fatal("invalid bound accepted")
 		}
 	}
-	for _, mutate := range []func(map[string]any){func(m map[string]any) { m["V"] = m["v"]; delete(m, "v") }, func(m map[string]any) { m["replayed"] = true }, func(m map[string]any) { m["room"] = "" }, func(m map[string]any) { delete(m, "payload") }, func(m map[string]any) { m["message_id"] = "invalid" }, func(m map[string]any) { m["code"] = "forbidden" }} {
+	for _, mutate := range []func(map[string]any){func(m map[string]any) { m["V"] = m["v"]; delete(m, "v") }, func(m map[string]any) { m["replayed"] = true }, func(m map[string]any) { m["status"] = "fresh" }, func(m map[string]any) { m["head"] = m["message_id"] }, func(m map[string]any) { m["room"] = "" }, func(m map[string]any) { delete(m, "payload") }, func(m map[string]any) { m["message_id"] = "invalid" }, func(m map[string]any) { m["code"] = "forbidden" }} {
 		var m map[string]any
 		if err := json.Unmarshal(good, &m); err != nil {
 			t.Fatal(err)
@@ -43,8 +43,8 @@ func TestPublicationWireBoundsAndStrictFields(t *testing.T) {
 	}
 }
 func FuzzDecodePublication(f *testing.F) {
-	f.Add([]byte(`{"v":1,"type":"event","channel":"chat","event":"updated","message_id":"01990000-0000-7000-8000-000000000001","payload":{}}`))
-	f.Add([]byte(`{"v":1,"v":1}`))
+	f.Add([]byte(`{"v":2,"type":"event","channel":"chat","event":"updated","message_id":"01990000-0000-7000-8000-000000000001","payload":{}}`))
+	f.Add([]byte(`{"v":2,"v":2}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) > 65536 {
 			return
@@ -83,8 +83,8 @@ func TestPendingBuffersAndHistoryAreBoundedAndReleased(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		response := Response{Version: 1, Type: EventResponse, Channel: channel.ID(), MessageID: id}
-		c.bufferPendingLocked(c.pending[key], response, []byte(`{}`))
+		response := Response{Version: ProtocolVersion, Type: EventResponse, Channel: channel.ID(), MessageID: id}
+		c.bufferPendingLocked(c.pending[key], response, []byte(`{}`), framePosition{})
 	}
 	if len(c.pending[key].frames) > config.OutboundQueue || c.ctx.Err() == nil {
 		t.Fatal("pending admission queue grew without disconnect")

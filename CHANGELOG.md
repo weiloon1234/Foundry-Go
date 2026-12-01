@@ -1,5 +1,60 @@
 # Changelog
 
+## Unreleased
+
+- Breaking: realtime protocol 2 replaces protocol 1 for every application with realtime channels.
+  `websocket.ProtocolVersion` is 2 and `websocket.Subprotocol` is `foundry.v2`; a frame with `v: 1` gets
+  `unsupported_version` and an upgrade that does not offer `foundry.v2` gets 400. A browser tab holding a
+  bundle generated for protocol 1 cannot connect until it reloads the regenerated bundle. The recorded
+  conversation is `websocket/testdata/protocol-v2.json`; `protocol-v1.json` is removed.
+- Resumable subscriptions, bounded by retention: a channel that declares `WithReplay` keeps history per scope
+  (a room, or the whole channel), and `subscribe` may carry `resume`, the id of the last event of the scope
+  the client processed. `subscribed` always carries `status` (`fresh`, `resumed` or `resync`) and, on a
+  channel with history, `head`; a `resync` frame tells an established subscription that continuity cannot be
+  proven. `resumed` is answered only when the id is retained, no broadcast followed it for a room, the replay
+  fits the connection's budgets and the handoff to live frames verifies; every other case answers `resync`
+  with one counted reason (`Snapshot` and `ChannelSnapshot` gain `Resumed`, `ResumeReplayed`, `Resyncs`,
+  `HistoryEvictions` and `ScopeRepairs`). A scope that retains no event answers `resync`. Recovery ends at the
+  retention bounds, at a local hub restart and when Redis history is lost or replaced.
+- For a channel with history on Redis, appending to history and publishing the live envelope is one script
+  call, so an unknown outcome did both or neither; a hub checks a per-scope chain and pushes `resync` on a lost
+  frame, an incarnation change or, with `RetainConnectionsOnGap`, a stream loss (otherwise a stream loss closes
+  the connections with 1013). A Redis restart, `SCRIPT FLUSH` and a release that changes
+  the websocket script each make every resume answer `resync` once.
+- Breaking: manifest version 14 carries realtime protocol 2 (`responses.resync`, `subscription_statuses`);
+  version 13 and version 14 readers reject each other's manifests.
+- Breaking: the generated TypeScript `subscribe()` resolves `{ status, members }` (a channel without history)
+  or `{ status, head, members }` (a channel with history) instead of the members array. `SubscribeOptions` is
+  `{ signal }`; `replay` and `resume` exist only on channels with history and are a compile error elsewhere.
+  An event handler of a channel with history returns a promise. New: `followRealtime`, `ResumePosition`,
+  `SyncToken`, `ResumableHandle`, `Realtime.closed`, and `position`, `isSynced`, `syncToken`, `settled`,
+  `synced` and `onUnsynced` on a history handle.
+- Breaking: `websocket.ClusterBackend.WebSocketPublish` replaces `WebSocketAppend`; `WebSocketHistory` takes a
+  `HistoryRequest` and returns a `HistoryResult`; `websocket.NewClusterKey` takes a `history` flag;
+  `websocket.NotApplied` marks an adapter refusal as definite. A replay that does not fit the connection's
+  budgets answers `resync` instead of disconnecting the consumer, and room replay no longer filters one
+  channel-wide bucket.
+- Breaking: `websocket.Config` and `websocket.ClusterConfig` gain `MaxHistoryScopes` and `MaxHistoryBytes`, and
+  zero is out of range: a configuration composed as a struct literal must set both, while one that starts from
+  `DefaultConfig` or `DefaultClusterConfig` (and a configured application) is unaffected.
+- New settings `MaxHistoryScopes` (default 1,024) and `MaxHistoryBytes` (default 256 MiB) on `websocket.Config`
+  and `websocket.ClusterConfig`, with generated keys `realtime.config.max_history_*` and `cluster.max_history_*`.
+  Construction refuses a registry whose history worst case exceeds `MaxHistoryBytes`, naming the channel and
+  the ways out; this replaces the fixed 256 MiB check of the local hub.
+- Redis: a namespace whose registry has a channel with history uses layout 2 (per-scope keys, an `epoch` key,
+  a `layout` metadata field) and needs Redis 7 and `publish` on the fan-out channel; no new ACL command, tool
+  generation or re-render is needed. Layout 2 and the previous layout refuse each other without writing (the new
+  release reports `PolicyConflict` naming the layout; the previous release fails its calls with `fault.Invalid`, message `stored Redis WebSocket state is corrupt`, though nothing is corrupt: do not repair it). A namespace without such a channel keeps its Redis state and commands.
+- Consumer migration: regenerate the client and reload open tabs; replace `Version: 1` frames in tests with
+  `websocket.ProtocolVersion`; read `subscribe()` as a result object, remove `replay` on channels without
+  history and make handlers of channels with history return an idempotent promise that covers their work;
+  replace a hand-written reconnect loop with `followRealtime` (or `syncToken()` then `synced(token)` around the
+  load, which must reflect at least `head`). An application without a channel with history needs nothing
+  else. An application with one sets the history limits when the construction error asks for it, checks
+  Redis 7 and the `publish` grant, and deploys under a new realtime namespace or after the old metadata expires;
+  an application that adds its first such channel follows the same cutover. See
+  [compatibility](docs/compatibility.md#resumable-realtime-subscriptions--protocol-2-manifest-14).
+
 ## v0.58.0 — 2026-11-30
 
 - Breaking: guarded route registration refuses `http.Scopes(...)` on every method of a session guard

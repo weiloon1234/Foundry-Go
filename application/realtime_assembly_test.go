@@ -100,6 +100,121 @@ func TestSharedRealtimeServesUpgradesOnTheHTTPListener(t *testing.T) {
 	}
 }
 
+// A configured application resumes from the history its channel retains: every
+// subscribe answers a status, a resume proven by retained history replays only
+// what the client missed, and everything else answers resync, on the one
+// protocol version.
+func TestConfiguredRealtimeResumesFromRetainedHistoryAndAnswersEverySubscribe(t *testing.T) {
+	s := realtimeSettings()
+	s.Realtime.Enabled = true
+	s.Realtime.Shared = true
+	rooms := websocket.DefineRooms(http.StringPath[string]())
+	resumable := websocket.Public[struct{}]("resumable", rooms).WithReplay(websocket.ReplayConfig{Messages: 4, Bytes: 8 << 10, TTL: time.Minute})
+	plain := websocket.Public[struct{}]("quiet", rooms)
+	resumableUpdated := websocket.DefineOutgoing(resumable, "updated", sharedNoteJSON())
+	plainUpdated := websocket.DefineOutgoing(plain, "updated", sharedNoteJSON())
+	app, err := application.New(s, quiet()).HTTP(plainRoutes).Realtime(func(application.Services) (application.RealtimeDeclarations, error) {
+		return application.RealtimeDeclarations{Channels: []websocket.Registration{websocket.Register(resumable, resumableUpdated.Registration()), websocket.Register(plain, plainUpdated.Registration())}}, nil
+	}).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stop(t, app) })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- app.Run(ctx, foundation.HTTP) }()
+	address, err := app.HTTPReady(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial, dialCancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer dialCancel()
+	connect := func() *client.Client {
+		t.Helper()
+		peer, err := client.Dial(dial, "ws://"+address+s.Realtime.Path, stdhttp.Header{"Origin": []string{"http://" + address}}, 64<<10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { peer.Close() })
+		return peer
+	}
+	subscribe := func(peer *client.Client, channel websocket.ChannelID, room string, resume *websocket.MessageID) websocket.Response {
+		t.Helper()
+		request := websocket.Request{Version: websocket.ProtocolVersion, Action: websocket.Subscribe, ID: "join", Channel: channel, Room: &room, Resume: resume}
+		if resume == nil {
+			request.Replay = new(int) // live from now, whatever the channel retains
+		}
+		if err := peer.Send(dial, request); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := peer.Receive(dial)
+		if err != nil || reply.Type != websocket.Subscribed {
+			t.Fatal("subscribe was not answered", reply, err)
+		}
+		return reply
+	}
+	event := func(peer *client.Client, id websocket.MessageID, replayed bool) {
+		t.Helper()
+		got, err := peer.Receive(dial)
+		if err != nil || got.Type != websocket.EventResponse || got.MessageID != id || got.Replayed != replayed {
+			t.Fatalf("event %s replayed=%v, got %+v (%v)", id, replayed, got, err)
+		}
+	}
+	publisher, err := app.Resources().RealtimePublisher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish := func(text string) websocket.MessageID {
+		t.Helper()
+		id, err := websocket.Publish(t.Context(), publisher, resumable, "a", resumableUpdated, SharedNote{text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first := connect()
+	if reply := subscribe(first, resumable.ID(), "a", nil); reply.Status != websocket.SubscriptionFresh || !reply.Head.IsZero() {
+		t.Fatal("a first subscribe is fresh and has no head", reply.Status, reply.Head)
+	}
+	e1, e2 := publish("one"), publish("two")
+	event(first, e1, false)
+	event(first, e2, false)
+	first.Close()
+	e3, e4 := publish("three"), publish("four") // missed while disconnected
+	second := connect()
+	if reply := subscribe(second, resumable.ID(), "a", &e2); reply.Status != websocket.SubscriptionResumed || reply.Head != e4 {
+		t.Fatal("the configured application did not prove the resume", reply.Status, reply.Head)
+	}
+	event(second, e3, true)
+	event(second, e4, true)
+	event(second, publish("five"), false)
+	third := connect()
+	if reply := subscribe(third, resumable.ID(), "b", &e2); reply.Status != websocket.SubscriptionResync {
+		t.Fatal("a position of another room must answer resync", reply.Status)
+	}
+	if reply := subscribe(third, plain.ID(), "a", &e2); reply.Status != websocket.SubscriptionResync {
+		t.Fatal("a channel without history must answer resync", reply.Status)
+	}
+	// The previous protocol version is not spoken any more.
+	old := connect()
+	if err := old.Send(dial, websocket.Request{Version: 1, Action: websocket.Subscribe, ID: "old", Channel: resumable.ID()}); err != nil {
+		t.Fatal(err)
+	}
+	if reply, err := old.Receive(dial); err != nil || reply.Type != websocket.ErrorResponse || reply.Code != websocket.UnsupportedVersion {
+		t.Fatal("a version 1 request must answer unsupported_version", reply, err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal("graceful stop must return nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("realtime did not drain")
+	}
+}
+
 func TestShutdownBudgetMustContainListenerDrainAndStopDelay(t *testing.T) {
 	for name, mutate := range map[string]func(*application.Settings){
 		"http-grace": func(s *application.Settings) { s.ShutdownTimeout = s.HTTP.Server.ShutdownTimeout },

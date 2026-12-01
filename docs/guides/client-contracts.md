@@ -89,7 +89,7 @@ prove that a browser may perform an operation. The server still evaluates curren
 permissions and resource policies.
 
 Regenerate saved manifests, OpenAPI and TypeScript with the same framework pin.
-The current reader accepts only version 11; v10 manifests must be regenerated.
+This release's reader accepts only version 14; earlier manifests must be regenerated.
 For the earlier guard metadata change, see the
 [upgrade note](../compatibility.md#any-of-route-guards-manifest-10).
 
@@ -937,6 +937,11 @@ Forward raw string/byte messages unchanged. Browser cookies are established by
 ordinary HTTP authentication; the WebSocket adapter must honor the server's
 origin and authentication policy.
 
+Manifest version 14 carries realtime protocol 2, and `realtimeSubprotocol` is
+`foundry.v2`. Regenerate the client with the same framework pin: a client generated
+for protocol 1 cannot connect, and `subscribe()` resolves to a result object, not the
+members array it resolved to before (see [subscribe results](#recipe-realtime-resume)).
+
 A browser that authenticates with bearer tokens cannot set `Authorization` on a
 WebSocket. Fetch a single-use ticket from the application's guarded ticket
 endpoint (a generated operation like any other) for every connect and
@@ -1001,6 +1006,7 @@ export async function withUpdatesRoom(
   const off = room.on.updated(render);
   try {
     await room.subscribe({ replay: 4 });
+    room.synced(await room.syncToken());
     await use(room);
     await room.unsubscribe();
     room.dispose();
@@ -1022,6 +1028,10 @@ export async function publishUpdate(
 }
 ```
 
+`updates` is a channel with history, so its handle starts unsynced after a `fresh`
+answer. This helper holds no state to load first and declares the handle synced at
+once with `room.synced(await room.syncToken())`; an application that holds state
+loads it between the two calls, as the [loop below](#recipe-realtime-resume) does.
 Pass a callback to `withRealtimeConnection` that calls `withUpdatesRoom` and
 awaits the application's room work. `publishUpdate` shows the typed client event;
 its accepted callback reports admission, while the returned promise waits for
@@ -1125,12 +1135,176 @@ Subscribe/publish completion is correlated to the actual acknowledgement;
 an intermediate accepted response does not mean delivery is complete.
 
 Replay, frame, presence, subscription and deduplication limits come from the
-server configuration. Replay is bounded history, not durable delivery. The SDK
-does not reconnect or retry automatically. An aborted or timed-out in-flight
-operation closes the connection so it cannot leave an untracked server
-subscription. `close()` rejects pending operations and releases timers,
-listeners and handles. Dispose unused room handles to release their capacity.
-For a new connection, create a new client and deliberately request replay.
+server configuration. History is bounded by its retention, not guaranteed delivery,
+and HTTP stays the truth. `createRealtime` does not reconnect or retry; an aborted
+or timed-out in-flight operation closes the connection so it cannot leave an
+untracked server subscription. `close()` rejects pending operations and releases
+timers, listeners and handles. Dispose unused room handles to release their
+capacity. For a new connection without the loop, create a new client and resume
+from the position or deliberately request replay.
+
+<a id="recipe-realtime-resume"></a>
+### Subscribe results, resume and `followRealtime`
+
+`subscribe()` resolves `{ status, members }` on a channel without history, where
+`status` is always `"fresh"`, and `{ status, head, members }` on a channel with
+history, where `status` is `"fresh"`, `"resumed"` or `"resync"` and `head` is a
+string or `undefined`. `SubscribeOptions` is `{ signal }`. A channel with history
+also takes `{ replay, signal }` or `{ resume, signal }`, never both; a channel
+without history refuses `replay`, `resume` and every member of the handle below at
+compile time. The server-side meaning of the three statuses is in the
+[WebSocket guide](websocket.md#resumable-subscriptions).
+
+The handle of a channel with history owns the state a resume depends on:
+
+- It is unsynced after a `fresh` or `resync` answer, after a live `resync` frame,
+  after a handler fails and after its inbox overflows. `onUnsynced(handler)`
+  reports each cause (`"fresh"`, `"resync"`, `"live_resync"`, `"handler_failed"`,
+  `"overflow"`), once per cause even while the handle is already unsynced. Events
+  that arrive while it is unsynced are held and applied in order, one at a time,
+  after `synced`. Nothing reaches an `on.*` handler of a channel with history until
+  the handle is synced, so an application that never calls `synced(token)` (and does
+  not use `followRealtime`) receives no event. The held events are bounded by
+  the server's `DeduplicationEntries` (default 256, `limits.deduplication_entries` in
+  the manifest): one more makes the handle unsynced with `"overflow"` and drops the
+  held events, so load and call `synced` promptly. In `followRealtime` an overflow
+  ends the attempt.
+- `syncToken(options)` waits for the handlers in flight and returns a token;
+  `synced(token)` declares the loaded state current and throws `RealtimeError`
+  `stale_sync` if any cause happened since the token was taken. A handler that
+  ignores its signal makes `syncToken` reject with `settle_timeout` after
+  `timeout` (30,000 ms by default); closing the connection rejects it with
+  `closed`.
+- Event handlers of a channel with history return a promise that covers all of
+  their work, and the compiler refuses a handler that returns nothing. It cannot
+  check that the promise covers the work, so enable a no-floating-promises lint
+  rule. A handler receives `info.signal`, which aborts at every cause and at close:
+  pass it to the fetches the handler starts. A handler that throws or rejects makes
+  the handle unsynced with `"handler_failed"` and its event is dropped, since the
+  next load covers it. Handlers must be idempotent: a replayed event may already be
+  reflected in the loaded state.
+- Register every handler (`on.*` and `onUnsynced`) before `subscribe`: an event that
+  arrives with no handler registered counts as processed and moves the position.
+- `position` is the id of the last event of the handle's own scope whose handlers
+  all completed, and is offered only while the handle is synced (otherwise
+  `undefined`), and it is `undefined` while synced when no event has completed
+  since a `"fresh"` answer on a scope that retains nothing (the answer has no
+  `head`). After `"resumed"` it is the id that was sent, until a newer event
+  completes. After `"fresh"` or `"resync"` it is the answer's `head` only once
+  `synced(token)` succeeded. A broadcast never becomes a room handle's position.
+  After `unsubscribe` or `close()` it keeps the value it had if the handle was
+  synced at that moment, and is `undefined` otherwise.
+
+Two assumptions make the position safe, and the application owns both. The load that
+follows `syncToken` must reflect at least the `head` the server answered: publish
+events after the database commit and read from the primary, because a load that
+misses an event at or below `head` lets a later resume skip it. And a handler's
+promise must cover its work, because the position moves when the promise settles.
+
+`followRealtime` owns the reconnect loop for one channel with history: it opens a
+connection, subscribes with the safe position (a fresh start sends `replay: 0`,
+since the load is the source of truth), loads while events wait, closes the socket on
+every path and reconnects after a jittered, doubling backoff:
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/testdata/realtime-lifecycle.ts#realtime-follow -->
+```typescript
+export function keepUpdatesSynced(
+  url: string,
+  roomID: sdk.Int64,
+  issueTicket: (signal: AbortSignal) => Promise<string>,
+  refetch: (signal: AbortSignal) => Promise<void>,
+  apply: Parameters<ReturnType<sdk.Realtime["channels"]["updates"]>["on"]["updated"]>[0],
+  onError: (error: Error) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  return sdk.followRealtime({
+    signal,
+    onError,
+    load: refetch,
+    open: async (attempt) => {
+      const transport = await openBrowserSocket(url, await issueTicket(attempt), attempt);
+      try {
+        return sdk.createRealtime(transport, { onError });
+      } catch (error) {
+        transport.close();
+        throw error;
+      }
+    },
+    channel: (realtime) => realtime.channels.updates(roomID),
+    attach: (room) => {
+      room.on.updated(apply);
+    },
+  });
+}
+```
+
+`open` supplies the ticket, the socket and `createRealtime`; `channel` selects the
+handle; `attach` registers handlers and receives the handle without `subscribe`,
+`unsubscribe`, `synced`, `syncToken`, `settled` and `dispose`; `load` is the HTTP
+read and must stop when its signal aborts. The loop settles when `signal` aborts.
+`onError` receives the error that ended each attempt, never the follower's own
+closing or an abort of `signal`: an application error (open, load, attach) unchanged,
+anything else as a `RealtimeError` whose code is `connect_timeout`,
+`subscribe_timeout`, `load_timeout`, `settle_timeout`, `unstable`, `overflow` or the
+reason the connection stopped (`closed`, `malformed`, `listen_failed` and the like).
+A refused subscribe (`forbidden`, `unauthenticated`, `unavailable`) arrives as a
+`RealtimeError` carrying the server's code, and the loop retries with backoff: a
+permanent refusal does not end `followRealtime`, so the application aborts `signal`.
+When the same `onError` is also passed to `createRealtime`, as in the block, that
+client reports its own errors (a malformed frame, a failed send) there as they
+happen, and the loop reports the error that ended the attempt: one failure can be
+seen in both.
+`timeouts` (each a safe integer below 2,147,483,647) are `connect`, `subscribe`, `load`, `settle` and `stable` (15,000,
+15,000, 30,000, 30,000 and 10,000 ms by default), `backoff` is `base` and `max` (250
+ms and the larger of 30,000 ms and `base`) and `maxReloads` is 5. `followRealtime` validates them when called
+and rejects at once with a `RealtimeError` unless every timeout and `backoff.base`
+is at least 1, `backoff.max` is at least `backoff.base` and `maxReloads` is at least
+1. `maxReloads` counts the reloads after the first load of an attempt. Reloads are spaced by the same delay as reconnects; the delay and the reload
+count return to their start only after a connection stayed synced for
+`timeouts.stable`, and after `maxReloads` unsync-induced loads without that, the
+attempt ends with `unstable` and reconnects. A load or handler that ignores its
+signal is waited for, up to `timeouts.settle`, before the next connection or load
+starts, so it cannot write after a newer load; it stalls the loop instead.
+
+Without the loop, a manual resume follows the same rules: keep the handle's
+`position`, resubscribe with it, and load under a token unless the answer is
+`"resumed"` (`Updates` is declared in the `realtime-room` block above):
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/testdata/realtime-lifecycle.ts#realtime-manual-resume -->
+```typescript
+export async function syncUpdatesOnce(
+  room: Updates,
+  resume: sdk.ResumePosition | undefined,
+  load: (signal: AbortSignal) => Promise<void>,
+  onUnsynced: (reason: sdk.UnsyncedReason) => void,
+  signal: AbortSignal,
+): Promise<sdk.SubscriptionStatus> {
+  const off = room.onUnsynced(onUnsynced);
+  try {
+    const answer = await room.subscribe(resume === undefined ? { replay: 0, signal } : { resume, signal });
+    if (answer.status !== "resumed") {
+      const token = await room.syncToken({ signal });
+      await load(signal);
+      room.synced(token);
+    }
+    return answer.status;
+  } catch (error) {
+    off();
+    throw error;
+  }
+}
+```
+
+The block syncs once, and its `onUnsynced` listener stays registered on success (it is
+removed only on failure), so a second call on the same handle adds another listener.
+After the first sync the caller repeats `syncToken`, the load and `synced(token)`
+whenever `onUnsynced` fires, and again when `synced` throws `stale_sync` (a cause
+happened during the load); events stay held until it does. `followRealtime` does this
+for the application, with the spacing and `maxReloads` bound above.
+
+`Realtime.closed` is a promise that resolves once, with the first reason the client
+stopped. A replayed frame outside a subscribe's replay window closes the client with
+`protocol`.
 
 <a id="recipe-declare-portal-session"></a>
 ## Portal sign-in sessions

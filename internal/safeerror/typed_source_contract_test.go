@@ -152,11 +152,9 @@ var typedDiagnosticOwners = map[string]int{
 	// Concrete diagnostic captured by Owned/Retain at this owner.
 	"validation/text.go#textValue#LimitError": 1,
 	// Concrete diagnostic captured by Owned/Retain at this owner.
+	"websocket/cluster_backend.go#NotApplied#notPublished": 1,
+	// Concrete diagnostic captured by Owned/Retain at this owner.
 	"websocket/cluster_runtime.go#clusterCall#clusterError": 2,
-	// Concrete diagnostic captured by Owned/Retain at this owner.
-	"websocket/cluster_wire.go#publishDistributed#notPublished": 1,
-	// Concrete diagnostic captured by Owned/Retain at this owner.
-	"websocket/publish.go#publish#notPublished": 1,
 }
 
 func typedDiagnosticLiterals(sources []diagnosticSource) map[string]int {

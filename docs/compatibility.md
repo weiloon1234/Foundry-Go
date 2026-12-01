@@ -5,6 +5,102 @@ This policy accompanies the first complete Foundry-Go implementation and its
 reference; Go source names and diagnostics schemas are native contracts, not
 byte-for-byte Rust API compatibility. Public releases follow the rollout rules below.
 
+## Resumable realtime subscriptions — protocol 2, manifest 14
+
+Realtime protocol 2 replaces protocol 1, for every application with realtime
+channels, whether or not a channel declares history. There is no `foundry.v1`
+alongside it.
+
+- `websocket.ProtocolVersion` is 2 and `websocket.Subprotocol` is `foundry.v2`. A frame
+  with `v: 1` gets `unsupported_version`, and an upgrade that does not offer
+  `foundry.v2` gets 400. A browser tab that holds a client bundle generated for
+  protocol 1 cannot connect until it reloads the regenerated bundle, and a protocol 2
+  bundle cannot connect to a hub of the previous release.
+- `subscribe` may carry `resume` (valid only on subscribe, never with `replay`).
+  `subscribed` always carries `status` (`fresh`, `resumed` or `resync`) and, on a
+  channel with history, `head`. A `resync` frame is a new response type. The
+  exported protocol description gains `responses.resync` and `subscription_statuses`
+  (`websocket.ProtocolResponses.Resync`, `websocket.ProtocolInfo.SubscriptionStatuses`).
+  `websocket/testdata/protocol-v2.json` is the recorded conversation and replaces
+  `protocol-v1.json`.
+- **Manifest version 14** carries realtime protocol 2. Version 13 and version 14
+  readers reject each other's manifests.
+- The generated TypeScript `subscribe()` resolves `{ status, members }` (a channel
+  without history) or `{ status, head, members }` (a channel with history) instead of
+  the members array. `SubscribeOptions` is `{ signal }`; `replay` and `resume` exist
+  only on channels with history (`ResumableSubscribeOptions`, never both) and are a
+  compile error elsewhere. An event handler of a channel with history returns a
+  promise (a handler that returns nothing no longer compiles). New exports:
+  `followRealtime`, `ResumePosition`, `SyncToken`, `SubscriptionStatus`,
+  `UnsyncedReason`, `ResumableHandle` and related types; `Realtime.closed`; the
+  handle gains `position`, `isSynced`, `syncToken`, `settled`, `synced` and
+  `onUnsynced` on channels with history.
+- `websocket.ClusterBackend`: `WebSocketPublish` replaces `WebSocketAppend`;
+  `WebSocketHistory` takes a `HistoryRequest` and returns a `HistoryResult`;
+  `websocket.NewClusterKey` takes a `history` flag; `websocket.NotApplied` marks an
+  adapter refusal as definite. `redis.WebSocketBackend` is the only adapter in the
+  framework; a custom backend moves to the new methods.
+- History is per scope: a room and the whole channel each keep their own events
+  within `ReplayConfig`, and room replay no longer filters one channel-wide bucket. A
+  replay that does not fit the connection's queue or byte budget answers `resync`
+  instead of disconnecting the consumer. A replayed event can repeat an event the
+  connection already received (after a resubscribe, or a broadcast first received
+  through another room), so handlers are idempotent.
+- New settings, `MaxHistoryScopes` (default 1,024, 1 to 262,144) and
+  `MaxHistoryBytes` (default 256 MiB, 1 MiB to 64 GiB), on `websocket.Config` and
+  `websocket.ClusterConfig` (generated keys `realtime.config.max_history_scopes`,
+  `realtime.config.max_history_bytes`, `cluster.max_history_scopes` and
+  `cluster.max_history_bytes`). Construction refuses a registry whose history worst
+  case exceeds `MaxHistoryBytes` and names the channel and the ways out; this
+  replaces the fixed 256 MiB check of the local hub, and the local estimate now also
+  counts the stored payload. Breaking for a literal: a `websocket.Config` or
+  `websocket.ClusterConfig` composed as a struct literal must set both fields, because
+  zero is out of range and refused at construction; a configuration that starts from
+  `DefaultConfig` or `DefaultClusterConfig`, and a configured application, is
+  unaffected. A local hub reads `Config`'s pair; a distributed hub and a publisher
+  read `ClusterConfig`'s pair and only range-check `Config`'s.
+- Redis: a namespace whose registry has a channel with history uses layout 2
+  (per-scope keys, an `epoch` key and a `layout` field in the metadata) and requires
+  Redis 7 and `publish` on the namespace's fan-out channel; it needs no new ACL
+  command (`multi exec discard del eval evalsha` are in the deployment tooling's
+  list), tool generation or re-render. Layout 2 and the previous layout refuse each
+  other without writing. The previous per-channel history keys are neither read nor
+  written and expire by their own TTL. A namespace without a channel with history
+  keeps its Redis metadata, keys, commands and permissions.
+
+Consumer migration:
+
+1. Adopt the release and regenerate the client (`contracts:export` and the client
+   build); reload open browser tabs.
+2. Replace hard-coded `Version: 1` frames in tests and tools with
+   `websocket.ProtocolVersion`. Move a custom `ClusterBackend` to `WebSocketPublish` and
+   the new `WebSocketHistory`, and pass the history flag to `NewClusterKey`.
+3. TypeScript: read `subscribe()` as a result object; remove `replay` on channels
+   without history; make handlers of channels with history return a promise that
+   covers their work and idempotent; for a channel with history, replace a
+   hand-written reconnect loop with `followRealtime`, or await `syncToken()` before
+   the load and call `synced(token)` after it. The load must reflect at least the
+   `head` the server answered, so publish after commit and read from the primary.
+4. An application without a channel with history changes nothing in Redis and its
+   deploy is an ordinary rolling one; during the roll, event publications across
+   releases are dropped (counted in `DroppedEnvelopes`).
+5. An application with a channel with history: set `MaxHistoryScopes` or
+   `MaxHistoryBytes` when the sum over its history channels of
+   `Bytes + 512 x Messages + 1 KiB` exceeds 256 KiB (the construction error says
+   so; the two limits are not part of the namespace policy, so changing them needs no
+   cutover, but lowering a channel's `ReplayConfig` is a policy change and does); ensure Redis 7 and the `publish` grant; and cut over: deploy under a new
+   realtime namespace and switch publishers together with the hubs, or stop every hub
+   and publisher of the previous release and wait for its metadata to expire (the
+   larger of twice the connection TTL and the longest replay TTL), then start the
+   new release. Until then a new hub fails to start with `PolicyConflict`.
+6. An application that adds its first channel with history changes its policy and
+   its metadata layout: check Redis 7 and the `publish` grant and set the history
+   limits first, then follow step 5.
+
+A Redis restart, `SCRIPT FLUSH` and a release that changes the websocket script each
+make every resume answer `resync` once; see the
+[distributed guide](guides/websocket-distributed.md#restarts-and-script-cache).
+
 ## Private realtime channels of token guards — manifest 13
 
 A private realtime channel (`websocket.Private`, `websocket.OwnedRooms` or
@@ -1397,9 +1493,10 @@ and additive; see [assets and SPA routing](guides/http-assets.md).
 | Generator ownership/journal format | Use its existing versioned decoder and recovery rules. Keep manifests with owned output; never overwrite unknown ownership. |
 | Public contract manifest/OpenAPI/TypeScript | Export from the registered descriptors, regenerate adapters together, and validate old/new clients against the server. Strict decoders can reject additive fields. Generated TypeScript clients decode responses and events tolerantly by default (`strictResponses`/`strictEvents` restore strict decoding); schema names no longer carry hash suffixes, so regenerate clients and update imports of renamed types together. |
 | Standalone JSON Schema | Additive: `openapi.JSONSchema` renders one `contract.Schema` as a Draft 2020-12 JSON Schema document with reachable `$defs` and validates declared label keys through the shared `label-untranslated` rule without embedding catalog definitions. Existing manifest, OpenAPI and TypeScript outputs are unchanged. |
-| WebSocket protocol | Retain the declared protocol version and frozen transport fixtures. A version change requires explicit negotiation/migration; do not silently reinterpret messages. Handshake tickets are an additive opt-in: `foundry.v1` frames are unchanged, the exported protocol description gains `ticket_subprotocol_prefix`, and hubs without `WithTickets` reject a ticket with 401. Ticket issuance needs the token migration `000004_create_tickets`. |
+| WebSocket protocol | Retain the declared protocol version and frozen transport fixtures. A version change requires explicit negotiation/migration; do not silently reinterpret messages. Handshake tickets are an additive opt-in: frames are unchanged by them, the exported protocol description gains `ticket_subprotocol_prefix`, and hubs without `WithTickets` reject a ticket with 401. Ticket issuance needs the token migration `000004_create_tickets`. |
 | Job payload `Version` | Keep handlers for retained producer versions until queued, delayed, retried and workflow work has drained or been deliberately migrated. |
 | Job envelope transport version | Format 3 (`jobs.CurrentEnvelopeVersion`) is the only accepted and emitted format; trace is optional. Convert v0.22.x format-1/2 data in queues, workflows, outbox rows and failed-job archives before activating v0.23.0. See [envelope activation requirements](guides/job-trace-rollout.md). |
+| WebSocket history layout | An application with a channel that declares history stores per-scope history in Redis layout 2; layout 2 and the previous layout refuse each other without writing (the new release reports `PolicyConflict` naming the layout; the previous release fails its calls with `fault.Invalid`, message `stored Redis WebSocket state is corrupt`, although nothing is corrupt and nothing is written, so do not repair it), so deploy under a new realtime namespace or wait for the old metadata to expire. An application without such a channel keeps its previous layout. See [resumable subscriptions](#resumable-realtime-subscriptions--protocol-2-manifest-14). |
 | WebSocket cluster policy | The namespace policy fingerprint includes cluster limits such as `MaxConnections` (default now 65,536). During a rolling upgrade, pin the previous value on new processes or deploy the new release under a new realtime namespace; mixed fingerprints are rejected as `PolicyConflict`. Fan-out envelopes stay readable by earlier releases: excluding the sender (`RelayToOthers`, `ExceptConnection` of a local connection) adds no envelope field. Excluding a connection on another instance does, and earlier releases stop their hub on such an envelope, so `ClusterConfig.ExcludeRemoteConnections` stays off (such publications fail with `fault.Invalid`) until every instance runs this release; alternatively deploy under a new namespace. This release drops a single envelope it cannot read instead of stopping. |
 | Redis cache entries | Tagged cache payloads store their snapshot fingerprint. Entries written by an earlier release are misses that the next write replaces; for a rolling upgrade shared by old and new processes, deploy the new release under a new cache namespace. |
 | Redis rate-limit buckets | Fixed windows start at a per-key phase. Retired version-1 buckets are rejected without writes or automatic replacement. Use a new rate-limit namespace when old and new processes overlap; `Clear` is the explicit repair path for an owned address. See [Redis bucket validation and repair](guides/rate-limiting.md#redis-authority) and [typed namespaces](guides/rate-limiting.md). |

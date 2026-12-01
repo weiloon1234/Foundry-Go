@@ -28,6 +28,8 @@ The referenced descriptors are declared once in Go and contribute to the shared 
 
 Define a versioned JSON text-frame envelope with explicit action, request ID, channel, optional room, event and payload. Actions cover subscribe, unsubscribe and typed client messages. Server envelopes cover subscription results, events, acknowledgements and stable errors. Validate version, identifiers and payload size before dispatch.
 
+The protocol is version 2 (`foundry.v2`). A channel that declares history lets a client resume: `subscribe` may carry `resume`, the id of the last event of its scope the client processed, and `subscribed` always carries a `status` (`fresh`, `resumed` or `resync`) and, on a channel with history, a `head`. A `resync` frame tells an established subscription that continuity cannot be proven. A client never sees a cursor, counter or epoch. The server side of retention, ordering and loss is owned by [15](15-websocket-distributed-behavior.md); the typed client handle that owns the safe resume position is part of the generated TypeScript runtime ([guide](../docs/guides/client-contracts.md#recipe-realtime-resume)).
+
 Public channels require no credential but still validate payloads and limits. Private channels require a typed guard and authorization. User-scoped rooms enforce identity ownership; a matching guard alone does not grant access to every room. Presence channels expose an explicitly declared safe member DTO, never the full auth model.
 
 Channel-wide publication reaches all subscribers in that channel. Room publication reaches only that room's subscriptions. Make this routing rule explicit in tests and client documentation.
@@ -51,7 +53,7 @@ Compile-test wrong room/event/payload types. Protocol-test malformed frames, uns
 ## Current implementation and source review
 
 The [guide](../docs/guides/websocket.md) documents the concrete typed API and
-version-one protocol. Milestone 14 implementation, test sources, independent
+protocol (frames are version 2 since the resumable-subscriptions change). Milestone 14 implementation, test sources, independent
 consumer examples and documentation preceded compilation/testing. Native
 acceptance and final-source verification passed on 2026-09-16.
 
@@ -72,7 +74,7 @@ framework access policy. Distributed behavior remains in milestone 15.
 | Rust capability | Go implementation |
 | --- | --- |
 | Typed channel/event descriptions | Nominal owner, room, subject and payload types; same descriptors own runtime metadata |
-| Subscribe/message/unsubscribe envelopes | Strict version 1 JSON text frames and required `foundry.v1` subprotocol |
+| Subscribe/message/unsubscribe envelopes | Strict version 2 JSON text frames and required `foundry.v2` subprotocol; `resume`, `status`, `head` and `resync` for channels with history |
 | Server publication and rooms | Exact-room publication; channel-wide fan-out deduplicated per connection |
 | Guards and channel authorizers | Fresh typed auth scope per operation; payload-aware incoming event policy |
 | User/notification room ownership | `OwnedRooms` requires the verified stored key and forbids whole-channel subscriptions |
@@ -87,7 +89,7 @@ and checksums align. Foundry owns protocol and feature behavior.
 
 Deliberate boundaries: there is no Rust wire compatibility, query credential flow,
 implicit authorization from attribution, persistence-model payload exposure,
-exactly-once delivery or durable reconnect cursor. Live Redis distribution,
+exactly-once delivery or an event log that survives arbitrary downtime (resumable subscriptions are bounded by retention, see 15). Live Redis distribution,
 heartbeat/rate enforcement, proactive revocation, replay and graceful bounded
 write drain remain milestone 15; notification delivery integration belongs to 17.
 

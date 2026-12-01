@@ -48,6 +48,20 @@ type RealtimeConnectionSettingsClusterConfigKeySet struct {
 	// Excluding a connection of this instance (RelayToOthers) never needs it.
 	//
 	ExcludeRemoteConnections config.Key[RealtimeConnectionSettings, bool]
+	// MaxHistoryScopes selects cluster.max_history_scopes. Set accepts int.
+	//
+	// MaxHistoryScopes caps the scopes (a channel's rooms and its whole-channel
+	// scope) that retain history, per channel. It is an argument of each
+	// publication and not part of the pinned policy, so raising it needs no
+	// cutover; each publisher enforces its own value.
+	//
+	MaxHistoryScopes config.Key[RealtimeConnectionSettings, int]
+	// MaxHistoryBytes selects cluster.max_history_bytes. Set accepts int64.
+	//
+	// MaxHistoryBytes is the namespace budget of every channel's retained
+	// history. Construction refuses a registry whose worst case exceeds it.
+	//
+	MaxHistoryBytes config.Key[RealtimeConnectionSettings, int64]
 }
 
 // RealtimeConnectionSettingsClusterNamespaceConfigKeySet exposes compiler-checked configuration overrides.
@@ -102,6 +116,8 @@ var foundryRealtimeConnectionSettingsConfigKeys = sync.OnceValue(func() Realtime
 			},
 			RetainConnectionsOnGap:   config.Scalar[RealtimeConnectionSettings, bool]("cluster.retain_connections_on_gap", func(settings *RealtimeConnectionSettings) *bool { return &settings.Cluster.RetainConnectionsOnGap }),
 			ExcludeRemoteConnections: config.Scalar[RealtimeConnectionSettings, bool]("cluster.exclude_remote_connections", func(settings *RealtimeConnectionSettings) *bool { return &settings.Cluster.ExcludeRemoteConnections }),
+			MaxHistoryScopes:         config.Scalar[RealtimeConnectionSettings, int]("cluster.max_history_scopes", func(settings *RealtimeConnectionSettings) *int { return &settings.Cluster.MaxHistoryScopes }),
+			MaxHistoryBytes:          config.Scalar[RealtimeConnectionSettings, int64]("cluster.max_history_bytes", func(settings *RealtimeConnectionSettings) *int64 { return &settings.Cluster.MaxHistoryBytes }),
 		},
 	}
 })
@@ -124,5 +140,7 @@ func RealtimeConnectionSettingsConfigSchema() (*config.Schema[RealtimeConnection
 		keys1.Cluster.Buffer.Channels,
 		keys1.Cluster.RetainConnectionsOnGap,
 		keys1.Cluster.ExcludeRemoteConnections,
+		keys1.Cluster.MaxHistoryScopes,
+		keys1.Cluster.MaxHistoryBytes,
 	)
 }

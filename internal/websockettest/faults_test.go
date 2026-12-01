@@ -28,7 +28,8 @@ import (
 // fault injection, for cluster failure paths that need no Redis. It keeps the
 // Redis script's membership semantics that these tests rely on: a presence
 // change advances the revision and a differing re-join is a membership
-// conflict. Quotas, lease expiry and replay are not modelled.
+// conflict. Quotas and lease expiry are not modelled; history is (see
+// fake_history_test.go).
 type fakeCluster struct {
 	*memory.Backend
 	mu        sync.Mutex
@@ -42,6 +43,10 @@ type fakeCluster struct {
 	topic     pubsub.Channel
 	lose      chan struct{}
 	exit      chan struct{}
+	// keys records the cluster key of every check; the history state and its
+	// fault hooks live in fake_history_test.go.
+	keys []ws.ClusterKey
+	history
 }
 
 func newFakeCluster(t *testing.T) *fakeCluster {
@@ -50,7 +55,7 @@ func newFakeCluster(t *testing.T) *fakeCluster {
 	must(t, err)
 	t.Cleanup(func() { _ = backend.Close() })
 	return &fakeCluster{Backend: backend, owners: make(map[ws.ConnectionID]ws.InstanceID), members: make(map[ws.ConnectionID]map[ws.Scope]ws.ClusterMembership),
-		failures: make(map[string][]error), blocked: make(map[string]int), calls: make(map[string][]time.Time), lose: make(chan struct{}, 1), exit: make(chan struct{}, 1)}
+		failures: make(map[string][]error), blocked: make(map[string]int), calls: make(map[string][]time.Time), lose: make(chan struct{}, 1), exit: make(chan struct{}, 1), history: newHistory()}
 }
 
 // fail queues errors returned by the next calls of op.
@@ -117,7 +122,10 @@ func (f *fakeCluster) snapshotLocked(scope ws.Scope) ws.PresenceSnapshot {
 	return snapshot
 }
 
-func (f *fakeCluster) WebSocketCheck(ctx context.Context, _ ws.ClusterKey) error {
+func (f *fakeCluster) WebSocketCheck(ctx context.Context, key ws.ClusterKey) error {
+	f.mu.Lock()
+	f.keys = append(f.keys, key)
+	f.mu.Unlock()
 	return f.enter(ctx, "check")
 }
 func (f *fakeCluster) WebSocketOpen(ctx context.Context, _ ws.ClusterKey, instance ws.InstanceID, id ws.ConnectionID) error {
@@ -196,12 +204,6 @@ func (f *fakeCluster) WebSocketMembers(ctx context.Context, _ ws.ClusterKey, sco
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.snapshotLocked(scope), nil
-}
-func (f *fakeCluster) WebSocketAppend(ctx context.Context, _ ws.ClusterKey, _ ws.ChannelID, _ ws.ReplayConfig, _ []byte) error {
-	return f.enter(ctx, "append")
-}
-func (f *fakeCluster) WebSocketHistory(ctx context.Context, _ ws.ClusterKey, _ ws.ChannelID, _ ws.ReplayConfig) ([][]byte, error) {
-	return nil, f.enter(ctx, "history")
 }
 
 // Publish records every fan-out envelope for wire assertions.

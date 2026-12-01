@@ -19,9 +19,10 @@ import (
 	"github.com/weiloon1234/Foundry-Go/websocket"
 )
 
-// Version 13 adds optional required_scopes on realtime channels. Earlier
-// formats must be regenerated; older readers reject unsupported versions.
-const Version = 13
+// Version 14 carries realtime protocol 2 (resume, subscription statuses and the
+// resync response). Earlier formats must be regenerated; older readers reject
+// unsupported versions.
+const Version = 14
 const MaxBytes = 16 << 20
 const MaxOperations = 4096
 

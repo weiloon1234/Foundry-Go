@@ -1,5 +1,5 @@
 {
-  "version": 13,
+  "version": 14,
   "types": [
     {
       "id": "[]contract.Issue",
@@ -6177,8 +6177,8 @@
   ],
   "realtime": {
     "protocol": {
-      "version": 1,
-      "subprotocol": "foundry.v1",
+      "version": 2,
+      "subprotocol": "foundry.v2",
       "ticket_subprotocol_prefix": "foundry.ticket.",
       "max_room_bytes": 512,
       "max_replay_messages": 1024,
@@ -6196,7 +6196,8 @@
         "event": "event",
         "presence_joined": "presence_joined",
         "presence_left": "presence_left",
-        "presence_updated": "presence_updated"
+        "presence_updated": "presence_updated",
+        "resync": "resync"
       },
       "codes": [
         "malformed",
@@ -6215,6 +6216,11 @@
         "stopping",
         "rate_limited",
         "unavailable"
+      ],
+      "subscription_statuses": [
+        "fresh",
+        "resumed",
+        "resync"
       ]
     },
     "limits": {

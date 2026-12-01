@@ -31,12 +31,20 @@ type ClusterConfig struct {
 	// once every instance in the namespace runs a release that has it.
 	// Excluding a connection of this instance (RelayToOthers) never needs it.
 	ExcludeRemoteConnections bool
+	// MaxHistoryScopes caps the scopes (a channel's rooms and its whole-channel
+	// scope) that retain history, per channel. It is an argument of each
+	// publication and not part of the pinned policy, so raising it needs no
+	// cutover; each publisher enforces its own value.
+	MaxHistoryScopes int
+	// MaxHistoryBytes is the namespace budget of every channel's retained
+	// history. Construction refuses a registry whose worst case exceeds it.
+	MaxHistoryBytes int64
 }
 
 // DefaultClusterConfig returns default connection, lease, timeout and
 // subscription-buffer bounds for namespace.
 func DefaultClusterConfig(namespace keyspace.Namespace) ClusterConfig {
-	return ClusterConfig{Namespace: namespace, MaxConnections: 65536, MaxConnectionsPerSubject: 8, ConnectionTTL: 30 * time.Second, OperationTimeout: 5 * time.Second, Buffer: pubsub.Limits{Messages: 4096, Bytes: 32 << 20, PayloadBytes: 128 << 10, Channels: 1}}
+	return ClusterConfig{Namespace: namespace, MaxConnections: 65536, MaxConnectionsPerSubject: 8, ConnectionTTL: 30 * time.Second, OperationTimeout: 5 * time.Second, Buffer: pubsub.Limits{Messages: 4096, Bytes: 32 << 20, PayloadBytes: 128 << 10, Channels: 1}, MaxHistoryScopes: DefaultMaxHistoryScopes, MaxHistoryBytes: DefaultMaxHistoryBytes}
 }
 
 // Validate checks the namespace, connection and lease bounds, operation timeout and
@@ -48,5 +56,16 @@ func (c ClusterConfig) Validate() error {
 	if c.MaxConnections < 1 || c.MaxConnections > 1<<20 || c.MaxConnectionsPerSubject < 1 || c.MaxConnectionsPerSubject > c.MaxConnections || c.ConnectionTTL < 100*time.Millisecond || c.ConnectionTTL > 5*time.Minute || c.ConnectionTTL%time.Millisecond != 0 || c.OperationTimeout < time.Millisecond || c.OperationTimeout > c.ConnectionTTL/2 {
 		return safeerror.NewFault(fault.Invalid, "invalid WebSocket distributed bounds")
 	}
+	if err := validateHistoryLimits(c.MaxHistoryScopes, c.MaxHistoryBytes); err != nil {
+		return err
+	}
 	return c.Buffer.Validate()
+}
+
+// clusterScopeBytes is the worst case one scope holds in the authority: the
+// encoded frames, and an estimate of 512 bytes per message for the two sorted-set
+// members and the hash field, and 1 KiB per scope. It is an upper-bound estimate
+// that the adapter's measurements confirm.
+func clusterScopeBytes(replay ReplayConfig) int64 {
+	return int64(replay.Bytes) + 512*int64(replay.Messages) + 1024
 }

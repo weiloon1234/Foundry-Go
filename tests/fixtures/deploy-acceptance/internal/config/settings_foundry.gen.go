@@ -617,8 +617,21 @@ type SettingsAppRealtimeConfigConfigKeySet struct {
 	MaxConnectionsPerSubject config.Key[Settings, int]
 	// DeduplicationEntries selects app.realtime.config.deduplication_entries. Set accepts int.
 	DeduplicationEntries config.Key[Settings, int]
-	MessageRate          SettingsAppRealtimeConfigMessageRateConfigKeySet
-	Payload              SettingsAppRealtimeConfigPayloadConfigKeySet
+	// MaxHistoryScopes selects app.realtime.config.max_history_scopes. Set accepts int.
+	//
+	// MaxHistoryScopes caps the scopes (a channel's rooms and its whole-channel
+	// scope) that retain history, per channel. A scope created beyond it evicts
+	// the scope whose newest event expires first.
+	//
+	MaxHistoryScopes config.Key[Settings, int]
+	// MaxHistoryBytes selects app.realtime.config.max_history_bytes. Set accepts int64.
+	//
+	// MaxHistoryBytes is the budget of every channel's retained history.
+	// Construction refuses a registry whose worst case exceeds it.
+	//
+	MaxHistoryBytes config.Key[Settings, int64]
+	MessageRate     SettingsAppRealtimeConfigMessageRateConfigKeySet
+	Payload         SettingsAppRealtimeConfigPayloadConfigKeySet
 	// AdditionalOrigins selects app.realtime.config.additional_origins. Set accepts []http.Origin.
 	//
 	// AdditionalOrigins are exact HTTP(S) origins, never wildcard patterns.
@@ -2610,6 +2623,8 @@ var foundrySettingsConfigKeys = sync.OnceValue(func() SettingsConfigKeySet {
 					MaxConnectionsPerIP:      config.Scalar[Settings, int]("app.realtime.config.max_connections_per_ip", func(settings *Settings) *int { return &settings.App.Realtime.Config.MaxConnectionsPerIP }),
 					MaxConnectionsPerSubject: config.Scalar[Settings, int]("app.realtime.config.max_connections_per_subject", func(settings *Settings) *int { return &settings.App.Realtime.Config.MaxConnectionsPerSubject }),
 					DeduplicationEntries:     config.Scalar[Settings, int]("app.realtime.config.deduplication_entries", func(settings *Settings) *int { return &settings.App.Realtime.Config.DeduplicationEntries }),
+					MaxHistoryScopes:         config.Scalar[Settings, int]("app.realtime.config.max_history_scopes", func(settings *Settings) *int { return &settings.App.Realtime.Config.MaxHistoryScopes }),
+					MaxHistoryBytes:          config.Scalar[Settings, int64]("app.realtime.config.max_history_bytes", func(settings *Settings) *int64 { return &settings.App.Realtime.Config.MaxHistoryBytes }),
 					MessageRate: SettingsAppRealtimeConfigMessageRateConfigKeySet{
 						Requests: config.Scalar[Settings, uint32]("app.realtime.config.message_rate.requests", func(settings *Settings) *uint32 { return &settings.App.Realtime.Config.MessageRate.Requests }),
 						Window:   config.Duration[Settings]("app.realtime.config.message_rate.window", func(settings *Settings) *time.Duration { return &settings.App.Realtime.Config.MessageRate.Window }),
@@ -3379,6 +3394,8 @@ func SettingsConfigSchema() (*config.Schema[Settings], error) {
 		keys.App.Realtime.Config.MaxConnectionsPerIP,
 		keys.App.Realtime.Config.MaxConnectionsPerSubject,
 		keys.App.Realtime.Config.DeduplicationEntries,
+		keys.App.Realtime.Config.MaxHistoryScopes,
+		keys.App.Realtime.Config.MaxHistoryBytes,
 		keys.App.Realtime.Config.MessageRate.Requests,
 		keys.App.Realtime.Config.MessageRate.Window,
 		keys.App.Realtime.Config.Payload.Bytes,

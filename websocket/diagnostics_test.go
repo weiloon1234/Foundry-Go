@@ -63,7 +63,7 @@ func TestWebSocketPipelineDiagnosticsSurviveContainment(t *testing.T) {
 			return err
 		}},
 		{"version", "unsupported_version", UnsupportedVersion, false, func() error {
-			_, err := DecodeRequest([]byte(`{"v":2,"action":"subscribe","id":"request","channel":"chat"}`), 1024)
+			_, err := DecodeRequest([]byte(`{"v":1,"action":"subscribe","id":"request","channel":"chat"}`), 1024)
 			return err
 		}},
 		{"readiness", "stopping", Stopping, false, func() error {
