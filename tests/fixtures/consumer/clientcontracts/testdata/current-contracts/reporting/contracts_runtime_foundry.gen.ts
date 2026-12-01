@@ -2,7 +2,7 @@
 // Shared runtime of the generated client entries in this directory. Import an
 // entry module; this module's exports are not a stable API.
 
-export const manifestVersion = 13 as const;
+export const manifestVersion = 14 as const;
 const runtimePolicy: RuntimePolicy = { maxDepth: 64, decimalDigits: 4096, metadataBytes: 16777216, messageBytes: 65536, maxMessages: 10000, semanticBytes: 128, requestHeaderBytes: "\t !\"#$%\u0026'()*+,-./0123456789:;\u003c=\u003e?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~" };
 const semanticPattern = /* @__PURE__ */ new RegExp("^[a-z0-9][a-z0-9_.-]*$");
 const idempotencyKeyPattern = "^[A-Za-z0-9._:-]{16,256}$";
@@ -939,8 +939,8 @@ interface RealtimeChannel { readonly id: string; readonly name: string; readonly
 interface RealtimeDescription {
   readonly protocol: { readonly version: number; readonly subprotocol: string; readonly ticket_subprotocol_prefix: string; readonly max_room_bytes: number; readonly max_replay_messages: number;
     readonly actions: { readonly subscribe: string; readonly unsubscribe: string; readonly message: string };
-    readonly responses: { readonly subscribed: string; readonly unsubscribed: string; readonly acknowledged: string; readonly accepted: string; readonly error: string; readonly event: string; readonly presence_joined: string; readonly presence_left: string; readonly presence_updated: string };
-    readonly codes: readonly string[] };
+    readonly responses: { readonly subscribed: string; readonly unsubscribed: string; readonly acknowledged: string; readonly accepted: string; readonly error: string; readonly event: string; readonly presence_joined: string; readonly presence_left: string; readonly presence_updated: string; readonly resync: string };
+    readonly codes: readonly string[]; readonly subscription_statuses: readonly string[] };
   readonly limits: { readonly subscriptions: number; readonly frame_bytes: number; readonly presence_members: number; readonly member_bytes: number; readonly deduplication_entries: number; readonly operation_ms: number; readonly inbound_queue: number; readonly message_rate: { readonly requests: number; readonly window_ms: number }; readonly payload: JSONLimits };
   readonly channels: readonly RealtimeChannel[];
 }

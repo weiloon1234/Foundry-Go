@@ -38,6 +38,7 @@ const realtime = live.createRealtime({ protocol: native.protocol, send: text => 
   return () => { native.removeEventListener("message", message); native.removeEventListener("close", close); };
 } });
 const room = realtime.channels.updates("7");
-assert.deepEqual(await room.subscribe(), []);
+const joined = await room.subscribe();
+assert.equal(joined.status, "fresh"); assert.deepEqual(joined.members, []);
 await room.unsubscribe(); room.dispose(); realtime.close();
 console.log("surface clients ok");

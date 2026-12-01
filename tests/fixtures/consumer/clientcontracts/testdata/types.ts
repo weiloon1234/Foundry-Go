@@ -133,10 +133,35 @@ export function typedConsumer(): void {
   // @ts-expect-error Cursor pagination cannot accept an offset page number.
   void api.membersSecureCursor({ query: { page: "1" } });
   const channel = realtime.channels.updates("7");
+  // @ts-expect-error A handler on a channel with history returns a promise that covers its work.
   channel.on.updated(value => { const large: string = value.large; void large; });
-  channel.on.updated(async value => { const exact: string = value.exact; void exact; });
+  channel.on.updated(async (value, info) => { const exact: string = value.exact; const aborted: boolean = info.signal.aborted; void [exact, aborted]; });
   void channel.publish.relay(payload, { onAccepted: () => {} });
   void realtime.channels.accounts("7").subscribe();
+  const resumed: Promise<sdk.ResumableSubscribeResult<never>> = channel.subscribe({ resume: channel.position ?? ("" as sdk.ResumePosition) });
+  void channel.subscribe({ replay: 2 });
+  const statuses: Promise<sdk.SubscriptionStatus> = channel.subscribe().then(result => result.status);
+  const heads: Promise<string | undefined> = channel.subscribe().then(result => result.head);
+  const token: Promise<sdk.SyncToken> = channel.syncToken({ timeout: 1000 });
+  void [resumed, statuses, heads, token, channel.isSynced, channel.settled(), channel.synced, channel.onUnsynced];
+  // @ts-expect-error A position is the handle's, not a plain string.
+  void channel.subscribe({ resume: "0193fd8c-2075-7000-8000-000000000042" });
+  // @ts-expect-error A subscribe either replays or resumes.
+  void channel.subscribe({ replay: 1, resume: "" as sdk.ResumePosition });
+  // @ts-expect-error A sync token is minted by the handle only.
+  void channel.synced({} as { readonly token: true });
+  const owned = realtime.channels.accounts("7");
+  // @ts-expect-error A channel without history has no replay.
+  void owned.subscribe({ replay: 1 });
+  // @ts-expect-error A channel without history has no resume.
+  void owned.subscribe({ resume: "" as sdk.ResumePosition });
+  // @ts-expect-error A channel without history has no position.
+  void owned.position;
+  // @ts-expect-error A channel without history has no sync token.
+  void owned.syncToken;
+  // @ts-expect-error The follower runs a channel with history only.
+  void sdk.followRealtime({ open: async () => realtime, channel: (live: sdk.Realtime) => live.channels.accounts("7"), attach: () => {}, load: async () => {}, signal: new AbortController().signal });
+  void sdk.followRealtime({ open: async () => realtime, channel: (live: sdk.Realtime) => live.channels.updates("7"), attach: handle => { handle.on.updated(async () => {}); }, load: async () => {}, signal: new AbortController().signal });
 
   // @ts-expect-error Wide integers cannot be JS numbers.
   void api.itemsEcho({ path: { key: 9223372036854775807 }, body: payload });

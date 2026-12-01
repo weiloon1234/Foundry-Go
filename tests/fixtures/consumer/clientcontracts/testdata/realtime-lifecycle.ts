@@ -40,6 +40,7 @@ export async function withUpdatesRoom(
   const off = room.on.updated(render);
   try {
     await room.subscribe({ replay: 4 });
+    room.synced(await room.syncToken());
     await use(room);
     await room.unsubscribe();
     room.dispose();
@@ -60,6 +61,61 @@ export async function publishUpdate(
   await room.publish.relay(payload, { onAccepted });
 }
 // doc-example:end realtime-room
+
+// doc-example:begin realtime-follow
+export function keepUpdatesSynced(
+  url: string,
+  roomID: sdk.Int64,
+  issueTicket: (signal: AbortSignal) => Promise<string>,
+  refetch: (signal: AbortSignal) => Promise<void>,
+  apply: Parameters<ReturnType<sdk.Realtime["channels"]["updates"]>["on"]["updated"]>[0],
+  onError: (error: Error) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  return sdk.followRealtime({
+    signal,
+    onError,
+    load: refetch,
+    open: async (attempt) => {
+      const transport = await openBrowserSocket(url, await issueTicket(attempt), attempt);
+      try {
+        return sdk.createRealtime(transport, { onError });
+      } catch (error) {
+        transport.close();
+        throw error;
+      }
+    },
+    channel: (realtime) => realtime.channels.updates(roomID),
+    attach: (room) => {
+      room.on.updated(apply);
+    },
+  });
+}
+// doc-example:end realtime-follow
+
+// doc-example:begin realtime-manual-resume
+export async function syncUpdatesOnce(
+  room: Updates,
+  resume: sdk.ResumePosition | undefined,
+  load: (signal: AbortSignal) => Promise<void>,
+  onUnsynced: (reason: sdk.UnsyncedReason) => void,
+  signal: AbortSignal,
+): Promise<sdk.SubscriptionStatus> {
+  const off = room.onUnsynced(onUnsynced);
+  try {
+    const answer = await room.subscribe(resume === undefined ? { replay: 0, signal } : { resume, signal });
+    if (answer.status !== "resumed") {
+      const token = await room.syncToken({ signal });
+      await load(signal);
+      room.synced(token);
+    }
+    return answer.status;
+  } catch (error) {
+    off();
+    throw error;
+  }
+}
+// doc-example:end realtime-manual-resume
 
 // doc-example:begin browser-realtime-transport
 async function openBrowserSocket(
