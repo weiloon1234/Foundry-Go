@@ -331,17 +331,10 @@ these counts are not packet-level network measurements. Outer transaction reside
 bounds the claim row's lock lifetime and includes waiting and callback work; it is
 not an isolated PostgreSQL lock timer.
 
-Three native local PostgreSQL samples (300 iterations each, Apple M4 Max, warm
-build cache) measured the following medians for one business INSERT and a 15-byte
-core result. These are runner microbenchmarks. They ran while other builds shared
-the machine, so compare the deterministic command counts and allocations rather
-than wall time:
-
-| Mode | Time per iteration | Allocated bytes | Allocations | SQL commands/request | Transaction residence/request |
-| --- | --- | --- | --- | --- | --- |
-| New operation | 1.325 ms | 99,954 | 1,601 | 13 | 1,306 microseconds |
-| Replay | 0.736 ms | 71,395 | 1,121 | 7 | 721.1 microseconds |
-| Contended pair | 4.335 ms | 172,527 | 2,737 | 10 | 3,158 microseconds |
+`BenchmarkIdempotentPostgres` (`idempotency/benchmark_postgres_test.go`, needs the
+private PostgreSQL test configuration) is a runner microbenchmark of the new,
+replay and contended modes for one business INSERT and a 15-byte core result.
+Compare its deterministic command counts and allocations rather than wall time.
 
 The contended iteration contains two requests and a deliberate one-millisecond
 winner hold. Samples use fresh key namespaces so repeats never mislabel replays

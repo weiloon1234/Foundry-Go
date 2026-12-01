@@ -1,8 +1,4 @@
-# Consumer startup acceptance
-
-Recorded results: all five milestones, C01–C05, were accepted. C05 passed its pre-audit native gate
-in 534.1 seconds and its final post-audit gate in 494.9 seconds, then passed private
-packaging, native measurements, command signal checks and security review.
+# Configured consumer profile
 
 <a id="agent-entry"></a>
 ## Agent entry
@@ -67,25 +63,44 @@ is no runtime Go config execution or model-directory scan. Store configuration
 and shared services in constructor fields; use `context.Context` for cancellation
 and attribution and concrete actor arguments for authenticated handlers.
 
-## Proof matrix
+## What the profile's tests exercise
 
-| Requirement | Current source and evidence |
-| --- | --- |
-| Single typed config schema | Generator config fixtures and `startupconfig` consumer |
-| Named/default identity and isolation | Infrastructure tests, configured profile identity test |
-| PostgreSQL-only database | Infrastructure database settings and existing `database/postgres` adapter |
-| Four cache backends with unchanged domain code | [Switch regression](../../tests/fixtures/consumer/configuredprofile/backend_switch_test.go), shared cache backend contracts and C02 native evidence |
-| Local/S3/R2 selection | Same switch regression: local read/write and real cloud signing; [storage certification](storage.md) retains its recorded live-provider scope |
-| Minimal typed web bootstrap | Compact profile plus PostgreSQL/auth/upload bootstrap fixture |
-| Model-specific actors and browser CSRF | Bootstrap persistent test, C03/C04 compiler failures and HTTP regressions |
-| Supporting services and one selected kernel | Jobs/events/scheduler/realtime and manager fixtures |
-| Constructor-safe audit dependency | [Scope regression](../../tests/fixtures/consumer/configuredprofile/audit_scope_test.go), exact pool, restored schema and business rollback |
-| Ownership and independent applications | C02/C03/C04 startup rollback, shutdown, borrowed resource and race checks |
-| IDE completion and compiler rejection | Real gopls probes and independent batched negative compiler cases in the full gate |
-| Generated output and onboarding | Full generation/docs checks and both runnable consumer commands |
-| Private module boundaries | Format-2 private candidate, three canonical module archives, independent module cache, no local replacements and both linked commands passed |
-| Native resource/runtime cost | [Three-profile measurements](developer-resource-measurements.md#consumer-startup-c05-native-results) and three samples of each runtime benchmark passed |
-| Complete post-verification re-audit | Whole-change review, batched improvements and final 494.9-second native gate passed |
+The tests under
+[configuredprofile](../../tests/fixtures/consumer/configuredprofile) state what the
+configured profile keeps:
+
+- `TestConfiguredProfileHTTP` and `TestConfiguredProfileNamesAndDefaults`
+  ([profile_test.go](../../tests/fixtures/consumer/configuredprofile/profile_test.go)):
+  the profile builds and serves a loopback request; the default cache is the
+  same instance as `Primary`, the named `Reports` cache is independent with no
+  value leaking between them, and an unknown name does not fall back.
+- `TestCacheDriverSwitchKeepsTypedConsumer` and
+  `TestStorageDriverSwitchKeepsNamedConsumerAndCredentialRouting`
+  ([backend_switch_test.go](../../tests/fixtures/consumer/configuredprofile/backend_switch_test.go)):
+  switching the cache backend leaves the typed consumer code unchanged, and
+  local/S3/R2 storage selection keeps the named consumer and its credential routing.
+- `TestAuditScopeSurvivesConstructorAndKeepsBusinessTransaction`
+  ([audit_scope_test.go](../../tests/fixtures/consumer/configuredprofile/audit_scope_test.go)):
+  the audit dependency keeps its scope across the constructor and the business
+  transaction.
+- `TestConfiguredApplicationTimeZones` and
+  `TestInvalidApplicationTimeZoneFailsBeforeResourceAcquisition`
+  ([timezone_test.go](../../tests/fixtures/consumer/configuredprofile/timezone_test.go)):
+  the application time zone is configurable, and an invalid one (`Local`,
+  `Invalid/Zone`, `+24:00`) fails before any resource is acquired.
+- `TestConfiguredLocaleAutomaticallyPresentsValidation`
+  ([localization_test.go](../../tests/fixtures/consumer/configuredprofile/localization_test.go)):
+  with locales enabled, a validation failure is presented in the configured locale.
+- `TestConfiguredLogRotation` and `TestGeneratedLogRotationOverrides`
+  ([logging_test.go](../../tests/fixtures/consumer/configuredprofile/logging_test.go)):
+  typed rotation settings load from TOML and the generated config overrides, the
+  configured retention is enforced, and rotated output keeps its bounds and
+  redaction without splitting a structured record.
+- `TestConfiguredMaintenanceScheduleRunsDeclaredPruning`
+  ([maintenance_test.go](../../tests/fixtures/consumer/configuredprofile/maintenance_test.go)):
+  the configured maintenance schedule runs declared pruning.
+- `TestSmokePreservesFailureJoinedToCancellation` (profile_test.go): a cleanup
+  failure joined to cancellation is preserved by the smoke run.
 
 ## Measurement interpretation
 
@@ -103,35 +118,7 @@ recorder harness. `BenchmarkHTTPRoundTrip` includes the real kernel, HTTP client
 loopback transport and response draining. Neither isolated microbenchmark is a
 production throughput or tail-latency guarantee.
 
-Follow the existing [native measurement method](developer-resource-measurements.md).
+Follow the [native measurement method](developer-resource-measurements.md).
 Cold means an empty dedicated Go/gopls cache after dependency setup, not a flushed
-OS cache. Retain native RSS samples, repeated editor/runtime results, source hashes,
-known background-work limitations and historical comparisons. The final [C05 results](developer-resource-measurements.md#consumer-startup-c05-native-results)
-include build/import costs as well as request measurements.
-
-## Final acceptance boundaries
-
-The runtime benchmark median was 333.2 µs for Build/provider Start/Shutdown with
-two memory caches and prepared HTTP routes; it excludes listener startup.
-Equivalent direct/configured handler medians were 6.354/6.344 µs with 74 allocations,
-including the test response recorder. Real loopback HTTP, including the client,
-measured 47.435 µs. Default/named selection measured 91.53/90.51 ns with no allocations.
-Constructors retain handles for requests rather than repeating selection.
-
-The configured profile's cold build was 20.95 seconds versus 3.54 seconds for the
-ordinary model-only profile. This is the concrete import/build tradeoff of full
-assembly, not an equivalent-capability comparison. Full fixture cold build was
-66.22 seconds; ordinary/configured/full schema-edit rebuilds were 1.20/4.97/5.24 seconds.
-
-The packaged framework and full consumer scanner reported no affected packages
-or functions. Both retained the existing module-only
-[OpenPGP advisory](https://vuln.go.dev/ID/GO-2026-5932.json); none of its packages is
-imported by the measured profiles. Database timestamp and exact results are in
-native evidence. External module versions and license/notice hashes match the
-accepted foundation. These source scans do not guarantee absence of unknown issues.
-
-Cloud switching adds SDK signing proof with inert credentials, local I/O and
-existing provider protocol coverage. It does not claim a new live S3/R2 account
-certification or external email delivery. Native PostgreSQL and Redis tests use
-existing services and isolated data. No automatic migration, database reset,
-source commit, push, merge or publication was performed.
+OS cache. Retain native RSS samples, repeated editor/runtime results, source hashes
+and known background-work limitations alongside any figure.

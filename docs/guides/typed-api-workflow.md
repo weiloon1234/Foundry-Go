@@ -79,33 +79,11 @@ production pruning are part of acceptance.
 
 ## Measured local cost
 
-Three native packaged-consumer samples on an Apple M4 Max measured medians of
-1.953 ms for a new submission and 0.964 ms for replay. They include the real HTTP
-client/server, nested binding and policy, PostgreSQL, typed response processing,
-and managed publisher/receiver activity. Median process-wide allocations were
-436,624 bytes / 6,608 allocations for new work and 173,992 bytes / 2,553 allocations
-for replay; asynchronous publisher activity contributes to those totals. The
-response was 160 bytes. These are local measurements, not deployment latency claims.
-
-| Native private candidate profile | Ordinary model consumer | Integrated workflow |
-| --- | ---: | ---: |
-| Generated files / bytes | 1 / 68,111 | 20 / 216,143 |
-| Imported packages | 174 | 545 |
-| Generation: cold / unchanged / edited | 4.97 / 0.24 / 1.41 s | 22.01 / 0.47 / 4.67 s |
-| Build: cold / unchanged / edited | 3.27 / 0.23 / 1.17 s | 21.52 / 0.24 / 4.48 s |
-| Median completion request | 288 ms | 614 ms |
-| Median hover request | 219 ms | 609 ms |
-
-Each build/generation state has one sequential sample with its own initially
-empty compiler cache. Editor figures use three fresh-server samples and exclude
-initialization; command timings include process overhead. Dependency modules were
-already available, with private candidate modules fetched from a verified local
-proxy and no replacement directives. The workflow count includes its generic DTO
-fixture dependency. The two profiles enable different features and are not an
-overhead comparison. Peak sampled process-tree memory for the workflow cold build
-was 7.25 GB, versus 0.51 GB for the ordinary profile; these are concurrent compiler
-process totals, not request memory. No compile/test workload ran concurrently with
-controlled measurements.
+`BenchmarkWorkflowHTTP` (`tests/fixtures/consumer/teamworkflow/benchmark_test.go`)
+measures a new submission and a replay through the real HTTP client/server, nested
+binding and policy, PostgreSQL, typed response processing and managed
+publisher/receiver activity; asynchronous publisher activity contributes to its
+allocation totals. It is a local measurement, not a deployment latency claim.
 
 ## Table operation declarations
 

@@ -329,8 +329,8 @@ projections, sets and CTEs. Use `expr.AsSelected(row)` for selection. Shared
 lowering preserves bindings, hydration and lifecycle behavior without a parallel
 query runtime. See [typed field computations](guides/typed-field-computations.md)
 and [model projections](guides/model-projections.md).
-The [build measurements](guides/query-build-resources.md) retain historical cost
-evidence; they do not describe a second supported runtime.
+The [build resources guide](guides/query-build-resources.md) states the
+compile-footprint budgets; it does not describe a second supported runtime.
 
 ORM columns are methodless. One package function per operation replaces their
 operators, for example `orm.Eq(column, value)`. Query terminals and table operations are

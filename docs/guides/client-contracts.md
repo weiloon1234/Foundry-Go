@@ -265,19 +265,9 @@ surface must contain an operation or a channel. Removing a surface removes its
 file.
 
 The runtime modules have no top-level side effects, so bundlers drop the runtime
-features an application does not import. Measured with esbuild 0.28.2 (minified
-ES2022 modules, then gzip -9) on the client fixture's 23 operations and two
-channels, 2026-10-02:
+features an application does not import.
 
-| Application imports | gzip |
-| --- | --- |
-| Full entry: `createClient` | 19.2 KB |
-| Full entry: client, realtime, forms and descriptors | 26.7 KB |
-| Seven-operation surface: `createClient` | 14.9 KB |
-| Seven-operation surface: client and forms | 19.7 KB |
-| One operation and two channels: client and realtime | 17.7 KB |
-
-The remaining cost is the core runtime: lossless codecs, request validation and
+The remaining bundle cost is the core runtime: lossless codecs, request validation and
 the HTTP invoker.
 
 To publish the generated directory as a workspace package, map the entries
@@ -1733,22 +1723,22 @@ their existing names and tolerant decoding rules. Embedded runtime text is
 parsed once per process; each render owns its output and manifest snapshot.
 Surface selection and validation remain in `manifest.Project`.
 
-A recorded measurement (five alternating one-second native samples on an Apple M4 Max, Go 1.27.1,
-darwin/arm64 and `GOMAXPROCS=16`) gave these medians:
+Recorded measurement (taken on or before 2026-10-19, the date these figures
+entered the repository): `make benchmark-typescript` (five one-second
+native samples on an Apple M4 Max, Go 1.27.1, darwin/arm64, `GOMAXPROCS=16`), medians:
 
-| Workload | Before | After | Less time | Less allocated bytes |
-| --- | ---: | ---: | ---: | ---: |
-| Inlined client, 8 DTOs/16 routes | 0.504 ms | 0.360 ms | 28.5% | 36.5% |
-| Inlined client, 128 DTOs/256 routes | 3.731 ms | 3.501 ms | 6.2% | 7.3% |
-| Inlined client, 512-object chain | 13.468 ms | 2.632 ms | 80.5% | 73.2% |
-| Module renderer, small manifest | 0.599 ms | 0.434 ms | 27.5% | 15.8% |
-| Module renderer, large manifest | 5.170 ms | 3.638 ms | 29.6% | 10.6% |
-| Module renderer, eight surfaces | 28.574 ms | 24.397 ms | 14.6% | 10.5% |
-| Schema naming, 512-object chain | 10.960 ms | 0.382 ms | 96.5% | 94.8% |
-| Complete generation check, eight surfaces | 53.438 ms | 49.354 ms | 7.6% | 4.1% |
+| Workload | Median time |
+| --- | ---: |
+| Inlined client, 8 DTOs/16 routes | 0.360 ms |
+| Inlined client, 128 DTOs/256 routes | 3.501 ms |
+| Inlined client, 512-object chain | 2.632 ms |
+| Module renderer, small manifest | 0.434 ms |
+| Module renderer, large manifest | 3.638 ms |
+| Module renderer, eight surfaces | 24.397 ms |
+| Schema naming, 512-object chain | 0.382 ms |
+| Complete generation check, eight surfaces | 49.354 ms |
 
-All fixture output hashes matched the original renderer, including full/surface
-entries and shared runtime modules. These are steady-state rendering measurements;
+These are steady-state rendering measurements;
 CLI startup, first-use initialization and fresh-file publication are not timed.
 Allocated bytes describe allocation volume, not peak memory.
 

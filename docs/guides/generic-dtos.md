@@ -91,16 +91,7 @@ The independent fixture covers typed HTTP, nested schemas, compiler rejection,
 strict TypeScript with real HTTP, and actual gopls completion. Generation is
 deterministic.
 
-Five native samples measured a median 12.7 µs for generic descriptor construction
-versus 5.7 µs for the concrete envelope; construct and retain descriptors at
-assembly, as shown above. Encoding measured about 6.4 µs and 105 allocations for
-both. The complete in-process HTTP echo measured about 19.7/19.5 µs, with 247
-allocations for both (including the test request/recorder). These fixture results
-do not promise application-wide throughput.
-
-Equivalent two-endpoint private consumers generated 7,796 bytes across three
-generic files versus 11,252 bytes across four concrete files, with the same four
-generated package imports. Cold/unchanged/edited generation took 4.52/0.48/0.73 s
-for generic and 4.06/0.48/0.50 s for concrete; builds took 4.05/0.24/0.49 s and
-4.29/0.25/0.48 s. These are single sequential local-checkout samples with isolated
-Go build caches and an existing module cache, not release or statistical claims.
+`BenchmarkGenericEnvelopeConstruction` and `BenchmarkGenericEnvelopeEncoding`
+in `tests/fixtures/consumer/genericdto/envelope_test.go` measure descriptor
+construction and encoding. Construct and retain descriptors at assembly, as shown
+above. Fixture benchmarks do not promise application-wide throughput.

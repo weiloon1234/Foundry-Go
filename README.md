@@ -8,8 +8,7 @@ lifecycle for HTTP, CLI, workers, scheduling and WebSockets.
 Use it as a Go module dependency in your team's own boilerplate. The
 [consumer guides](docs/guides), [compatibility policy](docs/compatibility.md) and
 [master status](blueprint/00-master-architecture-and-parity.md) describe available
-APIs, upgrade steps and verification scope. Dated reviews below retain the evidence
-for their reviewed source. This repository contains the framework and executable
+APIs, upgrade steps and verification scope. This repository contains the framework and executable
 consumer fixtures; your application skeleton belongs in its own repository.
 
 ## Start a project
@@ -121,7 +120,9 @@ These extensions do not block a team boilerplate using the delivered scope.
 Production configuration, deployment and application-specific integration/load
 testing remain the consuming team's responsibility. Live real-account email
 smoke sends remain unverified; local SMTP/TLS and provider contract fixtures are
-covered. Framework acceptance ran on macOS; Linux amd64/arm64 cross-builds passed.
+covered. Continuous integration runs on Ubuntu 24.04 and macOS 15, and the deployment
+acceptance also on Ubuntu 26.04; the deployment tooling supports Linux amd64 and
+arm64.
 
 ## Verification and maintenance
 

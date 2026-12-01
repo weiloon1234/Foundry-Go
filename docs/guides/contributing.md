@@ -83,7 +83,7 @@ Never trim a cache while a build uses it. If a resource failure interrupts a gat
 retain its completed evidence, restore capacity and resume the failed segment with
 the same command and flags. Remove only task-owned cold measurement caches after
 their processes exit and their evidence is retained. See
-[query build resources](query-build-resources.md) for measured cache behavior.
+[query build resources](query-build-resources.md) for the compile-footprint budgets.
 The [nullable correlation fixture](../../tests/fixtures/consumer/correlations/nullable/)
 separates complex joined scopes to bound the compiler's live memory requirement.
 

@@ -77,8 +77,8 @@ savepoint retains the setting in the enclosing transaction; rolling back that
 savepoint restores its previous setting.
 
 Use a positive threshold. Zero is accepted, but matching results can depend on
-the plan: a review probe on the same data returned one row with a GIN scan and
-three with a sequential scan. Do not use threshold zero to request all rows.
+the plan: a GIN scan and a sequential scan can return different row counts.
+Do not use threshold zero to request all rows.
 
 The match predicate honours the threshold in that transaction. PostgreSQL's
 default is **0.3**, unless the deployment overrides it. Combine the predicate
