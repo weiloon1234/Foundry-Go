@@ -12,11 +12,11 @@ Extend the existing query AST through dialect compilers and execution adapters. 
 
 Planned consumer contract: the same generated `QueryUsers()` and mutation APIs operate against a supported dialect, while unsupported capabilities fail explicitly. Add a real-database matrix before claiming parity. SQLite must not become a substitute for PostgreSQL integration testing.
 
-## Durable WebSocket recovery
+## WebSocket event log
 
-Design retained event storage, monotonic scope-specific cursors, authenticated resume tokens, reconnect authorization, retention expiry, replay/live handoff and client deduplication. Bounded replay from the initial release must not be retroactively described as durable recovery.
+Resumable subscriptions bounded by retention have shipped: history per scope in the local hub and in Redis, resume by the id of the last processed event, an explicit `resync` answer when continuity cannot be proven, and a typed client handle that owns the safe position. They are specified in [14](14-websocket-channels-and-protocol.md) and [15](15-websocket-distributed-behavior.md). They are not an event log: they stop at the retention bounds, at a local hub restart and when Redis loses or replaces its history.
 
-Planned capability: a typed client resumes an authorized stream from a validated cursor and receives an explicit reset/resync response when history has expired. Delivery and ordering guarantees require a separate protocol/storage design and multi-instance failure tests.
+What stays deferred is a PostgreSQL/outbox event log whose publication is atomic with the business write, which would add recovery across arbitrary downtime and a stored order that survives a Redis restart. It needs its own storage design, retention policy and multi-instance failure tests, and bounded retention must not be retroactively described as an event log.
 
 ## Dart contracts and SDK
 
