@@ -921,7 +921,6 @@ def execute(host, request, *, pin=None):
     check_operation(action)
     project, profile = request["project"], request["profile"]
     operations.verify_executor(host, request, pin)
-    feature_network.capability()
     with host.lock("host"), host.lock(profile["instance_id"]):
         registry, entry = host.require_identity(project, profile)
         require(is_feature(entry),
@@ -1023,7 +1022,6 @@ def execute(host, request, *, pin=None):
 
 def request_operation(host, action, project, profile, *, operation_id=None, **arguments):
     check_operation(action)
-    feature_network.capability()
     operation_id = contract_uuid(operation_id or str(uuid.uuid4()))
     with host.lock("host"):
         registry, entry = host.require_identity(project, profile)

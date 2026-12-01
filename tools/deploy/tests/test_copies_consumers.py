@@ -1,4 +1,4 @@
-"""Lane C consumer boundaries; expand placements without lifting A1's profile gate."""
+"""Consumer boundaries; expand placements without lifting the profile gate."""
 import copy
 from contextlib import nullcontext
 import hashlib

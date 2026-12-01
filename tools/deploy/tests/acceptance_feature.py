@@ -3,7 +3,7 @@
 
 Use the ordinary deploy-acceptance archive. The artifact is a second, pinned copy
 of that fixture's Linux artisan binary; no artifact network download is needed.
-Lane B's archive verification and publication remain production code paths.
+The archive verification and publication remain production code paths.
 """
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import asdict

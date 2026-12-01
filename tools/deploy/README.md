@@ -99,8 +99,7 @@ Follow mode uses the saved target and key, strict host-key checking, and root or
 passwordless `sudo -n`. It allows interactive authentication without requesting a
 remote terminal, including when stdout is a terminal. Ctrl-C ends the stream quietly; SSH
 connection failures still fail. `FOLLOW` accepts only `yes` when supplied, and
-other actions reject both variables. These options are included in generation 8
-for v0.22.0; install the updated bundle for snapshot `LINES` support.
+other actions reject both variables.
 
 `ACTION=migrate-status` runs the current release's `artisan migrate:status --database primary`
 as the instance user with a fixed 90-second timeout. It does not change any release,
@@ -154,9 +153,9 @@ nginx session handling are shared. Plain listeners need no certificate issuance,
 renewal or TLS probe; HTTP and edge-TLS certificates keep their existing lifecycle.
 Previously retained TLS SANs remain available for rollback.
 
-See the [network integration handoff](tests/NETWORK_HANDOFF.md) for lane A's
+See the [network integration handoff](tests/NETWORK_HANDOFF.md) for the
 topology-aware planning, rendering, certificate and report interfaces. This module
-support does not itself wire the lifecycle/provisioning calls owned by lane A.
+support does not itself wire the lifecycle/provisioning calls owned by the lifecycle module.
 
 Run the local tests and documentation checks from the worktree root:
 
@@ -169,9 +168,11 @@ make docs-check
 The default suite uses temporary instance state and process/service fakes.
 Real-systemd contracts are opt-in locally and run in framework CI.
 The same [Verify and security workflow](../../.github/workflows/verify.yml) runs
-container acceptance on native amd64 Ubuntu 24.04 runners for pushes and manual
-dispatches. Its four cells cover Ubuntu 24.04 and 26.04, each with `--fresh` and
-`--foreign --upgrade`. Pull requests and weekly schedules skip this matrix.
+container acceptance on native amd64 Ubuntu 24.04 runners for pushes that change
+`tools/deploy`, the acceptance fixture or `.github`, for the weekly schedule and for
+manual dispatches; pull requests skip this matrix. Its five cells cover Ubuntu 24.04
+and 26.04, each with `--fresh` and `--foreign --upgrade`, plus a feature-preview cell
+on 24.04.
 Each cell builds one archive, has a 60-minute timeout, and runs independently
 with fail-fast disabled. Failure artifacts retain only top-level `.log`, `.txt`,
 and `.out` files for 14 days. Private files and directories are excluded, and
@@ -233,7 +234,7 @@ No failed migration, seed, restore, or other mutation is replayed.
 See [container acceptance](../../docs/guides/deployment.md#container-acceptance)
 for retained phase logs and the remaining external-service acceptance requirements.
 
-Generation 11 adds the opt-in upload profile in `lib/uploads.py` and
+The opt-in upload profile lives in `lib/uploads.py` and
 `server/templates/nginx-upload.conf`. Install it through reviewed `tools-plan`
 and `tools-apply`. Bootstrap validates administrator-provisioned, independently
 sized upload volumes, creates private service directories, and renders the
@@ -241,7 +242,7 @@ runtime values, service write paths, and HTTP/HTTPS upload locations together.
 Existing profiles without `uploads` keep their proxy behavior. See
 [large-upload ingress](../../docs/guides/deployment.md#large-upload-ingress).
 
-### Generation-12 feature preview
+### Feature preview
 
 Shared registry/profile/topology readers dispatch through the frozen feature
 parsers. Provisioning and lifecycle calls use the integrated package, artifact and
@@ -254,8 +255,8 @@ and ordinals other than one remain release-2 capability refusals. Topology-schem
 applications retain their existing paths on supported hosts.
 
 `feature_lifecycle.py` owns provision/deploy/restart/stop orchestration. Provision
-passes declared package requirements to lane B's reviewed transaction. Deploy
-verifies and publishes lane B artifacts before building frozen `Deployment`,
+passes declared package requirements to the reviewed package transaction. Deploy
+verifies and publishes release artifacts before building frozen `Deployment`,
 `UnitSpec` and `RuntimeResolution` records. Pending admission precedes stops,
 migrations and selection. Validation starts run in dependency/readiness order with
 one allowance per unit and a live operation executor. Immediately before public

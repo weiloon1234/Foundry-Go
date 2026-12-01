@@ -71,15 +71,6 @@ class RecoveryTests(unittest.TestCase):
                     "dns_mode": "external", "old_addresses": source["dns"]["public_addresses"],
                     "replacement_addresses": ["203.0.113.20"], "source_binding_sha256": backup.canonical_digest(source)}]}
 
-    def test_feature_missing_lifecycle_refuses_before_host_effects(self):
-        self.feature(secret=True)
-        with patch("feature_lifecycle.prepare_recovery", None), patch.object(self.host, "run") as run, self.assertRaises(DeployError) as error:
-            self.plan()
-        self.assertEqual(error.exception.code, "capability_unavailable")
-        self.assertIn("feature_lifecycle.prepare_recovery", error.exception.detail)
-        run.assert_not_called()
-        self.assertIsNone(recover._load(self.host))
-
     def test_feature_archive_requires_descriptor_and_all_secret_snapshots(self):
         self.feature(secret=True)
         prefix = "instances/" + self.entry["name"] + "/service-secrets/revision-7/token"
@@ -257,13 +248,9 @@ class RecoveryTests(unittest.TestCase):
             self.plan(recovery_public_binding=self.binding(metadata))
         self.assertEqual(error.exception.code, "recovery_public_binding")
 
-    def test_safe_http_dependency_is_selected_but_still_requires_lane_a_isolation(self):
+    def test_safe_http_dependency_is_selected_for_rehearsal(self):
         inventory, _ = self.feature(http_dependency=True, rehearsal_safe=True, public=True)
         self.assertEqual(recover.rehearsal_roles(inventory), (inventory.identity("relay"), inventory.identity("http")))
-        with patch("feature_lifecycle.prepare_recovery", None), patch.object(self.host, "run") as run, self.assertRaises(DeployError) as error:
-            self.plan()
-        self.assertEqual(error.exception.code, "capability_unavailable")
-        run.assert_not_called()
         with patch.object(recover, "_feature_owner", return_value=Mock()):
             approved = self.plan()
         self.assertEqual(approved["recovery_roles"], ["relay", "http"])

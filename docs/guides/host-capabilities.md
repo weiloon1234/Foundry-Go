@@ -1,7 +1,7 @@
 # Host capabilities
 
 Foundry-Go v0.32.0 completes B24 release 1: deploy an application and
-single-instance custom services. Hosts and clients run generation 19. The framework
+single-instance custom services. Hosts and clients run generation 19 or later. The framework
 installs declared distribution packages, verifies
 pinned artifacts, prepares service-local configuration and bundle views, and
 starts roles through admission in readiness order. Applications receive typed
@@ -10,11 +10,11 @@ source-filtered UFW rules; opening follows whole-set health verification. Restar
 boot admission, reports, logs and whole-instance stop are integrated.
 
 This guide describes topology schema 2 and profile schema 3. Topology schema 1
-remains supported for ordinary applications. Current tools are generation 19;
+remains supported for ordinary applications. Current tools are generation 20;
 hosts and deploy clients must both be generation 19 or later. Systemd enablement
 is authoritative; tools do not adopt enablement from older preview state.
 The application declarations and existing binding API remain compatible.
-Every feature in this guide is available at generation 19, including outbound PROXY
+Every feature in this guide is available from generation 19 on, including outbound PROXY
 protocol, managed Cloudflare DNS, numbered copies, copy-scoped secrets, and config
 trees. Stored instance generation floors remain readable. New selections carry
 forward the higher of the stored floor and the protocol client floor.
@@ -1927,7 +1927,7 @@ the current checkout on a native arm64 Docker engine.
 Some daemons accept a control port without accepting a listen address; obs-websocket
 is one example. Declare `"network": {"confinement": "loopback"}` on the role and
 `"wildcard": true` on each such private TCP listener. These declarations are
-available with generation-19 clients and hosts.
+available with generation-19 or later clients and hosts.
 
 The following complete role is a small worked example of the same binding behavior.
 Add it alongside the required built-in `http` role in topology schema 2, and add
@@ -2086,7 +2086,7 @@ descriptor keeps the HTTP descriptor's other bindings and runtime fields but omi
 `shared_directories`, so the same lookup returns `fault.Missing`. The HTTP unit's
 own descriptor keeps its declared grants. Commands typed by hand in `ACTION=shell`
 run outside the deploy tool and receive no deployment bindings at all:
-`deployment.LoadBindings` reports `present=false`, as in earlier releases.
+`deployment.LoadBindings` reports `present=false`.
 
 The directory grant does not imply startup order or file readiness. Add
 `"requires": ["scheduler"]` to the reader when it must start after the scheduler.

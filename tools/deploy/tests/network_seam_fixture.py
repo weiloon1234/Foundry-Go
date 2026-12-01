@@ -3,7 +3,6 @@ from contextlib import contextmanager
 from dataclasses import replace
 import importlib.util
 import json
-from pathlib import Path
 import sys
 from unittest.mock import patch
 import uuid
@@ -14,7 +13,6 @@ from test_contracts import fixture
 from test_host_capabilities import BOOT, OPERATION, DIGEST
 
 c, t = preview.c, preview.t
-ROOT = Path(__file__).parent / "network_fixtures/lane_a_3897443a"
 
 
 @contextmanager

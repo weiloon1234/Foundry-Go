@@ -1,7 +1,7 @@
 """Real plan/apply/lifecycle/supply/network owners with only machine I/O simulated.
 
 The fake never executes commands. apt authentication, database/certificate providers
-and HTTP responses are fixtures; all public lane B/C calls retain their signatures.
+and HTTP responses are fixtures; all public calls retain their signatures.
 """
 from dataclasses import asdict
 import copy

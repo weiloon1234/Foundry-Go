@@ -109,7 +109,7 @@ class PreviewFixtureTests(unittest.TestCase):
         self.assertFalse(getattr(preview.NetworkPreviewAcceptance.test_application_closure_proven_by_lane_a, "__unittest_skip__", False))
         method = preview.NetworkPreviewAcceptance.test_boot_unit_coordination_by_lane_a
         self.assertTrue(method.__unittest_skip__)
-        self.assertIn("Lane A", method.__unittest_skip_why__)
+        self.assertIn("lifecycle owner", method.__unittest_skip_why__)
 
 
 if __name__ == "__main__":
