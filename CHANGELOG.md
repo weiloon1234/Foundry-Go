@@ -6,6 +6,7 @@
   `RelayToOthers` always carry the excluded connection in the fan-out envelope, so one rule covers a
   connection of this instance and of another; the rolling-upgrade switch and the local echo exclusion it
   guarded are gone, and the generated `cluster.exclude_remote_connections` setting key goes with it.
+  Every release since v0.1.0 reads the envelope member, so a rolling deploy from any of them is unaffected.
   Consumer migration: delete the field from a `ClusterConfig` literal and regenerate the application's
   settings.
 - Removed the one-time codemod `tools/accessmigrate` (every application already requires the access rule).
@@ -18,8 +19,9 @@
   whose schema does not match the instance profile is refused with a message that says so.
 - Deploy documents state the current generation (20) and current behaviour; examples use `production`.
 - Dependencies: `aws-sdk-go-v2/config` 1.33.21, `credentials` 1.21.3, `service/s3` 1.116.0,
-  `go-redis/v9` 9.23.0, `golang.org/x/net` 0.63.0; CI uses `actions/setup-go` 7.1.0; the type-check
-  toolchain uses `@types/react` 19.3.3 and `vue` 3.5.46.
+  `golang.org/x/net` 0.63.0; CI uses `actions/setup-go` 7.1.0; the type-check toolchain uses
+  `@types/react` 19.3.3 and `vue` 3.5.46. `go-redis/v9` stays at 9.22.0: 9.23.0 makes every package
+  that reaches the Redis client compile about 1,460 more functions, which the footprint budgets refuse.
 
 ## v0.59.1 — 2026-12-02
 
