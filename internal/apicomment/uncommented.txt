@@ -3407,11 +3407,9 @@ websocket	const	OperationTimedOut
 websocket	const	PresenceJoined
 websocket	const	PresenceLeft
 websocket	const	PresenceUpdated
-websocket	const	ProtocolVersion
 websocket	const	RateLimited
 websocket	const	ServerToClient
 websocket	const	Stopping
-websocket	const	Subprotocol
 websocket	const	Subscribe
 websocket	const	Subscribed
 websocket	const	Unauthenticated

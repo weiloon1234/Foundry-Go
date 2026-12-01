@@ -146,14 +146,15 @@ type Response struct {
 	MessageID MessageID       `json:"message_id,omitzero"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
 	Code      Code            `json:"code,omitempty"`
-	// Status is always present on subscribed. Head is the newest retained event
-	// id of the subscription's scope at the read, on channels with history that
-	// retain one; it is stream information, never a resume position by itself.
-	Status   SubscriptionStatus `json:"status,omitempty"`
-	Head     MessageID          `json:"head,omitzero"`
-	Members  []MemberFrame      `json:"members,omitempty"`
-	Member   *MemberFrame       `json:"member,omitempty"`
-	Replayed bool               `json:"replayed,omitempty"`
+	// Status is always present on subscribed.
+	Status SubscriptionStatus `json:"status,omitempty"`
+	// Head is the newest retained event id of the subscription's scope at the
+	// read, on channels with history that retain one; it is stream information,
+	// never a resume position by itself.
+	Head     MessageID     `json:"head,omitzero"`
+	Members  []MemberFrame `json:"members,omitempty"`
+	Member   *MemberFrame  `json:"member,omitempty"`
+	Replayed bool          `json:"replayed,omitempty"`
 }
 
 func validRoom(room string) bool {

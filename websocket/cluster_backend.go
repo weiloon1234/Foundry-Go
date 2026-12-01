@@ -250,6 +250,7 @@ type ClusterBackend interface {
 
 // HistoryEntry is one retained event of a scope.
 type HistoryEntry struct {
+	// MessageID is the id of the retained event, unique within its scope.
 	MessageID MessageID
 	// Revision is internal ordering; it is never sent to a client.
 	Revision uint64
@@ -279,7 +280,10 @@ func (e EnvelopeTemplate) Fill(epoch string, revision, previous uint64) []byte {
 
 // PublishRequest is one atomic append-and-publish of a history channel.
 type PublishRequest struct {
-	Scope  Scope
+	// Scope is the scope the event is appended to: a room, or the whole channel.
+	Scope Scope
+	// Policy is the channel's history policy, which the adapter pins and checks
+	// against the one the namespace already holds.
 	Policy ReplayConfig
 	// MessageID identifies the event. An adapter refuses, as NotApplied, an id the
 	// scope still retains: ids are unique per scope and nothing was appended.
@@ -302,9 +306,12 @@ type PublishRequest struct {
 type PublishResult struct {
 	// Epoch is the namespace incarnation, 32 lowercase hexadecimal digits.
 	Epoch string
-	// Revision orders the event; PrevRevision is the revision of the scope's
-	// newest retained entry before it, 0 when there was none.
-	Revision, PrevRevision uint64
+	// Revision is the number the event took in its scope; it orders the scope's
+	// events and is never sent to a client.
+	Revision uint64
+	// PrevRevision is the revision of the scope's newest retained entry before
+	// this event, 0 when there was none.
+	PrevRevision uint64
 	// Evicted counts scopes evicted by the cap in this call (0 or 1).
 	Evicted int
 	// Repaired reports that an invalid scope was deleted in this call.
@@ -327,7 +334,10 @@ const (
 
 // HistoryRequest reads one scope's history.
 type HistoryRequest struct {
-	Scope  Scope
+	// Scope is the scope whose history is read: a room, or the whole channel.
+	Scope Scope
+	// Policy is the channel's history policy, checked against the one the
+	// namespace holds.
 	Policy ReplayConfig
 	// Count is the replay count of a fresh read; 0 for a resume or replay: 0.
 	// A fresh read of a room scope returns the merged tail of the room's own
@@ -353,12 +363,14 @@ type HistoryRequest struct {
 type HistoryResult struct {
 	// Epoch is empty when the namespace has no epoch; every other field is then zero or empty.
 	// A resume with no epoch is ResumeNotRetained.
-	Epoch   string
+	Epoch string
+	// Verdict answers the request: ResumeNotRequested for a fresh read, otherwise
+	// whether the resume position was accepted.
 	Verdict ResumeVerdict
-	// Head is the newest retained event of Scope, zero if none; ScopeRevision is
-	// its revision (zero exactly when Head is zero). Only the scope's own entries
-	// count: a room's Head never names a whole-channel event.
-	Head          MessageID
+	// Head is the newest retained event of Scope, zero if none. Only the scope's
+	// own entries count: a room's Head never names a whole-channel event.
+	Head MessageID
+	// ScopeRevision is the revision of Head, zero exactly when Head is zero.
 	ScopeRevision uint64
 	// WholeRevision is the newest retained revision of the channel's whole-channel
 	// scope (equal to ScopeRevision for that scope, zero when it retains nothing).

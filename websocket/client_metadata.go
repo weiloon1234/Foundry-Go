@@ -27,7 +27,9 @@ type ProtocolResponses struct {
 	PresenceJoined  ResponseType `json:"presence_joined"`
 	PresenceLeft    ResponseType `json:"presence_left"`
 	PresenceUpdated ResponseType `json:"presence_updated"`
-	Resync          ResponseType `json:"resync"`
+	// Resync is the type of the frame that tells a client its position can no
+	// longer be continued from history and it must read the current state again.
+	Resync ResponseType `json:"resync"`
 }
 
 // ProtocolInfo is the versioned transport vocabulary used by runtime and client
