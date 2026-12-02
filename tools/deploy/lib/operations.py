@@ -47,49 +47,21 @@ def command(action, operation, bundle):
     return ["/usr/bin/python3", "-I", services.RUNTIME_ENTRY, action, operation, bundle]
 
 
-def unfinished_preparation(host, entry, request):
-    """A matching reservation can complete the writes that precede the cleanup-owner handoff."""
-    import release
-    operation = request["operation_id"]
-    try:
-        path = release._operation_path(host, entry, operation, existing=True)
-    except FileNotFoundError:
-        return False
-    record = admission.read_owned(host, path, lambda v: v)
-    store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
-    root = directory(host, operation)
-    require(record.get("outcome") == "prepared" and record.get("operation_id") == operation
-            and record.get("request_sha256") == canonical_digest(request)
-            and request["profile"]["instance_id"] == store.instance_id
-            and all(admission._mode(root / name) is None for name in ("result.json", "complete.json"))
-            and admission._mode(store.durable / "cleanup" / (operation + ".json")) is None,
-            "operation_identity", "Inspect the receipt for this reserved operation; use a new operation UUID for a different request.")
-    if admission._mode(root / "request.json") is not None:
-        require(admission.read_owned(host, root / "request.json", lambda v: v) == request,
-                "operation_identity", "The published executor request differs from its reservation.")
-    return True
-
-
-def prepare(host, registry, entry, request):
-    import release
+def prepare(host, registry, entry, request, *, before_request_write=None):
     import upgrades
     bundle = host.paths.p(registry["tools"]["active_path"])
     upgrades._installed(host, registry["tools"])
+    store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
+    store.require_owner_slot(request["operation_id"])
+    store.require_journal_slot(request["operation_id"])
+    install_runtime(host, bundle)
     root = directory(host, request["operation_id"])
+    admission.protected_directory(host, root, 0o700)
     owner = {"schema": 1, "operation_id": request["operation_id"], "instance_id": entry["profile"]["instance_id"],
              "bundle_sha256": registry["tools"]["bundle_sha256"], "request_sha256": canonical_digest(request)}
-    resume = unfinished_preparation(host, entry, request)
-    if admission._mode(root / "owner.json") is not None:
-        require(admission.read_owned(host, root / "owner.json", lambda v: v) == owner,
-                "operation_identity", "The executor owner differs from this request.")
-    store = admission.AdmissionStore(host, owner["instance_id"])
-    store.require_owner_slot(owner["operation_id"])
-    store.require_journal_slot(owner["operation_id"])
-    if not resume:
-        release.record_preparation(host, entry, request, owner["request_sha256"])
-    install_runtime(host, bundle)
-    admission.protected_directory(host, root, 0o700)
     atomic_json(root / "owner.json", owner, mode=0o600)
+    if before_request_write is not None:
+        before_request_write()
     atomic_json(root / "request.json", request, mode=0o600)
     store.cleanup_status(owner["operation_id"], "0" * 32, "reserved")
     return owner
@@ -149,41 +121,6 @@ def completion(host, entry, pin):
 
 def clean_staging(host, entry, operation):
     admission.remove_tree(admission.protected_path(host, staging(host, entry, operation), "directory"))
-
-
-def _failure_code(host, trail):
-    path = trail / "result.json"
-    if admission._mode(path) is None:
-        return None
-    result = admission.read_owned(host, path, lambda v: v)
-    require(isinstance(result, dict), "operation_identity", "Invalid operation result.")
-    if result.get("ok") is True:
-        return None
-    error = result.get("error")
-    require(isinstance(error, dict) and isinstance(error.get("code"), str), "operation_identity", "Missing operation error code.")
-    return error["code"]
-
-
-def preserve_retired_identity(host, entry, identifier, *, trail=None, attempt=None):
-    """Freeze any pre-reservation operation before deleting its last local evidence."""
-    import release
-    if release.operation_record_exists(host, entry, identifier):
-        return
-    if attempt and attempt.get("finished_at"):
-        release._save_operation(host, entry, attempt)
-        return
-    if trail is not None and admission._mode(trail / "request.json") is not None:
-        request = admission.read_owned(host, trail / "request.json", lambda v: v)
-        require(isinstance(request, dict) and isinstance(request.get("profile"), dict) and request.get("operation_id") == identifier
-                and request["profile"].get("instance_id") == entry["profile"]["instance_id"],
-                "operation_identity", "Retiring request belongs to another operation.")
-        code = _failure_code(host, trail)
-        if code is not None:
-            release.record_preparation(host, entry, request, canonical_digest(request), error=code)
-            return
-    # An old interrupted retirement may have removed both the request and the
-    # result. Local ownership is sufficient to reserve the ID, not to infer success.
-    release._save_operation(host, entry, {"operation_id": identifier, "outcome": "prepared"})
 
 
 def cleanup_reconciled(attempt):
@@ -304,11 +241,6 @@ def cleanup(host, request, pin):
             attempt.get("outcome") == "failed" and attempt.get("maintenance_action") in ("down", "up"))
         context = directory(host, operation) / "transition.json"
         if not context.exists() and (attempt.get("operation_id") != operation or attempt.get("outcome") == "failed"):
-            if attempt.get("operation_id") == operation:
-                release._save_operation(host, entry, attempt)
-            else:
-                code = _failure_code(host, context.parent) or "feature_operation_interrupted"
-                release.record_preparation(host, entry, request, pin["request_sha256"], error=code)
             store.cleanup_status(operation, pin["invocation_id"], "complete")
             return 0
         if attempt.get("operation_id") == operation and not applied:
@@ -428,20 +360,15 @@ def launch(host, request, owner):
               *rehearsal, *command("operation", operation_id, owner["bundle_sha256"])], timeout=5400, check=False)
     try:
         receipt = admission.read_owned(host, root / "result.json", lambda value: value)
+    finally:
         # A different instance may already have reused this host-wide UUID.
-        same_owner = admission.read_owned(host, root / "owner.json", lambda value: value) == owner
-    except (DeployError, FileNotFoundError) as error:
-        if isinstance(error, DeployError) and error.code != "admission_missing":
-            raise
-        same_owner = False
-    if not same_owner:
-        import release
-        entry = host.read_registry()["instances"][store.instance_id]
-        attempt = release.operation_outcome(host, entry, operation_id, canonical_digest(request))
-        if attempt["outcome"] != "succeeded":
-            raise DeployError(attempt["error"] or "feature_operation_failed",
-                              "The permanent operation outcome is " + attempt["outcome"] + ".") from None
-        return {"ok": True, "operation_id": operation_id, "outcome": attempt["outcome"], "version": attempt["release"]}
+        try:
+            same_owner = admission.read_owned(host, root / "owner.json", lambda value: value) == owner
+        except (DeployError, FileNotFoundError) as error:
+            if isinstance(error, DeployError) and error.code != "admission_missing":
+                raise
+            same_owner = False
+        require(same_owner, "operation_identity", "The live receipt for this operation is unavailable. Read the outcome with ACTION=status.")
     if "error" in receipt:
         raise DeployError(receipt["error"]["code"], receipt["error"]["detail"])
     store.require_cleanup_clear()

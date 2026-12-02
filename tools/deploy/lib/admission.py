@@ -795,12 +795,15 @@ class AdmissionStore:
         require(count < MAX_PRIVATE_INTENTS, code, self._bound_detail(count, MAX_PRIVATE_INTENTS, directory.name,
                 "in-flight intents and intents referenced by retained operations and reviews"))
 
-    def require_resolution_capacity(self, count):
-        require(count < MAX_RUNTIME_RESOLUTIONS, "network_inventory", self._bound_detail(count, MAX_RUNTIME_RESOLUTIONS,
-                "runtime resolutions", "selected and referenced resolutions and one renderer of the on-disk site"))
-
     def require_launch_slot(self, entry):
-        self.require_resolution_capacity(len(self.runtime_resolutions(entry).launches))
+        count = len(self.runtime_resolutions(entry).launches)
+        if count < MAX_RUNTIME_RESOLUTIONS:
+            return
+        if entry.get("recovered_from") and entry["provisioning"]["state"] != "ready":
+            raise DeployError("network_inventory", f"Recovery holds {count} runtime resolutions (bound {MAX_RUNTIME_RESOLUTIONS}). "
+                              "Pending recovery has no in-place cleanup action. Recreate the replacement server and repeat recovery on the empty target.")
+        raise DeployError("network_inventory", self._bound_detail(count, MAX_RUNTIME_RESOLUTIONS, "runtime resolutions",
+                          "selected and referenced resolutions and one renderer of the on-disk site"))
 
     def _uuid_directories(self, directory):
         return [path for path in self._complete_listing(directory)
@@ -918,16 +921,14 @@ class AdmissionStore:
         if _mode(source) is not None:
             remove_tree(rename_for_removal(self.host, source, paths.removing))
 
-    def _finish_trail(self, entry, pending, operation=None):
-        from operations import preserve_retired_identity, staging
-        if operation is not None:
-            preserve_retired_identity(self.host, entry, operation.identifier, trail=pending, attempt=operation.attempt)
+    def _finish_trail(self, entry, pending):
+        from operations import staging
         self._remove_tree(self.runtime / "operation-pins-removing" / pending.name)
         self._remove_tree(staging(self.host, entry, pending.name))
         self._remove_tree(pending)
 
     def _remove_operation(self, entry, item):
-        from operations import directory, preserve_retired_identity, staging
+        from operations import directory, staging
         identifier = item.identifier
         pending = self.retiring_trails / identifier
         trail = directory(self.host, identifier)
@@ -938,8 +939,7 @@ class AdmissionStore:
             require(owner is not None, "admission_journal", "An operation trail has unknown ownership.")
             local = owner == self.instance_id
         if _mode(pending) is not None:
-            self._finish_trail(entry, pending, operation=item)
-        preserve_retired_identity(self.host, entry, identifier, trail=trail if local else None, attempt=item.attempt)
+            self._finish_trail(entry, pending)
         if local:
             pin = self.host.paths.p(RUNTIME_PINS) / OPERATION_PINS / identifier
             if _mode(pin) is not None:
@@ -1092,7 +1092,7 @@ class AdmissionStore:
                        self.runtime / "operation-pins-removing" / pending.name)]
             try:
                 if budget.room(occupied) and self._eligible_item(targets):
-                    budget.attempt(occupied, lambda p: self._finish_trail(entry, p, operation=item), pending)
+                    budget.attempt(occupied, lambda p: self._finish_trail(entry, p), pending)
             except (DeployError, OSError) as error:
                 budget.failure(error)
 

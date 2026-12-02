@@ -146,6 +146,7 @@ stays until reboot. The cleanup owner and journal are removed after the operatio
   reservation hold the same host lock. Cleanup removes a private revision before its intent JSON
   and sweeps unreferenced revision files left by interrupted staging. Each intent directory has a
   physical bound of 128, with refusal codes `service_secret_intents` and `configuration_reconciliation`.
+  The pass never removes secret snapshot files, including any left by an interruption during request cleanup.
 - The selected and previous resolutions, their unit origins, retained unit pins, surviving trails
   and the recovery operation retain their resolutions. Workload, boot and opener commands on disk
   and commands still loaded by systemd retain their exact generations and launches. These commands
@@ -173,13 +174,7 @@ At 1024 operation journals or cleanup owners, a new record in the full directory
 `admission_journal` or `operation_cleanup`. Bound refusals give the count, what request-side cleanup keeps, and the last
 reason when the process issuing the refusal recorded one.
 
-Preparation permanently reserves the operation UUID on that instance. A completed request can replay
-from an intact matching request and result. After retirement the permanent outcome answers a delayed
-caller. The UUID stays reserved even if the executor failed before its release attempt began.
-If preparation stopped before reserving the cleanup owner, retrying the exact request with its
-original UUID finishes preparation. A different request with that UUID refuses.
-When the request is recorded, its cleanup owner is still `reserved` and there is no result, a retry refuses
-with `capability_unavailable` for an ordinary action or `recovery_reconciliation` for recovery.
+Treat each operation ID as single-use, and read the outcome with `ACTION=status` if the caller returns after its live receipt has been retired.
 An unexecuted review can age out. A new review using its UUID gets a fresh candidate and confirmation token.
 
 A start that exceeds its receipt or view bound refuses with `admission_retained` or

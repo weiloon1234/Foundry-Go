@@ -32,67 +32,66 @@ class ExecutorPreparationTests(unittest.TestCase):
     def test_executor_request_preparation_write_prefixes(self):
         from test_feature_recovery import FeatureRecoveryTests
         import test_feature_wiring as wiring
-        prepare = operations.prepare
+        # f255e562 publishes owner.json, then request.json, then the cleanup owner.
+        # Only request.json fixes the request identity. From that write forward,
+        # ordinary retries reconcile and recovery refuses to repeat unresolved activation.
         for action in ('restart', 'recovery'):
-            for cut in ('reservation', 'runtime', 'trail', 'owner.json', 'request.json', 'cleanup owner'):
-                with self.subTest(action=action, write=cut), ExitStack() as case_scope:
-                    case = FeatureRecoveryTests() if action == 'recovery' else wiring.FeatureWiringTests()
-                    case.setUp()
-                    case_scope.callback(case.doCleanups)
-                    if action == 'recovery':
-                        registry, entry = case.target()
-                        operation = case.journal['intent']['operation_id']
-                        with case.host.lock('host'):
-                            case.prepare(registry, entry)
-                        def submit():
+            for cut in ('runtime', 'trail', 'owner.json', 'request.json', 'cleanup owner'):
+                for changed in (False, True):
+                    with self.subTest(action=action, write=cut, changed=changed), ExitStack() as scope:
+                        case = FeatureRecoveryTests() if action == 'recovery' else wiring.FeatureWiringTests()
+                        case.setUp()
+                        scope.callback(case.doCleanups)
+                        if action == 'recovery':
+                            registry, entry = case.target()
+                            operation = case.journal['intent']['operation_id']
                             with case.host.lock('host'):
-                                return lifecycle.activate_recovery(case.host, registry, entry, case.journal)
-                    else:
-                        case.activate_with_independent_relay()
-                        registry, entry = case.host.require_identity(case.project, case.profile)
-                        operation = str(uuid.uuid4())
-                        def submit():
-                            return case.request('restart', operation_id=operation)
-                    trail = operations.directory(case.host, operation)
-                    observed = {}
-                    def interrupted(host, registry, entry, request):
-                        observed.update(request)
+                                case.prepare(registry, entry)
+                            def submit(different):
+                                journal = case.journal
+                                if different:
+                                    journal = {**journal, 'old_server_stopped_confirmed_at': '2026-01-01T00:00:00Z'}
+                                with case.host.lock('host'):
+                                    return lifecycle.activate_recovery(case.host, registry, entry, journal)
+                        else:
+                            case.activate_with_independent_relay()
+                            registry, entry = case.host.require_identity(case.project, case.profile)
+                            operation = str(uuid.uuid4())
+                            def submit(different):
+                                return case.request('stop' if different else 'restart', operation_id=operation)
+                        trail = operations.directory(case.host, operation)
+                        def after(label, original):
+                            def write(*args, **kwargs):
+                                result = original(*args, **kwargs)
+                                if label(*args, **kwargs) == cut:
+                                    raise KeyboardInterrupt
+                                return result
+                            return write
                         with ExitStack() as hooks:
-                            def interrupt(owner, method, label):
-                                original = getattr(owner, method)
-                                def call(*args, **kwargs):
-                                    value = original(*args, **kwargs)
-                                    if label(*args, **kwargs) == cut:
-                                        raise KeyboardInterrupt
-                                    return value
-                                hooks.enter_context(patch.object(owner, method, call))
-                            interrupt(release, 'record_preparation', lambda *a: 'reservation')
-                            interrupt(operations, 'install_runtime', lambda *a: 'runtime')
-                            interrupt(admission, 'protected_directory', lambda h, path, *a: 'trail' if path == trail else None)
-                            interrupt(operations, 'atomic_json', lambda path, *a, **kw: path.name)
-                            interrupt(admission.AdmissionStore, 'cleanup_status', lambda *a: 'cleanup owner')
-                            return prepare(host, registry, entry, request)
-                    with patch.object(operations, 'prepare', interrupted), self.assertRaises(KeyboardInterrupt):
-                        submit()
-                    marker = release._operation_path(case.host, entry, operation)
-                    identity = c.read_json(marker)
-                    with case.host.lock('host'), self.assertRaises(c.DeployError) as changed:
-                        prepare(case.host, registry, entry, {**observed, 'action': 'stop'})
-                    self.assertEqual('operation_identity', changed.exception.code)
-                    self.assertEqual(identity, c.read_json(marker))
-                    if cut == 'cleanup owner':
-                        # f255e562 refuses both incomplete requests without submitting again.
-                        expected = ('recovery_reconciliation', 'Recovery activation is unresolved; inspect its pinned cleanup owner. No startup was repeated.') if action == 'recovery' else (
-                            'capability_unavailable', lifecycle.unsupported_detail('interrupted-operation reconciliation'))
-                        with patch.object(operations, 'launch') as launch, self.assertRaises(c.DeployError) as retry:
-                            submit()
-                        self.assertEqual(expected, (retry.exception.code, retry.exception.detail))
-                        launch.assert_not_called()
-                        self.assertEqual(identity, c.read_json(marker))
-                        continue
-                    result = submit()
-                    self.assertTrue(result.get('version') or result.get('ok'))
-                    self.assertEqual('succeeded', c.read_json(marker)['outcome'])
+                            for module, method, label in (
+                                    (operations, 'install_runtime', lambda *a: 'runtime'),
+                                    (admission, 'protected_directory', lambda h, p, *a: 'trail' if p == trail else None),
+                                    (operations, 'atomic_json', lambda p, *a, **kw: p.name),
+                                    (admission.AdmissionStore, 'cleanup_status', lambda *a: 'cleanup owner')):
+                                hooks.enter_context(patch.object(module, method, after(label, getattr(module, method))))
+                            with self.assertRaises(KeyboardInterrupt):
+                                submit(False)
+                        self.assertFalse(release.operation_record_exists(case.host, entry, operation))
+                        if cut not in ('request.json', 'cleanup owner'):
+                            if cut == 'owner.json':
+                                # The unpublished owner may name a formerly active bundle.
+                                owner = c.read_json(trail / 'owner.json')
+                                c.atomic_json(trail / 'owner.json', {**owner, 'bundle_sha256': OTHER})
+                            result = submit(changed)
+                            self.assertTrue(result.get('version') or result.get('ok'))
+                            self.assertTrue(release.operation_record_exists(case.host, entry, operation))
+                        else:
+                            codes = ('recovery_reconciliation', 'recovery_conflict') if action == 'recovery' else (
+                                'capability_unavailable', 'operation_identity')
+                            with patch.object(operations, 'launch') as launch, self.assertRaises(c.DeployError) as refused:
+                                submit(changed)
+                            self.assertEqual(codes[changed], refused.exception.code)
+                            launch.assert_not_called()
 
 
 class OperationTests(unittest.TestCase):
@@ -112,83 +111,39 @@ class OperationTests(unittest.TestCase):
         self.registry = {"instances": {INSTANCE: self.entry}}
         self.state = {"status": "deploying", "history": [], "last_attempt": attempt(), "current": None, "previous": None}
 
-    def test_submitted_executor_can_still_have_only_a_reserved_owner(self):
-        import upgrades
-        self.registry["tools"] = {"active_path": "/opt/foundry/test-tools", "bundle_sha256": DIGEST}
-        with patch.object(upgrades, "_installed"), patch.object(operations, "install_runtime"):
-            with self.host.lock("host"):
-                owner = operations.prepare(self.host, self.registry, self.entry, self.request)
-            def submitted(args, **kwargs):
-                self.assertEqual("systemd-run", args[0])
-                # The manager is now waiting. The trampoline has not run yet.
-                with self.host.lock("host"):
-                    self.assertEqual("reserved", self.store.cleanup_records()[OPERATION]["status"])
-                    with self.assertRaises(c.DeployError) as duplicate:
-                        operations.prepare(self.host, self.registry, self.entry, self.request)
-                    self.assertEqual("operation_identity", duplicate.exception.code)
-                raise KeyboardInterrupt
-            with patch.object(self.host, "run", side_effect=submitted), self.assertRaises(KeyboardInterrupt):
-                operations.launch(self.host, self.request, owner)
-
-    def test_original_waiter_recovers_aged_out_outcome_and_error(self):
+    def test_waiter_with_retired_or_foreign_trail_is_directed_to_status(self):
         owner = {"bundle_sha256": DIGEST}
-        from types import SimpleNamespace
-        with patch.object(self.host, "read_registry", return_value=self.registry), patch.object(self.host, "run", return_value=SimpleNamespace(returncode=0)):
-            with self.assertRaises(c.DeployError) as missing:
-                operations.launch(self.host, self.request, owner)
-            self.assertEqual("operation_identity", missing.exception.code)
-            release._save_operation(self.host, self.entry, attempt("succeeded", operation=OPERATION))
-            self.assertEqual("succeeded", operations.launch(self.host, self.request, owner)["outcome"])
-            root = admission.protected_directory(self.host, operations.directory(self.host, OPERATION), 0o700)
-            c.atomic_json(root / "owner.json", {**owner, "instance_id": str(uuid.uuid4())})
-            c.atomic_json(root / "result.json", {"error": {"code": "other_instance", "detail": "different request"}})
-            self.assertEqual("succeeded", operations.launch(self.host, self.request, owner)["outcome"])
-            release._save_operation(self.host, self.entry, {**attempt("failed", operation=OPERATION), "error": "fixture_failure"})
-            with self.assertRaises(c.DeployError) as failed:
-                operations.launch(self.host, self.request, owner)
-            self.assertEqual("fixture_failure", failed.exception.code)
-
-    def test_retired_pre_attempt_failure_owns_uuid_and_original_waiter_gets_its_error(self):
-        import upgrades
-        self.registry["tools"] = {"active_path": "/opt/foundry/test-tools", "bundle_sha256": DIGEST}
+        release._save_operation(self.host, self.entry, attempt("succeeded", operation=OPERATION))
         root = operations.directory(self.host, OPERATION)
-        with patch.object(upgrades, "_installed"), patch.object(operations, "install_runtime"), \
-                patch.object(self.host, "read_registry", return_value=self.registry), \
-                patch.object(self.host, "require_identity", return_value=(self.registry, self.entry)), \
-                patch.object(self.host, "load_state", return_value={}), \
-                patch.object(self.host, "run", return_value=subprocess.CompletedProcess([], 1)):
-            owner = operations.prepare(self.host, self.registry, self.entry, self.request)
-            marker = c.read_json(release._operation_path(self.host, self.entry, OPERATION))
-            self.assertEqual(("prepared", c.canonical_digest(self.request)), (marker["outcome"], marker["request_sha256"]))
-            c.atomic_json(root / "result.json", {"error": {"code": "stale_plan", "detail": "Old inputs"}})
-            self.assertEqual(0, operations.cleanup(self.host, self.request, self.pin))
-            terminal = c.validate_attempt(c.read_json(release._operation_path(self.host, self.entry, OPERATION)))
-            self.assertEqual(("failed", "stale_plan", marker["id"]), (terminal["outcome"], terminal["error"], terminal["id"]))
-            admission.remove_tree(root)
-            (self.store.durable / "cleanup" / (OPERATION + ".json")).unlink()
-            for changed in (self.request, {**self.request, "action": "stop"}):
-                with self.assertRaises(c.DeployError) as denied:
-                    operations.prepare(self.host, self.registry, self.entry, changed)
-                self.assertEqual("operation_identity", denied.exception.code)
-            with self.assertRaises(c.DeployError) as denied:
-                lifecycle.refuse_replayed_operation(self.host, self.entry, OPERATION)
-            self.assertEqual("operation_identity", denied.exception.code)
-            with self.assertRaises(c.DeployError) as failed:
+        with patch.object(self.host, "run", return_value=subprocess.CompletedProcess([], 0)):
+            for foreign in (False, True):
+                if foreign:
+                    c.atomic_json(root / "owner.json", {**owner, "instance_id": str(uuid.uuid4())})
+                    c.atomic_json(root / "result.json", {"ok": True})
+                with self.subTest(foreign=foreign), self.assertRaises(c.DeployError) as refused:
+                    operations.launch(self.host, self.request, owner)
+                self.assertEqual("operation_identity", refused.exception.code)
+                self.assertIn("ACTION=status", refused.exception.detail)
+            c.atomic_json(root / "owner.json", owner)
+            (root / "result.json").unlink()
+            with self.assertRaises(c.DeployError) as live:
                 operations.launch(self.host, self.request, owner)
-            self.assertEqual("stale_plan", failed.exception.code)
+            self.assertEqual("admission_missing", live.exception.code)
 
-    def test_retirement_backfills_pre_upgrade_failure_or_reserves_a_partially_removed_identity(self):
-        root = admission.protected_directory(self.host, operations.directory(self.host, OPERATION), 0o700)
-        c.atomic_json(root / "request.json", self.request)
-        c.atomic_json(root / "result.json", {"error": {"code": "stale_plan", "detail": "Old inputs"}})
-        operations.preserve_retired_identity(self.host, self.entry, OPERATION, trail=root)
-        receipt = c.validate_attempt(c.read_json(release._operation_path(self.host, self.entry, OPERATION)))
-        self.assertEqual("stale_plan", receipt["error"])
-        other = str(uuid.uuid4())
-        operations.preserve_retired_identity(self.host, self.entry, other)
-        with self.assertRaises(c.DeployError) as denied:
-            lifecycle.refuse_replayed_operation(self.host, self.entry, other)
-        self.assertEqual("operation_identity", denied.exception.code)
+    def test_cleanup_before_attempt_keeps_main_interrupted_request_diagnostic(self):
+        root = operations.directory(self.host, OPERATION)
+        c.atomic_json(root / "request.json", self.request, mode=0o600)
+        self.store.cleanup_status(OPERATION, "0" * 32, "reserved")
+        with patch.object(self.host, "read_registry", return_value=self.registry), \
+                patch.object(self.host, "require_identity", return_value=(self.registry, self.entry)), \
+                patch.object(self.host, "load_state", return_value={}):
+            self.assertEqual(0, operations.cleanup(self.host, self.request, self.pin))
+            self.assertEqual("complete", self.store.cleanup_records()[OPERATION]["status"])
+            self.assertFalse(release.operation_record_exists(self.host, self.entry, OPERATION))
+            with self.assertRaises(c.DeployError) as retry:
+                lifecycle.request_operation(self.host, "restart", {}, self.entry["profile"], operation_id=OPERATION)
+            self.assertEqual("capability_unavailable", retry.exception.code)
+
     def context(self):
         transition = lifecycle.transition_request(self.entry, self.inventory, OPERATION)
         operations.bind_transition(self.host, self.entry, self.inventory, transition)
@@ -370,7 +325,7 @@ class OperationTests(unittest.TestCase):
 
     def test_operation_request_installs_cleanup_in_the_same_unit_and_bundle(self):
         root = operations.directory(self.host, OPERATION)
-        def prepare(*args):
+        def prepare(*args, **kwargs):
             admission.protected_directory(self.host, root, 0o700)
             c.atomic_json(root / "owner.json", self.pin)
             return self.pin

@@ -181,11 +181,10 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         staged = []
         stages = runtime_config.stage_configuration_revision
         submitted = []
-        @contextmanager
         def stage(*args, **kwargs):
-            with stages(*args, **kwargs) as identifier:
-                staged.append(identifier)
-                yield identifier
+            identifier = stages(*args, **kwargs)
+            staged.append(identifier)
+            return identifier
         @contextmanager
         def lock(name, *args, **kwargs):
             with original_lock(name, *args, **kwargs):
@@ -649,7 +648,7 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         self.host.owned_write(source, "replacement\n", 0o640)
         original_write = self.host.owned_write
         original_unlink = Path.unlink
-        for cut in ("snapshot", "revision", "intent", "request"):
+        for cut in ("snapshot", "revision", "intent", "owner", "uncertain", "request"):
             created, removed, published = [], [], []
             def write(path, *args, **kwargs):
                 result = original_write(path, *args, **kwargs)
@@ -668,7 +667,11 @@ class RuntimeHistoryTests(FeatureWiringFixture):
                 return original_unlink(path, *args, **kwargs)
             atomic = operations.atomic_json
             def publish(path, *args, **kwargs):
+                if path.name == "request.json" and cut == "uncertain":
+                    raise OSError("publication outcome is unknown to the caller")
                 atomic(path, *args, **kwargs)
+                if path.name == "owner.json" and cut == "owner":
+                    raise OSError("failed before attempting publication")
                 if path.name == "request.json" and cut == "request":
                     published.append(c.read_json(path))
                     raise OSError("interrupted after publishing request")
@@ -678,14 +681,37 @@ class RuntimeHistoryTests(FeatureWiringFixture):
                     self.request("config-set", values={"APP__TEST__TOKEN_FILE": str(source)}, confirm=True)
                 self.assertTrue(source.is_file())
                 self.assertTrue(created)
-                if published:
+                if published or cut == "uncertain":
                     self.assertEqual([], removed)
                     self.assertTrue(all(path.is_file() for path in created))
-                    self.assertEqual(published[0]["configuration_intent"], created[-1].stem)
+                    if published:
+                        self.assertEqual(published[0]["configuration_intent"], created[-1].stem)
                 else:
                     self.assertNotEqual("request", cut)
                     self.assertEqual(created, removed)
                     self.assertFalse(any(path.exists() for path in created))
+
+    def test_changed_config_launches_without_rereading_the_published_request(self):
+        import release
+        self.deploy()
+        prepared = []
+        prepare, launch, read = lifecycle._prepare_request, operations.launch, admission.read_owned
+        def publish(*args, **kwargs):
+            result = prepare(*args, **kwargs)
+            prepared.append(result[0]["operation_id"])
+            return result
+        def inspect(host, path, parser):
+            if prepared and path == operations.directory(host, prepared[0]) / "request.json":
+                raise OSError("injected read failure after publication")
+            return read(host, path, parser)
+        def submit(host, request, owner):
+            self.assertEqual([request["operation_id"]], prepared)
+            prepared.clear()
+            return launch(host, request, owner)
+        with patch.object(lifecycle, "_prepare_request", publish), patch.object(operations, "launch", submit), \
+                patch.object(admission, "read_owned", inspect), patch.object(release.backup, "archive_keys"):
+            self.assertTrue(self.request("config-set", values={"APP__TEST__TOKEN": "changed"}, confirm=True)["ok"])
+        self.assertFalse(prepared)
 
     def test_owner_and_private_intent_refusals_leave_no_private_snapshots(self):
         import release
@@ -715,6 +741,11 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         published = set(declarations.rglob("*"))
         for cap, code in ((1, "service_secret_intents"), (2, "configuration_reconciliation")):
             operation = str(uuid.uuid4())
+            with self.subTest(prompt=code), patch.object(admission, "MAX_PRIVATE_INTENTS", cap), self.assertRaises(c.DeployError) as prompt:
+                self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive), operation_id=operation)
+            self.assertEqual(code, prompt.exception.code)
+            self.assertFalse(operations.directory(self.host, operation).exists())
+            self.assertFalse(release.release_path(self.host, self.entry, self.version).exists())
             with self.subTest(cap=cap), patch.object(admission, "MAX_PRIVATE_INTENTS", cap), self.assertRaises(c.DeployError) as refused:
                 self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
                              operation_id=operation, secrets={"configuration": {"FOUNDRY_SERVICE_SECRET__RELAY_TOKEN_FILE": str(source)}})
@@ -724,6 +755,36 @@ class RuntimeHistoryTests(FeatureWiringFixture):
             self.assertFalse(release.release_path(self.host, self.entry, self.version).exists())
             self.assertFalse(operations.directory(self.host, operation).exists())
             self.assertFalse(operations.staging(self.host, self.entry, operation).exists())
+
+    def test_deploy_and_rollback_cli_retry_reuses_the_saved_review_at_both_boundaries(self):
+        import release
+        self.deploy()
+        original = self.version
+        self.build_archive(independent=True, version="20261115T000000Z-abcdef12")
+        for action, inputs in (("activate", {"archive": str(self.archive), "archive_sha256": c.digest(self.archive)}),
+                               ("rollback", {"target": original, "expected_current": self.version})):
+            arguments = {**inputs, "operation_id": str(uuid.uuid4())}
+            plan = self.request("release-plan", **arguments)
+            def confirm():
+                saved = self.request("release-plan", **arguments)
+                self.assertEqual(plan, saved)
+                return self.request(action, **arguments, plan_token=saved["plan_token"])
+            atomic = operations.atomic_json
+            def before_request(path, *args, **kwargs):
+                atomic(path, *args, **kwargs)
+                if path.name == "owner.json":
+                    raise KeyboardInterrupt
+            with self.subTest(action=action), patch.object(operations, "atomic_json", before_request), self.assertRaises(KeyboardInterrupt):
+                confirm()
+            def before_result(path, *args, **kwargs):
+                if path.name == "result.json":
+                    self.assertTrue(release.operation_record_exists(self.host, self.entry, arguments["operation_id"]))
+                    with self.assertRaises(c.DeployError) as refused:
+                        confirm()
+                    self.assertEqual("capability_unavailable", refused.exception.code)
+                return atomic(path, *args, **kwargs)
+            with patch.object(operations, "atomic_json", before_result):
+                self.assertTrue(confirm()["ok"])
 
     def test_outer_restart_and_cached_review_survive_implicit_maintenance_cleanup(self):
         self.deploy()
@@ -886,8 +947,8 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         with patch.object(admission, "REFERENCE_CEILING", 4000):
             self.compact()
         self.assertEqual("inventory_incomplete", self.store.history_reason())
-        with self.assertRaises(c.DeployError) as refused:
-            self.store.require_resolution_capacity(admission.MAX_RUNTIME_RESOLUTIONS)
+        with patch.object(admission, "MAX_RUNTIME_RESOLUTIONS", 1), self.assertRaises(c.DeployError) as refused:
+            self.store.require_launch_slot(self.entry)
         self.assertIn("safety ceiling", refused.exception.detail)
         self.assertTrue(orphan.is_file())
         self.compact()

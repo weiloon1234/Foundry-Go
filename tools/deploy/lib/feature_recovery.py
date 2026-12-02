@@ -208,19 +208,16 @@ def activate(host, registry, entry, journal):
                    'project': intent['project'], 'profile': entry['profile'], 'recovery_intent': intent,
                    'preparation_sha256': canonical_digest(record),
                    'old_server_stopped_confirmed_at': journal.get('old_server_stopped_confirmed_at')}
-        store = admission.AdmissionStore(host, inventory.profile.instance_id)
         if (root / 'request.json').exists():
             require(admission.read_owned(host, root / 'request.json', lambda v: v) == request,
                     'recovery_conflict', 'Recovery executor request changed.')
             if (root / 'complete.json').exists() and _ready(host, entry, journal):
                 return {'version': inventory.deployment.release}
-            require(admission._mode(store.durable / 'cleanup' / (intent['operation_id'] + '.json')) is None
-                    and admission._mode(root / 'result.json') is None
-                    and operations.unfinished_preparation(host, entry, request),
-                    'recovery_reconciliation', 'Recovery activation is unresolved; inspect its pinned cleanup owner. No startup was repeated.')
+            require(False, 'recovery_reconciliation', 'Recovery activation is unresolved; inspect its pinned cleanup owner. No startup was repeated.')
         # Nothing is started or granted yet; a bound refusal here leaves the prepared host untouched.
         _, _, running = selected_roles(intent, inventory)
-        store.require_start_capacity(inventory, running, new_cleanup_owner=True)
+        admission.AdmissionStore(host, inventory.profile.instance_id).require_start_capacity(
+            inventory, running, new_cleanup_owner=True)
         owner = operations.prepare(host, registry, entry, request)
     with operation_lock.lend(host, intent['operation_id']):
         result = operations.launch(host, request, owner)

@@ -342,19 +342,6 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
             self.assertFalse((directory / 'launch.json').exists())
             observed.clear()  # The new first-free choice differs from the saved, still available endpoints.
             self.assertEqual({}, store.runtime_resolutions(entry).launches)
-            lifecycle.compact_history(self.host, entry, ())
-            self.assertTrue((directory / '.pending-launch.json').exists())
-            # A different request acquired the free physical slot during the interruption.
-            neighbor = directory.with_name(str(uuid.uuid4()))
-            other = json.loads(expected)
-            other['resolution']['id'] = neighbor.name
-            c.atomic_json(neighbor / 'launch.json', other)
-            with self.assertRaises(c.DeployError) as full:
-                self.prepare(registry, entry)
-            self.assertEqual('network_inventory', full.exception.code)
-            self.assertEqual(expected, (directory / '.pending-launch.json').read_bytes())
-            admission.remove_tree(neighbor)
-
             def interrupted(*args):
                 promote(*args)
                 raise OSError('after rename')
@@ -367,6 +354,38 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
                 self.assertEqual(expected, (directory / 'launch.json').read_bytes())
                 self.assertEqual(record, c.read_json(root / 'recovery.json'))
 
+    def test_full_pending_recovery_reports_empty_target_remedy_before_publication(self):
+        import recover
+        registry, entry = self.target()
+        intent = self.journal['intent']
+        self.journal.update(phase='application', completed=['preflight', 'resources', 'database'])
+        recover._save(self.host, self.journal)
+        runtime = self.host.paths.opt(entry['name']) / 'runtime'
+        with self.host.lock('host'), patch.object(lifecycle, 'publish_pending_launch', side_effect=OSError('interrupted')), \
+                self.assertRaises(OSError):
+            self.prepare(registry, entry)
+        trail = operations.directory(self.host, intent['operation_id'])
+        candidate = runtime / c.read_json(trail / 'recovery.json')['resolution_id']
+        saved = (candidate / '.pending-launch.json').read_bytes()
+        previous = self.snapshot['resolution']['id']
+        shutil.copytree(self.source_host.paths.opt(entry['name']) / 'runtime' / previous, runtime / previous)
+        for action in ('release-plan', 'restart'):
+            with self.subTest(action=action), self.assertRaises(c.DeployError) as error:
+                self.request(action)
+            self.assertEqual('recovery_pending', error.exception.code)
+        approved = {'plan_token': 'fixture', '_recovered': {'feature': True, 'metadata': {'feature_recovery': self.snapshot}}}
+        with patch.object(recover, 'plan', return_value=approved), patch.object(recover, 'read_archive', return_value={}), \
+                patch.object(recover.redis_acl, 'prepare'), patch.object(recover.redis_acl, 'provision'), \
+                patch.object(admission, 'MAX_RUNTIME_RESOLUTIONS', 1), self.assertRaises(c.DeployError) as error:
+            self.request('recover-apply', topology=entry['topology'], mode='takeover', operation_id=intent['operation_id'],
+                         archive=str(self.archive), archive_sha256=c.digest(self.archive), recovery_archive=str(self.archive),
+                         old_server_gone=True, confirm=True, plan_token='fixture')
+        self.assertEqual('network_inventory', error.exception.code)
+        self.assertIn('Recreate the replacement server', error.exception.detail)
+        self.assertEqual({previous, candidate.name}, {p.name for p in runtime.iterdir()})
+        self.assertEqual(saved, (candidate / '.pending-launch.json').read_bytes())
+        self.assertFalse((candidate / 'launch.json').exists())
+
     def test_recovery_preparation_write_prefixes(self):
         """Resume actual filesystem images captured after each publication on the replacement host."""
         import listeners
@@ -375,7 +394,6 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
         root = machine.paths.root
         operation = self.journal['intent']['operation_id']
         trail = operations.directory(machine, operation)
-        runtime = machine.paths.opt(entry['name']) / 'runtime'
         lower = listeners.ObservedSocket(listeners.SocketIdentity('tcp', 4, '127.0.0.1', 18000), ())
         busy = [lower]
         observe = listeners.observe_sockets
@@ -416,25 +434,8 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
             for expected in ('recovery-source.json', '.pending-launch.json', '/launch.json', 'recovery.json',
                              'selection.json', 'boot.json', 'recovery-prepared.json'):
                 self.assertTrue(any(label.endswith(expected) for label in labels), expected)
-            # One closed-site renderer may stay. Two independent reservations let
-            # ordinary cleanup free a slot without changing the fixture's nginx site.
-            manifest = c.read_json(trail / 'recovery.json')['manifest']
-            _, _, inventory, published = lifecycle.load(machine, entry)
-            declaration = release.runtime_declaration(published['declaration'])
-            environments = machine.paths.instance_config(entry['name']) / 'runtime'
-            neighbors = set()
-            with machine.lock('host'), machine.lock(inventory.profile.instance_id):
-                for _ in range(2):
-                    candidate, secrets = lifecycle.resolve(machine, entry, manifest, declaration,
-                        release.release_path(machine, entry, manifest['version']), published['artifact_roots'],
-                        str(uuid.uuid4()), profile=entry['profile'])
-                    lifecycle.save_launch(machine, entry, candidate, declaration, published['artifact_roots'], secrets)
-                    identifier = candidate.resolution.id
-                    neighbors.add(identifier)
-                    for directory in (runtime, environments):
-                        shutil.copytree(directory / identifier, Path(temporary) / directory.relative_to(root) / identifier)
             for label, image, state in images:
-                for scenario in ('unchanged', 'lower port freed', 'launch directory full'):
+                for scenario in ('unchanged', 'lower port freed'):
                     with self.subTest(write=label, scenario=scenario):
                         # This is exclusively the replacement host created by target().
                         admission.remove_tree(root)
@@ -444,27 +445,13 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
                         busy[:] = [] if scenario == 'lower port freed' else [lower]
                         saved = c.read_json(trail / 'recovery.json') if (trail / 'recovery.json').exists() else None
                         store = admission.AdmissionStore(machine, self.profile['instance_id'])
-                        full = scenario == 'launch directory full'
-                        fill = full and not store.runtime_resolutions(entry).launches
-                        bound = (len(neighbors) if fill else 1) if full else admission.MAX_RUNTIME_RESOLUTIONS
-                        with machine.lock('host'), patch.object(admission, 'MAX_RUNTIME_RESOLUTIONS', bound):
-                            if fill:
-                                for identifier in neighbors:
-                                    for directory in (runtime, environments):
-                                        shutil.copytree(Path(temporary) / directory.relative_to(root) / identifier, directory / identifier)
-                                with self.assertRaises(c.DeployError) as refused:
-                                    self.prepare(registry, entry)
-                                self.assertEqual('network_inventory', refused.exception.code)
-                                self.assertIn('cleanup', refused.exception.detail)
-                                lifecycle.compact_history(machine, entry, {operation})
-                                self.assertLess(len(store.runtime_resolutions(entry).launches), bound)
+                        with machine.lock('host'):
                             self.prepare(registry, entry)
                         prepared = c.read_json(trail / 'recovery-prepared.json')
                         if saved:
                             self.assertEqual(saved['resolution_id'], prepared['resolution_id'])
                         launches = set(store.runtime_resolutions(entry).launches)
-                        self.assertEqual({prepared['resolution_id']}, launches - neighbors)
-                        self.assertLessEqual(len(launches), bound)
+                        self.assertEqual({prepared['resolution_id']}, launches)
                         self.assertFalse(machine.running)
 
     def test_wrong_source_release_refuses_before_packages_or_units(self):

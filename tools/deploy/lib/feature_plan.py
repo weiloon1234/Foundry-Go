@@ -83,7 +83,9 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
         runtime_config.validate_configuration_inputs(host, entry, configuration, archive=archive, checksum=checksum)
         path = operations.directory(host, operation_id) / "release-plan.json"
         if path.exists():
-            lifecycle.refuse_replayed_operation(host, entry, operation_id)
+            store = admission.AdmissionStore(host, profile["instance_id"])
+            require(store.trail_instance(entry, operation_id, path.parent) == store.instance_id,
+                    "operation_identity", "This cached review belongs to another instance.")
             saved = admission.read_owned(host, path, lambda value: value)
             public = saved["public"]
             same = (public["action"] == "rollback" and target == public["release"]

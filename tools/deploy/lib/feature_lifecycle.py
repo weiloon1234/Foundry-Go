@@ -1,4 +1,5 @@
 """Feature lifecycle: reviewed transitions, private configuration and scoped admission."""
+from contextlib import ExitStack
 from dataclasses import asdict, replace
 import json
 import os
@@ -858,8 +859,9 @@ def configuration_request(host, project, profile, changes, *, outer_operation_id
         store, _, inventory, _ = load(host, entry)
         store.require_cleanup_clear()
         operation = str(uuid.uuid4())
-        with runtime_config.stage_configuration_revision(host, entry, changes, inventory.topology,
-                                                        inventory.profile, operation_id=operation) as identifier:
+        with ExitStack() as staging:
+            identifier = runtime_config.stage_configuration_revision(host, entry, changes, inventory.topology,
+                                                                     inventory.profile, staging)
             record, values = runtime_config.read_configuration_revision(host, entry, identifier)
             if (record["paths"] == runtime_config.service_secret_snapshot(host, entry)
                     and values == runtime_config.validate_runtime_environment(host, entry)
@@ -867,7 +869,7 @@ def configuration_request(host, project, profile, changes, *, outer_operation_id
                 return {"ok": True, "unchanged": True, "configuration_revision": entry["configuration_revision"]}
             store.require_launch_slot(entry)
             request, owner, receipt = _prepare_request(host, registry, entry, "config-set", project, profile,
-                                                     operation, configuration_intent=identifier)
+                                                     operation, before_request_write=staging.pop_all, configuration_intent=identifier)
     return operations.launch(host, request, owner) if owner else receipt
 
 
@@ -1069,8 +1071,8 @@ def execute(host, request, *, pin=None):
                 "retention": helper_bundle_retention_notice()}
 
 
-def refuse_replayed_operation(host, entry, operation_id, *, incoming=None):
-    """Allow matching unpublished preparation or replay an intact, owned request and result."""
+def refuse_replayed_operation(host, entry, operation_id):
+    """A retired outcome or foreign trail cannot authorize a new request."""
     import release
     trail = operations.directory(host, operation_id)
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
@@ -1078,13 +1080,8 @@ def refuse_replayed_operation(host, entry, operation_id, *, incoming=None):
     if trail.exists():
         require(store.trail_instance(entry, operation_id, trail) in (None, store.instance_id),
                 "operation_identity", "This operation UUID belongs to another instance; use a new operation UUID.")
-    if incoming is not None and admission._mode(trail / "result.json") is None:
-        if admission._mode(trail / "request.json") is not None:
-            owner = store._read_owner(store.durable / "cleanup" / (operation_id + ".json"))
-            if owner and owner["status"] == "reserved":
-                return False  # The caller compares the published request and refuses interrupted execution.
-        return operations.unfinished_preparation(host, entry, incoming)
-    if (trail / "result.json").exists() or release.operation_record_exists(host, entry, operation_id):
+    if (trail / "result.json").exists() or (not (trail / "request.json").exists()
+            and release.operation_record_exists(host, entry, operation_id)):
         request = trail / "request.json"
         result = trail / "result.json"
         require(request.is_file() and result.is_file(), "operation_identity",
@@ -1123,11 +1120,11 @@ def request_operation(host, action, project, profile, *, operation_id=None, oute
     return operations.launch(host, request, owner) if owner else receipt
 
 
-def _prepare_request(host, registry, entry, action, project, profile, operation_id, **arguments):
+def _prepare_request(host, registry, entry, action, project, profile, operation_id, *, before_request_write=None, **arguments):
     """Publish the request and reserve its cleanup owner under the caller-held host lock."""
     directory = operations.directory(host, operation_id)
     request = {"schema": 1, "action": action, "operation_id": operation_id, "project": project, "profile": profile, **arguments}
-    resuming = refuse_replayed_operation(host, entry, operation_id, incoming=request)
+    refuse_replayed_operation(host, entry, operation_id)
     path = directory / "request.json"
     if path.exists():
         previous_request = read_json(path)
@@ -1143,8 +1140,7 @@ def _prepare_request(host, registry, entry, action, project, profile, operation_
             if "error" in receipt:
                 raise DeployError(receipt["error"]["code"], receipt["error"]["detail"])
             return request, None, receipt
-        if not resuming:
-            refuse("interrupted-operation reconciliation")
+        refuse("interrupted-operation reconciliation")
     store = admission.AdmissionStore(host, profile["instance_id"])
     store.require_cleanup_clear()
     needs_launch = (action in ("restart", "stop") and
@@ -1165,7 +1161,7 @@ def _prepare_request(host, registry, entry, action, project, profile, operation_
         release.require_idle(state)
         import feature_plan
         feature_plan.reviewed(host, registry, entry, request)
-    owner = operations.prepare(host, registry, entry, request)
+    owner = operations.prepare(host, registry, entry, request, before_request_write=before_request_write)
     return request, owner, None
 
 

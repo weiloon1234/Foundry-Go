@@ -33,7 +33,7 @@
   releases of removed journals are recorded in the selection history first. Validation permits of removed
   operations are reaped like those of finished ones. The 1024 bound refusals give the count and any cleanup
   reason recorded by the issuing process, and `admission_use` reports `used` (kept) and `reclaimable` (removable) records
-  from the same classifier. A prepared operation UUID whose live request and result have retired is
+  from the same classifier. An operation UUID with a finished release record whose live trail has retired is
   refused with `operation_identity`. `operations.clean_staging` removes sealed trees and refuses a link. A host
   takes this with `ACTION=tools-plan` and `ACTION=tools-apply`.
 - Fix: a completed shutdown that exceeded its budget reports `fault.Timeout` also when a cleanup hook

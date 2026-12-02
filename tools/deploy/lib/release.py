@@ -1155,15 +1155,11 @@ def require_idle(state):
     require(not previous or previous.get("outcome") not in ("running", "needs_reconciliation"), "reconciliation_required", "An operation was interrupted; inspect status and reconcile before retrying.")
 
 
-def _new_attempt(action, version):
-    return {"id": time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + uuid.uuid4().hex[:12],
-            "action": action, "release": version, "started_at": now(), "finished_at": None,
-            "outcome": "running", "phase": "validation", "error": None}
-
-
 def begin(host, entry, state, action, version, metadata=None, *, persist=True):
     require_idle(state)
-    attempt = _new_attempt(action, version)
+    attempt = {"id": time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + uuid.uuid4().hex[:12],
+               "action": action, "release": version, "started_at": now(), "finished_at": None,
+               "outcome": "running", "phase": "validation", "error": None}
     if metadata:
         attempt.update(metadata)
     previous = state.get("last_attempt") or {}
@@ -1262,54 +1258,12 @@ def _operation_path(host, entry, operation_id, *, existing=False):
 
 
 def operation_record_exists(host, entry, operation_id):
-    """Whether this operation has a permanent private reservation or terminal outcome."""
+    """Whether a finished operation has a private outcome record."""
     try:
         _operation_path(host, entry, operation_id, existing=True)
     except FileNotFoundError:
         return False
     return True
-
-
-def record_preparation(host, entry, request, request_sha256, *, error=None):
-    """Reserve a request UUID before execution. Its release attempt replaces this private receipt."""
-    operation = request["operation_id"]
-    action = {"activate": "deploy", "config-set": "config", "up": "restart", "down": "restart",
-              "recover-activate": "restart"}.get(request["action"], request["action"])
-    receipt = {**_new_attempt(action, None), "operation_id": operation, "request_sha256": request_sha256, "outcome": "prepared"}
-    if action == "config":
-        receipt.update(configuration_revision=entry["configuration_revision"] + 1, configuration_redacted=True)
-    if error is not None:
-        require(isinstance(error, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,127}", error),
-                "operation_identity", "Invalid pre-attempt failure code.")
-        path = _operation_path(host, entry, operation)
-        try:
-            prior = read_json(path)
-        except FileNotFoundError:
-            prior = None  # Preparation by tools predating the permanent reservation.
-        if prior is not None and prior.get("outcome") != "prepared":
-            return  # release.finish already recorded this attempt.
-        if prior is not None:
-            require(prior.get("operation_id") == operation and prior.get("request_sha256") == request_sha256,
-                    "operation_identity", "Prepared request identity has changed.")
-            receipt = prior
-        # Older pinned waiters validate terminal receipts as release attempts.
-        receipt.update(outcome="failed", error=error, finished_at=now())
-    _save_operation(host, entry, receipt)
-
-
-def operation_outcome(host, entry, operation_id, request_sha256):
-    """Permanent terminal evidence when the original systemd waiter outlives its trail."""
-    from contracts import validate_attempt
-    try:
-        attempt = read_json(_operation_path(host, entry, operation_id))
-    except FileNotFoundError:
-        raise DeployError("operation_identity", "No receipt or permanent outcome remains for this operation UUID.") from None
-    require(attempt.get("outcome") != "prepared" and attempt.get("request_sha256", request_sha256) == request_sha256,
-            "operation_identity", "The prepared request has no matching terminal outcome.")
-    validate_attempt(attempt)
-    require(attempt.get("operation_id") == operation_id and attempt["finished_at"] is not None,
-            "operation_identity", "The permanent record has no matching terminal outcome.")
-    return attempt
 
 
 def _save_operation(host, entry, attempt):

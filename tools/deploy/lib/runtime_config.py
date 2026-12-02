@@ -3,7 +3,6 @@
 Shared by bootstrap, release activation and explicit configuration operations.
 Never include returned credential values in logs, reports, or exceptions.
 """
-from contextlib import contextmanager
 from pathlib import Path
 import base64
 import binascii
@@ -406,11 +405,9 @@ def read_service_secret_intent(host, entry, identifier, topology, profile):
     return dict(paths)
 
 
-@contextmanager
-def stage_configuration_revision(host, entry, changes, topology, profile, *, operation_id):
+def stage_configuration_revision(host, entry, changes, topology, profile, staging):
     """Own these fresh files until the locked caller publishes their executor request."""
-    from admission import AdmissionStore, _mode, read_owned
-    from operations import directory
+    from admission import AdmissionStore, _mode
     validate_configuration_changes(changes, {**entry, "topology": topology.projection()})
     application, service = configuration_parts(changes, topology=topology)
     current = validate_runtime_environment(host, entry)
@@ -425,17 +422,13 @@ def stage_configuration_revision(host, entry, changes, topology, profile, *, ope
     owned = (*writes, history.revision(identifier), history.intents[1] / (identifier + ".json"))
     require(all(_mode(path) is None for path in owned), "configuration_reconciliation",
             "A generated configuration path already exists. Retry the request.")
-    try:
-        _publish_snapshots(host, entry, writes)
-        unit_secret_paths(host, entry, topology, paths=paths, profile=profile)
-        _write_configuration_revision(host, entry, values, paths, application, service, history, identifier)
-        yield identifier
-    finally:
-        # A prepare failure can follow the atomic publication of request.json.
-        request = directory(host, operation_id) / "request.json"
-        if _mode(request) is None or read_owned(host, request, lambda v: v.get("configuration_intent")) != identifier:
-            for path in owned:
-                store._unlink_record(path)
+    def discard():
+        for path in owned:
+            store._unlink_record(path)
+    staging.callback(discard)
+    _publish_snapshots(host, entry, writes)
+    unit_secret_paths(host, entry, topology, paths=paths, profile=profile)
+    return _write_configuration_revision(host, entry, values, paths, application, service, history, identifier)
 
 
 def review_intent_inputs(host, entry, topology, profile, changes):
@@ -445,14 +438,16 @@ def review_intent_inputs(host, entry, topology, profile, changes):
     writes = {}
     paths = _service_snapshot(host, entry, topology, changes, existing, writes)
     requirements = service_secret_requirements(topology, profile, paths)
-    if any(not item["present"] for item in requirements):
-        return requirements, None
+    missing = any(not item["present"] for item in requirements)
     store = AdmissionStore(host, entry["profile"]["instance_id"])
     history = HistoryPaths(host, entry["name"])
     store.require_intent_capacity(history.intents[0], "service_secret_intents")
+    if missing or paths != existing:
+        store.require_intent_capacity(history.intents[1], "configuration_reconciliation")
+    if missing:
+        return requirements, None
     if paths != existing:
         validate_configuration_changes(changes, {**entry, "topology": topology.projection()})
-        store.require_intent_capacity(history.intents[1], "configuration_reconciliation")
     return requirements, (paths, writes, paths != existing)
 
 
