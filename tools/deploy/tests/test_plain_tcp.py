@@ -143,8 +143,10 @@ class PlainTCPTests(unittest.TestCase):
             self.assertFalse((directory / "stream-relay.ingress.conf").exists())
             self.assertEqual(edge.retained_references(case.host, fixture.INSTANCE), resolution.endpoints)
             edge.open_runtime(case.host, profile, resolution, None, ("relay",), topology=topology, authorize=lambda: True)
+            route = directory / "stream-relay.ingress.conf"
+            before = route.read_bytes()
             edge.prepare_boot(case.host, fixture.INSTANCE)
-            self.assertEqual(list(directory.glob("*.conf")), [])
+            self.assertEqual(route.read_bytes(), before)
             self.assertEqual(edge.retained_references(case.host, fixture.INSTANCE), resolution.endpoints)
             self.assertTrue(firewall.observe(case.host, fixture.INSTANCE, case.claims).closed)
 

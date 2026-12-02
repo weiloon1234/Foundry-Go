@@ -468,6 +468,10 @@ def stream_projection(profile, resolution, lineage, *, topology):
     return result
 
 
+HTTP_GATE = '"" 1;\n'
+MAX_REFERENCES = 65536
+
+
 def _reference_path(host, instance_id):
     return check_path(host.paths.p("/var/lib/foundry/network/" + contract_uuid(instance_id) + "/references.json"), "file")
 
@@ -490,47 +494,77 @@ def retain_references(host, instance_id, resolution):
         document = asdict(endpoint)
         if document not in endpoints:
             endpoints.append(document)
-    require(len(endpoints) <= 65536, "nginx_reference_capacity", "Retained reference capacity exhausted; reconcile before opening.")
+    require(len(endpoints) <= MAX_REFERENCES, "nginx_reference_capacity", "Retained reference capacity exhausted; reconcile before opening.")
     host.owned_write(path, json.dumps({"boot_id": boot, "endpoints": endpoints}, sort_keys=True) + "\n", mode=0o600)
 
 
+def _reference_record(path):
+    from contracts import AllocatedEndpoint, contract_list
+    value = read_json(path)
+    require(isinstance(value, dict) and set(value) == {"boot_id", "endpoints"},
+            "nginx_boot_unprepared", "Invalid edge reference record.")
+    return contract_uuid(value["boot_id"]), contract_list(value["endpoints"], AllocatedEndpoint.parse, maximum=MAX_REFERENCES)
+
+
 def retained_references(host, instance_id):
-    from contracts import AllocatedEndpoint
     from firewall import boot_id
     path = _reference_path(host, instance_id)
     require(path.exists(), "nginx_references_missing", "The complete nginx reference inventory is required.")
-    value = read_json(path)
-    require(value["boot_id"] == boot_id(host), "nginx_boot_unprepared", "Reference inventory belongs to another boot.")
-    return tuple(AllocatedEndpoint.parse(e) for e in value["endpoints"])
+    boot, endpoints = _reference_record(path)
+    require(boot == boot_id(host), "nginx_boot_unprepared", "Reference inventory belongs to another boot.")
+    return endpoints
 
 
 def check_boot(host, instance_id):
-    """Validate every path before boot cleanup removes any runtime routes."""
-    contract_uuid(instance_id)
-    directory = host.check_control_directory(host.paths.p(RUNTIME + "/" + instance_id))
-    for path in directory.glob("*.conf"):
-        check_path(path, "file")
-    path = _reference_path(host, instance_id)
-    host.check_control_directory(path.parent)
+    """Inspect owned routes without consulting a private selection or writing host state."""
+    import admission
+    from contracts import MAX_ENDPOINTS, MAX_JSON
+    from firewall import boot_id
+    directory = admission.protected_path(host, host.paths.p(RUNTIME + "/" + contract_uuid(instance_id)), "directory")
+    path = admission.protected_path(host, _reference_path(host, instance_id), "file")
+    current = boot_id(host)
+    initialized, endpoints = False, ()
     if path.exists():
-        contract_uuid(read_json(path)["boot_id"])
+        recorded, endpoints = _reference_record(path)
+        initialized = recorded == current
+    if directory.exists():
+        streams = {}
+        for endpoint in endpoints:
+            name = endpoint.role + "." + endpoint.listener
+            file = "stream-" + copy_key(name, endpoint.ordinal) + ".conf"
+            address = "[" + endpoint.address + "]" if ":" in endpoint.address else endpoint.address
+            streams.setdefault(file, set()).add((name, address + ":" + str(endpoint.port)))
+        for index, route in enumerate(directory.iterdir()):
+            require(initialized and index < MAX_ENDPOINTS, "nginx_boot_unprepared",
+                    "Populated edge routes require a current-boot reference inventory.")
+            admission.protected_path(host, route, "file")
+            require(route.stat().st_size <= MAX_JSON, "nginx_boot_unprepared", "Oversized edge route.")
+            if route.name == "http-open.conf":
+                require(any(e.role == "http" and e.listener == "http" for e in endpoints)
+                        and route.read_bytes() == HTTP_GATE.encode(), "nginx_boot_unprepared",
+                        "HTTP gate has no matching reference or owned rendering.")
+            else:
+                require(route.name in streams, "nginx_boot_unprepared", "Unrecognized edge route.")
+                text = route.read_text()
+                header = text.partition("\n")[0]
+                blocks = _directives(text)
+                require(len(blocks) == 1 and blocks[0][0] == ("server",) and blocks[0][1],
+                        "nginx_boot_unprepared", "Expected one owned stream server.")
+                directives = blocks[0][1]
+                peers = [words for words, _ in directives if words[0] == "proxy_pass"]
+                require(all(children is None and words[0] != "include" for words, children in directives)
+                        and len(peers) == 1 and any(header == f"# Foundry TCP {instance_id} {name}"
+                                                    and peers[0] == ("proxy_pass", peer) for name, peer in streams[route.name]),
+                        "nginx_boot_unprepared", "Stream route differs from its retained backend.")
+    return initialized, current
 
 
 def prepare_boot(host, instance_id):
-    """Called by the boot coordinator before nginx and before any start permit.
-
-    Missing admission stays closed. This function never reads an archive to open a
-    route and never touches legacy sites. Same-boot retries retain old references.
-    """
-    from firewall import boot_id
-    check_boot(host, instance_id)
-    directory = _runtime(host, instance_id)
-    for path in directory.glob("*.conf"):
-        check_path(path, "file").unlink()
-    path = _reference_path(host, instance_id)
-    boot = boot_id(host)
-    if not path.exists() or read_json(path)["boot_id"] != boot:
-        host.owned_write(path, json.dumps({"boot_id": boot, "endpoints": []}) + "\n", mode=0o600)
+    initialized, current = check_boot(host, instance_id)
+    _runtime(host, instance_id)
+    if not initialized:
+        host.owned_write(_reference_path(host, instance_id),
+                         json.dumps({"boot_id": current, "endpoints": []}) + "\n", mode=0o600)
 
 
 def route_belongs_to(name, identity):
@@ -596,7 +630,7 @@ def open_runtime(host, profile, resolution, lineage, roles, *, topology, authori
     projection = {name: value for name, value in stream_projection(profile, resolution, lineage, topology=topology).items()
                   if any(route_belongs_to(name, identity) for identity in identities)}
     if "http" in roles:
-        projection["http-open.conf"] = '"" 1;\n'
+        projection["http-open.conf"] = HTTP_GATE
     retain_references(host, profile.instance_id, resolution)
     directory = _runtime(host, profile.instance_id)
     try:

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Feature boot admission refuses live or uncertain workloads before withdrawing traffic. Restarting nginx preserves initialized routes. On hosts with feature instances, run `ACTION=tools-plan` and `ACTION=tools-apply` to install and reload the new units.
+
 ## v0.63.0 — 2026-12-02
 
 - HTTP supports [typed plain WebSocket endpoints](docs/guides/websocket-plain.md) with typed HTTP admission before upgrade, renewable session deadlines, application-selected private close codes and per-listener connection ownership. Consumers that import only HTTP gain an indirect requirement on `github.com/coder/websocket` when they upgrade with `go get github.com/weiloon1234/Foundry-Go@latest`.

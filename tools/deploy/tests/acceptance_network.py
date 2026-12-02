@@ -678,6 +678,7 @@ class NetworkPreviewAcceptance(unittest.TestCase):
         self.expose(self.old)
         self.reachable(True)
         boot = firewall.boot_id(self.host)
+        edge.withdraw(self.host, self.instance_id, ("relay",))
         self.host.run(["systemctl", "stop", "nginx"], timeout=30)
         old.close()
         self.host.run(["ufw", "reload"], timeout=30)  # Flush runtime allows via normal persistent restoration.

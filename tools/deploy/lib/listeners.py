@@ -590,22 +590,27 @@ def _feature_exit(host, inventory, units):
         observations[role] = before
     store = admission.AdmissionStore(host, inventory.profile.instance_id)
     root = admission.protected_path(host, store.runtime / "admitted", "directory")
-    receipts = list(root.glob("*/*.json")) if root.exists() else []
-    require(len(receipts) <= 4096, "network_backend_alive", "Admitted invocation inventory exceeds its bound.")
-    from firewall import boot_id
-    for path in receipts:
-        try:
-            receipt = admission.read_owned(host, path, HelperInvocation.parse)
-        except DeployError as error:
-            # A start's reaper may remove an exited helper's receipt after it was listed; that is gone, not unproven.
-            if error.code == "admission_missing" and not path.exists():
+    count = 0
+    for directory in admission._entries(root):
+        for path in admission._entries(admission.protected_path(host, directory, "directory")):
+            if path.suffix != ".json":
                 continue
-            raise
-        except FileNotFoundError:
-            continue
-        require(receipt.unit.instance_id == inventory.profile.instance_id, "network_scope", "Foreign admitted invocation.")
-        if receipt.unit in units and receipt.boot_id == boot_id(host):
-            require(not admission.executor_alive(host, receipt.process), "network_backend_alive", "An admitted helper remains alive.")
+            count += 1
+            require(count <= 4096, "network_backend_alive", "Admitted invocation inventory exceeds its bound.")
+            try:
+                receipt = admission.read_owned(host, path, HelperInvocation.parse)
+            except DeployError as error:
+                if error.code == "admission_missing" and not path.exists():
+                    continue
+                raise
+            except FileNotFoundError:
+                continue
+            require(receipt.unit.instance_id == inventory.profile.instance_id and
+                    receipt.unit.record_key == directory.name and receipt.process.invocation_id == path.stem,
+                    "network_scope", "Foreign admitted invocation.")
+            if receipt.unit in units and receipt.boot_id == admission.boot_id(host):
+                require(not admission.executor_alive(host, receipt.process, strict=True),
+                        "network_backend_alive", "An admitted helper remains alive.")
     return dict(zip(unit_selection_names(observations), observations.values()))
 
 
@@ -741,6 +746,38 @@ def feature_withdraw(host, entry, transition, resolution, units):
                             transition.affected_units, canonical_digest(before), fw, ng, claims=claims)
 
 
+def _require_free_backends(host, inventory, scoped):
+    sockets = observe_sockets(host)
+    claims = private_claims(inventory.profile.instance_id, inventory.resolution, inventory.topology)
+    require(not any(conflicts(reservation_socket(c), s.socket) for c in claims if c.identity in scoped
+                    for s in sockets), "network_backend_alive", "An affected candidate endpoint is occupied.")
+
+
+def require_boot_quiescent(host, store, inventory, invocation):
+    from contracts import HelperInvocation
+    import admission
+    _feature_exit(host, inventory, inventory.units)
+    boot = admission.boot_id(host)
+    for unit in inventory.units:
+        root = admission.protected_path(host, host.paths.p(admission.RUNTIME_PINS) / store.instance_id /
+                                        unit.record_key, "directory")
+        for path in admission._entries(root):
+            if not admission.RECEIPT_ENTRY.fullmatch(path.name):
+                continue
+            pin = store._record(path, lambda value: HelperInvocation.parse(value["helper"]), unit, path.stem)
+            if pin and pin != invocation and pin.boot_id == boot:
+                require(not admission.executor_alive(host, pin.process, strict=True),
+                        "network_backend_alive", "A pinned helper remains alive.")
+    unix_paths = {endpoint.path for endpoint in inventory.resolution.unix_endpoints}
+    if unix_paths:
+        rows = host.run(["ss", "-Hxlpn"], timeout=5).stdout
+        for line in rows.splitlines():
+            fields = line.split()
+            require(len(fields) >= 8, "listener_observation", "Incomplete Unix socket observation.")
+            require(fields[4] not in unix_paths, "network_backend_alive", "A selected Unix backend is listening.")
+    _require_free_backends(host, inventory, inventory.units)
+
+
 def feature_close(host, entry, transition, resolution, units):
     """Prove scoped backend exit and reference isolation after withdrawing ingress."""
     import edge
@@ -771,8 +808,7 @@ def feature_close(host, entry, transition, resolution, units):
         # Old workers may keep serving retained roles. Their affected old addresses
         # stay reserved and cannot reach any freshly allocated candidate backend.
         references = (*references, *historical, *edge.retained_references(host, transition.instance_id))
-    require(not any(conflicts(reservation_socket(c), s.socket) for c in private_claims(transition.instance_id, resolution, inventory.topology) if c.identity in scoped
-                    for s in observe_sockets(host)), "network_backend_alive", "An affected candidate endpoint is already listening.")
+    _require_free_backends(host, inventory, scoped)
     require(canonical_digest(_retained_state(host, inventory, retained)) == evidence.retained_units_sha256,
             "network_retained_changed", "Retained workloads changed before complete closure.")
     proof = canonical_digest({"transition": record_document(replace(transition, closure_id=None)), "boot_id": evidence.boot_id,

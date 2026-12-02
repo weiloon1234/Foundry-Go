@@ -275,8 +275,10 @@ a fresh one must match the pristine conffile from the reviewed nginx-common
 package. Reopening other instances after UFW adoption requires fresh health and
 admission through their own restart. Unchanged selected instances instead validate
 runtime exposure against their committed listener bindings without reloading UFW.
-The shared boot coordinator retains its original verified bundle pin across tool
-upgrades; preview retains that bundle. Bootstrap checks the pinned bundle, fixed
+The shared pre-nginx coordinator preserves initialized same-boot routes. A reviewed
+tools upgrade advances its verified bundle pin and reinstalls the per-instance boot
+and opener units on ready selected feature instances. Both check the active nginx
+unit. Restarting nginx leaves these per-instance units alone. Bootstrap checks the pinned bundle, fixed
 runtime, coordinator files and edge ownership before network mutations.
 
 Package default masks remain in place until an owned service takes responsibility.

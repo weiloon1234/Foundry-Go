@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 import http.client
+import os
 from pathlib import Path
 import re
 import shlex
@@ -51,6 +52,16 @@ def unit_state(host, unit):
     return values
 
 
+def require_boot_nginx(host):
+    unit = "nginx.service"
+    try:
+        state = unit_state(host, unit)
+    except (DeployError, OSError):
+        state = {}
+    require(state.get("LoadState") == "loaded" and state.get("ActiveState") == "active",
+            "boot_nginx_unavailable", "Boot admission requires the loaded, active nginx.service.")
+
+
 def stopped_unit(host, unit):
     """Missing unit files prove exit only with complete empty runtime evidence."""
     import admission
@@ -66,11 +77,19 @@ def stopped_unit(host, unit):
         require(group.startswith("/") and group != "/" and ".." not in group.split("/"),
                 "feature_stop_unverified", "Invalid service cgroup.")
         root = admission.protected_path(host, host.paths.p("/sys/fs/cgroup" + group), "directory")
-        paths = list(root.rglob("cgroup.procs"))
-        require(root.is_dir() and paths and len(paths) <= 4096,
-                "feature_stop_unverified", "Cgroup observation is incomplete.")
-        require(all(not admission.protected_path(host, path, "file").read_text().strip() for path in paths),
-                "feature_stop_unverified", "Selected unit still owns workload processes.")
+        def unreadable(error):
+            raise DeployError("feature_stop_unverified", "Cgroup observation is incomplete.") from error
+        require(root.is_dir(), "feature_stop_unverified", "Service cgroup is missing.")
+        observed = False
+        for index, (directory, _, files) in enumerate(os.walk(root, onerror=unreadable)):
+            require(index < 4096,
+                    "feature_stop_unverified", "Cgroup observation is incomplete.")
+            if "cgroup.procs" not in files:
+                continue
+            observed = True
+            path = admission.protected_path(host, Path(directory) / "cgroup.procs", "file")
+            require(not path.read_text().strip(), "feature_stop_unverified", "Selected unit still owns workload processes.")
+        require(observed, "feature_stop_unverified", "Cgroup observation is incomplete.")
     return values
 
 
@@ -487,10 +506,14 @@ def _disk_generation(text, coordinator):
     return _generation_hooks(commands, coordinator)
 
 
+def admission_units(instance):
+    return (f"foundry-admission-{instance}.service", f"foundry-admission-open-{instance}.service")
+
+
 def _generation_names(entry):
     instance = entry["profile"]["instance_id"]
-    coordinators = {"foundry-admission-" + instance + ".service": "boot",
-                    "foundry-admission-open-" + instance + ".service": "open"}
+    boot, opener = admission_units(instance)
+    coordinators = {boot: "boot", opener: "open"}
     builtin = {unit_name(entry["name"], role) for role in SERVICE_ROLES}
     return coordinators, builtin, "foundry-app-" + entry["name"] + "-"
 
@@ -613,7 +636,7 @@ def render_unit(inventory, name, entry, bundle_sha256, *, views=(), secret_paths
     condition = "ConditionPathExists=!" + marker_path(spec.identity) + "\n"
     after = " ".join(dependency_units if dependency_units is not None else
                      (inventory.units[n] for n in inventory.dependencies(name)))
-    boot = f"foundry-admission-{spec.identity.instance_id}.service"
+    boot, _ = admission_units(spec.identity.instance_id)
     mounts = "\n".join("BindReadOnlyPaths=" + systemd_word(view.source) + ":" + systemd_word(view.destination) for view in views)
     from unix_sockets import uses_sockets
     from contracts import socket_directory

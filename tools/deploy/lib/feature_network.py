@@ -247,7 +247,7 @@ def closed_http(entry, rendered):
 
 
 def prepare_boot(host):
-    """Clear runtime routes before nginx without replaying pending operations."""
+    """Initialize empty runtime routes before nginx and preserve initialized instances."""
     import edge
     registry = host.read_registry()
     for entry in registry["instances"].values():

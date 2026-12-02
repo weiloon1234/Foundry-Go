@@ -124,6 +124,15 @@ coordinator verifies the enabled, unheld set before opening traffic. A declared
 `requires` dependency does not add systemd `Wants=` or `Requires=` links that could
 start a disabled unit.
 
+The per-instance boot coordinator wants nginx and starts after it. It checks that
+`nginx.service` is loaded and active, then holds the admission lock while checking
+every selected copy, including held and disabled copies. A running process, queued
+job, occupied backend, unresolved operation or incomplete observation refuses boot
+before ingress withdrawal. The opener requires the coordinator, runs after the
+workloads and checks nginx again. Restarting nginx does not start either phase.
+The shared pre-nginx prerequisite preserves initialized same-boot routes and
+initializes empty cold state. Ambiguous routes can block nginx startup.
+
 Selective secret rotations preserve unchanged
 units and their exposure. Boot coordinators validate their per-role generation and
 load the current whole-instance selection. During a pending transition, retention
@@ -173,6 +182,13 @@ published, reloaded and checked against systemd's loaded command before tools
 selection. Resume repeats the reload and verification even if the file already
 has the new pin. Application registry writes refuse a stale coordinator. Tools-upgrade intent writes may
 precede the advance only while application state remains unchanged.
+
+On hosts with selected feature instances, run `tools-plan` and `tools-apply`
+with the updated tools. Apply rewrites the coordinator and opener for ready
+instances and reloads systemd. A later activation with a launch also rewrites
+the units using the selected tools. The old behavior can persist until the new
+bundle and loaded unit graph are both in place. A helper already dispatched
+continues with its invocation pin.
 
 Before bootstrap, prepare the existing SSH, PostgreSQL/Redis and HTTP certificate
 inputs described in the deployment guide. Public TCP additionally needs an active,
