@@ -1151,6 +1151,125 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(commands.count("overlay"), 1)
             self.assertEqual([line for line in notes if line.startswith("RETRY")], [])
 
+    def test_seed_installs_the_read_only_boot_diagnostic_from_bootcmd(self):
+        import base64
+        import shlex
+        seed = vm.cloud_config("ssh-ed25519 public-fixture-key")
+        self.assertEqual(len(seed["bootcmd"]), 1)
+        command = seed["bootcmd"][0][2]
+        self.assertIn("systemd-run --no-block --unit=foundry-boot-diag", command)
+        encoded = shlex.split(command.split("printf %s ", 1)[1])[0]
+        script = base64.b64decode(encoded).decode()
+        self.assertEqual(script, vm.boot_diagnostic_script())
+        self.assertIn(f"MARK={vm.BOOT_DIAGNOSTIC_MARK}", script)
+        self.assertIn("for target in 20 60 100; do", script)
+        for needed in ("ssh.socket", "journal-ssh-units", "journal-sshd", "journal-logind-dbus", "persourcepenalties",
+                       "persourcemaxstartups", "maxstartups", "usedns", "usepam", "gssapiauthentication",
+                       "logingracetime", "cloud-init status", "is-system-running", "--failed", "loadavg",
+                       "MemAvailable", "pgrep -c", "acceptance-operator", "entropy_avail"):
+            self.assertIn(needed, script)
+        # Read-only: it never restarts or edits anything, and never prints keys or the environment.
+        for forbidden in ("restart", "reload", "systemctl start", "systemctl stop", "kill ", "sed -i", ">> /etc",
+                          "sshd_config", "printenv", "env |", "cat /home", "ssh-keygen", "-----BEGIN"):
+            self.assertNotIn(forbidden, script)
+        self.assertIn("wc -l < /home/acceptance-operator/.ssh/authorized_keys", script)
+        self.assertIn("head -c 6000", script)  # each sample is bounded
+
+    def test_boot_diagnostic_lines_are_extracted_redacted_and_bounded(self):
+        mark = vm.BOOT_DIAGNOSTIC_MARK
+        serial = "\r\n".join([
+            "[    1.0] kernel noise",
+            f"{mark} t=20.50 sshd-socket: ssh.socket/ssh.service active: active active",
+            f"junk{mark} t=20.50 journal-sshd: drop super-secret from 10.0.2.2",
+            f"{mark} t=20.50 system: ssh-ed25519 AAAAC3Nza fake-key-line",
+            "[   21.0] more kernel noise",
+        ])
+        lines = vm.boot_diagnostic_lines(serial, ["super-secret"])
+        self.assertEqual(lines, [
+            f"{mark} t=20.50 sshd-socket: ssh.socket/ssh.service active: active active",
+            f"{mark} t=20.50 journal-sshd: drop [private value withheld] from 10.0.2.2",
+            "[key material withheld]"])
+        many = "\n".join(f"{mark} t=1 system: line {number}" for number in range(vm.BOOT_DIAGNOSTIC_MAX_LINES + 50))
+        kept = vm.boot_diagnostic_lines(many, [])
+        self.assertEqual(len(kept), vm.BOOT_DIAGNOSTIC_MAX_LINES)
+        self.assertTrue(kept[-1].endswith(f"line {vm.BOOT_DIAGNOSTIC_MAX_LINES + 49}"))
+        self.assertEqual(vm.boot_diagnostic_lines("no blocks here\n", []), [])
+
+    def test_readiness_failure_copies_redacted_guest_diagnostics_to_the_log(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = vm.Run(root, root, "operator")
+            run.values = ["super-secret"]
+            run.active = vm.Guest(root, 2222, root / "ssh_config", "127.0.0.1", ["ssh"])
+            (root / "serial.log").write_text(
+                f"{vm.BOOT_DIAGNOSTIC_MARK} t=60.10 sshd-settings: persourcepenalties yes super-secret\n")
+            qemu = Mock()
+            qemu.poll.return_value = None
+            notes = []
+            run.note = notes.append
+            with patch.object(vm.subprocess, "Popen", return_value=qemu), \
+                    patch.object(vm.subprocess, "run", side_effect=subprocess.TimeoutExpired(["ssh"], 10, stderr=b"")), \
+                    patch.object(vm.time, "sleep"), \
+                    patch.object(vm.time, "monotonic", side_effect=[0, 1, vm.SSH_READINESS_SECONDS]), \
+                    self.assertRaises(vm.ReadinessTimeout):
+                run.launch()
+            joined = notes[-1]
+            self.assertTrue(joined.startswith(f"Guest-side boot diagnostics from {root.name}: 1 lines\n"))
+            self.assertIn("persourcepenalties yes [private value withheld]", joined)
+            self.assertNotIn("super-secret", joined)
+
+    def test_readiness_failure_without_guest_diagnostics_says_so(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = vm.Run(root, root, "operator")
+            run.active = vm.Guest(root, 2222, root / "ssh_config", "127.0.0.1", ["ssh"])
+            qemu = Mock()
+            qemu.poll.return_value = None
+            notes = []
+            run.note = notes.append
+            with patch.object(vm.subprocess, "Popen", return_value=qemu), \
+                    patch.object(vm.subprocess, "run", side_effect=subprocess.TimeoutExpired(["ssh"], 10, stderr=b"")), \
+                    patch.object(vm.time, "sleep"), \
+                    patch.object(vm.time, "monotonic", side_effect=[0, 1, vm.SSH_READINESS_SECONDS]), \
+                    self.assertRaises(vm.ReadinessTimeout):
+                run.launch()
+            self.assertTrue(notes[-1].endswith("0 lines (the guest wrote none)"))
+
+    def test_boot_rounds_boot_the_scenario_guests_in_order_and_count_stalls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = vm.Run(root, root, "operator")
+            booted, stopped = [], []
+            def boot(image, key, mode, *, name=None, address, port, boot_only):
+                self.assertTrue(boot_only)
+                self.assertLessEqual(len(run.guests), 1)  # never more than two alive after this boot
+                guest = vm.Guest(root / (mode + (("-" + name) if name else "")), port or 1, root, address, [])
+                run.guests.append(guest)
+                run.active = guest
+                booted.append((mode, name, address))
+                if mode == "r2-rec" and name == "c":
+                    raise vm.ReadinessTimeout("probes=1, last probe: stalled, last stderr: none")
+                return guest
+            def stop(guest=None):
+                guest = guest or run.active
+                run.guests.remove(guest)
+                stopped.append(guest.directory.name)
+            run.note, run.boot, run.stop_vm = lambda message: None, boot, stop
+            with patch.object(vm.time, "sleep") as sleep, patch.object(run, "note_boot_diagnostics") as diagnostics:
+                with self.assertRaisesRegex(vm.Failure, "1 of 10 boots never answered SSH"):
+                    run.boot_rounds(root / "base.img", root / "key", 2)
+            order = [("op-feature", None, "127.0.0.1"), ("op-standard", None, "127.0.0.1"),
+                     ("rec", "a", "127.0.0.1"), ("rec", "b", "127.0.0.2"), ("rec", "c", "127.0.0.3")]
+            self.assertEqual(booted, [(f"r{number}-{mode}", name, address) for number in (1, 2)
+                                      for mode, name, address in order])
+            self.assertEqual(run.guests, [])
+            self.assertEqual(len(stopped), 10)
+            # Every boot but b is held for the first sample; the failed one stops without a hold.
+            self.assertEqual(sleep.call_count, 7)
+            self.assertEqual(diagnostics.call_count, 7)
+
     def test_serial_failure_still_stops_other_guest(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

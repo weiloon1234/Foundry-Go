@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real operator CLI acceptance on a checksum-pinned, disposable KVM guest."""
 import argparse
+import base64
 from contextlib import contextmanager
 from dataclasses import dataclass
 import errno
@@ -38,6 +39,75 @@ from topology import instance_units, parse_profile, parse_topology, validate_top
 SSH_READINESS_SECONDS = 120
 SSH_PROBE_TIMEOUT_SECONDS = 10
 SSH_READINESS_FAILURE = "Guest SSH readiness deadline exceeded"
+# Guest-side evidence on the serial console, at these seconds of guest uptime (see BOOT_DIAGNOSTIC).
+BOOT_DIAGNOSTIC_MARK = "FOUNDRY-BOOT-DIAG"
+BOOT_DIAGNOSTIC_UPTIMES = (20, 60, 100)
+BOOT_DIAGNOSTIC_MAX_LINES = 400
+# Boot-repro mode: how long a ready guest stays up (long enough for the first sample), and the
+# number of guests per round (operator shape: 2 sequential; recovery shape: a, b alongside, c after).
+REPRO_HOLD_SECONDS = 25
+
+# Read-only guest script: no restart, no config edit, no secrets (counts and names, never key or
+# environment contents). It runs niced under systemd-run from cloud-init's bootcmd, writes each
+# sample to the serial console in one write, and ends by itself after the last sample.
+BOOT_DIAGNOSTIC = """#!/bin/sh
+MARK=__MARK__
+out=/dev/ttyS0
+[ -w "$out" ] || out=/dev/console
+q() { timeout 8 "$@" 2>&1 || true; }
+sample() {
+  t=$(cut -d' ' -f1 /proc/uptime)
+  {
+    {
+      echo "ssh.socket/ssh.service active: $(q systemctl is-active ssh.socket ssh.service | tr '\\n' ' ')"
+      q systemctl show ssh.socket -p Accept -p ActiveState -p NConnections -p NAccepted -p NRefused
+      q systemctl show ssh.service -p ActiveState -p SubState -p MainPID -p TriggeredBy -p ExecMainStartTimestampMonotonic
+      q ss -ltn 'sport = :22'
+      q ss -tn 'sport = :22'
+    } | head -n 20 | awk -v t="$t" -v m="$MARK" '{print m " t=" t " sshd-socket: " substr($0,1,200)}'
+    q journalctl -b --no-pager -o short-monotonic -n 14 -u ssh.service -u ssh.socket -u sshd.service -u 'ssh@*' |
+      awk -v t="$t" -v m="$MARK" '{print m " t=" t " journal-ssh-units: " substr($0,1,200)}'
+    q journalctl -b --no-pager -o short-monotonic -n 14 -t sshd -t sshd-session -t sshd-auth |
+      awk -v t="$t" -v m="$MARK" '{print m " t=" t " journal-sshd: " substr($0,1,200)}'
+    q journalctl -b --no-pager -o short-monotonic -n 8 -u systemd-logind.service -u dbus.service |
+      awk -v t="$t" -v m="$MARK" '{print m " t=" t " journal-logind-dbus: " substr($0,1,200)}'
+    q sshd -T | grep -E '^(persourcepenalties|persourcemaxstartups|persourcenetblocksize|maxstartups|usedns|usepam|gssapiauthentication|logingracetime|maxauthtries|authenticationmethods) ' |
+      awk -v t="$t" -v m="$MARK" '{print m " t=" t " sshd-settings: " $0}'
+    {
+      echo "account: $(getent passwd acceptance-operator | cut -d: -f1,3,7)"
+      echo "authorized_keys lines: $(wc -l < /home/acceptance-operator/.ssh/authorized_keys 2>/dev/null)"
+      q cloud-init status
+      echo "system: $(q systemctl is-system-running)"
+      echo "logind/dbus/resolved: $(q systemctl is-active systemd-logind dbus systemd-resolved | tr '\\n' ' ')"
+      q systemctl --failed --no-legend --plain
+      echo "loadavg: $(cat /proc/loadavg)"
+      grep -E '^(MemTotal|MemAvailable):' /proc/meminfo
+      echo "entropy_avail: $(cat /proc/sys/kernel/random/entropy_avail 2>/dev/null)"
+      echo "sshd processes: $(pgrep -c -x 'sshd|sshd-session|sshd-auth')"
+      ps -eo pid,etimes,stat,args | grep '[s]shd' | head -n 12
+    } | head -n 40 | awk -v t="$t" -v m="$MARK" '{print m " t=" t " system: " substr($0,1,200)}'
+  } | head -c 6000 > "$out"
+}
+for target in __UPTIMES__; do
+  while [ "$(cut -d. -f1 /proc/uptime)" -lt "$target" ]; do sleep 1; done
+  sample
+done
+"""
+
+
+def boot_diagnostic_script():
+    return (BOOT_DIAGNOSTIC.replace("__MARK__", BOOT_DIAGNOSTIC_MARK)
+            .replace("__UPTIMES__", " ".join(str(seconds) for seconds in BOOT_DIAGNOSTIC_UPTIMES)))
+
+
+def boot_diagnostic_lines(serial, private_values):
+    """The guest's diagnostic lines out of a serial log, redacted and bounded (the last ones win)."""
+    lines = []
+    for line in serial.splitlines():
+        start = line.find(BOOT_DIAGNOSTIC_MARK + " t=")
+        if start >= 0:
+            lines.append(redact(line[start:].rstrip(), private_values))
+    return lines[-BOOT_DIAGNOSTIC_MAX_LINES:]
 
 
 class Failure(RuntimeError):
@@ -470,6 +540,11 @@ if [ -n "$missing" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y $mi
             {"path": "/etc/hosts", "append": True, "content": "\n10.0.2.2 s3\n"},
         ],
         "manage_etc_hosts": False,
+        # Early and per boot, independent of cloud-init's later stages; the script is read-only.
+        "bootcmd": [["sh", "-c", "mkdir -p /usr/local/sbin && printf %s " + shlex.quote(base64.b64encode(
+            boot_diagnostic_script().encode()).decode()) + " | base64 -d > /usr/local/sbin/foundry-boot-diag && "
+            "chmod 0755 /usr/local/sbin/foundry-boot-diag && systemd-run --no-block --unit=foundry-boot-diag "
+            "--property=Nice=19 /usr/local/sbin/foundry-boot-diag"]],
         "runcmd": [["systemctl", "daemon-reexec"], ["sh", "-c", 'missing=""\n' + stock]],
     }
 
@@ -510,6 +585,7 @@ class Run:
         self.candidates = []
         self.project_id = str(uuid.uuid4())
         self.mode = "setup"
+        self.first_attempt_stalls = 0
 
     @property
     def ssh(self):
@@ -711,7 +787,7 @@ class Run:
             except Exception:
                 self.note("Systemd diagnostic collector unavailable")
 
-    def boot(self, image, key, mode, *, name=None, address="127.0.0.1", port=None):
+    def boot(self, image, key, mode, *, name=None, address="127.0.0.1", port=None, boot_only=False):
         if len(self.guests) >= 2:
             raise Failure("Refusing to run more than two VMs")
         self.mode = mode
@@ -733,6 +809,8 @@ class Run:
                 # why: the deploy tooling under test runs only after the guest answers SSH, so a retried
                 # boot repeats no product step; a guest that fails twice still fails.
                 self.retry_first_boot(image, key, first)
+        if boot_only:
+            return self.active
         with self.phase("cloud-init+upgrade"):
             self.remote("cloud-init", "sudo -n cloud-init status --wait --long", timeout=900, publish=True)
             # Prepare the host as the deployment guide tells operators: current packages, then reboot if required.
@@ -766,6 +844,7 @@ class Run:
 
     def retry_first_boot(self, image, key, first):
         guest = self.active
+        self.first_attempt_stalls += 1
         self.note(f"RETRY {self.scenario}/{self.mode}: {guest.directory.name}: first boot attempt: {first.evidence}")
         self.terminate_qemu(guest)
         if guest.serial.exists():
@@ -780,6 +859,45 @@ class Run:
             self.launch()
         except ReadinessTimeout as second:
             raise ReadinessTimeout(f"{second.evidence}; first attempt: {first.evidence}") from None
+
+    def boot_rounds(self, image, key, rounds):
+        """Reproduce the 26.04 boot stall: boot the real scenarios' guests in their order, several rounds, and stop.
+
+        One round is the operator shape (two sequential guests) and the recovery shape (a, then b alongside
+        it, both stopped, then c on its own address). Every guest's serial log and the harness log stay as
+        artifacts; no product step runs."""
+        port, boots, failed = free_port(), 0, 0
+        # (guest directory mode, name, port, address); None stops every guest still up.
+        shapes = (("op-feature", None, None, "127.0.0.1"), ("op-standard", None, None, "127.0.0.1"),
+                  ("rec", "a", port, "127.0.0.1"), ("rec", "b", port, "127.0.0.2"), None,
+                  ("rec", "c", port, "127.0.0.3"), None)
+        for number in range(1, rounds + 1):
+            for shape in shapes:
+                if shape is None:
+                    for guest in list(self.guests):
+                        self.stop_vm(guest)
+                    continue
+                kind, name, guest_port, address = shape
+                mode, boots = f"r{number}-{kind}", boots + 1
+                label = f"{mode}/{name or 'solo'}"
+                started = time.monotonic()
+                try:
+                    guest = self.boot(image, key, mode, name=name, address=address, port=guest_port, boot_only=True)
+                except Failure as error:
+                    failed += 1
+                    self.note(f"BOOT-REPRO {label}: not ready after two attempts: {error}")
+                    self.stop_vm()
+                    continue
+                self.note(f"BOOT-REPRO {label}: ready after {time.monotonic() - started:.1f}s")
+                if name != "b":  # b boots while a is up; the held guests give the healthy comparison blocks
+                    time.sleep(REPRO_HOLD_SECONDS)
+                    self.note_boot_diagnostics(guest)
+                if name is None:
+                    self.stop_vm(guest)
+        self.note(f"BOOT-REPRO summary: boots={boots}, first-attempt stalls={self.first_attempt_stalls}, "
+                  f"failed after retry={failed}")
+        if failed:
+            raise Failure(f"{failed} of {boots} boots never answered SSH, even after one retry")
 
     def launch(self):
         guest = self.active
@@ -816,7 +934,17 @@ class Run:
             time.sleep(2)
         evidence = f"probes={probes}, last probe: {outcome}, last stderr: {detail or 'none'}"
         self.note(f"{SSH_READINESS_FAILURE}: {evidence}")
+        self.note_boot_diagnostics(guest)
         raise ReadinessTimeout(evidence)
+
+    def note_boot_diagnostics(self, guest):
+        """Copy the guest-side diagnostic blocks from the live serial log into steps.log (redacted)."""
+        try:
+            lines = boot_diagnostic_lines(guest.serial.read_text(errors="replace"), self.values)
+        except OSError:
+            lines = []
+        header = f"Guest-side boot diagnostics from {guest.directory.name}: {len(lines)} lines"
+        self.note("\n".join([header, *lines]) if lines else header + " (the guest wrote none)")
 
     def trust(self, certs):
         # Stage via private SSH stdin; no CA keys in cloud-init or serial output.
@@ -1223,11 +1351,16 @@ def main():
     parser.add_argument("--ubuntu", required=True)
     parser.add_argument("--topology", choices=("feature", "standard", "both"), default="both")
     parser.add_argument("--scenario", choices=("operator", "recovery"), default="operator")
+    parser.add_argument("--boot-repro", type=int, default=0, metavar="ROUNDS",
+                        help="only boot the scenarios' guests in their order, ROUNDS times (diagnostic branch)")
     args = parser.parse_args()
     pin = image_pin(args.ubuntu)
     if sys.platform != "linux" or os.uname().machine != "x86_64" or not os.access("/dev/kvm", os.R_OK | os.W_OK):
         raise Failure("Requires Linux amd64 and readable/writable /dev/kvm; no emulation fallback. Use the GitHub Actions VM job.")
-    for program in ("qemu-system-x86_64", "qemu-img", "cloud-localds", "ssh", "ssh-keygen", "curl", "docker", "go", "gofmt", "openssl", "age", "age-keygen", "rclone"):
+    programs = ("qemu-system-x86_64", "qemu-img", "cloud-localds", "ssh", "ssh-keygen", "curl")
+    if not args.boot_repro:
+        programs += ("docker", "go", "gofmt", "openssl", "age", "age-keygen", "rclone")
+    for program in programs:
         if shutil.which(program) is None:
             raise Failure("Missing runner prerequisite: " + program)
     logs = Path(os.environ["ACCEPTANCE_LOG_DIR"]).absolute() if os.environ.get("ACCEPTANCE_LOG_DIR") else Path(tempfile.mkdtemp(prefix="foundry-vm-logs-"))
@@ -1247,6 +1380,9 @@ def main():
             (logs / "image.txt").write_text(json.dumps(pin, indent=2) + "\nverified_sha256=" + checksum + "\n")
             key = private / "operator-key"
             run.command("ssh-key", ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key])
+            if args.boot_repro:
+                run.boot_rounds(private / "base.img", key, args.boot_repro)
+                return
             certs = private / "certs"
             containers.create_ca(certs, addresses=("127.0.0.1", "10.0.2.2"))
             access, secret = "acceptance-" + secrets.token_hex(8), secrets.token_hex(32)

@@ -1,0 +1,61 @@
+name: VM boot stall reproduction
+
+# Lives only on the diagnostic branch: a push to diag/vm-boot boots the VM acceptance's guests
+# (no product step) many times and keeps every serial log, so the Ubuntu 26.04 SSH stall after key
+# exchange can be read from inside the guest. verify.yml ignores diag/** pushes.
+'on':
+  push:
+    branches: [diag/vm-boot]
+
+permissions:
+  contents: read
+
+jobs:
+  boot-repro:
+    name: boot-repro (26.04, repetition ${{ matrix.repetition }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        repetition: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Enable KVM and install runner tools
+        run: |
+          if [ ! -c /dev/kvm ]; then
+            echo 'KVM is absent: VM acceptance requires /dev/kvm; no emulation fallback.' >&2
+            exit 1
+          fi
+          # Documented Linux runner rule: ReactiveCircus/android-emulator-runner.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils
+      - name: Boot the acceptance guests, four rounds
+        id: repro
+        # Each round boots five guests (two operator guests, then recovery a, b, c); about 4 minutes.
+        timeout-minutes: 35
+        env:
+          ACCEPTANCE_LOG_DIR: ${{ runner.temp }}/vm-boot-repro-${{ matrix.repetition }}-logs
+        run: |
+          echo "logs=$ACCEPTANCE_LOG_DIR" >> "$GITHUB_OUTPUT"
+          tools/deploy/tests/run_vm_acceptance.sh --ubuntu '26.04' --boot-repro 4
+      - name: Retain serial logs and the harness log
+        if: ${{ always() && steps.repro.outputs.logs != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-boot-repro-${{ matrix.repetition }}
+          # Redacted serial logs (the guest-side diagnostic blocks are in them) and the harness log;
+          # no guest disks, seed, keys or environment.
+          path: |
+            ${{ steps.repro.outputs.logs }}/steps.log
+            ${{ steps.repro.outputs.logs }}/image.txt
+            ${{ steps.repro.outputs.logs }}/*-serial.log
+          include-hidden-files: false
+          if-no-files-found: warn
+          retention-days: 14

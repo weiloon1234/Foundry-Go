@@ -236,7 +236,10 @@ The [documented KVM udev rule](https://github.com/ReactiveCircus/android-emulato
 is installed by the workflow. There is no software-emulation fallback on macOS.
 Set `ACCEPTANCE_LOG_DIR` to a new directory to select the evidence destination.
 The runner prints step names and exit codes, collects running/failed units, and
-saves redacted serial logs. CI uploads only its explicit public log allowlist on
+saves redacted serial logs. Each guest also runs a read-only, bounded diagnostic
+that writes marked `FOUNDRY-BOOT-DIAG` blocks (SSH socket and service state, SSH journal,
+effective sshd limits, account, cloud-init, load) to its serial console; when a guest
+never answers SSH, the runner copies the redacted blocks into `steps.log`. CI uploads only its explicit public log allowlist on
 failure. Raw app/build output, keys, private inputs, seed and disk overlays are
 removed along with QEMU and task-owned Docker resources on exit or cancellation.
 VM execution is a separate acceptance gate; Python tests do not prove it passes.
