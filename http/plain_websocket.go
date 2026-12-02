@@ -266,8 +266,11 @@ type plainResponse struct {
 	finished     atomic.Bool
 }
 
+// Unwrap exposes the wrapper's supported response-control operations.
 func (w *plainResponse) Unwrap() stdhttp.ResponseWriter { return responseController{w} }
 
+// WriteHeader forwards the status and marks the response finished once a final
+// status or the handshake's 101 is written.
 func (w *plainResponse) WriteHeader(code int) {
 	if code == stdhttp.StatusSwitchingProtocols && w.status == 0 && !w.hijacked {
 		w.committed101 = true
@@ -278,16 +281,20 @@ func (w *plainResponse) WriteHeader(code int) {
 	}
 }
 
+// Write marks the response finished and forwards the body bytes.
 func (w *plainResponse) Write(data []byte) (int, error) {
 	w.finished.Store(true)
 	return w.observedResponse.Write(data)
 }
 
+// ReadFrom copies through Write, so a copy that writes nothing leaves the
+// response uncommitted.
 func (w *plainResponse) ReadFrom(r io.Reader) (int64, error) {
 	// Keep the response available to admission until the copy calls Write.
 	return io.Copy(struct{ io.Writer }{w}, r)
 }
 
+// FlushError flushes the response and marks it finished when the flush succeeds.
 func (w *plainResponse) FlushError() error {
 	err := w.observedResponse.FlushError()
 	if err == nil {
@@ -313,6 +320,9 @@ type plainHandshake struct {
 	hijackAttempted   bool
 }
 
+// WriteHeader forwards any status other than 101. The first 101 reserves the
+// connection: on success it pins the handshake headers and writes 101, otherwise
+// it writes the unavailable response.
 func (h *plainHandshake) WriteHeader(code int) {
 	if h.decided {
 		return
@@ -355,6 +365,7 @@ func (h *plainHandshake) WriteHeader(code int) {
 	headers.Del("Sec-WebSocket-Extensions")
 }
 
+// Write discards body bytes once the handshake is decided and forwards them before.
 func (h *plainHandshake) Write(data []byte) (int, error) {
 	if h.decided {
 		return len(data), nil
@@ -364,6 +375,7 @@ func (h *plainHandshake) Write(data []byte) (int, error) {
 
 type plainHijacker struct{ *plainHandshake }
 
+// Hijack hands over the connection only after an accepted handshake committed its 101.
 func (h plainHijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if !h.accepted || !h.final.committed101 {
 		return nil, nil, stdhttp.ErrNotSupported

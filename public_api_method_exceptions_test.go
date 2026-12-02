@@ -76,6 +76,9 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	// Existing HTTP, codec, body, diagnostic, and response-controller adapters; lead review deferred.
 	// Runtime proxy adapters implement io.Closer and native response control.
 	"http.replayCaptureBody":       "Close Read",
+	"http.plainResponse":           "FlushError ReadFrom Unwrap Write WriteHeader",
+	"http.plainHandshake":          "Write WriteHeader",
+	"http.plainHijacker":           "Hijack",
 	"http.spaRuntimeProxyBody":     "Close",
 	"http.spaRuntimeHeadWriter":    "Unwrap Write",
 	"http.assetBody":               "Close",
