@@ -47,8 +47,8 @@ class UpgradeHarnessTests(unittest.TestCase):
                 stack.enter_context(patch.object(upgrade, 'protocol', side_effect=lambda path:
                     {'generation': baseline['tools']['generation'] if path == old_tools else 20, 'minimum_host_generation': 20}))
                 def bundle(path, *, installed=False):
-                    self.assertEqual(installed, path == old_tools)
-                    return None, None, old_digest if installed else active.name
+                    self.assertEqual(installed, path in (old_tools, active))
+                    return None, None, old_digest if path == old_tools else active.name
                 stack.enter_context(patch.object(upgrade, 'tool_bundle', side_effect=bundle))
                 stack.enter_context(patch.object(upgrade, 'request', return_value={}))
                 stack.enter_context(patch.object(upgrade, 'instance_units', return_value={}))

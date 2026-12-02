@@ -779,13 +779,6 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
         copy["evidence"] == "missing" for copy in review.get("restored_copies", ()))
     state["status"] = "degraded" if missing_enablement else "stopped" if not enabled else (
         "healthy" if running | holds == set(inventory.units) else "degraded")
-    if attempt["action"] == "deploy":
-        health, findings = operations.deploy_health(host, entry["profile"]["instance_id"])
-        if findings:
-            state["status"] = "degraded"
-            maintenance_result["problems"] = findings
-        elif health == "unknown":
-            maintenance_result["boot_admission"] = {"state": "unknown"}
     if attempt.get("redis_inventory") is not None:
         release.queue_redis_narrowing(state, attempt["redis_inventory"])
     atomic_json(store.durable / "maintenance.json", maintenance_intent, mode=0o600)
@@ -1095,7 +1088,6 @@ def execute(host, request, *, pin=None):
         warnings = release.backup.initial_backup(host, entry) if action == "activate" else []
         return {"ok": True, "instance": entry["name"], "version": inventory.deployment.release,
                 **({"warnings": warnings} if warnings else {}),
-                **{key: maintenance_result[key] for key in ("problems", "boot_admission") if key in maintenance_result},
                 **({"maintenance": {"down": action == "down"},
                     **({"bypass_path": maintenance_result["bypass_path"]}
                        if "bypass_path" in maintenance_result else {})} if action in ("down", "up") else {}),
@@ -1149,7 +1141,17 @@ def request_operation(host, action, project, profile, *, operation_id=None, oute
             pins.add(contract_uuid(outer_operation_id))
         compact_history(host, entry, pins)
         request, owner, receipt = _prepare_request(host, registry, entry, action, project, profile, operation_id, **arguments)
-    return operations.launch(host, request, owner) if owner else receipt
+    if not owner:
+        return receipt
+    receipt = operations.launch(host, request, owner)
+    if action == "activate" and receipt.get("ok") is True:
+        # Only the caller annotates a fresh response. Replay returns the stored receipt.
+        try:
+            from boot_admission import deploy_response
+            return deploy_response(host, profile["instance_id"], receipt)
+        except Exception:
+            pass
+    return receipt
 
 
 def _prepare_request(host, registry, entry, action, project, profile, operation_id, *, before_request_write=None, **arguments):

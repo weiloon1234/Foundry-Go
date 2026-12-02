@@ -9,8 +9,9 @@ As root, read `boot_admission` in the host report or `ACTION=status` for the sel
 The manager supplies `result`, `invocation_id` and `exec_main_start_timestamp_monotonic`
 (microseconds since boot, zero for no recorded start). A dependency-blocked opener can
 still show an earlier successful start. These fields alone cannot tie it to this boot transaction.
-Each phase keeps its last runtime refusal across successes and reboots. Compare its
-`boot_id` and `failed_at` with the incident. A null `last_failure` means no readable
+Each phase records its last runtime refusal on a best-effort basis. A successful
+retry preserves the record. Unit teardown can interrupt the writer, and power
+loss can discard a recent write. Compare `boot_id` and `failed_at` with the incident. A null `last_failure` means no readable
 runtime refusal is available.
 
 A live invocation can refuse with `network_backend_alive` while an earlier closure
@@ -26,8 +27,8 @@ Closure `current` means the recorded evidence covers the selected copies on this
 could not finish. Check workload readiness and ingress separately. After correcting
 the reported cause, try a confirmed whole-instance `ACTION=restart` with no role or
 copy, or a reviewed deploy. A deploy can commit with `ok=true` and still report
-`degraded` for a currently failed coordinator or opener. If the manager observation
-is unavailable, the deploy keeps its workload health and returns `boot_admission.state=unknown`.
+`degraded` for a currently failed coordinator or opener. The caller checks the units after completion.
+An unavailable observation or a replay returns the original success receipt.
 
 ## Recover a closed health failure
 

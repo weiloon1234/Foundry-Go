@@ -1,4 +1,5 @@
 """Pinned feature-unit phases. Only runtime-v1 calls this installed module."""
+import atexit
 import os
 from pathlib import Path
 import pwd
@@ -7,7 +8,7 @@ import time
 
 import admission
 from contracts import (Deployment, DeployError, HelperInvocation, RuntimeResolution, canonical_digest,
-                       check_path, digest, read_json, record_document, require, valid_error_code)
+                       check_path, contract_uuid, digest, read_json, record_document, require, valid_error_code)
 from host import Host
 import runtime_config
 import services
@@ -38,24 +39,36 @@ def selected(host, pin, launch, *, require_selection=True):
 def run(action, pin, launch):
     try:
         return _run(action, pin, launch)
-    except Exception as error:
-        phase_action = action in ("boot", "open")
-        # Codes are framework identifiers. Details can contain private paths/values.
-        if isinstance(error, DeployError):
-            code = error.code if valid_error_code(error.code) else "invalid_error_code"
-        elif phase_action:
-            code = "feature_runtime_failed"
-        else:
-            raise
-        if phase_action and os.geteuid() == 0:
-            try:
-                from boot_admission import record_failure
-                record_failure(Host(), action, pin, code)
-            except Exception:
-                pass  # Recording a refusal must preserve the phase outcome.
+    except DeployError as error:
+        code = error.code if valid_error_code(error.code) else "invalid_error_code"
         phase = action if action in ("admit", "prepare", "dispatch", "running", "cleanup", "boot", "open") else "unknown"
         sys.stderr.write(f"feature_runtime_refused: {phase}: {code}\n")
+        if phase in ("boot", "open"):
+            _record_refusal(phase, pin, code)
         return 1
+    except Exception:
+        if action in ("boot", "open"):
+            # runtime-v1 owns the generic stderr line and exit status.
+            try:
+                atexit.register(_record_refusal, action, pin, "feature_runtime_failed")
+            except Exception:
+                pass
+        raise
+
+
+def _record_refusal(action, pin, code):
+    try:
+        sys.stderr.flush()
+        if os.geteuid() == 0:
+            # No wait and no inherited output pipes. The writer remains subject to
+            # the unit's cgroup cleanup if persistence stalls.
+            argv = [sys.executable, "-I", "-B", os.path.join(os.path.dirname(__file__), "boot_admission.py"),
+                    action, contract_uuid(pin["unit"]["instance_id"]), contract_uuid(pin["boot_id"]), code]
+            streams = [(os.POSIX_SPAWN_OPEN, fd, os.devnull, mode, 0)
+                       for fd, mode in ((0, os.O_RDONLY), (1, os.O_WRONLY), (2, os.O_WRONLY))]
+            os.posix_spawn(sys.executable, argv, {}, file_actions=streams)
+    except Exception:
+        pass
 
 
 def _run(action, pin, launch):

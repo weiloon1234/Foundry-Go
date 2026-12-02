@@ -1308,7 +1308,15 @@ def assert_refusal_reports(host, project, profile, root_report):
     return failure
 
 
-def assert_degraded_deploy(result, instance):
+def assert_degraded_deploy(host, entry, result):
+    import operations
+    from contracts import canonical_digest
+    instance = entry["profile"]["instance_id"]
+    operation = host.load_state(entry)["last_attempt"]["operation_id"]
+    trail = operations.directory(host, operation)
+    receipt = read_json(trail / "result.json")
+    assert receipt["ok"] is True and receipt["status"] == "healthy"
+    assert read_json(trail / "complete.json")["result_sha256"] == canonical_digest(receipt)
     assert result["ok"] is True and result["status"] == "degraded"
     assert {"code": "boot_coordinator_failed", "instance_id": instance} in result["problems"]
     print("PASS reviewed deploy committed over a failed coordinator with degraded health", flush=True)
@@ -1438,7 +1446,7 @@ def main():
             assert run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout == second
         public_observation(host, topology, profile, inventory=inventory, opened=True)
         profile, inventory, entry, last_deploy = numbered_count_changes(host, project, profile, inventory, entry, args.archive)
-        assert_degraded_deploy(last_deploy, profile["instance_id"])
+        assert_degraded_deploy(host, entry, last_deploy)
         launches, intents, unfinished, generation = runtime_seed[:4]
         store = admission.AdmissionStore(host, profile["instance_id"])
         remaining = store.runtime_resolutions(entry).launches

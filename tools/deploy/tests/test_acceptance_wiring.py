@@ -1,5 +1,7 @@
 """Acceptance entrypoint selection without Docker or host mutations."""
 import importlib.util
+import io
+import tarfile
 from contextlib import ExitStack
 import json
 from pathlib import Path
@@ -135,9 +137,11 @@ class AcceptanceWiringTests(unittest.TestCase):
             action = stack.enter_context(patch.object(acceptance_host, 'action'))
             renewal = stack.enter_context(patch.object(acceptance_host, 'certificate_renewal'))
             isolation = stack.enter_context(patch.object(acceptance_host, 'isolation'))
-            stack.enter_context(patch("upgrades.protocol_metadata", return_value={"client": {"generation": 20}}))
+            metadata = stack.enter_context(patch("upgrades.protocol_metadata", return_value={"client": {"generation": 20}}))
             acceptance_host.main()
             prepare.assert_called_once()
+            self.assertTrue(prepare.call_args.kwargs["baseline"])
+            metadata.assert_called_once_with(root.resolve(), installed=True)
             self.assertEqual(instances[0], prepare.call_args.args[1])
             self.assertEqual(root.resolve(), prepare.call_args.kwargs['tools'])
             action.assert_called_once()
@@ -157,6 +161,35 @@ class AcceptanceWiringTests(unittest.TestCase):
                 else:
                     with self.assertRaises(AssertionError):
                         acceptance_nginx.http_readiness({'name': 'owned'})
+
+    def test_prepare_genuine_v0641_baseline_and_current_candidate(self):
+        import upgrades
+        current = acceptance_host.TOOLS
+        repo = current.parents[1]
+        revision = "dd8db7bc"
+        if subprocess.run(["git", "cat-file", "-e", revision + "^{commit}"], cwd=repo, capture_output=True).returncode:
+            self.skipTest("Historical v0.64.1 Git object unavailable in this checkout")
+        paths = ["protocol.json", "lib/*.py", "lib/*.json", "server/*.py", "server/templates/*", *upgrades.REHEARSAL_FILES]
+        archive = subprocess.check_output(["git", "archive", revision, "--", *("tools/deploy/" + p for p in paths)], cwd=repo)
+        with tempfile.TemporaryDirectory() as directory:
+            with tarfile.open(fileobj=io.BytesIO(archive)) as files:
+                files.extractall(directory, filter="data")
+            old = Path(directory).resolve() / "tools/deploy"
+            self.assertFalse((old / "lib/boot_admission.py").exists())
+            spec = importlib.util.spec_from_file_location("v0641_upgrades", old / "lib/upgrades.py")
+            old_reader = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(old_reader)
+            for source, expected in ((old, old_reader.protocol_metadata(old)), (current, upgrades.protocol_metadata(current))):
+                replies = [Mock(stdout='{"ok":true,"plan_token":"reviewed"}'), Mock(stdout='{"ok":true,"provisioning":"ready"}')]
+                with self.subTest(source=source), patch.object(acceptance_host, "fixture_topology", return_value={}), \
+                        patch.object(acceptance_host, "run", side_effect=replies) as run:
+                    acceptance_host.prepare(None, fixture()[:2], tools=source, baseline=source == old)
+                for call in run.call_args_list:
+                    payload = json.loads(call.kwargs["input"])
+                    self.assertEqual((payload["protocol"], payload["client"]), (expected["protocol"], expected["client"]))
+            with self.assertRaises(upgrades.DeployError) as error:
+                upgrades.protocol_metadata(old)
+            self.assertEqual(error.exception.code, "tools_incomplete")
 
     def test_bootstrap_uses_explicit_bundle(self):
         project, profile, _ = fixture()

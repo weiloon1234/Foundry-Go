@@ -159,12 +159,12 @@ def tool_bundle(tools_dir: Path, *, installed=False) -> tuple[Path, list[Path], 
     return source, files, _hash({"schema": 1, "files": inventory})
 
 
-def protocol_metadata(tools_dir: Path | None = None) -> dict:
+def protocol_metadata(tools_dir: Path | None = None, *, installed=False) -> dict:
     """Build the protocol/client request envelope from the selected framework bundle."""
     source = Path(tools_dir or Path(__file__).resolve().parents[1])
     metadata = protocol(source)
     return {"protocol": metadata["protocol"], "client": {"framework_version": metadata["framework_version"],
-            "generation": metadata["generation"], "bundle_sha256": tool_bundle(source)[2]}}
+            "generation": metadata["generation"], "bundle_sha256": tool_bundle(source, installed=installed)[2]}}
 
 
 def _bundle_path(host, digest: str) -> Path:

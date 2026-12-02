@@ -64,7 +64,7 @@ def upgrade(archive, old_tools):
     assert list(active.parent.iterdir()) == [active]
     repeated = invoke('tools-plan', current, tools=TOOLS)
     assert repeated['upgrade'] is None and repeated['prune_bundles'] == []
-    assert tool_bundle(active)[2] == tool_bundle(TOOLS)[2]
+    assert tool_bundle(active, installed=True)[2] == tool_bundle(TOOLS)[2]
     if changed:
         assert all(not (active / name).exists() for name in plan['upgrade']['removed_paths'])
     else:

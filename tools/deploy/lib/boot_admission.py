@@ -1,11 +1,19 @@
 """Root-only diagnostics for per-instance boot admission."""
+import json
+import os
 import re
+import sys
+import tempfile
+import time
+
+if __name__ == "__main__":
+    # The oneshot starts the pinned writer with Python isolated mode.
+    sys.path.insert(0, os.path.dirname(__file__))
 
 import admission
-from contracts import (DeployError, atomic_json, canonical_digest, contract_uuid, instance_paths, now, record_document,
+from contracts import (DeployError, canonical_digest, contract_uuid, instance_paths, now, record_document,
                        require, valid_error_code, valid_timestamp, valid_uuid)
-from host import OperationTimeout
-from report import probe, remaining
+from host import OperationTimeout, wall_clock_budget
 from services import admission_units
 
 
@@ -14,20 +22,29 @@ def failure_path(host, entry, phase):
     return host.paths.p(instance_paths(entry["name"])["private"]) / (phase + "-last-failure.json")
 
 
-def record_failure(host, phase, pin, code):
-    instance = contract_uuid(pin["unit"]["instance_id"])
+def record_failure(host, phase, instance, expected_boot, code):
+    instance = contract_uuid(instance)
     entry = host.read_registry()["instances"][instance]
     path = admission.protected_path(host, failure_path(host, entry, phase), "file")
     boot_unit, opener = admission_units(instance)
     expected = boot_unit if phase == "boot" else opener
     boot = admission.boot_id(host)
     groups = host.paths.p("/proc/self/cgroup").read_text().splitlines()
-    require(entry["profile"]["instance_id"] == instance and pin["boot_id"] == boot and valid_error_code(code) and
+    require(entry["profile"]["instance_id"] == instance and expected_boot == boot and valid_error_code(code) and
             any(line.split(":", 2)[-1].endswith("/" + expected) for line in groups),
             "feature_runtime_identity", "Failure must come from its own boot unit.")
     # Only provisioning creates this private directory.
     if path.parent.is_dir():
-        atomic_json(path, {"instance_id": instance, "error_code": code, "failed_at": now(), "boot_id": boot}, mode=0o600)
+        record = {"instance_id": instance, "error_code": code, "failed_at": now(), "boot_id": boot}
+        fd, temp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".")
+        try:
+            with os.fdopen(fd, "w") as stream:
+                os.fchmod(stream.fileno(), 0o600)
+                json.dump(record, stream)
+            os.replace(temp, path)
+        finally:
+            if os.path.exists(temp):
+                os.unlink(temp)
 
 
 def _failure(value, instance):
@@ -78,6 +95,7 @@ def _closure(store, entry):
 
 
 def _units(host, instance, deadline, *, allow_partial):
+    from report import probe, remaining
     names = dict(zip(admission_units(instance), ("boot", "open")))
     fields = "Id,LoadState,ActiveState,Result,InvocationID,ExecMainStartTimestampMonotonic"
     response = probe(host, ["systemctl", "show", *names, "--all", "--no-pager", "--property=" + fields],
@@ -99,6 +117,7 @@ def _failed(units):
 
 
 def observe(host, entry, deadline):
+    from report import remaining
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
     units = _units(host, store.instance_id, deadline, allow_partial=True)
     codes = _failed(units)
@@ -130,11 +149,21 @@ def observe(host, entry, deadline):
     return result, codes
 
 
-def unit_health(host, instance, deadline):
-    units = _units(host, instance, deadline, allow_partial=False)
-    failed = _failed(units)
+def deploy_response(host, instance, receipt):
+    from report import CHECK_TIMEOUT
+    with wall_clock_budget(CHECK_TIMEOUT):
+        units = _units(host, instance, time.monotonic() + CHECK_TIMEOUT, allow_partial=False)
+        failed = _failed(units)
     if failed:
-        return "degraded", [{"code": code, "instance_id": instance} for code in failed]
-    if all(units.get(phase, {}).get("ActiveState") and units[phase].get("Result") for phase in ("boot", "open")):
-        return "observed", []
-    return "unknown", []
+        problems = [*receipt.get("problems", []), *({"code": code, "instance_id": instance} for code in failed)]
+        return {**receipt, "status": "degraded", "problems": problems}
+    return receipt
+
+
+if __name__ == "__main__":
+    try:
+        if os.geteuid() == 0 and len(sys.argv) == 5:
+            from host import Host
+            record_failure(Host(), *sys.argv[1:])
+    except Exception:
+        pass

@@ -2,19 +2,14 @@
 import os
 from pathlib import Path
 import re
-import time
 
 import admission
 from contracts import (AdmissionDisposition, Deployment, DeployError, HostTransition, RuntimeResolution,
                        atomic_json, canonical_digest, contract_uuid, record_document, require)
-from host import Host, wall_clock_budget
+from host import Host
 import services
 import operation_lock
 from topology import parse_profile, parse_topology
-
-
-RUNTIME_MAX_SECONDS = 1800
-DEADLINE_ENV = "FOUNDRY_OPERATION_DEADLINE"
 
 
 def root(host):
@@ -351,20 +346,6 @@ def run(action, pin):
         return 0 if result.get("ok") is True else 1
 
 
-def deploy_health(host, instance):
-    """Keep the entire optional probe inside the remaining systemd operation lifetime."""
-    try:
-        deadline = float(os.environ[DEADLINE_ENV])
-        timeout = min(1.0, deadline - time.monotonic())
-        if timeout > 0:
-            with wall_clock_budget(timeout):
-                from boot_admission import unit_health
-                return unit_health(host, instance, deadline)
-    except Exception:
-        pass
-    return "unknown", []
-
-
 def launch(host, request, owner):
     operation_id = request["operation_id"]
     root = directory(host, operation_id)
@@ -375,8 +356,8 @@ def launch(host, request, owner):
     rehearsal = ["--setenv=" + key + "=" + value for key, value in rehearsal_environment({"profile": request["profile"]}).items()]
     result = host.run(["systemd-run", "--quiet", "--wait", "--collect", "--unit", unit,
               "--property=Type=exec", "--property=Restart=no", "--property=KillMode=control-group",
-              "--property=TimeoutStopSec=3600", f"--property=RuntimeMaxSec={RUNTIME_MAX_SECONDS}", "--property=ExecStopPost=" + cleanup,
-              f"--setenv={DEADLINE_ENV}={time.monotonic() + RUNTIME_MAX_SECONDS}", *rehearsal, *command("operation", operation_id, owner["bundle_sha256"])], timeout=5400, check=False)
+              "--property=TimeoutStopSec=3600", "--property=RuntimeMaxSec=1800", "--property=ExecStopPost=" + cleanup,
+              *rehearsal, *command("operation", operation_id, owner["bundle_sha256"])], timeout=5400, check=False)
     try:
         receipt = admission.read_owned(host, root / "result.json", lambda value: value)
     finally:
