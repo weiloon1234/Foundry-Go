@@ -373,7 +373,7 @@ An operation's shared pin and trail follow the trail's instance identity. Cleanu
 a trail in place until reboot.
 
 A cached review returns its saved plan before its own pass. Local operation retirement precedes the shared trail scan. Each bounded directory has up to 32 removal attempts under one 15-second deadline. It removes unreferenced private intents, saved launches and their effective environments.
-Use a fresh operation UUID for each new operation. A caller that outlives its receipt is directed to `ACTION=status`. Request inputs must be outside cleanup-managed history.
+Use a fresh operation UUID for each new operation. If the manager reports that the live receipt is unavailable, `ACTION=status` shows the current state and recent attempts. Request inputs must be outside cleanup-managed history.
 Rollback review derives artifact paths and digests from the retained release declaration and verifies the
 published trees. Status and root reports show both intent directories and runtime resolution use.
 See [Start receipts and their cleanup](../../docs/guides/host-capabilities-troubleshooting.md#start-receipts-and-their-cleanup).

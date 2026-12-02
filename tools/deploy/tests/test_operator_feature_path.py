@@ -8,9 +8,12 @@ import shutil
 import tarfile
 import tempfile
 from unittest.mock import patch
+import uuid
 
 from test_local import cli
 from test_feature_wiring import FeatureWiringFixture, manager, upgrades, c, lifecycle
+import admission
+import feature_maintenance
 
 
 class OperatorFeaturePathTests(FeatureWiringFixture):
@@ -95,6 +98,46 @@ class OperatorFeaturePathTests(FeatureWiringFixture):
                 with patch.object(upgrades, "check_client", side_effect=AssertionError("hello reached client gate")):
                     result = manager.execute(self.host, "hello", {"profile": self.profile, "topology": self.topology.projection()})
                 self.assertIn("tools", result)
+
+    def test_rollback_retry_preserves_its_receipt_from_the_first_cli_call(self):
+        self.build_archive(independent=True)
+        cli.load_topology.return_value = self.topology.projection()
+        self.bootstrap("prepare")
+        target = self.version
+        for version in (target, "20261115T000000Z-abcdef12"):
+            self.build_archive(independent=True, version=version)
+            self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+
+        operation = "00000000-0000-4000-8000-000000000001"
+        args = {"ACTION": "rollback", "OPERATION": operation, "TARGET": target, "EXPECTED_CURRENT": self.version}
+        with patch.dict(os.environ, args), patch.object(admission, "ATTEMPT_HISTORY", 2):
+            cli.deploy(self.project, self.profile, {})
+            review, receipt = (call.args[0] for call in self.output.call_args_list[-2:])
+            self.assertEqual(operation, review["operation_id"])
+            self.assertTrue(receipt["ok"])
+            store = admission.AdmissionStore(self.host, self.profile["instance_id"])
+            for _ in range(admission.ATTEMPT_HISTORY + 2):
+                self.request("restart", operation_id=str(uuid.uuid4()))
+                _, entry = self.host.require_identity(self.project, self.profile)
+                pins = admission.history_pins(entry, self.host.load_state(entry), ())
+                if any(item.identifier == operation for item in store.history(entry, pins).removable):
+                    break
+            else:
+                self.fail("rollback did not reach the cleanup window")
+
+            self.host.maintenance_down = True
+            self.calls.clear()
+            cli.deploy(self.project, self.profile, {})
+            self.assertEqual(["sync", "status", "release-plan", "rollback", "status"], [action for action, _ in self.calls])
+            self.assertTrue(feature_maintenance.record(self.host, entry)["holds"])
+            self.assertEqual([review, receipt], [call.args[0] for call in self.output.call_args_list[-2:]])
+
+            # An older client omits the outer ID on status. Reconciliation can then retire this receipt.
+            self.host.maintenance_down = False
+            self.request("status")
+            with self.assertRaises(c.DeployError) as retired:
+                self.request("release-plan", operation_id=operation, target=target, expected_current=self.version)
+            self.assertEqual("operation_identity", retired.exception.code)
 
     def test_every_server_action_has_an_explicit_feature_gate_disposition(self):
         supported = {"hello", "inspect", "bootstrap-plan", "bootstrap-apply", "release-plan", "activate",

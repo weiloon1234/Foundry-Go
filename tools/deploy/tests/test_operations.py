@@ -123,7 +123,8 @@ class OperationTests(unittest.TestCase):
                 with self.subTest(foreign=foreign), self.assertRaises(c.DeployError) as refused:
                     operations.launch(self.host, self.request, owner)
                 self.assertEqual("operation_identity", refused.exception.code)
-                self.assertIn("ACTION=status", refused.exception.detail)
+                self.assertIn("live receipt for this operation is no longer available", refused.exception.detail)
+                self.assertIn("ACTION=status to see the current state and recent attempts", refused.exception.detail)
             c.atomic_json(root / "owner.json", owner)
             (root / "result.json").unlink()
             with self.assertRaises(c.DeployError) as live:

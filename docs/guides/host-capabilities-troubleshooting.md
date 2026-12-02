@@ -174,7 +174,10 @@ At 1024 operation journals or cleanup owners, a new record in the full directory
 `admission_journal` or `operation_cleanup`. Bound refusals give the count, what request-side cleanup keeps, and the last
 reason when the process issuing the refusal recorded one.
 
-Treat each operation ID as single-use, and read the outcome with `ACTION=status` if the caller returns after its live receipt has been retired.
+Treat each operation ID as single-use. An operation that fails before its durable attempt has no permanent
+record, so after cleanup retires its trail the same ID can be reviewed and submitted again.
+If the ID is reused for an identical request, a delayed caller can receive the later execution's receipt.
+When the live receipt is no longer available, use `ACTION=status` to see the current state and recent attempts.
 An unexecuted review can age out. A new review using its UUID gets a fresh candidate and confirmation token.
 
 A start that exceeds its receipt or view bound refuses with `admission_retained` or

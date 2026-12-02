@@ -368,7 +368,8 @@ def launch(host, request, owner):
             if isinstance(error, DeployError) and error.code != "admission_missing":
                 raise
             same_owner = False
-        require(same_owner, "operation_identity", "The live receipt for this operation is unavailable. Read the outcome with ACTION=status.")
+        require(same_owner, "operation_identity", "The live receipt for this operation is no longer available. "
+                "Use ACTION=status to see the current state and recent attempts.")
     if "error" in receipt:
         raise DeployError(receipt["error"]["code"], receipt["error"]["detail"])
     store.require_cleanup_clear()
