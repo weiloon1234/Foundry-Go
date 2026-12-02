@@ -139,23 +139,38 @@ then its cleanup owner and its journal; the record that names the operation goes
 so an interrupted pass is finished by the next one. Trails that belong to no journal (a
 review that never executed) keep the newest 50 as well. The trail directory is shared by
 every instance on the host; the pass removes a trail only when its own records prove it
-belongs to this instance (a journal or owner here, the instance in `owner.json`,
-`request.json` or `release-plan.json`, or a staging directory here) and leaves every
-other one alone. A pass removes at most 32 operations and 32 review trails, and starts
-no removal after 15 seconds, so each request continues where the last stopped. Before
-it removes a journal it records the releases that journal evidences in the selection
-history, and when that fails it removes nothing. It never fails the request: a pass that
-cannot finish writes `admission_history_incomplete` to the manager's standard error and
-the bound refusals below name the reason. A path that is a link or a file where a record
-directory belongs is never followed and stays.
+belongs to this instance through `owner.json`, `request.json`, `release-plan.json` or a
+staging directory here. If a shared trail or its prepared release manifest names another instance,
+its pin and trail stay with that instance. A pin without a trail stays until reboot. For a review
+without a journal or owner, cleanup removes the staged release first and its trail last.
 
-An instance that holds more than 1024 records refuses the check with `admission_journal`
-(operation journals) or `operation_cleanup` (cleanup owners): the message says how many
-records exist, that history cleanup keeps the newest 50 finished operations and could not
-remove the rest, the reason (this Python cannot remove history safely, a filesystem
-error, busy start coordination, a refused record, or the 32 operations per request), and
-that nothing was stopped. The next requests remove the rest, 32 at a time, as long as the
-reason is not permanent.
+The same pass then cleans private intents and runtime resolutions:
+
+- A service-secret or configuration intent stays while a pinned operation or retained review trail
+  references it. A configuration request holds the host lock from staging until its request and cleanup
+  reservation are durable. Cleanup removes a configuration intent's private revision file before its JSON.
+  Each directory has a physical bound of 128. Staging at that bound refuses with
+  `service_secret_intents` or `configuration_reconciliation`.
+- The selected and previous resolutions stay, along with unit origins from both selections,
+  resolutions named by live or otherwise retained unit pins, pinned operations, kept reviews and the
+  recovery operation. An exact renderer of the installed HTTP site also stays. If none of those
+  launches renders the site, cleanup keeps the newest matching launch, breaking timestamp ties by ID.
+  Each launch still on disk reserves its listeners. More than 256 launches in an instance refuses
+  network inventory with `network_inventory`.
+- Cleanup removes a retired resolution's generation records, retained-unit record and private environment,
+  then moves its launch directory out of the listener inventory before removing the tree. Later requests
+  finish interrupted removals and clean abandoned launch directories and orphan environments.
+
+All families share a 15-second deadline for starting removals. Across all families, a request removes
+at most 32 items and attempts at most 64, oldest candidates first within each family. An obstructed
+item stays available for retry and other candidates can still be removed. An ordinary capped pass is quiet. A failed pass
+reports its most serious reason on manager stderr. If all 64 examined items repeatedly fail, later items
+must wait until an obstruction is resolved. Before removing journals the pass records
+their release evidence in selection history. A failed evidence write stops the pass before removal.
+
+More than 1024 operation journals or cleanup owners refuses with `admission_journal` or
+`operation_cleanup`. Bound refusals give the count, what request-side cleanup keeps, and the last
+reason when the process issuing the refusal recorded one.
 
 An operation UUID resumed after its records were cleaned is refused with
 `operation_identity` and the message to use a new operation UUID: the permanent outcome
@@ -175,11 +190,11 @@ log (`feature_runtime_refused: admit: <code>`); a refused operation carries the 
 
 Read the use of each bound with `ACTION=status`, which returns `admission_use` for a
 feature instance: per unit the receipts and views, and per instance the permits,
-operations and cleanup owners, each as `used`, `reclaimable` and `bound`. `used` is what
-the next start cannot remove; `reclaimable` is what it removes. For operations and cleanup
-owners the next request removes at most 32 of the `reclaimable` records and the following
-requests the rest; `used` counts the records history cleanup keeps, so a `used` count
-near the bound means cleanup cannot remove them. A report run as root adds
+operations, cleanup owners, `service_secret_intents`, `configuration_intents` and
+`runtime_resolutions`, each as `used`, `reclaimable` and `bound`. For each block, `used`
+counts entries that cleanup keeps and `reclaimable` counts entries eligible for removal.
+A request can leave eligible items for later requests when it reaches its shared budget.
+A `used` count near the bound means the retained entries account for most of the capacity. A report run as root adds
 the same block and the problem `admission_use_high` when a `used` count reaches three
 quarters of its bound. An unprivileged report cannot read the private admission files
 and shows neither.

@@ -327,13 +327,13 @@ def service_secret_requirements(topology, profile, paths):
 
 def stage_service_secret_intent(host, entry, topology, profile, changes):
     """Private, immutable review input. The public plan receives only its opaque ID."""
-    from admission import protected_directory
+    from admission import AdmissionStore, protected_directory
     from contracts import digest
     paths = stage_service_secrets(host, entry, topology, changes, required=False)
     unit_secret_paths(host, entry, topology, paths=paths, profile=profile)
     root = host.paths.instance_config(entry["name"]) / "service-secret-intents"
     protected_directory(host, root, 0o700)
-    require(len(list(root.iterdir())) < 128, "service_secret_intents", "Retained private intents require reconciliation.")
+    AdmissionStore(host, entry["profile"]["instance_id"]).require_intent_capacity(root, "service_secret_intents")
     identifier = str(uuid.uuid4())
     record = {"schema": 1, "id": identifier, "instance_id": entry["profile"]["instance_id"],
               "private_revision": entry["configuration_revision"], "topology_sha256": topology.sha256,
@@ -365,22 +365,22 @@ def read_service_secret_intent(host, entry, identifier, topology, profile):
     return dict(paths)
 
 
-def stage_configuration_revision(host, entry, changes, topology, profile):
+def stage_configuration_revision(host, entry, changes, topology, profile, *, identifier=None):
     """Use the existing configuration aliases/keyring rules before lifecycle effects."""
-    from admission import protected_directory
-    from contracts import digest
+    from admission import AdmissionStore, protected_directory
+    from contracts import contract_uuid, digest
     validate_configuration_changes(changes, {**entry, "topology": topology.projection()})
     application, service = configuration_parts(changes, topology=topology)
     current = validate_runtime_environment(host, entry)
     values = candidate_values(host, entry, current, application)
     paths = stage_service_secrets(host, entry, topology, service, profile=profile)
-    identifier = str(uuid.uuid4())
+    identifier = contract_uuid(identifier or str(uuid.uuid4()))
     directory = host.paths.instance_config(entry["name"])
     candidate = directory / ("revision-" + identifier + ".env")
-    host.owned_write(candidate, dump_env(values), 0o640, group=entry["name"])
     root = directory / "configuration-intents"
     protected_directory(host, root, 0o700)
-    require(len(list(root.iterdir())) < 128, "configuration_reconciliation", "Reconcile retained configuration intents.")
+    AdmissionStore(host, entry["profile"]["instance_id"]).require_intent_capacity(root, "configuration_reconciliation")
+    host.owned_write(candidate, dump_env(values), 0o640, group=entry["name"])
     record = {"schema": 1, "id": identifier, "instance_id": entry["profile"]["instance_id"],
               "revision": entry["configuration_revision"] + 1, "path": str(candidate), "sha256": digest(candidate),
               "previous_sha256": digest(directory / "app.env"), "paths": paths,

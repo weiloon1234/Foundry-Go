@@ -1,0 +1,434 @@
+import os
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+import uuid
+
+from test_feature_wiring import FeatureWiringFixture
+from runtime_history_fixture import seed_launches
+import admission
+import contracts as c
+import feature_lifecycle as lifecycle
+import feature_plan
+import listeners
+import operations
+import runtime_config
+
+
+class RuntimeHistoryTests(FeatureWiringFixture):
+    def bootstrap(self, artifact_kind="executable"):
+        self.build_archive(artifact_kind=artifact_kind, independent=True)
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+        return self.host.require_identity(self.project, self.profile)[1]
+
+    def review(self):
+        return self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
+                            operation_id=str(uuid.uuid4()))
+
+    def reviewed_roots(self, kind):
+        entry = self.bootstrap(kind)
+        review = self.review()
+        _, launch = lifecycle.load_resolution(self.host, entry, review["candidate_resolution"])
+        roots = feature_plan.retained_release(self.host, entry, self.version)[3]
+        self.assertEqual(launch["artifact_roots"], roots)
+        return entry, roots
+
+    def test_rollback_derives_executable_roots_and_refuses_a_missing_tree(self):
+        entry, roots = self.reviewed_roots("executable")
+        tree = self.host.paths.p(roots["relay"][0])
+        tree.rename(tree.with_name("missing-tree"))
+        with self.assertRaises(c.DeployError) as error:
+            feature_plan.retained_release(self.host, entry, self.version)
+        self.assertEqual("rollback_artifacts_required", error.exception.code)
+
+    def test_rollback_derives_release_carried_bundle_roots_and_rechecks_members(self):
+        entry, roots = self.reviewed_roots("bundle")
+        tree = self.host.paths.p(roots["relay"][0])
+        member = tree / "plugin/data.dat"
+        member.chmod(0o644)
+        member.write_bytes(b"altered")
+        member.chmod(0o444)
+        with self.assertRaises(c.DeployError) as error:
+            feature_plan.retained_release(self.host, entry, self.version)
+        self.assertEqual("rollback_artifacts_required", error.exception.code)
+
+    def test_rollback_derives_executable_tarball_roots(self):
+        self.assertEqual({"relay"}, self.reviewed_roots("tar-executable")[1].keys())
+
+    def test_rollback_without_artifacts_has_empty_roots(self):
+        self.assertEqual({}, self.reviewed_roots("none")[1])
+
+    def deploy(self):
+        self.bootstrap()
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        self.entry = self.host.require_identity(self.project, self.profile)[1]
+        self.store, self.selection, self.inventory, _ = lifecycle.load(self.host, self.entry)
+        self.config = self.host.paths.instance_config(self.entry["name"])
+        self.opt = self.host.paths.opt(self.entry["name"])
+
+    def compact(self, entry=None, **kwargs):
+        with self.host.lock("host"):
+            lifecycle.compact_history(self.host, entry or self.entry, (), **kwargs)
+
+    def test_maximum_physical_inventory_rolls_back_in_one_request_then_converges(self):
+        self.deploy()
+        # This target was reviewed but never selected. Its only saved launch can be removed.
+        current = self.version
+        self.build_archive(independent=True, version="20261115T000000Z-abcdef12")
+        prior = self.review()
+        target_id = prior["candidate_resolution"]
+        admission.remove_tree(operations.directory(self.host, prior["operation_id"]))
+        (self.config / "service-secret-intents" / (prior["private_intent_id"] + ".json")).unlink()
+        seeded = set(seed_launches(self.host, self.entry, 255))
+        self.assertEqual(257, len(self.store.runtime_resolutions(self.entry).launches))
+        with self.assertRaises(c.DeployError) as error:
+            listeners._feature_history(self.host)
+        self.assertEqual("network_inventory", error.exception.code)
+        for text in ("257 runtime resolutions", "bound 256", "selected", "site"):
+            self.assertIn(text, error.exception.detail)
+        counts = []
+        original = feature_plan.retained_release
+        def derive(host, entry, target):
+            launches = self.store.runtime_resolutions(entry).launches
+            counts.append(len(launches))
+            self.assertNotIn(target_id, launches)
+            return original(host, entry, target)
+        with patch.object(feature_plan, "retained_release", derive):
+            rollback = self.request("release-plan", target=self.version, expected_current=current, operation_id=str(uuid.uuid4()))
+        self.assertTrue(rollback["ok"])
+        self.assertEqual([225], counts)
+        expected = {self.inventory.resolution.id, rollback["candidate_resolution"]}
+        launches = self.store.runtime_resolutions(self.entry).launches
+        while launches.keys() != expected:
+            before = len(launches)
+            self.assertTrue(self.request("restart", operation_id=str(uuid.uuid4()))["ok"])
+            launches = self.store.runtime_resolutions(self.entry).launches
+            removed = before - len(launches)
+            self.assertGreater(removed, 0)
+            self.assertLessEqual(removed, admission.MAX_REMOVALS_PER_PASS)
+        self.assertTrue(seeded.isdisjoint(launches))
+
+    def test_exact_site_renderer_prefers_kept_launch_else_newest_with_id_tiebreak(self):
+        self.deploy()
+        ids = seed_launches(self.host, self.entry, 8)
+        selected = self.inventory.resolution.id
+        self.assertEqual({selected}, self.store.resolutions(self.entry, ()).kept)
+        # Change only the HTTP endpoint in a group of unselected candidate launches.
+        for identifier in ids:
+            path = self.opt / "runtime" / identifier / "launch.json"
+            launch = c.read_json(path)
+            endpoint = next(e for e in launch["resolution"]["endpoints"] if e["role"] == "http")
+            endpoint["port"] = 65000
+            c.atomic_json(path, launch)
+            os.utime(path, (50, 50))
+        oldest = max(ids)
+        path = self.opt / "runtime" / oldest / "launch.json"
+        os.utime(path, (49, 49))
+        candidate = listeners._feature_inventory(self.host, self.entry, ids[0])
+        projection = listeners._feature_projection(self.entry, candidate.topology, candidate.profile, candidate.resolution.endpoints)
+        listeners.feature_site(self.host, self.entry).write_text(projection["http"])
+        extra = max(set(ids) - {oldest})
+        self.assertEqual({selected, extra}, self.store.resolutions(self.entry, ()).kept)
+        self.assertEqual({selected, oldest}, self.store.resolutions(self.entry, {oldest}).kept)
+
+    def test_named_restarts_with_the_same_open_site_need_no_extra_renderer(self):
+        self.deploy()
+        site = listeners.feature_site(self.host, self.entry).read_text()
+        seen = {self.inventory.resolution.id}
+        for _ in range(3):
+            self.request("restart", role="relay", operation_id=str(uuid.uuid4()))
+            self.entry = self.host.require_identity(self.project, self.profile)[1]
+            _, selection, inventory, _ = lifecycle.load(self.host, self.entry)
+            seen.add(inventory.resolution.id)
+            self.assertTrue(listeners.renders_site(self.entry, inventory, site))
+        self.assertEqual(4, len(seen))
+        records = self.store.resolutions(self.entry, ())
+        self.assertEqual({selection.selected_resolution_id, selection.previous_resolution_id, self.inventory.resolution.id},
+                         records.kept)
+
+    def test_configuration_intent_is_reserved_before_host_unlock(self):
+        self.deploy()
+        original_lock = self.host.lock
+        staged = []
+        stages = runtime_config.stage_configuration_revision
+        submitted = []
+        def stage(*args, **kwargs):
+            identifier = stages(*args, **kwargs)
+            staged.append(identifier)
+            return identifier
+        @contextmanager
+        def lock(name, *args, **kwargs):
+            with original_lock(name, *args, **kwargs):
+                yield
+                if name == "host" and staged and not submitted:
+                    owners = self.store.cleanup_records()
+                    operation, = [op for op, value in owners.items() if value["status"] == "reserved"]
+                    request = c.read_json(operations.directory(self.host, operation) / "request.json")
+                    self.assertEqual(staged, [request["configuration_intent"]])
+                    submitted.append(operation)
+                    # What a competing request sees at the first possible handoff.
+                    lifecycle.compact_history(self.host, self.entry, {str(uuid.uuid4())})
+                    self.assertTrue((self.config / "configuration-intents" / (staged[0] + ".json")).is_file())
+                    self.assertTrue((self.config / ("revision-" + staged[0] + ".env")).is_file())
+        import release
+        with patch.object(self.host, "lock", lock), patch.object(runtime_config, "stage_configuration_revision", stage), \
+                patch.object(lifecycle, "compact_history", wraps=lifecycle.compact_history) as passes, \
+                patch.object(release.backup, "archive_keys"):
+            self.request("config-set", secrets={"configuration": {"APP__TEST__TOKEN": "new-name"}}, confirm=True)
+        self.assertEqual(1, len(submitted))
+        self.assertEqual(tuple(staged), passes.call_args_list[0].kwargs["configuration_intent_ids"])
+
+    def test_each_reference_keeps_only_its_own_intent_or_resolution(self):
+        self.deploy()
+        ids = seed_launches(self.host, self.entry, 11)
+        (previous, current_origin, previous_origin, pinned, old, candidate, plan, recovery,
+         recovered_from, foreign, unused) = ids
+        selected = self.inventory.resolution.id
+        selection = c.record_document(self.selection)
+        selection["previous_resolution_id"] = previous
+        c.atomic_json(self.store.durable / "selection.json", selection)
+        for identifier, origin in ((selected, current_origin), (previous, previous_origin)):
+            c.atomic_json(self.store.durable / "retained" / (identifier + ".json"),
+                          {"deployment_sha256": self.inventory.resolution.deployment_sha256,
+                           "roles": {"http": {"resolution_id": origin}}})
+        # A live pin for a unit that has disappeared from the placement.
+        unit = c.UnitIdentity(self.inventory.profile.instance_id, "retired", 1)
+        pin_id = "1" * 32
+        pin = c.HelperInvocation(admission.boot_id(self.host), unit, self.host.proc(8051, pin_id),
+                                 "a" * 64, "b" * 64, pinned, 1, None)
+        c.atomic_json(self.host.paths.p(admission.RUNTIME_PINS) / unit.instance_id / unit.record_key /
+                          (pin_id + ".json"), {"helper": c.record_document(pin)})
+        pinned_op, review_op, restore_op, foreign_op = (str(uuid.uuid4()) for _ in range(4))
+        in_flight, by_request, by_plan, private, garbage = (str(uuid.uuid4()) for _ in range(5))
+        def write(op, name, value):
+            c.atomic_json(operations.directory(self.host, op) / (name + ".json"), value)
+        self.store.cleanup_status(pinned_op, "0" * 32, "reserved")
+        write(pinned_op, "request", {"profile": self.profile, "configuration_intent": by_request})
+        write(pinned_op, "transition", {"transition": {"old_resolution_id": old, "candidate_resolution_id": candidate}})
+        write(review_op, "release-plan", {"public": {"private_intent_id": private, "configuration_intent_id": by_plan,
+                                                    "candidate_resolution": plan}, "launch": {"profile": self.profile}})
+        write(review_op, "recovery", {"resolution_id": recovery})
+        write(restore_op, "recovery", {"resolution_id": recovered_from})
+        # A review still names an absent launch. It needs its private environment,
+        # while generations and retained records have narrower readers.
+        orphan, orphan_op = (str(uuid.uuid4()) for _ in range(2))
+        write(orphan_op, "request", {"profile": self.profile})
+        write(orphan_op, "recovery", {"resolution_id": orphan})
+        orphan_env = self.config / "runtime" / orphan
+        orphan_env.mkdir()
+        orphan_retained = self.store.durable / "retained" / (orphan + ".json")
+        c.atomic_json(orphan_retained, {"roles": {}})
+        unit_sources = (selected, previous, current_origin, previous_origin, pinned)
+        generations = {}
+        for i, identifier in enumerate((*unit_sources, orphan)):
+            path = self.store.durable / "generations" / (format(i, "064x") + "-" + "a" * 64 + ".json")
+            c.atomic_json(path, {"resolution_id": identifier})
+            generations[identifier] = path
+        foreign_instance = str(uuid.uuid4())
+        write(foreign_op, "owner", {"instance_id": foreign_instance})
+        write(foreign_op, "release-plan", {"public": {"private_intent_id": garbage, "configuration_intent_id": garbage,
+                                                     "candidate_resolution": foreign}, "launch": {"profile": {"instance_id": foreign_instance}}})
+        for name in admission.INTENT_DIRECTORIES:
+            for identifier in (in_flight, by_request, by_plan, private, garbage):
+                c.atomic_json(self.config / name / (identifier + ".json"), {"path": str(self.config / "keep")})
+        marker = self.config / "keep"
+        marker.touch()
+        for identifier in (in_flight, by_request, by_plan, private, garbage):
+            (self.config / ("revision-" + identifier + ".env")).touch()
+        # Same relative names in B's private configuration, runtime, and admission roots.
+        foreign_paths = [self.host.paths.opt("other") / "runtime" / unused / "launch.json",
+                         self.host.paths.opt("other") / "runtime-removing" / unused / "descriptor",
+                         self.host.paths.instance_config("other") / "runtime" / unused / "http/app.env",
+                         admission.AdmissionStore(self.host, foreign_instance).durable / "retained" / (unused + ".json"),
+                         admission.AdmissionStore(self.host, foreign_instance).durable / "generations" / ("a" * 64 + "-" + "b" * 64 + ".json"),
+                         *(self.host.paths.instance_config("other") / name / (garbage + ".json") for name in admission.INTENT_DIRECTORIES)]
+        for path in foreign_paths:
+            c.atomic_json(path, {"resolution_id": unused})
+        self.compact({**self.entry, "recovered_from": {"operation_id": restore_op}}, configuration_intent_ids=(in_flight,))
+        self.assertEqual({selected, previous, current_origin, previous_origin, pinned, old, candidate, plan, recovery, recovered_from},
+                         self.store.runtime_resolutions(self.entry).launches.keys())
+        for identifier in (in_flight, by_request, by_plan, private, garbage):
+            self.assertEqual(identifier == private, (self.config / "service-secret-intents" / (identifier + ".json")).exists())
+            kept = identifier in (in_flight, by_request, by_plan)
+            self.assertEqual(kept, (self.config / "configuration-intents" / (identifier + ".json")).exists())
+            self.assertEqual(kept, (self.config / ("revision-" + identifier + ".env")).exists())
+        self.assertTrue(marker.exists() and operations.directory(self.host, foreign_op).is_dir())
+        self.assertTrue(all(generations[i].is_file() for i in unit_sources))
+        self.assertTrue(all((self.store.durable / "retained" / (i + ".json")).is_file() for i in (selected, previous)))
+        self.assertTrue(orphan_env.is_dir())
+        self.assertFalse(orphan_retained.exists() or generations[orphan].exists())
+        self.assertTrue(all(path.is_file() for path in foreign_paths))
+
+    def test_crash_after_each_removal_prefix_leaves_network_inventory_readable(self):
+        self.deploy()
+        for stop in ("generation", "retained", "environment", "rename", "partial-tree"):
+            with self.subTest(stop):
+                identifier, = seed_launches(self.host, self.entry, 1)
+                generation = self.store.durable / "generations" / ("f" * 64 + "-" + "e" * 64 + ".json")
+                retained = self.store.durable / "retained" / (identifier + ".json")
+                environment = self.config / "runtime" / identifier
+                runtime = self.opt / "runtime" / identifier
+                pending = self.opt / "runtime-removing" / identifier
+                c.atomic_json(generation, {"resolution_id": identifier})
+                c.atomic_json(retained, {"roles": {}})
+                unlink, remove, rename = admission.AdmissionStore._unlink_record, admission.remove_tree, Path.rename
+                def unlinked(store, path):
+                    unlink(store, path)
+                    if (stop, path) in (("generation", generation), ("retained", retained)):
+                        raise OSError()
+                def removed(path):
+                    if path == pending and stop == "partial-tree":
+                        (pending / "launch.json").unlink()
+                        raise OSError()
+                    remove(path)
+                    if path == environment and stop == "environment":
+                        raise OSError()
+                def renamed(path, target):
+                    rename(path, target)
+                    if path == runtime and stop == "rename":
+                        raise OSError()
+                with patch.object(admission.AdmissionStore, "_unlink_record", unlinked), \
+                        patch.object(admission, "remove_tree", removed), patch.object(Path, "rename", renamed):
+                    self.compact()
+                self.assertEqual("filesystem_error", self.store.history_reason())
+                self.assertEqual(stop not in ("rename", "partial-tree"),
+                                 identifier in {inv.resolution.id for _, inv in listeners._feature_history(self.host)[1]})
+                self.compact()
+                self.assertIsNone(self.store.history_reason())
+                self.assertFalse(any(path.exists() for path in (generation, retained, environment, runtime, pending)))
+
+        # An unlocked network reader may have listed the launch just before its rename.
+        identifier, = seed_launches(self.host, self.entry, 1)
+        runtime = self.opt / "runtime" / identifier
+        pending = self.opt / "runtime-removing" / identifier
+        read = admission.read_owned
+        def vanish(host, path, parser):
+            if path == runtime / "launch.json":
+                runtime.rename(pending)
+            return read(host, path, parser)
+        with patch.object(admission, "read_owned", vanish):
+            self.assertNotIn(identifier, {inv.resolution.id for _, inv in listeners._feature_history(self.host)[1]})
+
+    def test_launchless_orphan_and_obstructed_paths(self):
+        self.deploy()
+        orphan, unfinished, obstructed = (str(uuid.uuid4()) for _ in range(3))
+        generation = self.store.durable / "generations" / ("b" * 64 + "-" + "a" * 64 + ".json")
+        retained = self.store.durable / "retained" / (orphan + ".json")
+        c.atomic_json(generation, {"resolution_id": orphan})
+        c.atomic_json(retained, {"roles": {}})
+        (self.config / "runtime" / orphan).mkdir()
+        (self.opt / "runtime" / unfinished).mkdir()
+        victim = self.config / "keep-private"
+        victim.mkdir()
+        (victim / "keep").touch()
+        for parent in (self.opt / "runtime", self.opt / "runtime-removing", self.config / "runtime"):
+            parent.mkdir(exist_ok=True)
+            (parent / obstructed).symlink_to(victim)
+            (parent / str(uuid.uuid4())).touch()
+        intent = self.config / "configuration-intents" / (orphan + ".json")
+        c.atomic_json(intent, {"path": str(victim)})
+        companion = self.config / ("revision-" + orphan + ".env")
+        companion.symlink_to(victim / "keep")
+        self.compact()
+        self.assertTrue(intent.exists() and companion.is_symlink())
+        companion.unlink()
+        old, = seed_launches(self.host, self.entry, 1)
+        env = self.config / "runtime" / old
+        env.rename(env.with_name("saved"))
+        env.symlink_to(victim)
+        self.compact()
+        self.assertTrue((self.opt / "runtime" / old / "launch.json").is_file())
+        env.unlink()
+        self.compact()
+        self.assertFalse(any(p.exists() for p in (intent, generation, retained, self.opt / "runtime" / old,
+            self.config / "runtime" / orphan, self.opt / "runtime" / unfinished)))
+        self.assertTrue((victim / "keep").is_file())
+        for parent in (self.opt / "runtime", self.opt / "runtime-removing", self.config / "runtime"):
+            self.assertTrue((parent / obstructed).is_symlink())
+            self.assertTrue(any(p.is_file() for p in parent.iterdir()))
+        listeners._feature_history(self.host)
+
+    def test_use_caps_clock_and_private_bound_explain_what_is_retained(self):
+        self.deploy()
+        seeds = seed_launches(self.host, self.entry, 40)
+        directory = self.config / "configuration-intents"
+        for i in range(40):
+            p = directory / (str(uuid.uuid4()) + ".json")
+            c.atomic_json(p, {})
+            os.utime(p, (i, i))
+        def usage():
+            return admission.use(self.host, self.inventory.profile.instance_id, self.inventory)
+        before = usage()
+        self.assertEqual({"used": 0, "reclaimable": 40, "bound": 128}, before["configuration_intents"])
+        self.assertEqual({"used": 1, "reclaimable": 40, "bound": 256}, before["runtime_resolutions"])
+        self.assertEqual({"used": 1, "reclaimable": 0, "bound": 128}, before["service_secret_intents"])
+        import io
+        from contextlib import redirect_stderr
+        with redirect_stderr(io.StringIO()) as stderr:
+            self.compact()
+        self.assertEqual("", stderr.getvalue())
+        self.assertEqual("pass_limit", self.store.history_reason())
+        self.assertEqual(8, usage()["configuration_intents"]["reclaimable"])
+        self.assertEqual(set(seeds), set(seeds) & self.store.runtime_resolutions(self.entry).launches.keys())
+        with patch.object(admission, "MAX_PRIVATE_INTENTS", 8):
+            with self.assertRaises(c.DeployError) as error:
+                self.store.require_intent_capacity(directory, "configuration_reconciliation")
+            for text in ("8 configuration-intents", "bound 8", "in-flight", "32"):
+                self.assertIn(text, error.exception.detail)
+        ticks = iter([0, 1])
+        self.store.compact_history(self.entry, (), fold=self.fail, clock=lambda: next(ticks, 16))
+        self.assertEqual(7, usage()["configuration_intents"]["reclaimable"])
+        self.assertEqual(40, usage()["runtime_resolutions"]["reclaimable"])
+        self.compact()
+        self.assertEqual(0, usage()["configuration_intents"]["reclaimable"])
+        self.assertEqual(15, usage()["runtime_resolutions"]["reclaimable"])
+
+    def test_cached_review_and_request_refuse_foreign_trail(self):
+        self.bootstrap()
+        review = self.review()
+        op = review["operation_id"]
+        trail = operations.directory(self.host, op)
+        plan = c.read_json(trail / "release-plan.json")
+        plan["launch"]["profile"]["instance_id"] = str(uuid.uuid4())
+        c.atomic_json(trail / "release-plan.json", plan)
+        for call in (lambda: self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
+                                         operation_id=op),
+                     lambda: self.request("restart", operation_id=op)):
+            with self.assertRaises(c.DeployError) as error:
+                call()
+            self.assertEqual("operation_identity", error.exception.code)
+        self.assertEqual(plan, c.read_json(trail / "release-plan.json"))
+        self.assertFalse((trail / "request.json").exists())
+        # A review awaiting service secrets has only its prepared manifest.
+        (trail / "release-plan.json").unlink()
+        prepared = c.read_json(trail / "prepared-release.json")
+        prepared["manifest"]["instance_id"] = plan["launch"]["profile"]["instance_id"]
+        c.atomic_json(trail / "prepared-release.json", prepared)
+        with self.assertRaises(c.DeployError) as error:
+            self.request("restart", operation_id=op)
+        self.assertEqual("operation_identity", error.exception.code)
+
+    def test_obstructed_private_items_do_not_stop_peers(self):
+        self.deploy()
+        ids = seed_launches(self.host, self.entry, 3)
+        generation = self.store.durable / "generations" / ("a" * 64 + "-" + "e" * 64 + ".json")
+        c.atomic_json(generation, {"resolution_id": ids[0]})
+        directory = self.config / "configuration-intents"
+        for i, identifier in enumerate(ids):
+            c.atomic_json(directory / (identifier + ".json"), {})
+            os.utime(directory / (identifier + ".json"), (i, i))
+        (self.config / ("revision-" + ids[1] + ".env")).symlink_to(generation)
+        unlink = Path.unlink
+        def remove(path, *args, **kwargs):
+            if path == generation:
+                raise OSError()
+            return unlink(path, *args, **kwargs)
+        import io
+        from contextlib import redirect_stderr
+        with patch.object(Path, "unlink", remove), redirect_stderr(io.StringIO()) as warning:
+            self.compact()
+        self.assertEqual(1, len(warning.getvalue().splitlines()))
+        self.assertEqual("filesystem_error", self.store.history_reason())
+        self.assertEqual({ids[0]}, set(ids) & self.store.runtime_resolutions(self.entry).launches.keys())
+        self.assertEqual({ids[1]}, {p.stem for p in directory.iterdir()})

@@ -842,8 +842,10 @@ class AdmissionTests(unittest.TestCase):
             unit = {"receipts": admission._block(used.get("receipts", 0), 0, 64), "views": admission._block(used.get("views", 0), 0, 32)}
             return {"units": {"relay": unit}, "permits": admission._block(used.get("permits", 0), 0, 128),
                     "operations": admission._block(used.get("operations", 0), 0, 1024),
-                    "cleanup_owners": admission._block(used.get("cleanup_owners", 0), 0, 1024)}
-        for name, bound in (("receipts", 64), ("views", 32), ("permits", 128), ("operations", 1024), ("cleanup_owners", 1024)):
+                    "cleanup_owners": admission._block(used.get("cleanup_owners", 0), 0, 1024),
+                    **{name: admission._block(used.get(name, 0), 0, bound) for name, bound in private}}
+        private = (("service_secret_intents", 128), ("configuration_intents", 128), ("runtime_resolutions", 256))
+        for name, bound in (*private, ("receipts", 64), ("views", 32), ("permits", 128), ("operations", 1024), ("cleanup_owners", 1024)):
             with self.subTest(name):
                 threshold = bound * 3 // 4
                 self.assertEqual([], admission.use_high(block(**{name: threshold - 1})))
@@ -1450,6 +1452,10 @@ class AdmissionTests(unittest.TestCase):
         self.assertFalse(fresh.durable.exists() or fresh.runtime.exists())
         self.assertIsNone(fresh.history_reason())
         self.assertEqual({}, fresh.history(self.entry).operations)
+        config = self.host.paths.instance_config(self.entry["name"])
+        opt = self.host.paths.opt(self.entry["name"])
+        self.assertFalse(any(path.exists() for path in (opt / "runtime", opt / "runtime-removing", config / "runtime",
+                             *(config / name for name in admission.INTENT_DIRECTORIES))))
 
     def test_a_permit_of_a_removed_operation_is_reapable(self):
         self.store.record_operation(attempt("failed", operation=FINISHED))
@@ -1467,7 +1473,13 @@ class AdmissionTests(unittest.TestCase):
         for number in range(1, 61):
             self.seed(number, trail=False, pin=False, stage=False)
         inventory = SimpleNamespace(units={}, resolution=self.resolution)
-        report = admission.use(self.host, INSTANCE, inventory)
+        (self.host.paths.opt(self.entry["name"]) / "runtime").mkdir(parents=True, exist_ok=True)
+        original = admission.AdmissionStore._listed
+        def listed(store, path):
+            self.assertNotEqual(operations.root(self.host), path, "Empty runtime inventory needs no shared trails")
+            return original(store, path)
+        with patch.object(admission.AdmissionStore, "_listed", listed):
+            report = admission.use(self.host, INSTANCE, inventory)
         self.assertEqual({"used": 51, "reclaimable": 10, "bound": 1024}, report["operations"])
         self.assertEqual({"used": 50, "reclaimable": 10, "bound": 1024}, report["cleanup_owners"])
         self.compact()
@@ -1541,6 +1553,85 @@ class AdmissionTests(unittest.TestCase):
         source = (Path(__file__).resolve().parents[1] / "server/runtime_v1.py").read_text()
         self.assertEqual(admission.RUNTIME_PINS, re.search(r'^PINS = Path\("([^"]+)"\)$', source, re.M).group(1))
         self.assertEqual(admission.OPERATION_PINS, re.search(r'^\s*key = PINS / "([^"]+)" / operation /', source, re.M).group(1))
+
+
+    def test_reused_operation_trail_and_pins_are_owned_by_the_new_instance(self):
+        self.commit()
+        victim = self.seed(1)
+        for number in range(2, 52):
+            self.seed(number, trail=False, stage=False, pin=False)
+        foreign = str(uuid.uuid4())
+        root = operations.directory(self.host, victim)
+        pin = self.host.paths.p(admission.RUNTIME_PINS) / admission.OPERATION_PINS / victim
+        # A failed after removing its trees. B prepared a request under the same ID.
+        admission.remove_tree(root)
+        admission.protected_directory(self.host, root, 0o700)
+        c.atomic_json(root / "owner.json", {"instance_id": foreign})
+        c.atomic_json(root / "request.json", {"profile": {"instance_id": foreign}})
+        c.atomic_json(pin / "new-invocation.json", {"instance_id": foreign})
+        self.compact()
+        self.assertEqual(foreign, c.read_json(root / "owner.json")["instance_id"])
+        self.assertTrue((pin / "new-invocation.json").is_file())
+        self.assertNotIn(victim, self.journals() | self.owners() | self.stagings())
+
+    def test_a_host_wide_operation_pin_without_a_trail_has_no_owner(self):
+        self.commit()
+        victim = self.seed(1, trail=False)
+        for number in range(2, 52):
+            self.seed(number, trail=False, stage=False, pin=False)
+        self.compact()
+        self.assertIn(victim, self.pin_directories())
+        self.assertNotIn(victim, self.journals() | self.owners() | self.stagings())
+
+    def test_review_staging_goes_before_its_trail_at_every_crash_prefix(self):
+        self.commit()
+        reviews = [self.seed_review(n, mtime=100 + n) for n in range(52)]
+        op = reviews[0]
+        trail = operations.directory(self.host, op)
+        stage = operations.staging(self.host, self.entry, op)
+        (stage / "release").mkdir(parents=True)
+        tree = admission.remove_tree
+        for target in (stage, trail):
+            with self.subTest(target=target.name):
+                def remove(path):
+                    if path == target:
+                        raise OSError()
+                    tree(path)
+                with patch.object(admission, "remove_tree", remove):
+                    self.compact()
+                self.assertTrue(trail.is_dir())
+                self.assertEqual(target == stage, stage.is_dir())
+                self.assertFalse(operations.directory(self.host, reviews[1]).exists())
+        self.compact()
+        self.assertFalse(trail.exists() or stage.exists())
+
+    def test_failed_oldest_items_use_only_the_examination_budget(self):
+        self.commit()
+        for n in range(1, 151):
+            self.seed(n, trail=False, stage=False, pin=False)
+        attempted = []
+        remove = self.store._remove_operation
+        def fail_first(entry, item):
+            attempted.append(item.identifier)
+            if item.identifier in self.numbers(*range(1, 36)):
+                raise OSError()
+            remove(entry, item)
+        with patch.object(self.store, "_remove_operation", fail_first):
+            _, warning = self.compact()
+        self.assertEqual(64, len(attempted))
+        self.assertEqual(1, len(warning.splitlines()))
+        self.assertIn("35 failed", warning)
+        self.assertEqual("filesystem_error", self.store.history_reason())
+        self.assertTrue(self.numbers(*range(1, 36)) <= self.journals() & self.owners())
+        self.assertFalse(self.numbers(*range(36, 65)) & (self.journals() | self.owners()))
+        self.assertIn(self.operation_id(65), self.journals())
+        with patch.object(self.store, "_remove_operation", side_effect=OSError()):
+            _, warning = self.compact()
+        self.assertIn("64 failed", warning)
+        self.assertEqual(1, len(warning.splitlines()))
+        with patch.object(self.store, "_remove_operation", fail_first):
+            self.compact()
+        self.assertNotIn(self.operation_id(65), self.journals())
 
 
 if __name__ == "__main__":

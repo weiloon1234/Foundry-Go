@@ -366,10 +366,17 @@ cleanup is reconciled. An ingress-only observation never counts as complete clos
 
 Artifact/release staging lives in `/opt/foundry/<instance>/operations/<operation>`
 outside the release inventory. Verified completion removes only that operation's
-staging. Interrupted, refused and review-only operations keep their staging with the rest of their
-records until the operation falls out of the newest 50 finished operations of the instance (a review that never
-executed: the newest 50 trails); the history pass then removes the staging, the trail, the operation pin, the cleanup
-owner and the journal together. All feature tool bundles are retained.
+staging. Unfinished operations keep their staging while they remain pinned. A finished operation keeps its records
+while pinned or among the newest 50 finished operations. Reviews without a journal or cleanup owner keep the
+newest 50 attributable trails and any pinned trail. Cleanup removes a review's staging before its trail.
+An operation's shared pin and trail follow the trail's instance identity. Cleanup leaves a pin without
+a trail in place until reboot.
+
+The same request pass removes unreferenced private intents, saved launches and their effective environments.
+Rollback review derives artifact paths and digests from the retained release declaration and verifies the
+published trees. Status and root reports show both intent directories and runtime resolution use.
+See [Start receipts and their cleanup](../../docs/guides/host-capabilities-troubleshooting.md#start-receipts-and-their-cleanup).
+All feature tool bundles are retained.
 
 The opt-in real-systemd scenario uses a newly built ordinary deploy-acceptance
 archive. It adds one artifact-backed relay and a declared package, verifies the

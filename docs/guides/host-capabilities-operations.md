@@ -102,6 +102,10 @@ release without a persisted declaration refuses with `rollback_declaration_missi
 current release can reconstruct it. Missing or mismatched declarations refuse
 before stopping services.
 
+Feature rollback can review any retained target with its recorded declaration and published artifact
+trees, including after its last launch record has been cleaned. Review verifies each tree against
+the target's member inventory. A missing or changed tree refuses with `rollback_artifacts_required`.
+
 Application configuration changes use the application's `config:inspect` and
 `config:check`, including private file aliases, storage validation and Redis grant
 reconciliation. A known published revision whose startup fails is `failed_applied`.

@@ -115,6 +115,10 @@ and does not reverse database migrations. `ACTION=reconcile` inspects interrupte
 operations and requires process identity evidence before adopting a live release.
 An unproven outcome remains blocked for reconciliation.
 
+Feature rollback can review any retained target with its recorded declaration and published artifact
+trees, including after its last launch record has been cleaned. Review verifies each tree against
+the target's member inventory. A missing or changed tree refuses with `rollback_artifacts_required`.
+
 Configuration edits accept 1 through 16 string-valued settings in one revision.
 The current application's `config:inspect` and `config:check` commands own key
 validation, including supported `_FILE` aliases. The server snapshots referenced

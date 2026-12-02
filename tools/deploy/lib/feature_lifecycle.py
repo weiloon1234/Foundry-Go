@@ -151,8 +151,7 @@ def record_selection(host, entry, state, version):
 def compact_history(host, entry, keep, *, configuration_intent_ids=()):
     """The one request-side trigger of operation history cleanup; call under the host lock, first thing.
 
-    `keep` are the operation ids of the request. `configuration_intent_ids` is for the step that keeps staged
-    configuration intents; this step does not read it.
+    `keep` are the operation ids of the request. `configuration_intent_ids` protects private revisions being staged for this request.
     """
     require(host.host_lock_fd is not None, "operation_locked", "History cleanup requires the caller-held host lock.")
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
@@ -160,7 +159,7 @@ def compact_history(host, entry, keep, *, configuration_intent_ids=()):
         pins = admission.history_pins(entry, host.load_state(entry), keep)
     except (DeployError, OSError):
         return store.history_failed("evidence_refused")
-    store.compact_history(entry, pins, fold=lambda versions: record_selection_versions(host, entry, versions))
+    store.compact_history(entry, pins, configuration_intent_ids=configuration_intent_ids, fold=lambda versions: record_selection_versions(host, entry, versions))
 
 
 def transition_request(entry, inventory, operation, *, names=None, previous=None):
@@ -830,19 +829,21 @@ def configuration_request(host, project, profile, changes):
     import release
     with host.lock("host"), host.lock(profile["instance_id"]):
         registry, entry = host.require_identity(project, profile)
-        compact_history(host, entry, ())
+        identifier = str(uuid.uuid4())
+        compact_history(host, entry, (), configuration_intent_ids=(identifier,))
         release.require_idle(host.load_state(entry))
         store, _, inventory, _ = load(host, entry)
         store.require_cleanup_clear()
         runtime_config.validate_configuration_changes(changes, entry)
-        application, _ = runtime_config.configuration_parts(changes, entry)
-        identifier = runtime_config.stage_configuration_revision(host, entry, changes, inventory.topology, inventory.profile)
+        runtime_config.stage_configuration_revision(host, entry, changes, inventory.topology, inventory.profile, identifier=identifier)
         record, values = runtime_config.read_configuration_revision(host, entry, identifier)
         if (record["paths"] == runtime_config.service_secret_snapshot(host, entry)
                 and values == runtime_config.validate_runtime_environment(host, entry)
                 and not (store.durable / "configuration-hold.json").exists()):
             return {"ok": True, "unchanged": True, "configuration_revision": entry["configuration_revision"]}
-    return request_operation(host, "config-set", project, profile, configuration_intent=identifier)
+        request, owner, receipt = _prepare_request(host, registry, entry, "config-set", project, profile,
+                                                 str(uuid.uuid4()), configuration_intent=identifier)
+    return operations.launch(host, request, owner) if owner else receipt
 
 
 def configuration_candidate(host, entry, state, request):
@@ -1059,7 +1060,13 @@ def execute(host, request, *, pin=None):
 def refuse_replayed_operation(host, entry, operation_id):
     """An id whose permanent outcome record exists while its trail is gone belongs to a finished, cleaned-up operation."""
     import release
-    require(operations.directory(host, operation_id).exists() or not release.operation_record_exists(host, entry, operation_id),
+    trail = operations.directory(host, operation_id)
+    if trail.exists():
+        store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
+        require(store.trail_instance(entry, operation_id, trail) in (None, store.instance_id),
+                "operation_identity", "This operation UUID belongs to another instance; use a new operation UUID.")
+        return
+    require(not release.operation_record_exists(host, entry, operation_id),
             "operation_identity", "This operation UUID belongs to a finished operation whose records were cleaned up; use a new operation UUID.")
 
 
@@ -1069,41 +1076,47 @@ def request_operation(host, action, project, profile, *, operation_id=None, **ar
     with host.lock("host"):
         registry, entry = host.require_identity(project, profile)
         compact_history(host, entry, {operation_id}, configuration_intent_ids=(arguments["configuration_intent"],) if "configuration_intent" in arguments else ())
-        directory = operations.directory(host, operation_id)
-        refuse_replayed_operation(host, entry, operation_id)
-        request = {"schema": 1, "action": action, "operation_id": operation_id, "project": project, "profile": profile, **arguments}
-        path = directory / "request.json"
-        if path.exists():
-            previous_request = read_json(path)
-            if (directory / "result.json").exists():
-                import release
-                require(release.legacy_profile(previous_request["profile"]) == release.legacy_profile(profile),
-                        "operation_identity", "Operation profile identity changed.")
-                request["profile"] = previous_request["profile"]
-            require(previous_request == request, "operation_identity", "Operation UUID belongs to another request.")
-            if (directory / "result.json").exists():
-                admission.AdmissionStore(host, profile["instance_id"]).require_cleanup_clear()
-                receipt = read_json(directory / "result.json")
-                if "error" in receipt:
-                    raise DeployError(receipt["error"]["code"], receipt["error"]["detail"])
-                return receipt
-            refuse("interrupted-operation reconciliation")
-        store = admission.AdmissionStore(host, profile["instance_id"])
-        store.require_cleanup_clear()
-        if action not in ("activate", "rollback", "stop"):
-            require(not any(item.get("public_admission") == dns.PublicAdmission.FAILED.value
-                            for item in dns.load(host, entry)["operations"].values()),
-                    "dns_review_required", "Rejected DNS requires a newly reviewed release or rollback before admission.")
-        require(action not in ("restart", "down", "up") or not (store.durable / "configuration-hold.json").exists(),
-                "configuration_held", "The published configuration is held; submit corrective config or a reviewed release transition.")
-        if action in ("activate", "rollback"):
+        request, owner, receipt = _prepare_request(host, registry, entry, action, project, profile, operation_id, **arguments)
+    return operations.launch(host, request, owner) if owner else receipt
+
+
+def _prepare_request(host, registry, entry, action, project, profile, operation_id, **arguments):
+    """Publish the request and reserve its cleanup owner under the caller-held host lock."""
+    directory = operations.directory(host, operation_id)
+    refuse_replayed_operation(host, entry, operation_id)
+    request = {"schema": 1, "action": action, "operation_id": operation_id, "project": project, "profile": profile, **arguments}
+    path = directory / "request.json"
+    if path.exists():
+        previous_request = read_json(path)
+        if (directory / "result.json").exists():
             import release
-            state = host.load_state(entry)
-            release.require_idle(state)
-            import feature_plan
-            feature_plan.reviewed(host, registry, entry, request)
-        owner = operations.prepare(host, registry, entry, request)
-    return operations.launch(host, request, owner)
+            require(release.legacy_profile(previous_request["profile"]) == release.legacy_profile(profile),
+                    "operation_identity", "Operation profile identity changed.")
+            request["profile"] = previous_request["profile"]
+        require(previous_request == request, "operation_identity", "Operation UUID belongs to another request.")
+        if (directory / "result.json").exists():
+            admission.AdmissionStore(host, profile["instance_id"]).require_cleanup_clear()
+            receipt = read_json(directory / "result.json")
+            if "error" in receipt:
+                raise DeployError(receipt["error"]["code"], receipt["error"]["detail"])
+            return request, None, receipt
+        refuse("interrupted-operation reconciliation")
+    store = admission.AdmissionStore(host, profile["instance_id"])
+    store.require_cleanup_clear()
+    if action not in ("activate", "rollback", "stop"):
+        require(not any(item.get("public_admission") == dns.PublicAdmission.FAILED.value
+                        for item in dns.load(host, entry)["operations"].values()),
+                "dns_review_required", "Rejected DNS requires a newly reviewed release or rollback before admission.")
+    require(action not in ("restart", "down", "up") or not (store.durable / "configuration-hold.json").exists(),
+            "configuration_held", "The published configuration is held; submit corrective config or a reviewed release transition.")
+    if action in ("activate", "rollback"):
+        import release
+        state = host.load_state(entry)
+        release.require_idle(state)
+        import feature_plan
+        feature_plan.reviewed(host, registry, entry, request)
+    owner = operations.prepare(host, registry, entry, request)
+    return request, owner, None
 
 
 def prepare_recovery(host, registry, entry, journal, snapshot, archive, checksum, tools_dir):

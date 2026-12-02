@@ -331,7 +331,8 @@ class HistoryTriggerTests(unittest.TestCase):
             self.store.record_operation({**attempt("succeeded", operation=operation), "started_at": started(number),
                                          "release": self.release_name(number)})
             self.store.cleanup_status(operation, format(number, "032x"), "complete")
-            admission.protected_directory(self.host, operations.directory(self.host, operation), 0o700)
+            root = admission.protected_directory(self.host, operations.directory(self.host, operation), 0o700)
+            c.atomic_json(root / "owner.json", {"instance_id": INSTANCE})
 
     def trigger(self, keep=()):
         with self.host.lock("host"):

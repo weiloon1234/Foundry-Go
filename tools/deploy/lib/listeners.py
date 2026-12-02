@@ -390,12 +390,17 @@ def _feature_owners():
     return admission, services
 
 
-def _feature_inventory(host, entry, resolution_id):
+def _feature_inventory(host, entry, resolution_id, *, missing=False):
     from contracts import Deployment, RuntimeResolution
     from topology import parse_profile, parse_topology
     admission, services = _feature_owners()
     path = host.paths.opt(entry["name"]) / "runtime" / contract_uuid(resolution_id) / "launch.json"
-    launch = admission.read_owned(host, path, lambda value: value)
+    try:
+        launch = admission.read_owned(host, path, lambda value: value)
+    except (DeployError, FileNotFoundError) as error:
+        if missing and (isinstance(error, FileNotFoundError) or error.code == "admission_missing") and not path.exists():
+            return None
+        raise
     topology = parse_topology(launch["topology"])
     profile = parse_profile(launch["profile"], topology)
     resolution = RuntimeResolution.parse(launch["resolution"])
@@ -412,14 +417,13 @@ def _feature_history(host, registry=None):
     result = []
     for identity, entry in registry["instances"].items():
         require(identity == entry["profile"]["instance_id"], "network_inventory", "Invalid host instance inventory.")
-        root = admission.protected_path(host, host.paths.opt(entry["name"]) / "runtime", "directory")
-        if not root.exists():
-            continue
-        paths = list(root.iterdir())
-        require(len(paths) <= 256, "network_inventory", "Retained resolution inventory exceeds its bound.")
-        for path in paths:
-            contract_uuid(path.name)
-            result.append((entry, _feature_inventory(host, entry, path.name)))
+        store = admission.AdmissionStore(host, identity)
+        launches = store.runtime_resolutions(entry).launches
+        store.require_resolution_capacity(len(launches))
+        for identifier in launches:
+            inventory = _feature_inventory(host, entry, identifier, missing=True)
+            if inventory is not None:
+                result.append((entry, inventory))
     return registry, tuple(result)
 
 
@@ -447,33 +451,43 @@ def _feature_projection(entry, topology, profile, endpoints):
             **edge.stream_projection(profile, SimpleNamespace(endpoints=endpoints), entry["certificate"]["lineage"], topology=topology)}
 
 
+def _http_renderings(projection):
+    opened = projection["http"]
+    return opened, re.sub(r"proxy_pass http://127\.0\.0\.1:[0-9]+;", "return 503;", opened)
+
+
+def feature_site(host, entry):
+    from contracts import PREFIX
+    admission, _ = _feature_owners()
+    return admission.protected_path(host, host.paths.p(f"/etc/nginx/sites-available/{PREFIX}-{entry['name']}.conf"), "file")
+
+
+def renders_site(entry, inventory, text):
+    projection = _feature_projection(entry, inventory.topology, inventory.profile, inventory.resolution.endpoints)
+    return text in _http_renderings(projection)
+
+
 def _feature_http(host, entry, inventory, history, *, closed, write=True):
     """Only exact owned renderings may be replaced. Closed HTTP has no upstream."""
-    from contracts import PREFIX
-    import edge
     admission, _ = _feature_owners()
     projection = _feature_projection(entry, inventory.topology, inventory.profile, inventory.resolution.endpoints)
-    def without_upstreams(text):
-        return re.sub(r"proxy_pass http://127\.0\.0\.1:[0-9]+;", "return 503;", text)
-    site = host.paths.p(f"/etc/nginx/sites-available/{PREFIX}-{entry['name']}.conf")
+    site = feature_site(host, entry)
     enabled = host.paths.p(f"/etc/nginx/sites-enabled/{site.name}")
     admission.protected_path(host, enabled.parent, "directory")
     require(enabled.is_symlink() and enabled.resolve() == site, "network_projection", "The owned HTTP site must be enabled.")
-    accepted = {projection["http"], without_upstreams(projection["http"])}
-    for owner, previous in history:
-        if owner["profile"]["instance_id"] == inventory.profile.instance_id:
-            text = _feature_projection(owner, previous.topology, previous.profile, previous.resolution.endpoints)["http"]
-            accepted.update((text, without_upstreams(text)))
+    opened, withdrawn = _http_renderings(projection)
     # Initial adoption can start from the existing ungated HTTP/upload site.
     from provision import _template
     from pathlib import Path
     from topology import validate_topology
     view = {**entry, "topology": validate_topology({"schema": 1, "roles": [{"name": "http"}]})}
-    accepted.add(_template(Path(__file__).resolve().parents[1], "nginx-https.conf", view))
+    initial = _template(Path(__file__).resolve().parents[1], "nginx-https.conf", view)
     current = admission.protected_path(host, site, "file").read_text()
-    require(current in accepted,
+    require(current in (opened, withdrawn, initial) or any(
+        owner["profile"]["instance_id"] == inventory.profile.instance_id and renders_site(owner, previous, current)
+        for owner, previous in history),
             "network_projection", "HTTP configuration is foreign or differs from retained owned projections.")
-    target = without_upstreams(projection["http"]) if closed else projection["http"]
+    target = withdrawn if closed else opened
     if not write:
         require(current == target, "network_not_withdrawn", "The owned HTTP site is not withdrawn.")
     elif current != target:

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Feature deployment requests reclaim unreferenced private intents, runtime resolutions and their
+  environment and admission files. Status and root reports show the retained and reclaimable counts.
+  Rollback review verifies the retained release's published artifacts independently of launch history.
+  Cleanup isolates individual removal failures and respects instance ownership of shared trails and pins.
+
 - Deploy tools: the admission of a unit's start also removes the `/run` base (`/run/foundry/services/<instance>/<resolution>/<unit>`)
   of every older resolution that nothing names, at most 64 per start, so a unit that starts no longer
   keeps one base per deploy until the next boot. Only a unit's own start removes that unit's older bases;

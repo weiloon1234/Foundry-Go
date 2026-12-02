@@ -438,7 +438,7 @@ class FeatureWiringFixture(unittest.TestCase):
         for name in ("ufw-init", "ufw-init-functions"):
             self.host.owned_write(self.host.paths.p("/usr/lib/ufw/" + name), (ROOT / name).read_text())
 
-    def build_archive(self, *, confined=False, unix=False, public=False, proxy_protocol=False, public_binding=False, secrets=False, templates=False, independent=False, worker=False, scheduler=False, endpoint_binding=False, rehearsal_safe=False, maintenance=None, managed_dns=None, copies=1, copies_binding=False, application_content=None, version="20261114T000000Z-abcdef12"):
+    def build_archive(self, *, artifact_kind="executable", confined=False, unix=False, public=False, proxy_protocol=False, public_binding=False, secrets=False, templates=False, independent=False, worker=False, scheduler=False, endpoint_binding=False, rehearsal_safe=False, maintenance=None, managed_dns=None, copies=1, copies_binding=False, application_content=None, version="20261114T000000Z-abcdef12"):
         binary = elf("linux-arm64")
         checksum = hashlib.sha256(binary).hexdigest()
         self.topology = parse_topology({"schema": 2, "roles": [
@@ -463,6 +463,31 @@ class FeatureWiringFixture(unittest.TestCase):
             **({"secrets": {"relay-token": {"prompt": "Relay token"}}} if secrets else {}),
             "artifacts": {"relay": {"version": "1", "format": "file", "executables": {"server": "relay"},
                 "platforms": {"linux-arm64": {"url": "https://example.invalid/relay", "sha256": checksum}}}}})
+        payload_bytes = binary
+        if artifact_kind == "tar-executable":
+            from test_artifacts import tar_bytes
+            raw = self.topology.projection()
+            payload_bytes = tar_bytes([("relay", binary, 0o755, tarfile.REGTYPE)])
+            raw["artifacts"]["relay"]["format"] = "tar.gz"
+            raw["artifacts"]["relay"]["platforms"]["linux-arm64"]["sha256"] = hashlib.sha256(payload_bytes).hexdigest()
+            self.topology = parse_topology(raw)
+        if artifact_kind in ("bundle", "none"):
+            raw = self.topology.projection()
+            relay = raw["roles"][1]
+            relay["executable"] = {"package": "jq", "path": "/usr/bin/jq"}
+            relay["packages"] = ["jq"]
+            if artifact_kind == "bundle":
+                from test_artifacts import bundle_fixture
+                bundle, payload_bytes = bundle_fixture("linux-arm64")
+                raw["artifacts"]["relay"] = {
+                    "version": bundle.version, "format": bundle.format, "modules": list(bundle.modules),
+                    "platforms": {"linux-arm64": {"source": {"release": {"path": "deploy/artifacts/plugin.tar.gz"}}}},
+                    "bundles": dict(bundle.bundles), "provenance": {**asdict(bundle.provenance), "service_abi": "1"}}
+                relay["artifact_mounts"] = {"extension": {"artifact": "relay", "bundle": "plugin",
+                                                         "area": "config", "path": "plugins/extension"}}
+            else:
+                raw["artifacts"] = {}
+            self.topology = parse_topology(raw)
         if proxy_protocol:
             raw = self.topology.projection()
             relay = raw["roles"][1]
@@ -500,21 +525,25 @@ class FeatureWiringFixture(unittest.TestCase):
             self.profile["listeners"]["relay.api"]["ports"] = list(range(first, first + copies))
         self.profile = parse_profile(self.profile, self.topology).projection()
         payload = self.host.paths.root / "relay.bin"
-        payload.write_bytes(binary)
-        members = artifacts.inspect_payload(dict(self.topology.artifacts)["relay"], "linux-arm64", payload, artifacts.ExpansionBudget())
+        payload.write_bytes(payload_bytes)
         path = "deploy/artifacts/relay.bin"
         self.version = version
         files = {"artisan": binary, "config/deploy.toml": b'[project]\n[app.worker]\nconnection = "target-queue"\n', "public/index.html": application_content if application_content is not None else b"fixture",
-                 "private-source-maps/" + self.version + "/a.map": b"{}", path: binary}
+                 "private-source-maps/" + self.version + "/a.map": b"{}"}
+        payloads = []
+        if self.topology.artifacts:
+            files[path] = payload_bytes
+            members = artifacts.inspect_payload(dict(self.topology.artifacts)["relay"], "linux-arm64", payload, artifacts.ExpansionBudget(), sha256=c.digest(payload))
+            payloads.append({"artifact": "relay", "platform": "linux-arm64", "path": path, "sha256": c.digest(payload),
+                             "members": [asdict(m) for m in members]})
         if templates:
             files["deploy/files/private.yaml"] = b"token: {{secret.TOKEN_FILE}}\n"
-        kinds = artifacts.declared_release_files(self.topology, (), (path,))
+        kinds = artifacts.declared_release_files(self.topology, (), (item["path"] for item in payloads))
         declaration = c.ReleaseDeclaration.parse({"schema": 2, "topology": self.topology.projection(), "profile": self.profile,
             "topology_sha256": self.topology.sha256, "application_executables": {},
             "inventory": [{"path": n, "sha256": hashlib.sha256(v).hexdigest(), "size": len(v),
                            "kind": artifacts.release_member_kind(n, kinds)} for n, v in sorted(files.items())],
-            "artifacts": [{"artifact": "relay", "platform": "linux-arm64", "path": path, "sha256": checksum,
-                           "members": [asdict(m) for m in members]}]})
+            "artifacts": payloads})
         manifest = {"schema": 2, "layout_version": 2, "project_id": self.project["id"], "instance_id": self.profile["instance_id"],
             "instance": "abc-production", "environment": "production", "architecture": "arm64", "native_imaging": False,
             "version": self.version, "commit": "abcdef12", "tree_state": "clean", "built_at": c.now(),
@@ -1152,7 +1181,7 @@ class FeatureWiringTests(FeatureWiringFixture):
         block = status["admission_use"]
         self.assertEqual(64, block["units"]["relay"]["receipts"]["bound"])
         self.assertEqual(1, block["units"]["relay"]["receipts"]["used"])
-        self.assertEqual({"permits", "operations", "cleanup_owners", "units"}, set(block))
+        self.assertEqual({"permits", "operations", "cleanup_owners", "units", "service_secret_intents", "configuration_intents", "runtime_resolutions"}, set(block))
         self.assertLessEqual(block["operations"]["used"], block["operations"]["bound"])
 
     def seed_finished_operations(self, store, count, *, started="2099-01-01T00:00:00Z", first=50_000):

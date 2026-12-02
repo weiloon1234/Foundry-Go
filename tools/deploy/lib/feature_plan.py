@@ -3,6 +3,7 @@ from pathlib import Path
 from dataclasses import asdict
 
 import admission
+import artifacts
 import dns
 import feature_lifecycle as lifecycle
 import feature_network
@@ -12,7 +13,7 @@ import packages
 import runtime_config
 import services
 from contracts import unit_selection_names
-from contracts import (Deployment, ReleaseDeclaration, RuntimeResolution, atomic_json,
+from contracts import (Deployment, DeployError, ReleaseDeclaration, RuntimeResolution, atomic_json,
                        canonical_digest, contract_uuid, digest, read_json, require)
 from topology import parse_profile, parse_topology
 
@@ -51,14 +52,17 @@ def retained_release(host, entry, target):
         return manifest, release.runtime_declaration({"schema": 1, "topology": recorded["topology"],
                                                     "profile": recorded["profile"]}), path, {}, recorded["archive_sha256"]
     declaration = ReleaseDeclaration.parse(manifest["deployment"])
-    root = host.paths.opt(entry["name"]) / "runtime"
-    launches = list(root.glob("*/launch.json"))
-    require(len(launches) <= 256, "release_history", "Retained runtime inventory exceeds its bound.")
-    for saved in launches:
-        launch = admission.read_owned(host, saved, lambda v: v)
-        if launch["deployment"]["release"] == target and launch["declaration"] == declaration.projection():
-            return manifest, declaration, path, launch["artifact_roots"], recorded["archive_sha256"]
-    require(False, "rollback_artifacts_required", "Target artifact selections are unavailable; upload the original release archive for reviewed reactivation.")
+    roots = {}
+    for reference, payload in zip(artifacts.references(declaration), declaration.artifacts):
+        tree = artifacts.published_path(host, entry["name"], reference)
+        try:
+            admission.protected_path(host, tree, "directory")
+            artifacts.verify_tree(tree, payload.members, uid=artifacts.publication_uid(host))
+        except (DeployError, OSError):
+            raise DeployError("rollback_artifacts_required", "Target artifact tree is missing or differs from its published inventory; upload the original release archive for reviewed reactivation.") from None
+        roots[reference.artifact] = [lifecycle.absolute(host, tree), reference.sha256]
+    return manifest, declaration, path, roots, recorded["archive_sha256"]
+
 
 def plan(host, project, profile, archive, checksum, operation_id, configuration=None, *, target=None, expected_current=None):
     import release
@@ -67,6 +71,7 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
         registry, entry = host.require_identity(project, profile)
         path = operations.directory(host, operation_id) / "release-plan.json"
         if path.exists():
+            lifecycle.refuse_replayed_operation(host, entry, operation_id)
             saved = admission.read_owned(host, path, lambda value: value)
             public = saved["public"]
             same = (public["action"] == "rollback" and target == public["release"]
