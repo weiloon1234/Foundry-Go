@@ -22,6 +22,10 @@ type observedResponse struct {
 	head       *captureResponse
 }
 
+func (w *observedResponse) responsePresentation() *strictResponse {
+	return writerPresentation(w.native)
+}
+
 // Header returns the native writer's mutable response headers.
 func (w *observedResponse) Header() stdhttp.Header                   { return w.native.Header() }
 func (w *observedResponse) underlyingWriter() stdhttp.ResponseWriter { return w.native }

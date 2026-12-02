@@ -12,6 +12,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/imaging"
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
+	"github.com/weiloon1234/Foundry-Go/internal/routecontract"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/logging"
 	"github.com/weiloon1234/Foundry-Go/observability"
@@ -107,9 +108,10 @@ func registerHTTP(builder *foundation.Builder, settings HTTPSettings, localesEna
 		if stickyReads {
 			// Outermost, so every route handler and middleware write shares
 			// the request's read-your-writes scope.
-			global = append([]http.Middleware{http.DefineMiddleware(StickyReadsMiddlewareID, func(next stdhttp.Handler) (stdhttp.Handler, error) {
+			sticky := routecontract.Audited(http.DefineMiddleware(StickyReadsMiddlewareID, func(next stdhttp.Handler) (stdhttp.Handler, error) {
 				return database.StickyReadsHandler(next), nil
-			})}, global...)
+			}))
+			global = append([]http.Middleware{sticky}, global...)
 		}
 		serverOptions := make([]http.ServerOption, 0, len(observers)+2)
 		for _, observer := range observers {

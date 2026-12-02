@@ -45,6 +45,12 @@ func (e *emitter) emitHTTPHelpers(name, descriptor, mode string, multipart bool)
 		return
 	}
 	http := e.useNamed(framework+"/http", "foundryhttp")
+	if mode == routecontract.HTTPError {
+		e.line("// %sErrorShape binds the generated %s descriptor to a scope error policy.", name, name)
+		e.line("//go:noinline")
+		e.line("func %sErrorShape() %s.ErrorShape[%s] { return %s.DefineErrorShape(%s()) }", name, http, name, http, descriptor)
+		return
+	}
 	if routecontract.HasBody(mode) {
 		helper := routecontract.HelperName(name, "Body")
 		e.line("// %s builds the HTTP body from %s; the generated descriptor owns the schema.", helper, descriptor)

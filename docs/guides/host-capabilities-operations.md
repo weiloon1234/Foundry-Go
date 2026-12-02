@@ -122,6 +122,33 @@ coordinator verifies the enabled, unheld set before opening traffic. A declared
 `requires` dependency does not add systemd `Wants=` or `Requires=` links that could
 start a disabled unit.
 
+The per-instance boot coordinator wants nginx and waits for it to become active.
+Under the admission lock it checks every copy and backend in the previous and
+selected inventories. A live process or helper, an occupied backend or an
+unreadable liveness observation prevents withdrawal. At host boot, an enabled
+copy can have an inactive, process-free start job waiting behind the executing
+coordinator. Boot verifies the exact manager jobs and their loaded ordering,
+including enabled maintenance-held copies. This proof assumes normal systemd ordering
+because the manager does not expose a root caller's `ignore-dependencies` override,
+and the exclusive admission lock still serializes Foundry admissions. Systemd evaluates their hold
+markers after the coordinator finishes. An unexpected start of a disabled copy
+refuses boot. Workload admission and the opener enforce their normal operation
+and selection checks after closure.
+
+Once the instance is quiescent, the coordinator invalidates the old boot closure,
+withdraws ingress and prepares every copy's paths. It checks the jobs again during
+closure and just before publishing the new admission record. If a job changes or
+preparation fails, workloads cannot use the old record. The opener requires the
+coordinator, runs after the workloads and checks nginx and readiness before opening.
+Restarting nginx leaves the per-instance coordinator and opener alone. The shared
+pre-nginx prerequisite leaves the entire instance route directory untouched when
+its reference record names the current boot. This also preserves staging residue
+and invalid route files. With a missing or prior-boot record it initializes closed.
+An opening that nginx rejects restores the route files it replaced when its
+rollback writes succeed. A failed restore, or an opener process killed between
+writing a route and validating it, can leave a file nginx rejects; route files
+live under `/run`, so a reboot clears them.
+
 Selective secret rotations preserve unchanged
 units and their exposure. Boot coordinators validate their per-role generation and
 load the current whole-instance selection. During a pending transition, retention
@@ -171,6 +198,13 @@ published, reloaded and checked against systemd's loaded command before tools
 selection. Resume repeats the reload and verification even if the file already
 has the new pin. Application registry writes refuse a stale coordinator. Tools-upgrade intent writes may
 precede the advance only while application state remains unchanged.
+
+On hosts with selected feature instances, run `tools-plan` and `tools-apply`
+with the updated tools. Apply rewrites the coordinator and opener for ready
+instances and reloads systemd. A later activation with a launch also rewrites
+the units using the selected tools. The old behavior can persist until the new
+bundle and loaded unit graph are both in place. A helper already dispatched
+continues with its invocation pin.
 
 Before bootstrap, prepare the existing SSH, PostgreSQL/Redis and HTTP certificate
 inputs described in the deployment guide. Public TCP additionally needs an active,

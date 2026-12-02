@@ -70,6 +70,8 @@ type RouteSpec struct {
 // Route binds a semantic endpoint identity and method to concrete path parameters.
 // Reuse the same descriptor for registration and URL generation.
 type Route[P any] struct {
+	policy         *ErrorPolicy
+	noStore        bool
 	spec           RouteSpec
 	path           Path[P]
 	middlewares    []Middleware
@@ -156,7 +158,7 @@ func routeHandle[P any](r Route[P], handler RawHandler[P], raw bool) RouteRegist
 		return RouteRegistration{err: safeerror.NewFault(fault.Invalid, "guarded route requires a typed authentication adapter")}
 	}
 	info := routeInfo(r, segments, raw)
-	return RouteRegistration{contract: routeContributionContract(r), info: info, middlewares: slices.Clone(r.middlewares), pattern: string(r.spec.Method) + " " + nativePath(segments), handler: stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, request *stdhttp.Request) {
+	return RouteRegistration{policy: r.policy, noStore: r.noStore, contract: routeContributionContract(r), info: info, middlewares: slices.Clone(r.middlewares), pattern: string(r.spec.Method) + " " + nativePath(segments), handler: stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, request *stdhttp.Request) {
 		parameters, err := pathDecode(r.path, request, segments)
 		if err != nil {
 			writeRoutingError(w, request, err)
@@ -243,6 +245,8 @@ func MatchedRoute(ctx context.Context) (RouteInfo, bool) {
 // RouteRegistration is the heterogeneous assembly boundary. Construct it from a
 // Route descriptor; invalid declarations are rejected by NewRouter as a whole.
 type RouteRegistration struct {
+	policy         *ErrorPolicy
+	noStore        bool
 	upload         uploadRoute
 	contract       contributionContract
 	info           RouteInfo

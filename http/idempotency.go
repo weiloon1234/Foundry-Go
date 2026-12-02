@@ -110,6 +110,10 @@ func idempotentEndpointDescribed[P, Q, B, R any](e IdempotentEndpoint[P, Q, B, R
 	if endpoint.body.kind == payloadForm {
 		endpoint.limits.Form.Bytes = min(endpoint.limits.Form.Bytes, e.store.Config().MaxInputBytes)
 	}
+	if endpoint.route.policy != nil {
+		// Canonical outcomes are separate from the business error allowlist.
+		return endpoint
+	}
 	return ConfigureEndpoint(endpoint, Errors(idempotencyErrors()...))
 }
 
@@ -158,7 +162,7 @@ func PrepareIdempotent[P, Q, B, R any](e IdempotentEndpoint[P, Q, B, R], prepare
 		return InvalidRouteRegistration(err)
 	}
 	endpoint := idempotentEndpointDescribed(e)
-	registration := endpointHandlePrepared(endpoint, func(ctx context.Context, in Input[P, Q, B]) (preparedResponse, error) {
+	registration := endpointHandlePrepared(endpoint, func(ctx context.Context, in Input[P, Q, B], strict *strictResponse) (preparedResponse, error) {
 		identity, handler, err := prepare(ctx, in)
 		if err != nil {
 			return preparedResponse{}, err
@@ -168,14 +172,29 @@ func PrepareIdempotent[P, Q, B, R any](e IdempotentEndpoint[P, Q, B, R], prepare
 		}
 		key, ok := ctx.Value(idempotencyKeyContext{}).(idempotency.Key)
 		if !ok {
+			if endpoint.route.policy != nil {
+				return preparedResponse{}, certifiedFailure(strict, idempotency.BadKey, nil, 0)
+			}
 			return preparedResponse{}, IdempotencyBadKey
 		}
 		result, err := operation.Run(ctx, identity, key, in, idempotency.Handler[Input[P, Q, B], R](handler))
 		if !result.Committed() {
+			if endpoint.route.policy != nil {
+				if source, ok := result.FailureSource(); ok {
+					return preparedResponse{}, certifiedFailure(strict, source, err, e.store.Config().DuplicateWait)
+				}
+				if err == nil {
+					return preparedResponse{}, InternalError.WithCause(nil)
+				}
+				return preparedResponse{}, err
+			}
 			return preparedResponse{}, idempotencyHTTPError(err, e.store.Config().DuplicateWait)
 		}
 		stored, decodeErr := decodeStoredResponse(result.Encoded(), e.endpoint.response.status, e.headers != nil)
 		if decodeErr != nil {
+			if endpoint.route.policy != nil {
+				return preparedResponse{}, certifiedFailure(strict, idempotency.Unavailable, decodeErr, e.store.Config().DuplicateWait)
+			}
 			return preparedResponse{}, IdempotencyUnavailable.WithCause(decodeErr)
 		}
 		return preparedResponse{data: stored.Body, headers: stored.Headers, operational: err}, nil
@@ -188,12 +207,20 @@ func PrepareIdempotent[P, Q, B, R any](e IdempotentEndpoint[P, Q, B, R], prepare
 	return registration
 }
 
+var idempotencyDefinitions = [...]ErrorDefinition{
+	{Code: ErrorCode(idempotency.BadKey), Status: 400, Message: "A valid idempotency key is required."},
+	{Code: ErrorCode(idempotency.Mismatch), Status: 409, Message: "This key belongs to a different submission."},
+	{Code: ErrorCode(idempotency.InProgress), Status: 409, Message: "This submission is still in progress. Retry with the same key."},
+	{Code: ErrorCode(idempotency.Capacity), Status: 429, Message: "Idempotency admission capacity is unavailable."},
+	{Code: ErrorCode(idempotency.Unavailable), Status: 503, Message: "The operation outcome is unavailable. Retry with the same key."},
+}
+
 var (
-	IdempotencyBadKey      = DefineError("idempotency_bad_key", 400, "A valid idempotency key is required.")
-	IdempotencyMismatch    = DefineError("idempotency_mismatch", 409, "This key belongs to a different submission.")
-	IdempotencyInProgress  = DefineError("idempotency_in_progress", 409, "This submission is still in progress. Retry with the same key.")
-	IdempotencyCapacity    = DefineError("idempotency_capacity", 429, "Idempotency admission capacity is unavailable.")
-	IdempotencyUnavailable = DefineError("idempotency_unavailable", 503, "The operation outcome is unavailable. Retry with the same key.")
+	IdempotencyBadKey      = ErrorDeclaration{definition: idempotencyDefinitions[0]}
+	IdempotencyMismatch    = ErrorDeclaration{definition: idempotencyDefinitions[1]}
+	IdempotencyInProgress  = ErrorDeclaration{definition: idempotencyDefinitions[2]}
+	IdempotencyCapacity    = ErrorDeclaration{definition: idempotencyDefinitions[3]}
+	IdempotencyUnavailable = ErrorDeclaration{definition: idempotencyDefinitions[4]}
 )
 
 func idempotencyErrors() []ErrorDeclarationOption {
@@ -208,6 +235,25 @@ type idempotencyRetryError struct {
 
 // Unwrap returns the underlying idempotency failure.
 func (e *idempotencyRetryError) Unwrap() error { return e.cause }
+
+// Only the parser, execution result and committed-response decoder can install
+// the failure for this request. Returning a declaration with equal metadata, or
+// wrapping this error in a business failure, does not acquire its provenance.
+func certifiedFailure(strict *strictResponse, code idempotency.Code, cause error, wait time.Duration) error {
+	d, ok := IdempotencySource(code).definition()
+	if !ok {
+		return InternalError.WithCause(cause)
+	}
+	switch code {
+	case idempotency.InProgress, idempotency.Capacity, idempotency.Unavailable:
+	default:
+		wait = 0
+	}
+	outcome := &idempotencyRetryError{ErrorDeclaration{definition: d}, cause, wait}
+	strict.outcome = outcome
+	return outcome
+}
+
 func idempotencyHTTPError(err error, wait time.Duration) error {
 	switch {
 	case err == nil:

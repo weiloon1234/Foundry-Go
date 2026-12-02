@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
+	"github.com/weiloon1234/Foundry-Go/internal/routecontract"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
 )
 
@@ -64,6 +65,9 @@ func developerScaffoldImports(options ScaffoldOptions) ([]string, error) {
 		if options.ID != "" {
 			return nil, fmt.Errorf("DTO identity comes from its Go type; omit --id")
 		}
+		if options.HTTP == routecontract.HTTPError {
+			return []string{framework + "/http"}, nil
+		}
 		return nil, nil
 	case JobScaffold:
 		if !identifier.Semantic(options.Queue) {
@@ -81,6 +85,9 @@ func renderDeveloperScaffold(pkg string, options ScaffoldOptions) (string, error
 	case ModelScaffold:
 		return renderORMModel(pkg, options)
 	case DTOScaffold:
+		if options.HTTP == routecontract.HTTPError {
+			return fmt.Sprintf("package %s\n\nimport foundryhttp %q\n\n//foundry:dto http=%s\ntype %s struct {\n Code foundryhttp.ErrorCode `json:\"code\"`\n}\n", pkg, framework+"/http", options.HTTP, options.Name), nil
+		}
 		directive := "//foundry:dto"
 		if options.Role != "" {
 			directive += " role=" + options.Role

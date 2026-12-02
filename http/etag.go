@@ -18,7 +18,7 @@ const ETagMiddlewareID MiddlewareID = "foundry.etag"
 // A handler is executed once; this middleware does not cache response bodies.
 func ETags(config ETagConfig) Middleware {
 	err := config.Validate()
-	return defineReplayMiddleware(ETagMiddlewareID, func(next stdhttp.Handler) (stdhttp.Handler, error) {
+	return presentationAwareMiddleware(ETagMiddlewareID, func(next stdhttp.Handler, hasStrict bool) (stdhttp.Handler, error) {
 		if err != nil {
 			return nil, err
 		}
@@ -28,8 +28,16 @@ func ETags(config ETagConfig) Middleware {
 				next.ServeHTTP(w, r)
 				return
 			}
+			var strict *strictResponse
+			if hasStrict {
+				strict = writerPresentation(w)
+			}
+			if strict != nil && strict.noStore {
+				next.ServeHTTP(w, r)
+				return
+			}
 			response := &etagResponse{
-				native: w, request: r, header: w.Header().Clone(),
+				strict: strict, native: w, request: r, header: w.Header().Clone(),
 				buffer: responseBuffer{limit: config.MaxBytes}, declared: -1,
 				slots: slots, wait: config.AdmissionWait,
 			}

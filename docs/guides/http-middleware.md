@@ -105,13 +105,44 @@ Assembly rejects two ordering hazards with an actionable error:
 The checks inspect the chain applied directly around a router and each route's
 own chain; wrap the router once with the complete global chain.
 
-Foundry passes the native writer through unchanged. A custom wrapper that
+On ordinary routes an application wrapper receives the writer supplied by its
+outer transport. A custom wrapper that
 replaces it must preserve the optional capabilities it needs, such as flushing
 or hijacking. Request handling is synchronous: do not use the writer after
 `ServeHTTP` returns. Kernel request deadlines, body limits and draining remain
 outside application middleware, and middleware does not open implicit database
 transactions. Built-in [CORS](http-cors.md), [trusted proxies](http-trusted-proxy.md)
 and [security headers](http-security-headers.md) use this same assembly API.
+
+## Migrate global middleware to strict scopes
+
+Foundry checks each strict operation's full chain at assembly, including
+global, nested, inherited and actor middleware. Strict routes accept audited
+framework configurations that preserve dispatch inputs, request context and the
+final response writer. A custom wrapper or raw handler can write its own status
+or body. Adding the first strict route under an opaque global wrapper therefore
+fails assembly with the middleware ID and the affected operation.
+
+Move a session-page, SSR or other custom wrapper onto the ordinary scopes that
+need it. Use the framework facility for trusted proxy, sticky reads, rate
+limiting or security headers. Replace a strict scope's cache-only wrapper with
+`WithNoStore()`. Keep groups that still use the shared envelope on their
+existing cache middleware. When using `ApplyMiddleware`, preserve the router
+through Foundry wrappers. An external native wrapper or upstream proxy that
+answers directly owns the result clients receive.
+
+On strict operations, custom rate-key and locale callbacks get an isolated
+request view with the callback context, method, URL, host, request target,
+headers and the available client/peer attribution. Use these callbacks to
+return a key, a language preference or an error. Mutating the view cannot
+reroute the request. Body reads, `GetBody`, mutable form data and trailers are
+unavailable at this stage. Put body-dependent work after bounded decoding.
+
+A selected strict failure bypasses conditional and compression negotiation,
+including when the client refuses identity encoding. A prepared success may
+still become a shaped 406 or 503. Session and refresh cookies staged for a
+success are published only if the final status permits them. An applicable
+endpoint 401 can still clear its refresh cookie.
 
 Configured locale selection belongs to [validation messages](validation-messages.md#recipe-configure-messages).
 Cookie-authenticated unsafe requests also need [origin and CSRF protection](browser-sessions.md); CORS does not provide that protection.

@@ -167,11 +167,15 @@ type ErrorResponse struct {
 }
 
 func errorResponse(ctx context.Context, err error) (ErrorResponse, error) {
-	payload, _, failure := classifyErrorResponse(ctx, err, nil)
+	payload, _, failure := classifyErrorResponse(ctx, err, nil, nil)
 	return payload, failure
 }
 
-func classifyErrorResponse(ctx context.Context, err error, presenter *errorPresenter) (ErrorResponse, *DetailedError, error) {
+func classifyErrorResponse(ctx context.Context, err error, presenter *errorPresenter, strict *strictResponse) (ErrorResponse, *DetailedError, error) {
+	if strict != nil && err == strict.outcome && strict.outcome != nil {
+		d := strict.outcome.definition
+		return ErrorResponse{Status: d.Status, Code: d.Code, Message: d.Message, RequestID: RequestID(ctx)}, nil, nil
+	}
 	var details *DetailedError
 	code := InternalError
 	var custom *ErrorDefinition
@@ -236,7 +240,7 @@ func classifyErrorResponse(ctx context.Context, err error, presenter *errorPrese
 	}
 	definition, valid := code.definition()
 	if custom != nil {
-		if allowsError(ctx, *custom) && (custom.DetailsType == "" || details != nil && details.encode != nil && allowsErrorDetails(ctx, details)) {
+		if strict.allowsError(ctx, *custom) && (custom.DetailsType == "" || details != nil && details.encode != nil && allowsErrorDetails(ctx, details)) {
 			definition, valid = *custom, true
 		} else {
 			valid = false
@@ -256,7 +260,10 @@ func classifyErrorResponse(ctx context.Context, err error, presenter *errorPrese
 	return payload, details, classificationErr
 }
 
-// WriteError sends the shared JSON error envelope to a fresh response. Call it
+// WriteError sends the active operation’s error representation to a fresh response.
+// A strict operation uses its prepared policy body when the writer lookup finds
+// its owner. The lookup inspects at most 64 writers through Unwrap. Exhausting
+// that bound selects the shared JSON envelope. Call it
 // before writing status/body; a response already sent cannot be replaced. Nil
 // errors are rejected. Internal causes are retained by their originating error,
 // never exposed in JSON. Raw handlers may use this explicit transport adapter.
@@ -270,15 +277,30 @@ func WriteError(w stdhttp.ResponseWriter, r *stdhttp.Request, err error) error {
 	if w == nil || r == nil || err == nil {
 		return safeerror.NewFault(fault.Invalid, "HTTP error response requires a writer, request and error")
 	}
+	return writeError(w, r, err, "", nil)
+}
+
+func writeError(w stdhttp.ResponseWriter, r *stdhttp.Request, err error, challenge string, strict *strictResponse) error {
 	// The error is the matched route's final response: response wrappers
 	// deliver it even after the route's deadline, unless the client left.
 	completeRoute(r.Context())
-	presenter, presenterErr := findErrorPresenter(w)
+	var presenter *errorPresenter
+	var presenterErr error
+	if strict == nil {
+		presenter, strict, presenterErr = findErrorPresenter(w)
+	}
+	if strict != nil {
+		strict.beginFailure()
+	}
 	if presenterErr != nil {
 		logRouteFailure(r, "HTTP message presenter lookup failed", presenterErr)
 	}
-	payload, detailed, classificationErr := classifyErrorResponse(r.Context(), err, presenter)
-	body, payload, preparationErr := prepareErrorResponse(r.Context(), payload, detailed, presenter)
+	payload, detailed, classificationErr := classifyErrorResponse(r.Context(), err, presenter, strict)
+	var body []byte
+	var preparationErr error
+	if strict == nil {
+		body, payload, preparationErr = prepareErrorResponse(r.Context(), payload, detailed, presenter)
+	}
 	if preparationErr != nil {
 		err = preparationErr
 	}
@@ -286,9 +308,9 @@ func WriteError(w stdhttp.ResponseWriter, r *stdhttp.Request, err error) error {
 		logRouteFailure(r, "HTTP error classification failed", classificationErr)
 	}
 	if payload.Status >= 500 {
-		reportServerFailure(r, payload, err)
+		reportServerFailure(r, payload, err, errordiag.Describe)
 	}
-	if body == nil {
+	if strict == nil && body == nil {
 		var encodeErr error
 		body, encodeErr = json.Marshal(payload)
 		if encodeErr != nil {
@@ -299,6 +321,19 @@ func WriteError(w stdhttp.ResponseWriter, r *stdhttp.Request, err error) error {
 	// before failing. Preserve correlation, cookies, CORS and other policy headers.
 	header := w.Header()
 	clearResponseRepresentation(header)
+	if strict != nil {
+		header.Del("Location")
+		if payload.Status != stdhttp.StatusMethodNotAllowed {
+			header.Del("Allow")
+		}
+		header.Del("WWW-Authenticate")
+		if challenge != "" && payload.Code == Unauthenticated {
+			header.Set("WWW-Authenticate", challenge)
+		}
+		if payload.Status == stdhttp.StatusInternalServerError {
+			header.Del("Retry-After")
+		}
+	}
 	header.Set("Content-Type", "application/json")
 	header.Set("Cache-Control", "no-store")
 	if presenter != nil {
@@ -324,14 +359,18 @@ func WriteError(w stdhttp.ResponseWriter, r *stdhttp.Request, err error) error {
 			header.Set("Retry-After", "1")
 		}
 	}
-	if payload.Code == IdempotencyInProgress.definition.Code || payload.Code == IdempotencyCapacity.definition.Code || payload.Code == IdempotencyUnavailable.definition.Code {
+	if strict != nil {
+		if outcome := strict.outcome; outcome != nil && err == outcome && outcome.retry > 0 && outcome.retry <= maxIdempotencyRetry {
+			header.Set("Retry-After", rateLimitSeconds(outcome.retry))
+		}
+	} else if payload.Code == IdempotencyInProgress.definition.Code || payload.Code == IdempotencyCapacity.definition.Code || payload.Code == IdempotencyUnavailable.definition.Code {
 		var retry time.Duration
 		failure := callback.Isolated("HTTP idempotency retry classification", func() error {
 			rejected, found, complete := transportErrorAs[*idempotencyRetryError](err)
 			if !complete {
 				return safeerror.NewFault(fault.Invalid, "HTTP idempotency retry classification exceeded traversal bounds")
 			}
-			if found && rejected.retry > 0 && rejected.retry <= 5*time.Minute {
+			if found && rejected.retry > 0 && rejected.retry <= maxIdempotencyRetry {
 				retry = rejected.retry
 			}
 			return nil
@@ -351,6 +390,9 @@ func WriteError(w stdhttp.ResponseWriter, r *stdhttp.Request, err error) error {
 		// A declared oversized body may not have been sent yet (100-continue).
 		// Avoid draining it before delivering the rejection on HTTP/1.x.
 		header.Set("Connection", "close")
+	}
+	if strict != nil {
+		return strict.writeBody(w, r, payload.Status, payload.Code)
 	}
 	w.WriteHeader(payload.Status)
 	if r.Method == stdhttp.MethodHead {

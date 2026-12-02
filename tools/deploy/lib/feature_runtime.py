@@ -49,18 +49,29 @@ def run(action, pin, launch):
 
 def _run(action, pin, launch):
     host = Host()
-    invocation, entry, inventory, spec = selected(host, pin, launch,
-                                                require_selection=action not in ("dispatch", "cleanup"))
+    try:
+        invocation, entry, inventory, spec = selected(host, pin, launch,
+                                                    require_selection=action not in ("dispatch", "cleanup"))
+        boot_unit, opener = services.admission_units(spec.identity.instance_id)
+        expected_unit = {"boot": boot_unit, "open": opener}.get(action, inventory.units[spec.identity])
+        groups = host.paths.p("/proc/self/cgroup").read_text().splitlines()
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+        if action != "boot":
+            raise
+        raise DeployError("boot_observation_unavailable", "Cannot verify the coordinator invocation.") from error
+    require(any(line.split(":", 2)[-1].endswith("/" + expected_unit) for line in groups),
+            "feature_runtime_identity", "Runtime helper is outside the declared systemd unit.")
+    if action == "boot":
+        from feature_lifecycle import boot
+        require(os.geteuid() == 0 and invocation.process.pid == os.getpid()
+                and invocation.process.invocation_id == os.environ.get("INVOCATION_ID"),
+                "feature_runtime_identity", "Boot requires its own root coordinator invocation.")
+        boot(host, invocation)
+        return 0
     role = inventory.roles[spec.identity.role]
     paths = services.ServicePaths.for_unit(spec.identity, invocation.resolution_id)
     view = host.paths.p(paths.base) / "invocations" / invocation.process.invocation_id
     dispatch = view / "dispatch.json"
-    expected_unit = f"foundry-admission-{spec.identity.instance_id}.service" if action == "boot" else inventory.units[spec.identity]
-    if action == "open":
-        expected_unit = f"foundry-admission-open-{spec.identity.instance_id}.service"
-    groups = host.paths.p("/proc/self/cgroup").read_text().splitlines()
-    require(any(line.split(":", 2)[-1].endswith("/" + expected_unit) for line in groups),
-            "feature_runtime_identity", "Runtime helper is outside the declared systemd unit.")
     if action == "dispatch":
         require(os.geteuid() != 0 and pwd.getpwuid(os.geteuid()).pw_name == entry["name"],
                 "feature_runtime_account", "Workload dispatch requires the instance account.")
@@ -75,14 +86,14 @@ def _run(action, pin, launch):
     if action == "cleanup":
         # Preview deliberately retains invocation evidence and all referenced bundles.
         return 0
-    if action in ("boot", "open"):
-        from feature_lifecycle import boot, open_boot, load
+    if action == "open":
+        from feature_lifecycle import open_boot, load
         store, _, current, _ = load(host, entry)
         require(current.specs[spec.identity] == spec and
                 (invocation.resolution_id == current.resolution.id or
                  store.retained_origin(invocation, current.resolution) is not None),
                 "feature_runtime_selection", "Coordinator generation differs from the selected role origin.")
-        (boot if action == "boot" else open_boot)(host, entry, current)
+        open_boot(host, entry, current)
         return 0
     import recovery_rehearsal
     import network_confinement

@@ -8,6 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 import http.client
+import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -51,13 +53,32 @@ def unit_state(host, unit):
     return values
 
 
-def stopped_unit(host, unit):
-    """Missing unit files prove exit only with complete empty runtime evidence."""
+BOOT_TIMEOUT = 120
+
+
+def require_boot_nginx(host, deadline):
+    from host import ObservationBudget
+    try:
+        with ObservationBudget(deadline):
+            while time.monotonic() < deadline:
+                state = unit_state(host, "nginx.service")
+                if state["LoadState"] != "loaded":
+                    break
+                if state.get("ActiveState") == "active":
+                    return
+                if state.get("ActiveState") not in ("activating", "reloading"):
+                    break
+                time.sleep(min(.1, max(0, deadline - time.monotonic())))
+    except (DeployError, OSError):
+        pass
+    raise DeployError("boot_nginx_unavailable", "Boot admission requires the loaded, active nginx.service.")
+
+
+def _empty_processes(host, values):
     import admission
-    values = unit_state(host, unit)
-    require(values.get("MainPID") == values.get("ControlPID") == "0"
-            and values.get("ActiveState") in ("inactive", "failed") and values.get("Job") in ("", "0"),
-            "feature_stop_unverified", "Selected unit exit remains unverified.")
+    require(values.get("MainPID") == values.get("ControlPID") == "0" and
+            values.get("ActiveState") in ("inactive", "failed"), "feature_stop_unverified",
+            "Selected unit still owns a process or is changing state.")
     group = values.get("ControlGroup")
     require(group is not None and (values["LoadState"] != "not-found" or
             values["ActiveState"] == "inactive" and group == ""),
@@ -66,12 +87,92 @@ def stopped_unit(host, unit):
         require(group.startswith("/") and group != "/" and ".." not in group.split("/"),
                 "feature_stop_unverified", "Invalid service cgroup.")
         root = admission.protected_path(host, host.paths.p("/sys/fs/cgroup" + group), "directory")
-        paths = list(root.rglob("cgroup.procs"))
-        require(root.is_dir() and paths and len(paths) <= 4096,
-                "feature_stop_unverified", "Cgroup observation is incomplete.")
-        require(all(not admission.protected_path(host, path, "file").read_text().strip() for path in paths),
-                "feature_stop_unverified", "Selected unit still owns workload processes.")
+        def unreadable(error):
+            if isinstance(error, FileNotFoundError):
+                raise error
+            raise DeployError("feature_stop_unverified", "Cgroup observation is incomplete.") from error
+        observed = False
+        for index, (directory, _, files) in enumerate(os.walk(root, onerror=unreadable)):
+            require(index < 4096,
+                    "feature_stop_unverified", "Cgroup observation is incomplete.")
+            if "cgroup.procs" not in files:
+                continue
+            observed = True
+            path = admission.protected_path(host, Path(directory) / "cgroup.procs", "file")
+            require(not path.read_text().strip(), "feature_stop_unverified", "Selected unit still owns workload processes.")
+        require(observed, "feature_stop_unverified", "Cgroup observation is incomplete.")
+
+
+def _unit_exit(host, unit, deadline=None):
+    while True:
+        values = unit_state(host, unit)
+        try:
+            _empty_processes(host, values)
+            return values
+        except FileNotFoundError:
+            now = time.monotonic()
+            if deadline is None:
+                deadline = now + 5
+            require(now < deadline, "feature_stop_unverified", "Cgroup did not settle.")
+            time.sleep(min(.05, deadline - now))
+
+
+def stopped_unit(host, unit):
+    values = _unit_exit(host, unit)
+    require(values.get("Job") in ("", "0"), "feature_stop_unverified", "Selected unit has a manager job.")
     return values
+
+
+def _job_unit(host, unit, properties):
+    text = host.run(["systemctl", "show", unit, "--all", "--property=" + properties, "--no-pager"], timeout=5).stdout
+    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+
+
+def _manager_jobs(host):
+    """ListJobs includes both object paths omitted from the text job table."""
+    result = host.run(["busctl", "--system", "--json=short", "call", "org.freedesktop.systemd1",
+                       "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "ListJobs"], timeout=5)
+    value = json.loads(result.stdout)
+    require(isinstance(value, dict) and value.get("type") == "a(usssoo)" and isinstance(value.get("data"), list)
+            and len(value["data"]) == 1 and isinstance(value["data"][0], list),
+            "feature_stop_unverified", "Unrecognized manager job listing.")
+    return value["data"][0]
+
+
+def boot_job_witness(host, invocation, waiting, eligible):
+    """Prove normal systemd start ordering: root's ignore-dependencies submission mode is
+    unobservable, and the exclusive admission lock still serializes Foundry admissions.
+    """
+    if not waiting:
+        return ()
+    boot, _ = admission_units(invocation.unit.instance_id)
+    coordinator = _job_unit(host, boot, "Id,LoadState,ActiveState,Type,MainPID,ControlPID,ControlGroup,InvocationID,Job,Before")
+    identifier = coordinator.get("Job", "")
+    group = coordinator.get("ControlGroup", "")
+    require(identifier.isdecimal() and int(identifier) > 0 and coordinator.get("Id") == boot and
+            coordinator.get("LoadState") == "loaded" and coordinator.get("ActiveState") == "activating" and
+            coordinator.get("Type") == "oneshot" and coordinator.get("InvocationID") == invocation.process.invocation_id and
+            str(invocation.process.pid) in (coordinator.get("MainPID"), coordinator.get("ControlPID")) and
+            group.endswith("/" + boot) and "0::" + group in host.paths.p("/proc/self/cgroup").read_text().splitlines(),
+            "feature_stop_unverified", "Cannot identify the executing coordinator start job.")
+    listing = host.run(["systemctl", "list-jobs", "--full", "--no-pager", "--no-legend", boot, *waiting], timeout=5)
+    rows = [line.split() for line in listing.stdout.splitlines() if line.strip()]
+    expected = [[identifier, boot, "start", "running"], *([job, unit, "start", "waiting"] for unit, job in waiting.items())]
+    require(sorted(rows) == sorted(expected), "feature_stop_unverified", "Selected manager jobs are not stable ordered starts.")
+    typed = _manager_jobs(host)
+    for job, unit, kind, state in expected:
+        escaped = "".join(c if c.isalnum() else f"_{ord(c):02x}" for c in unit)
+        row = [int(job), unit, kind, state, "/org/freedesktop/systemd1/job/" + job,
+               "/org/freedesktop/systemd1/unit/" + escaped]
+        require(row in typed, "feature_stop_unverified", "Manager job or unit object path changed.")
+    for unit, job in waiting.items():
+        state = _job_unit(host, unit, "Id,LoadState,ActiveState,After,Job")
+        require(unit in eligible and unit in coordinator.get("Before", "").split()
+                and state.get("Id") == unit and state.get("LoadState") == "loaded" and state.get("ActiveState") == "inactive"
+                and state.get("Job") == job and boot in state.get("After", "").split()
+                and enabled_units(host, {unit: unit}) == (unit,),
+                "feature_stop_unverified", "Waiting start lacks its direct coordinator ordering or enablement.")
+    return identifier, tuple(sorted(waiting.items()))
 
 
 def systemd_word(value, *, command=False):
@@ -487,10 +588,14 @@ def _disk_generation(text, coordinator):
     return _generation_hooks(commands, coordinator)
 
 
+def admission_units(instance):
+    return (f"foundry-admission-{instance}.service", f"foundry-admission-open-{instance}.service")
+
+
 def _generation_names(entry):
     instance = entry["profile"]["instance_id"]
-    coordinators = {"foundry-admission-" + instance + ".service": "boot",
-                    "foundry-admission-open-" + instance + ".service": "open"}
+    boot, opener = admission_units(instance)
+    coordinators = {boot: "boot", opener: "open"}
     builtin = {unit_name(entry["name"], role) for role in SERVICE_ROLES}
     return coordinators, builtin, "foundry-app-" + entry["name"] + "-"
 
@@ -613,7 +718,7 @@ def render_unit(inventory, name, entry, bundle_sha256, *, views=(), secret_paths
     condition = "ConditionPathExists=!" + marker_path(spec.identity) + "\n"
     after = " ".join(dependency_units if dependency_units is not None else
                      (inventory.units[n] for n in inventory.dependencies(name)))
-    boot = f"foundry-admission-{spec.identity.instance_id}.service"
+    boot, _ = admission_units(spec.identity.instance_id)
     mounts = "\n".join("BindReadOnlyPaths=" + systemd_word(view.source) + ":" + systemd_word(view.destination) for view in views)
     from unix_sockets import uses_sockets
     from contracts import socket_directory

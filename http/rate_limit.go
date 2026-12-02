@@ -11,6 +11,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/httpheader"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/ratelimit"
 )
@@ -19,17 +20,18 @@ import (
 // resolution, its deadline and concurrency slot. Backend failures return the shared
 // 503 error; confirmed quota exhaustion returns 429 with Retry-After and the
 // X-RateLimit-* headers. Reusing a declaration shares quota across routes; use
-// distinct declarations to scope quotas independently.
+// distinct declarations to scope quotas independently. On strict operations the
+// key receives an owned copy of request metadata, cancellation and attribution.
 func RateLimit[K any](limiter ratelimit.Limiter[K], key func(*stdhttp.Request) (K, error)) Middleware {
-	return rateLimitMiddleware(limiter, key, nil)
+	return rateLimitMiddleware(limiter, key, callbackRequest, nil)
 }
 
-func rateLimitMiddleware[K any](limiter ratelimit.Limiter[K], key func(*stdhttp.Request) (K, error), declaration error) Middleware {
+func rateLimitMiddleware[K any](limiter ratelimit.Limiter[K], key func(*stdhttp.Request) (K, error), request func(*stdhttp.Request, context.Context) *stdhttp.Request, declaration error) Middleware {
 	// Family names allow uppercase and 128 bytes, unlike MiddlewareID. A bounded
 	// deterministic digest preserves their exact identity without normalization.
 	digest := sha256.Sum256([]byte(limiter.Name()))
 	id := MiddlewareID(rateLimitMiddlewarePrefix + hex.EncodeToString(digest[:]))
-	return defineReplayMiddleware(id, func(next stdhttp.Handler) (stdhttp.Handler, error) {
+	return presentationAwareMiddleware(id, func(next stdhttp.Handler, hasStrict bool) (stdhttp.Handler, error) {
 		if declaration != nil {
 			return nil, declaration
 		}
@@ -40,9 +42,13 @@ func rateLimitMiddleware[K any](limiter ratelimit.Limiter[K], key func(*stdhttp.
 			return nil, safeerror.NewFault(fault.Invalid, "HTTP rate limiting requires a key resolver")
 		}
 		return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+			view := (*stdhttp.Request).WithContext
+			if hasStrict && writerPresentation(w) != nil {
+				view = request
+			}
 			var keyError error
 			decision, err := limiter.TakeWith(r.Context(), 1, func(ctx context.Context) (K, error) {
-				value, err := key(r.WithContext(ctx))
+				value, err := key(view(r, ctx))
 				keyError = err
 				return value, err
 			})
@@ -138,7 +144,7 @@ func RateLimitByIPWith(limiter ratelimit.Limiter[netip.Addr], options IPRateLimi
 			ip = PeerIP(r)
 		}
 		return compiled.key(ip)
-	}, err)
+	}, (*stdhttp.Request).WithContext, err)
 }
 
 // RateLimitExceeded converts a denied decision from a handler-level limiter
@@ -163,9 +169,9 @@ func (e *rateLimitRejection) Is(target error) bool     { return target == RateLi
 func (e *rateLimitRejection) httpErrorCode() ErrorCode { return RateLimited }
 
 func setRateLimitHeaders(header stdhttp.Header, decision ratelimit.Decision) {
-	header.Set("X-RateLimit-Limit", strconv.FormatUint(uint64(decision.Limit), 10))
-	header.Set("X-RateLimit-Remaining", strconv.FormatUint(uint64(decision.Remaining), 10))
-	header.Set("X-RateLimit-Reset", rateLimitSeconds(decision.ResetAfter))
+	header.Set(httpheader.RateLimit, strconv.FormatUint(uint64(decision.Limit), 10))
+	header.Set(httpheader.RateLimitRemaining, strconv.FormatUint(uint64(decision.Remaining), 10))
+	header.Set(httpheader.RateLimitReset, rateLimitSeconds(decision.ResetAfter))
 	if !decision.Allowed {
 		header.Set("Retry-After", rateLimitSeconds(max(decision.RetryAfter, time.Second)))
 	}

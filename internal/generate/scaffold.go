@@ -52,7 +52,7 @@ func ScaffoldKinds() []ScaffoldKind {
 // Cases (enum); Event payload type (listener); Subject and Resource types
 // (policy). Type names refer to exported types of the same package.
 type ScaffoldOptions struct {
-	// HTTP selects body, response or both for a DTO; empty emits no helper.
+	// HTTP selects body, response, both or error for a DTO; empty emits no helper.
 	HTTP string
 	// Role selects a response DTO (no request validation) or a row DTO (datatable
 	// row field bindings) independently of HTTP; empty keeps request validation.
@@ -203,10 +203,13 @@ func scaffoldImports(options ScaffoldOptions) ([]string, error) {
 		return nil, fmt.Errorf("--http and --role are only valid for a DTO")
 	}
 	if options.HTTP != "" && !routecontract.ValidHTTP(options.HTTP) {
-		return nil, fmt.Errorf("DTO --http must be body, response or both")
+		return nil, fmt.Errorf("DTO --http must be body, response, both or error")
 	}
 	if options.Role != "" && options.Role != dtoResponseRole && options.Role != dtoRowRole {
 		return nil, fmt.Errorf("DTO --role must be response or row")
+	}
+	if options.HTTP == routecontract.HTTPError && options.Role != "" {
+		return nil, fmt.Errorf("DTO --http error cannot be combined with --role")
 	}
 	if options.Role == dtoRowRole && routecontract.HasBody(options.HTTP) {
 		return nil, fmt.Errorf("a row DTO cannot use --http body or both")

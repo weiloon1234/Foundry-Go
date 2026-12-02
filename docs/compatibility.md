@@ -4,6 +4,35 @@ This policy covers the Foundry-Go public surface. Go source names and diagnostic
 schemas are native contracts, not byte-for-byte Rust API compatibility. Public
 releases follow the rollout rules below.
 
+## Strict HTTP error presentation
+
+Default-only applications keep manifest version 14, realtime protocol 2 and
+the existing manifest, OpenAPI and generated client bytes. An operation opting
+into a scope policy adds the optional `error_presentation` member. A current
+reader accepts both v14 forms and validates the declared shape, applicable
+mappings, error catalogue and budgets. A pre-policy reader refuses the new
+member under its unknown-field check.
+
+1. Deploy readers, exporters and tooling that support `error_presentation`
+   before publishing a manifest containing a strict operation.
+2. Prepare the matching server, manifest, OpenAPI document and generated client
+   entries, including their shared runtimes. Replace existing envelope readers
+   for the affected operations before switching their response bodies. During
+   a staged deployment, direct clients to the matching server cohort.
+3. Retain the previous server, client and artifacts together for rollback.
+   Existing idempotency keys and stored success bytes keep their format and
+   fingerprint. Tightening a success-response budget separately can prevent
+   replay of an older result. Keep readers capable of restoring retained
+   successes through their retention period.
+
+Adding a framework failure class breaks the exhaustive policies of opted-in
+applications. Ship that change at the documented pre-1.0 breaking minor
+boundary, name the new class in the upgrade note, and require an explicit
+source mapping before router assembly succeeds. For example,
+`scope service: missing failure mapping for unsupported_media_type` identifies
+the scope and the mapping its application must add.
+[Scope error policies](guides/http-application-errors.md#recipe-strict-error-policy)
+
 ## Resumable realtime subscriptions — protocol 2, manifest 14
 
 Realtime protocol 2 replaces protocol 1, for every application with realtime

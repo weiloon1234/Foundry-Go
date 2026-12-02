@@ -139,7 +139,7 @@ func TestIndependentTransactionsClaimWaitReplayMismatch(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("winner did not enter")
 	}
-	_, err := second.Run(t.Context(), identity, key, testInput{"one"}, func(ctx context.Context, tx *database.Tx, in testInput) (testOutput, error) {
+	waiting, err := second.Run(t.Context(), identity, key, testInput{"one"}, func(ctx context.Context, tx *database.Tx, in testInput) (testOutput, error) {
 		calls.Add(1)
 		return effect(ctx, tx, in)
 	})
@@ -152,10 +152,12 @@ func TestIndependentTransactionsClaimWaitReplayMismatch(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+	requireFailureSource(t, waiting, InProgress)
 	result, err := second.Run(t.Context(), identity, key, testInput{"one"}, func(context.Context, *database.Tx, testInput) (testOutput, error) {
 		calls.Add(1)
 		return testOutput{}, errors.New("replay executed")
 	})
+	requireFailureSource(t, result, "")
 	if err != nil || !result.Replayed() || !result.Committed() || result.Value().Text != "one" || calls.Load() != 1 || countEffects(t, db, "one") != 1 {
 		t.Fatal("independent replay did not preserve outcome", err)
 	}
@@ -171,14 +173,14 @@ func TestRollbackEncodingAndPostCommitOutcomes(t *testing.T) {
 	op := testOperation(t, testStore(t, db, scope.Schema(), nil), "failures")
 	identity := testScope(t, "caller")
 	domain := errors.New("declared business rejection")
-	for _, mode := range []string{"business", "panic", "goexit", "oversized", "invalid-encoding"} {
+	for _, mode := range []string{"business", "nested-code", "panic", "goexit", "oversized", "invalid-encoding"} {
 		t.Run(mode, func(t *testing.T) {
 			current := op
 			key := testKey(t, "failure-key-"+mode)
 			if mode == "invalid-encoding" {
 				current.output = DefineEncoding("broken", func(context.Context, testOutput, int) ([]byte, error) { return []byte(`{"invalid":`), nil }, func(context.Context, []byte, int) (testOutput, error) { return testOutput{}, nil })
 			}
-			_, err := current.Run(t.Context(), identity, key, testInput{mode}, func(ctx context.Context, tx *database.Tx, in testInput) (testOutput, error) {
+			failed, err := current.Run(t.Context(), identity, key, testInput{mode}, func(ctx context.Context, tx *database.Tx, in testInput) (testOutput, error) {
 				out, err := effect(ctx, tx, in)
 				if err != nil {
 					return out, err
@@ -186,6 +188,8 @@ func TestRollbackEncodingAndPostCommitOutcomes(t *testing.T) {
 				switch mode {
 				case "business":
 					return out, domain
+				case "nested-code":
+					return out, errors.Join(domain, Capacity)
 				case "panic":
 					panic("private callback")
 				case "goexit":
@@ -195,7 +199,11 @@ func TestRollbackEncodingAndPostCommitOutcomes(t *testing.T) {
 				}
 				return out, nil
 			})
-			if err == nil || countEffects(t, db, mode) != 0 {
+			requireFailureSource(t, failed, "")
+			if mode == "nested-code" && (!errors.Is(err, Capacity) || !errors.Is(err, domain)) {
+				t.Fatal("handler error lost its causes")
+			}
+			if failed.Committed() || err == nil || countEffects(t, db, mode) != 0 {
 				t.Fatal("failed operation committed", err)
 			}
 			if mode == "business" && !errors.Is(err, domain) {
@@ -215,14 +223,70 @@ func TestRollbackEncodingAndPostCommitOutcomes(t *testing.T) {
 		}
 		return out, tx.AfterCommit(func(context.Context) error { return domain })
 	})
+	requireFailureSource(t, result, "")
 	if !result.Committed() || !errors.Is(err, database.AfterCommitFailed) || countEffects(t, db, "after") != 1 {
 		t.Fatal("known commit was discarded", err)
+	}
+	// A handler can retain an actual committed error and return it from a later
+	// transaction. Only the first transaction committed.
+	priorCommit := err
+	failed, err := op.Run(t.Context(), identity, testKey(t, "prior-commit-key-01"), testInput{"prior"}, func(context.Context, *database.Tx, testInput) (testOutput, error) {
+		return testOutput{}, errors.Join(priorCommit, InProgress)
+	})
+	requireFailureSource(t, failed, "")
+	if failed.Committed() || !errors.Is(err, priorCommit) || !errors.Is(err, InProgress) {
+		t.Fatal("handler error changed this transaction's outcome or lost its causes")
 	}
 	result, err = op.Run(t.Context(), identity, key, testInput{"after"}, effect)
 	if err != nil || !result.Replayed() || countEffects(t, db, "after") != 1 {
 		t.Fatal("post-commit retry executed twice", err)
 	}
 }
+
+type panicOnInProgress struct{ inspections atomic.Int32 }
+
+func (*panicOnInProgress) Error() string { return "after-commit hook failed" }
+
+func (e *panicOnInProgress) Is(target error) bool {
+	if target == InProgress {
+		e.inspections.Add(1)
+		panic("after-commit error inspection")
+	}
+	return false
+}
+
+func TestRunAfterCommitInspectionPanicReturnsUnavailable(t *testing.T) {
+	schema, db := testDatabase(t)
+	op := testOperation(t, testStore(t, db, schema.Schema(), nil), "after-commit-inspection")
+	scope, key := testScope(t, "caller"), testKey(t, "after-commit-inspection-key")
+	input := testInput{"committed"}
+	cause := &panicOnInProgress{}
+	var calls atomic.Int32
+	handler := func(ctx context.Context, tx *database.Tx, in testInput) (testOutput, error) {
+		calls.Add(1)
+		out, err := effect(ctx, tx, in)
+		if err != nil {
+			return out, err
+		}
+		return out, tx.AfterCommit(func(context.Context) error { return cause })
+	}
+
+	result, err := op.Run(t.Context(), scope, key, input, handler)
+	if cause.inspections.Load() != 1 || !errors.Is(err, Unavailable) || !errors.Is(err, cause) {
+		t.Fatal("post-commit inspection did not return unavailable with the hook cause")
+	}
+	if result.Committed() || result.Replayed() || result.Encoded() != nil || result.Value() != (testOutput{}) {
+		t.Fatal("failed inspection published a result")
+	}
+	requireFailureSource(t, result, Unavailable)
+
+	replay, err := op.Run(t.Context(), scope, key, input, handler)
+	if err != nil || !replay.Committed() || !replay.Replayed() || replay.Value().Text != input.Text ||
+		calls.Load() != 1 || countEffects(t, db, input.Text) != 1 {
+		t.Fatal("same-key replay did not recover the stored result exactly once", err)
+	}
+}
+
 func TestCallerAdmissionNamespacesAndCancellation(t *testing.T) {
 	scope, db := testDatabase(t)
 	store := testStore(t, db, scope.Schema(), func(c *Config) { c.MaxRetainedPerCaller = 1 })
@@ -299,8 +363,9 @@ func TestBoundedActiveWorkCancellationAndClose(t *testing.T) {
 	// Exhausted local admission queues briefly, then reports a retryable
 	// Unavailable outcome (HTTP 503) rather than the caller retention quota.
 	bounded, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	_, err := op.Run(bounded, identity, key, testInput{"cancel"}, effect)
+	overloaded, err := op.Run(bounded, identity, key, testInput{"cancel"}, effect)
 	stop()
+	requireFailureSource(t, overloaded, Unavailable)
 	if !errors.Is(err, Unavailable) || !errors.Is(err, fault.Overloaded) || errors.Is(err, Capacity) {
 		t.Fatal("active work unbounded", err)
 	}

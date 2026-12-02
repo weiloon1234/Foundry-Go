@@ -152,12 +152,12 @@ func TestMessagePresenterOwnsBadWrapperMethods(t *testing.T) {
 	for _, action := range []func(){func() { panic("private") }, func() {}} {
 		recorder := httptest.NewRecorder()
 		writer := messageUnwrapper{recorder, action}
-		if _, err := findErrorPresenter(writer); err == nil {
+		if _, _, err := findErrorPresenter(writer); err == nil {
 			t.Fatal("bad unwrap accepted")
 		}
 	}
 	// Presenter lookup runs on the caller's goroutine (callback.Invoke).
-	if !exitsGoroutine(func() { _, _ = findErrorPresenter(messageUnwrapper{httptest.NewRecorder(), runtime.Goexit}) }) {
+	if !exitsGoroutine(func() { _, _, _ = findErrorPresenter(messageUnwrapper{httptest.NewRecorder(), runtime.Goexit}) }) {
 		t.Fatal("wrapper Goexit was converted into a return")
 	}
 }
@@ -172,7 +172,7 @@ func TestLocaleRetainsNativeWriterCapabilitiesAndFindsBufferOwners(t *testing.T)
 	if _, ok := writer.(stdhttp.Hijacker); ok {
 		t.Fatal("hijacker invented")
 	}
-	found, err := findErrorPresenter(writer)
+	found, _, err := findErrorPresenter(writer)
 	if err != nil || found != &owner.presenter {
 		t.Fatal("presenter lost behind capabilities", err)
 	}

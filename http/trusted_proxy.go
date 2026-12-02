@@ -9,6 +9,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/attribution"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/routecontract"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -42,38 +43,37 @@ func PeerIP(request *stdhttp.Request) netip.Addr {
 // origin data at the trusted boundary still produces a shared 400 response.
 func TrustedProxy(config TrustedProxyConfig) Middleware {
 	policy, err := compileTrustedProxy(config)
-	middleware := defineReplayMiddleware(TrustedProxyMiddlewareID, func(next stdhttp.Handler) (stdhttp.Handler, error) {
-		if err != nil {
-			return nil, err
-		}
-		return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-			ip := policy.clientIP(r)
-			forwarded, err := policy.forwardedOrigin(r)
-			if err != nil {
-				writeRoutingError(w, r, err)
-				return
-			}
-			origin := attribution.FromContext(r.Context())
-			metadata := origin.Request()
-			metadata.IP = ip
-			origin, err = origin.WithRequest(metadata)
-			if err != nil {
-				writeRoutingError(w, r, InternalError.WithCause(err))
-				return
-			}
-			ctx, err := attribution.WithContext(r.Context(), origin)
-			if err != nil {
-				writeRoutingError(w, r, InternalError.WithCause(err))
-				return
-			}
-			ctx = context.WithValue(ctx, proxyOriginContextKey{}, forwarded)
-			next.ServeHTTP(w, r.WithContext(ctx))
-		}), nil
-	})
-	if err == nil {
-		middleware.proxy = &policy
+	if err != nil {
+		return defineReplayMiddleware(TrustedProxyMiddlewareID, func(stdhttp.Handler) (stdhttp.Handler, error) { return nil, err })
 	}
-	return middleware
+	return Middleware{id: TrustedProxyMiddlewareID, factory: &policy, idempotent: true, presentationMiddleware: routecontract.AuditedPresentation()}
+}
+
+// The same compiled policy constructs the wrapper and supplies server admission.
+func (policy *proxyPolicy) build(next stdhttp.Handler, _ bool) (stdhttp.Handler, error) {
+	return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+		ip := policy.clientIP(r)
+		forwarded, err := policy.forwardedOrigin(r)
+		if err != nil {
+			writeRoutingError(w, r, err)
+			return
+		}
+		origin := attribution.FromContext(r.Context())
+		metadata := origin.Request()
+		metadata.IP = ip
+		origin, err = origin.WithRequest(metadata)
+		if err != nil {
+			writeRoutingError(w, r, InternalError.WithCause(err))
+			return
+		}
+		ctx, err := attribution.WithContext(r.Context(), origin)
+		if err != nil {
+			writeRoutingError(w, r, InternalError.WithCause(err))
+			return
+		}
+		ctx = context.WithValue(ctx, proxyOriginContextKey{}, forwarded)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	}), nil
 }
 
 // clientIP walks the first present source from the socket peer outward. Every

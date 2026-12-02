@@ -28,7 +28,7 @@ func (p *preparedFile) writeStream(w stdhttp.ResponseWriter, r *stdhttp.Request)
 		transfer = p.copyStream(writer)
 		return nil
 	})
-	return p.finish(w, r, writer, owned, transfer)
+	return p.finish(w, r, writer, owned, transfer, nil)
 }
 
 // Hold the final chunk until EOF has been checked. Otherwise a producer that

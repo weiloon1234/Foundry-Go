@@ -12,7 +12,7 @@ const SecurityHeadersMiddlewareID MiddlewareID = "foundry.security-headers"
 // filter that rewrites already-committed headers or buffers a streamed body.
 func SecurityHeaders(config SecurityHeadersConfig) Middleware {
 	policy, err := compileSecurityHeaders(config)
-	return defineReplayMiddleware(SecurityHeadersMiddlewareID, func(next stdhttp.Handler) (stdhttp.Handler, error) {
+	middleware := defineReplayMiddleware(SecurityHeadersMiddlewareID, func(next stdhttp.Handler) (stdhttp.Handler, error) {
 		if err != nil {
 			return nil, err
 		}
@@ -26,4 +26,10 @@ func SecurityHeaders(config SecurityHeadersConfig) Middleware {
 			next.ServeHTTP(w, r)
 		}), nil
 	})
+	// Extra is a native header extension. In particular it can set Set-Cookie,
+	// Retry-After, Allow and other fields owned by a specific final outcome.
+	if len(config.Extra) != 0 {
+		middleware.presentationMiddleware = presentationMiddleware{}
+	}
+	return middleware
 }
