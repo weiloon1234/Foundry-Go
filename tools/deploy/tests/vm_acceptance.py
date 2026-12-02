@@ -566,9 +566,9 @@ if [ -n "$missing" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y $mi
                      " && printf %b " + shlex.quote(MANAGER_DROP_IN_CONTENT.replace("\n", "\\n")) + " > " + MANAGER_DROP_IN +
                      " && chmod 0644 " + MANAGER_DROP_IN + " && systemctl daemon-reexec"],
                     ["sh", "-c", "mkdir -p /usr/local/sbin && printf %s " + shlex.quote(base64.b64encode(
-                        boot_diagnostic_script().encode()).decode()) + " | base64 -d > /usr/local/sbin/foundry-boot-diag && "
-                        "chmod 0755 /usr/local/sbin/foundry-boot-diag && systemd-run --no-block --unit=foundry-boot-diag "
-                        "--property=Nice=19 /usr/local/sbin/foundry-boot-diag"]],
+                        boot_diagnostic_script().encode()).decode()) + " | base64 -d > /usr/local/sbin/acceptance-boot-diag && "
+                        "chmod 0755 /usr/local/sbin/acceptance-boot-diag && systemd-run --no-block --unit=acceptance-boot-diag "
+                        "--property=Nice=19 /usr/local/sbin/acceptance-boot-diag"]],
         "runcmd": [["sh", "-c", 'missing=""\n' + stock]],
     }
     return config
