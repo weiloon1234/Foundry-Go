@@ -734,6 +734,155 @@ def assert_bounded_start_records(host, project, profile, inventory):
     assert (base / "current").is_symlink() and (base / "invocations").is_dir(), "The unit's own base was damaged"
 
 
+def seed_operation_history(host, profile, entry, count=60):
+    """Well-formed finished operations older than every real one: journal, complete owner, trail naming the instance, pin."""
+    import admission
+    import contracts
+    store = admission.AdmissionStore(host, profile["instance_id"])
+    release = host.load_state(entry)["current"]["version"]
+    seeded = []
+    for number in range(count):
+        identifier = str(uuid.UUID(int=0xacc00000 + number, version=4))
+        store.record_operation({"id": release, "action": "restart", "release": release, "started_at": "2001-01-01T00:%02d:%02dZ" % divmod(number, 60),
+                                "finished_at": "2001-01-01T00:59:59Z", "outcome": "succeeded", "phase": "health", "error": None,
+                                "operation_id": identifier})
+        store.cleanup_status(identifier, format(0xacc00000 + number, "032x"), "complete")
+        trail = admission.protected_directory(host, host.paths.state / "feature-operations" / identifier, 0o700)
+        contracts.atomic_json(trail / "owner.json", {"schema": 1, "operation_id": identifier, "instance_id": profile["instance_id"]}, mode=0o600)
+        pins = admission.protected_directory(host, host.paths.p(admission.RUNTIME_PINS) / admission.OPERATION_PINS / identifier)
+        contracts.atomic_json(pins / (format(number, "032x") + ".json"), {"seeded": True}, mode=0o600)
+        seeded.append(identifier)
+    return seeded
+
+
+def history_inventory(host, entry, store):
+    import admission
+    history = store.history(entry, admission.history_pins(entry, host.load_state(entry), ()))
+    runtime = store.runtime_resolutions(entry)
+    config = host.paths.instance_config(entry["name"])
+    return {"operations": {item.identifier for item in history.operations.values() if item.journal},
+            "cleanup_owners": {item.identifier for item in history.operations.values() if item.owner},
+            "reviews": set(history.review_trails),
+            **{name: set((config / name).glob("*.json")) for name in admission.INTENT_DIRECTORIES},
+            "resolutions": runtime.launches.keys() | runtime.unfinished}
+
+
+def seed_runtime_history(host, entry, inventory):
+    import admission
+    import contracts
+    import runtime_config
+    from runtime_history_fixture import seed_launches
+    launched = seed_launches(host, entry, 40)
+    with host.lock("host"), host.lock(inventory.profile.instance_id):
+        intents = {runtime_config.stage_service_secret_intent(host, entry, inventory.topology, inventory.profile, {})
+                   for _ in range(40)}
+        unfinished = host.paths.opt(entry["name"]) / "runtime" / str(uuid.uuid4())
+        admission.protected_directory(host, unfinished)
+        store = admission.AdmissionStore(host, inventory.profile.instance_id)
+        generation = store.durable / "generations" / (uuid.uuid4().hex * 2 + "-" + uuid.uuid4().hex * 2 + ".json")
+        contracts.atomic_json(generation, {"resolution_id": unfinished.name, "unit": asdict(inventory.identity("http")),
+                              "launch_file": str(unfinished / "launch.json")}, mode=0o600)
+        selected = store._selection()[0]
+        pinned = {key for key in (selected.selected_resolution_id, selected.previous_resolution_id) if key}
+        plan = host.paths.state / "feature-operations" / selected.admission.operation_id / "release-plan.json"
+        review = contracts.read_json(plan)["public"]
+        pinned.add(review["candidate_resolution"])
+        config = host.paths.instance_config(entry["name"])
+        inputs = [config / "service-secret-intents" / (review["private_intent_id"] + ".json")]
+        if review.get("configuration_intent_id"):
+            inputs.append(config / "configuration-intents" / (review["configuration_intent_id"] + ".json"))
+        before = history_inventory(host, entry, store)
+    return launched, intents, unfinished, generation, pinned, inputs, before
+
+
+def assert_runtime_history_compacted(host, project, profile, entry, inventory, seeded):
+    import admission
+    launches, intents, unfinished, generation, pinned, inputs, previous = seeded
+    store = admission.AdmissionStore(host, inventory.profile.instance_id)
+    directory = host.paths.instance_config(entry["name"]) / "service-secret-intents"
+    initial_launches, initial_intents = set(launches), set(intents)
+    for turn in range(8):
+        remaining = store.runtime_resolutions(entry).launches
+        assert pinned <= remaining.keys() and all(path.is_file() for path in inputs), "The activation lost a referenced input"
+        files = {path.stem for path in directory.iterdir()}
+        counts = (len(initial_launches & remaining.keys()) + int(unfinished.exists()), len(initial_intents & files))
+        current = history_inventory(host, entry, store)
+        for family, old in previous.items():
+            assert len(old - current[family]) <= admission.MAX_REMOVALS_PER_PASS, family
+        assert_installed_resolutions(host, entry, inventory, remaining, just_restarted=turn == 0)
+        use = json.loads(run([LAUNCHER, "status"], input=json.dumps(request(project, profile))).stdout)["admission_use"]
+        for name, physical in (("runtime_resolutions", len(remaining)), ("service_secret_intents", len(files))):
+            assert use[name]["used"] + use[name]["reclaimable"] == physical, (name, use[name], physical)
+        families = ("runtime_resolutions", "service_secret_intents", "configuration_intents", "operations", "cleanup_owners")
+        if counts == (0, 0) and all(use[name]["reclaimable"] == 0 for name in families):
+            assert not generation.exists()
+            return
+        previous = current
+        # Replaying the completed restart runs the request pass without restarting another unit.
+        if turn < 7:
+            action("restart", request(project, profile, operation_id=host.load_state(entry)["last_attempt"]["operation_id"]))
+    raise AssertionError(("History did not converge within eight requests", counts))
+
+
+def assert_installed_resolutions(host, entry, inventory, remaining, *, just_restarted=False):
+    import admission
+    import contracts
+    store = admission.AdmissionStore(host, inventory.profile.instance_id)
+    installed, loaded = services.unit_generations(host, entry)
+    expected = {*inventory.units.values(), "foundry-admission-" + store.instance_id + ".service",
+                "foundry-admission-open-" + store.instance_id + ".service"}
+    assert expected <= installed.keys()
+    if just_restarted:
+        for name in inventory.units.values():
+            assert loaded.get(name) == installed[name], ("Reloaded unit commands differ from disk", name)
+    specs_by_resolution = {}
+    for ref in set(installed.values()) | set(loaded.values()):
+        record = contracts.read_json(store.durable / "generations" / ref.filename)
+        assert ref.resolution in remaining and record["resolution_id"] == ref.resolution and record["unit"] == asdict(ref.unit)
+        launch = host.paths.opt(entry["name"]) / "runtime" / ref.resolution / "launch.json"
+        assert host.paths.p(record["launch_file"]) == launch
+        if ref.resolution not in specs_by_resolution:
+            saved = contracts.read_json(launch)
+            assert saved["resolution"]["id"] == ref.resolution
+            deployment = contracts.Deployment.parse(saved["deployment"])
+            specs_by_resolution[ref.resolution] = {spec.identity: spec for spec in deployment.units}
+        spec = specs_by_resolution[ref.resolution][ref.unit]
+        assert contracts.canonical_digest(contracts.record_document(spec)) == ref.spec, ref.unit
+    site = listeners.feature_site(host, entry).read_text()
+    assert any(listeners.renders_site(entry, listeners._feature_inventory(host, entry, identifier), site)
+               for identifier in remaining), "Cleanup removed the on-disk site's renderer"
+
+
+def assert_history_compacted(host, project, profile, entry, seeded, selected_operation, real_before):
+    """The restart after the seeding removed the oldest seeded operations, all their records, and nothing else."""
+    import admission
+    store = admission.AdmissionStore(host, profile["instance_id"])
+    journals = {path.stem for path in (store.durable / "operations").iterdir()}
+    cap = admission.MAX_REMOVALS_PER_PASS
+    gone = [identifier for identifier in seeded if identifier not in journals]
+    # Finished operations: the seeded ones and the real ones before the restart (the selected one is pinned).
+    expected = min(max(len(seeded) + real_before - 1 - admission.ATTEMPT_HISTORY, 0), cap)
+    assert len(gone) <= expected, (len(gone), expected)
+    assert gone == seeded[:len(gone)], "The pass did not remove the oldest operations first"
+    # The selected operation and the last attempt are intact; what remains is the window plus what is pinned.
+    last = host.load_state(entry)["last_attempt"]["operation_id"]
+    assert selected_operation in journals and last in journals and last != selected_operation
+    assert len(journals) == real_before + 1 + len(seeded) - len(gone), len(journals)
+    trails = {path.name for path in (host.paths.state / "feature-operations").iterdir()}
+    pins = {path.name for path in (host.paths.p(admission.RUNTIME_PINS) / admission.OPERATION_PINS).iterdir()}
+    owners = {path.stem for path in (store.durable / "cleanup").iterdir()}
+    for identifier in gone:
+        assert not {identifier} & (trails | pins | owners), "A removed operation left records behind"
+    for identifier in seeded[len(gone):]:
+        assert {identifier} <= journals & trails & pins & owners, "A kept operation lost a record"
+    usage = json.loads(run([LAUNCHER, "status"], input=json.dumps(request(project, profile))).stdout)["admission_use"]["operations"]
+    assert usage["bound"] == admission.MAX_OPERATION_RECORDS and usage["used"] + usage["reclaimable"] == len(journals), (usage, len(journals))
+    selected = store._selection()[0].admission.operation_id
+    pinned = {last, selected}
+    assert usage["reclaimable"] == max(len(journals - pinned) - admission.ATTEMPT_HISTORY, 0), usage
+    return len(gone)
+
+
 def numbered_count_changes(host, project, profile, inventory, entry, source):
     import admission
     from copy_enablement import removed_enablement
@@ -808,6 +957,7 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
     rollback = request(project, profile, target=rollback_target, expected_current=inventory.deployment.release,
                        operation_id=str(uuid.uuid4()))
     reviewed = action("release-plan", rollback)
+    assert reviewed["action"] == "rollback" and reviewed["release"] == rollback_target
     restored = reviewed["restored_copies"]
     assert {(item["role"], item["ordinal"], item["enabled"], item["evidence"]) for item in restored} == {
         (COPIES_ROLE, 3, True, "recorded"), (COPIES_ROLE, 4, True, "recorded")}
@@ -896,7 +1046,13 @@ def main():
         assert_listener_report(reported, entry)
         assert_shared_files(host, inventory, entry, reported)
         first = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
+        import admission
+        real_before = len(list((admission.AdmissionStore(host, profile["instance_id"]).durable / "operations").iterdir()))
+        seeded = seed_operation_history(host, profile, entry)
+        runtime_seed = seed_runtime_history(host, entry, inventory)
         assert action("restart", request(project, profile, operation_id=str(uuid.uuid4())))["ok"]
+        assert_history_compacted(host, project, profile, entry, seeded, activation["operation_id"], real_before)
+        assert_runtime_history_compacted(host, project, profile, entry, inventory, runtime_seed)
         second = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
         assert first.strip() and second.strip() and first != second
         assert services.wait_ready(host, inventory, inventory.identity("http"), time.monotonic() + 90)
@@ -939,6 +1095,14 @@ def main():
             assert run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout == second
         public_observation(host, topology, profile, inventory=inventory, opened=True)
         profile, inventory, entry = numbered_count_changes(host, project, profile, inventory, entry, args.archive)
+        launches, intents, unfinished, generation = runtime_seed
+        store = admission.AdmissionStore(host, profile["instance_id"])
+        remaining = store.runtime_resolutions(entry).launches
+        assert_installed_resolutions(host, entry, inventory, remaining)
+        assert set(launches).isdisjoint(remaining)
+        assert not unfinished.exists() and not generation.exists()
+        directory = host.paths.instance_config(entry["name"]) / "service-secret-intents"
+        assert intents.isdisjoint(path.stem for path in directory.iterdir())
         assert action("stop", request(project, profile, operation_id=str(uuid.uuid4())))["ok"]
         for unit in inventory.units.values():
             assert run(["systemctl", "is-active", "--quiet", unit], check=False).returncode != 0

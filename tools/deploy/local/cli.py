@@ -1247,6 +1247,9 @@ def deploy(project, profile, settings):
                 ssh.follow_logs(entry, role, logs["lines"], ordinal=ordinal)
             return
     parameters = maintenance_parameters(action) if action in ("down", "up") else {}
+    pin = {}
+    if action in ("deploy", "rollback", "down", "up", "keys rotate", "tools-apply", "upgrade-resume") and os.environ.get("OPERATION"):
+        pin["operation_id"] = operation_uuid(os.environ["OPERATION"])
     with closing(SSH(profile, settings)) as ssh:
         request = {"project": project, "profile": profile}
         if action == "report":
@@ -1284,7 +1287,7 @@ def deploy(project, profile, settings):
             display(ssh.request("capacity-apply", {**request, "plan_token": plan["plan_token"], "confirm": True}))
             return
         if action in {"tools-plan", "tools-apply", "upgrade-resume"}:
-            installed = ssh.request("hello", request)
+            installed = ssh.request("hello", {**request, **pin})
             try:
                 check_upgrade_generation(installed.get("tools"), TOOLS_ROOT)
             except DeployError as error:
@@ -1294,7 +1297,7 @@ def deploy(project, profile, settings):
                     display(ssh.request(action, request, remote))
                     return
                 plan_token = os.environ.get("PLAN_TOKEN")
-                operation = os.environ.get("OPERATION")
+                operation = pin.get("operation_id")
                 if not plan_token or not operation:
                     raise LocalError("tool apply/resume requires reviewed PLAN_TOKEN and stable OPERATION UUID")
                 confirm("Apply the reviewed forward-only host tool upgrade")
@@ -1331,9 +1334,9 @@ def deploy(project, profile, settings):
             display(ssh.request(action, {**request, **arguments, "confirm": True}))
             return
         if action in ("deploy", "rollback") and profile.get("schema") == 3:
-            canonical = ssh.request("sync", request)
+            canonical = ssh.request("sync", {**request, **pin})
             request["profile"] = canonical["profile"]
-        status = ssh.request("status", request)
+        status = ssh.request("status", {**request, **pin})
         remember_releases(profile, status)
         if action == "status":
             display(status)
@@ -1348,14 +1351,14 @@ def deploy(project, profile, settings):
             say(f"Build and activate {instance_name(project, profile)} on {profile['host']['address']}; pending forward migrations and seeders run during activation.")
             archive = select_archive(project, profile)
             manifest = read_json(archive.parent / "manifest.json")
-            check_release_tools(ssh, request, manifest)
+            check_release_tools(ssh, {**request, **pin}, manifest)
             say(json.dumps({key: manifest[key] for key in ("version", "commit", "tree_state", "architecture", "instance")}, indent=2))
             with ssh.temporary() as remote:
                 destination = remote + "/app.tar.gz"
                 ssh.upload(archive, destination)
                 activation = {**request, "archive": destination, "archive_sha256": digest(archive)}
                 if release_review.required(profile, status):
-                    activation["operation_id"] = operation_uuid(os.environ.get("OPERATION") or str(uuid.uuid4()))
+                    activation["operation_id"] = pin.get("operation_id") or str(uuid.uuid4())
                     plan = release_review.review(ssh.request, activation, release_secret_configuration)
                     display(plan)
                     if not plan["ok"]:
@@ -1366,7 +1369,7 @@ def deploy(project, profile, settings):
                 if result.get("profile_update"):
                     save_profile(result["profile_update"])
                     request["profile"] = result["profile_update"]
-                remember_releases(profile, ssh.request("status", request))
+                remember_releases(profile, ssh.request("status", {**request, **pin}))
         elif action == "config":
             say(json.dumps(ssh.request("config-keys", request), indent=2))
             changes = secret_input("config", "Configuration values JSON", structured=True, required=False)
@@ -1402,9 +1405,8 @@ def deploy(project, profile, settings):
                                                 "operation_id": operation, "confirm": True}))
         elif action == "rollback":
             previous_intent = {}
-            supplied_operation = os.environ.get("OPERATION")
-            if supplied_operation:
-                operation = operation_uuid(supplied_operation)
+            operation = pin.get("operation_id")
+            if operation:
                 path = ROOT / ".deploy" / "operations" / (operation + ".json")
                 if path.exists():
                     previous_intent = read_json(path)
@@ -1430,7 +1432,7 @@ def deploy(project, profile, settings):
             if result.get("profile_update"):
                 save_profile(result["profile_update"])
                 request["profile"] = result["profile_update"]
-            remember_releases(profile, ssh.request("status", request))
+            remember_releases(profile, ssh.request("status", {**request, **pin}))
         elif action == "logs":
             result = ssh.request("logs", {**request, "role": role, "lines": logs["lines"], **({"copy": ordinal} if ordinal is not None else {})})
             if sys.stdin.isatty():

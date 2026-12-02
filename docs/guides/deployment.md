@@ -20,6 +20,7 @@ project identity and certificates in the files listed below apply to both.
 - [Declare host capabilities](host-capabilities-declarations.md#recipe-declarations)
 - [Invoke pinned deployment tools](#recipe-deploy)
 - [Probe release storage](deployment-storage.md#recipe-storage-probe)
+- [Upgrade the host tools after a new framework pin](deployment-releases.md#recipe-upgrade-tools)
 - [Prepare readiness](production-operations.md#recipe-startup-readiness)
 
 ## Task files

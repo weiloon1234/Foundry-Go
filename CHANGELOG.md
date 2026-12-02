@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Feature deployment requests reclaim unreferenced private intents, runtime resolutions and their
+  environment and admission files. Status and root reports show the retained and reclaimable counts.
+  Rollback review verifies the retained release's published artifacts independently of launch history.
+  Cleanup first retires local operations and allows up to 32 attempts per bounded directory. Installed and loaded units and surviving
+  trails retain their startup inputs, and an interrupted trail removal remains attributable to its instance.
+
 - Deploy tools: the admission of a unit's start also removes the `/run` base (`/run/foundry/services/<instance>/<resolution>/<unit>`)
   of every older resolution that nothing names, at most 64 per start, so a unit that starts no longer
   keeps one base per deploy until the next boot. Only a unit's own start removes that unit's older bases;
@@ -16,6 +22,20 @@
   `minimum_generation` fields of its JSON result. The `hello` response no longer carries
   `supported_protocols`, `archive_schema`, `inspection_schema` or `capabilities`. The container
   acceptance upgrade phase starts from the oldest published release at the floor (v0.56.0).
+- Deploy tools: the operation records of a feature instance clean up after themselves (the generation stays 20).
+  New reviews and operation requests reclaim the instance's operation journals, cleanup owners, trails under
+  `/var/lib/foundry/feature-operations`, staging under `/opt/foundry/<instance>/operations` and operation pins under
+  `/run/foundry/runtime-pins/operations` older than its newest 50 finished operations, at most 32 attempts each against journals, owners
+  and review trails per pass under a shared 15-second deadline. A cached review returns before its own pass.
+  The selected operation, the last attempt, the requested
+  operation, the operation a recovery came from and every unfinished or unreadable record are kept; a trail that
+  the pass cannot prove belongs to the instance (the host's trail directory is shared) is never touched; the
+  releases of removed journals are recorded in the selection history first. Validation permits of removed
+  operations are reaped like those of finished ones. The 1024 bound refusals give the count and any cleanup
+  reason recorded by the issuing process, and `admission_use` reports `used` (kept) and `reclaimable` (removable) records
+  from the same classifier. An operation UUID with a finished release record whose live trail has retired is
+  refused with `operation_identity`. `operations.clean_staging` removes sealed trees and refuses a link. A host
+  takes this with `ACTION=tools-plan` and `ACTION=tools-apply`.
 - Fix: a completed shutdown that exceeded its budget reports `fault.Timeout` also when a cleanup hook
   returned its own error (for example a database close that observed the expired deadline).
 - Documentation: the deployment and host-capabilities guides are split into task files.

@@ -686,6 +686,15 @@ def verify_tree(path: Path, members: tuple[PayloadMember, ...], *, uid=0):
     require(actual == set(expected), "artifact_inventory", "Published artifact tree is incomplete.")
 
 
+def publication_uid(host):
+    return 0 if host.paths.root == Path("/") else os.geteuid()
+
+
+def published_path(host, instance, reference):
+    contract_name(instance)
+    return host.paths.opt(instance) / "artifacts" / reference.relative_path()
+
+
 def publish(host, instance: str, prepared: PreparedArtifact, *, history: tuple[ArtifactReference, ...],
             observed_service_abi=None) -> Path:
     """Publish under M3's host/instance locks. Never repair a selected tree in place.
@@ -704,7 +713,7 @@ def publish(host, instance: str, prepared: PreparedArtifact, *, history: tuple[A
             "artifact_checksum", "Artifact reference differs from its pin.")
     base = host.paths.opt(instance) / "artifacts"
     host.check_control_directory(base.parent)
-    target = base / reference.relative_path()
+    target = published_path(host, instance, reference)
     require(staging != target and not staging.is_relative_to(target) and not target.is_relative_to(staging),
             "artifact_conflict", "Artifact staging must be separate from its immutable publication tree.")
     for parent in reversed([target.parent, *target.parent.parents]):
@@ -717,7 +726,7 @@ def publish(host, instance: str, prepared: PreparedArtifact, *, history: tuple[A
             require(stat.S_IMODE(parent.stat().st_mode) == 0o755,
                     "artifact_ownership", "Artifact publication ancestry must be service-readable and root-writable only.")
     check_path(target, "directory")
-    uid = 0 if host.paths.root == Path("/") else os.geteuid()
+    uid = publication_uid(host)
     transfer = None
     try:
         if target.exists():
