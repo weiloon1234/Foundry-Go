@@ -30,7 +30,7 @@ class FeatureRoutingTests(wiring.FeatureWiringFixture):
         before = self.host.paths.registry.read_bytes()
         commands = list(self.host.commands)
         with patch.object(feature_maintenance, "reconcile", side_effect=AssertionError):
-            result = self.request("sync")
+            result = self.request("sync", rollback_observation=True)
         self.assertEqual(result, {"is_feature": True, "current": self.current, "previous": previous,
                                   "profile": self.profile, "topology": self.entry["topology"]})
         self.assertEqual(self.entry["topology"]["schema"], 1)
@@ -127,7 +127,7 @@ class StandardRoutingTests(unittest.TestCase):
                 with self.subTest(action=action), self.assertRaises(c.DeployError) as caught:
                     wiring.manager.execute(self.host, action, args)
                 self.assertEqual(caught.exception.code, "invalid_request")
-        self.assertFalse(wiring.manager.execute(self.host, "sync", self.args)["is_feature"])
+        self.assertFalse(wiring.manager.execute(self.host, "sync", {**self.args, "rollback_observation": True})["is_feature"])
 
     def test_gen21_client_gen20_host(self):
         remote = Mock()
@@ -138,3 +138,16 @@ class StandardRoutingTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in remote.request.call_args_list], ["hello"])
         remote.upload.assert_not_called()
         self.assertEqual(self.host.commands, [])
+
+    def test_plain_sync_returns_registry_even_when_current_payload_is_missing(self):
+        fixture = self.fixture
+        archive, manifest = fixture.bundle(1)
+        fixture.deploy(archive)
+        tree = release.release_path(self.host, fixture.entry, manifest["version"])
+        tree.rename(tree.with_suffix(".fixture"))
+        with patch.object(self.host, "lock", side_effect=AssertionError("ordinary sync took a deployment lock")):
+            result = wiring.manager.execute(self.host, "sync", self.args)
+        self.assertEqual(result, {"profile": fixture.entry["profile"], "topology": fixture.entry["topology"]})
+        with self.assertRaises(c.DeployError) as refused:
+            wiring.manager.execute(self.host, "sync", {**self.args, "rollback_observation": True})
+        self.assertEqual(refused.exception.code, "current_missing")

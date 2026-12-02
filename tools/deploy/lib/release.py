@@ -7,6 +7,7 @@ Configuration and key rotation share the same candidate validation and selection
 from __future__ import annotations
 
 import copy
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -17,6 +18,7 @@ import shutil
 import stat
 import sys
 import tarfile
+import tempfile
 import time
 import tomllib
 import unicodedata
@@ -221,24 +223,56 @@ def write_runtime_descriptor(host, entry, release_path):
                                  "work_dir": paths["data"]}, sort_keys=True) + "\n", mode=0o644)
 
 
-def unpack_archive(host, archive, destination, entry, checksum, *, expansion_budget=None, manifest_check=None, reviewed=False, historical=None):
+@contextmanager
+def historical_upload(archive, checksum):
+    """Use the same private bytes for the transport identity and both tar passes."""
+    archive = check_path(archive, "file")
+    error = "Upload is incomplete or differs from its expected checksum."
+    require(isinstance(checksum, str) and re.fullmatch(r"[a-f0-9]{64}", checksum), "archive_checksum", error)
+    digest_bytes = hashlib.sha256()
+    fd = os.open(archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source, tempfile.TemporaryFile() as frozen:
+        info = os.fstat(source.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_size <= MAX_ARCHIVE_BYTES, "archive_checksum", error)
+        size = 0
+        while chunk := source.read(1024 * 1024):
+            size += len(chunk)
+            require(size <= MAX_ARCHIVE_BYTES, "archive_checksum", error)
+            digest_bytes.update(chunk)
+            frozen.write(chunk)
+        require(digest_bytes.hexdigest() == checksum, "archive_checksum", error)
+        frozen.seek(0)
+        yield frozen
+
+
+def unpack_archive(host, archive, destination, entry, checksum, *, expansion_budget=None, manifest_check=None, reviewed=False, historical=None, snapshot=None):
     """Inspect every header before writing; no links, devices or extraction API."""
-    check_path(archive, "file")
-    require(archive.stat().st_size <= MAX_ARCHIVE_BYTES and isinstance(checksum, str)
-            and re.fullmatch(r"[a-f0-9]{64}", checksum) and digest(archive) == checksum,
-            "archive_checksum", "Upload is incomplete or differs from its expected checksum.")
+    if historical is not None or snapshot is not None:
+        require(historical is not None and reviewed and is_feature(entry), "invalid_rollback",
+                "Historical archives require feature rollback review.")
+    if historical is not None and snapshot is None:
+        with historical_upload(archive, checksum) as frozen:
+            return unpack_archive(host, archive, destination, entry, checksum, expansion_budget=expansion_budget,
+                                  manifest_check=manifest_check, reviewed=reviewed, historical=historical, snapshot=frozen)
+    if snapshot is None:
+        check_path(archive, "file")
+        archive_size = archive.stat().st_size
+        require(archive_size <= MAX_ARCHIVE_BYTES and isinstance(checksum, str)
+                and re.fullmatch(r"[a-f0-9]{64}", checksum) and digest(archive) == checksum,
+                "archive_checksum", "Upload is incomplete or differs from its expected checksum.")
+    else:
+        snapshot.seek(0)
+        archive_size = os.fstat(snapshot.fileno()).st_size
     if destination is not None:
         check_path(destination, "directory")
         require(not destination.exists(), "release_conflict", "Release staging path already exists.")
-    if historical is not None:
-        require(reviewed and is_feature(entry), "invalid_rollback", "Historical archives require feature rollback review.")
     feature = historical is not None or entry.get("topology", {}).get("schema") == 2
     if feature:
         from artifacts import ExpansionBudget
         expansion_budget = expansion_budget or ExpansionBudget()
-        expansion_budget.retain_archive(archive.stat().st_size)
+        expansion_budget.retain_archive(archive_size)
     try:
-        with tarfile.open(archive, "r:gz") as bundle:
+        with tarfile.open(archive if snapshot is None else None, "r:gz", fileobj=snapshot) as bundle:
             members, names, total = [], set(), 0
             manifest = None
             for item in bundle:

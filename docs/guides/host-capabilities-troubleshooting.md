@@ -219,9 +219,10 @@ The separate `server_releases` value is the configured retention window. These
 counts have no numeric high-water alert. The unprivileged report omits this
 inventory. Counts use bounded namespace listings and protected metadata reads.
 
-Raw `sync` adds `is_feature`, `current` and `previous`. The workstation's
-`ACTION=sync` still compares only profile and topology. `down`, `up`, `restart`
-and `stop` can display the inventory in their preliminary status.
+Rollback requests a coherent `sync` observation of `is_feature`, `current` and
+`previous`. Ordinary `ACTION=sync` compares registered profile and topology even
+when a release is missing. `down`, `up`, `restart`, `stop` and `reconcile` can
+display the inventory in their preliminary status.
 
 Generation 21 retires zero published releases or artifact leaves. A retry can
 clear positively owned unpublished scratch from the same preparation. Existing

@@ -345,6 +345,35 @@ class UpgradeTests(unittest.TestCase):
                 finally:
                     path.write_bytes(content)
 
+    def test_generation_21_requires_each_archive_module_before_selection(self):
+        for name in ("lib/release_publication.py", "lib/rollback_archive.py", "lib/rollback_import.py", "lib/payload_inventory.py"):
+            with self.subTest(name=name):
+                path = self.source / name
+                contents = path.read_bytes()
+                path.unlink()
+                try:
+                    with self.assertRaises(DeployError) as caught:
+                        self.install()
+                    self.assertEqual(caught.exception.code, "tools_incomplete")
+                    self.assertFalse(self.host.paths.tools.exists())
+                    self.assertFalse(self.host.paths.p(HOST_PATHS["current"]).is_symlink())
+                finally:
+                    path.write_bytes(contents)
+
+    def test_generation_20_without_archive_modules_upgrades_to_complete_candidate(self):
+        import shutil
+        candidate = self.root / "candidate"
+        shutil.copytree(self.source, candidate)
+        for name in upgrades.ARCHIVE_FILES:
+            (self.source / name).unlink()
+        (self.source / "protocol.json").write_text(json.dumps({**self.metadata, "generation": 20}))
+        self.host.registry["tools"] = upgrades._active_record(self.source, upgrades.tool_bundle(self.source)[2], None)
+        self.install()
+        plan = upgrades.plan_upgrade(self.host, candidate)
+        result = upgrades.apply_upgrade(self.host, candidate, plan["plan_token"], str(uuid.uuid4()))
+        self.assertEqual(result["outcome"], "succeeded")
+        self.assertEqual(self.host.registry["tools"]["generation"], 21)
+
     def test_partial_copy_resumes_only_same_digest(self):
         original = upgrades.atomic_write
 
@@ -605,7 +634,7 @@ class UpgradeTests(unittest.TestCase):
         _, files, _ = upgrades.tool_bundle(source)
         expected = {name for name in upgrades.REQUIRED_FILES | upgrades.REHEARSAL_FILES if name.endswith('.py')}
         expected.update({'lib/unix_socket_probe.py', 'lib/copy_enablement.py', 'lib/operation_selection.py',
-                         'lib/rehearsal_storage.py', 'lib/release_review.py', 'lib/release_publication.py', 'lib/rollback_archive.py', 'lib/rollback_import.py', 'lib/payload_inventory.py', 'lib/disposable.py'})
+                         'lib/rehearsal_storage.py', 'lib/release_review.py', 'lib/disposable.py'})
         self.assertEqual(expected, {path.relative_to(source).as_posix() for path in files if path.suffix == '.py'})
 
     def test_supported_bundles_require_the_complete_inventory(self):

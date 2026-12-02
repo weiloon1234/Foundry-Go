@@ -279,3 +279,163 @@ class RollbackBindingTests(wiring.FeatureWiringFixture):
         self.assertEqual(refused.exception.code, "release_identity")
         self.assertFalse(self.trail.exists())
         self.assertFalse(operations.staging(self.host, self.entry, self.operation).exists())
+
+    def test_first_reservation_checks_mount_before_writing(self):
+        self.setup_target()
+        stage = operations.staging(self.host, self.entry, self.operation)
+        sentinel = stage.parent / "existing"
+        sentinel.write_bytes(b"published")
+        before = {p: (p.stat().st_mode, p.stat().st_ino) for p in (stage.parent, sentinel)}
+        mount = archive._mount
+        with self.locked(), patch.object(archive, "_mount", side_effect=lambda p, i: -1 if p == stage.parent else mount(p, i)), \
+                patch.object(archive.os, "mkdir", side_effect=AssertionError("early mkdir")), \
+                patch.object(archive, "atomic_json", side_effect=AssertionError("early record")), self.assertRaises(c.DeployError):
+            self.reserve()
+        self.assertEqual(before, {p: (p.stat().st_mode, p.stat().st_ino) for p in before})
+        self.assertEqual(sentinel.read_bytes(), b"published")
+        self.assertFalse(stage.exists())
+        self.assertFalse(self.trail.exists())
+        with patch.object(archive, "_mount", side_effect=lambda p, i: -1 if p == stage.parent else mount(p, i)), \
+                patch.object(lifecycle, "compact_history", side_effect=AssertionError("early compaction")), \
+                patch.object(release, "historical_upload", side_effect=AssertionError("early tempfile")), self.assertRaises(c.DeployError):
+            self.request("release-plan", operation_id=self.operation, target=self.version, expected_current=self.current,
+                         archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        with self.locked():
+            binding = self.reserve()
+            with patch.object(archive, "_mount", side_effect=lambda p, i: -1 if p == stage.parent else mount(p, i)), \
+                    patch.object(archive.os, "mkdir", side_effect=AssertionError("early mkdir")), self.assertRaises(c.DeployError):
+                archive.scratch(self.host, self.entry, binding)
+        self.assertEqual(sentinel.read_bytes(), b"published")
+        self.assertFalse(stage.exists())
+
+    def test_bound_retirement_checks_trail_and_pin_mounts_across_interruption(self):
+        self.setup_target()
+        store = admission.AdmissionStore(self.host, self.profile["instance_id"])
+        pin = store.runtime / "operation-pins-removing" / self.operation
+        with self.locked():
+            binding = self.reserve()
+            scratch = archive.scratch(self.host, self.entry, binding)
+            (scratch / "member").write_text("unpublished")
+            pending = admission.rename_for_removal(self.host, self.trail, store._retirement_parent(self.entry, self.trail))
+            for parent in (pending, pin):
+                member = parent / "nested" / "member"
+                admission.protected_directory(self.host, member.parent, 0o700)
+                member.write_bytes(b"keep")
+            mount = archive._mount
+            for obstruction in (pending, pending / "nested", pin.parent, pin, pin / "nested"):
+                with self.subTest(obstruction=obstruction), patch.object(archive, "_mount", side_effect=lambda p, i:
+                        -1 if p == obstruction else mount(p, i)), self.assertRaises(c.DeployError):
+                    store._finish_trail(self.entry, pending)
+                for parent in (pending, pin):
+                    self.assertEqual((parent / "nested/member").read_bytes(), b"keep")
+                    self.assertEqual((parent / "nested").stat().st_mode & 0o777, 0o700)
+                self.assertEqual(archive.binding_at(self.host, pending), binding)
+                self.assertTrue((scratch / "member").is_file())
+            # An overmount can also hide the binding itself.
+            with patch.object(archive, "binding_at", return_value=None), patch.object(archive, "_mount",
+                    side_effect=lambda p, i: -1 if p == pending else mount(p, i)), self.assertRaises(c.DeployError):
+                store._finish_trail(self.entry, pending)
+            self.assertEqual((pending / "nested/member").read_bytes(), b"keep")
+            self.assertEqual((pin / "nested/member").read_bytes(), b"keep")
+            unlink = store._unlink_record
+            def interrupt(path):
+                if path.name == archive.RECORD:
+                    raise OSError("interrupted before releasing binding")
+                unlink(path)
+            with patch.object(store, "_unlink_record", side_effect=interrupt), self.assertRaises(OSError):
+                store._finish_trail(self.entry, pending)
+            self.assertEqual(archive.binding_at(self.host, pending), binding)
+            self.assertFalse(scratch.parent.exists())
+            self.assertFalse(pin.exists())
+            # The executed-operation path must not perform an unqualified second staging removal.
+            remove = store._remove_tree
+            def qualified(path):
+                self.assertNotEqual(path, scratch.parent)
+                remove(path)
+            item = admission.HistoryOperation(self.operation, (), None, False, False, False)
+            with patch.object(store, "_remove_tree", side_effect=qualified):
+                store._remove_operation(self.entry, item)
+            self.assertFalse(pending.exists())
+
+    def test_final_binding_unlink_never_falls_back_to_generic_cleanup(self):
+        self.setup_target()
+        store = admission.AdmissionStore(self.host, self.profile["instance_id"])
+        with self.locked():
+            binding = self.reserve()
+            root = archive.scratch(self.host, self.entry, binding)
+            pending = admission.rename_for_removal(self.host, self.trail, store._retirement_parent(self.entry, self.trail))
+            self.assertEqual(pending.parent, store.retiring_rollbacks)
+            rmdir = type(pending).rmdir
+            def interrupt(path):
+                if path == pending:
+                    raise InterruptedError
+                rmdir(path)
+            with patch.object(type(pending), "rmdir", interrupt), self.assertRaises(InterruptedError):
+                store._finish_trail(self.entry, pending)
+            self.assertEqual(list(pending.iterdir()), [])
+            root.parent.mkdir()
+            sentinel = root.parent / "foreign"
+            sentinel.write_text("leave alone")
+            with self.assertRaises(c.DeployError):
+                store._finish_trail(self.entry, pending)
+            self.assertEqual(sentinel.read_text(), "leave alone")
+            sentinel.unlink()
+            root.parent.rmdir()
+            with patch.object(store, "_remove_tree", side_effect=AssertionError("generic cleanup")):
+                store._finish_trail(self.entry, pending)
+            self.assertFalse(pending.exists())
+
+    def test_ordinary_claimants_resume_retiring_unbound_review(self):
+        self.setup_target()
+        store = admission.AdmissionStore(self.host, self.profile["instance_id"])
+        for action in ("release-plan", "restart", "stop", "down", "up"):
+            with self.subTest(action=action):
+                operation = str(uuid.uuid4())
+                args = dict(archive=str(self.archive), archive_sha256=c.digest(self.archive))
+                self.request("release-plan", operation_id=operation, **args)
+                trail = operations.directory(self.host, operation)
+                pending = admission.rename_for_removal(self.host, trail, store.retiring_trails)
+                result = self.request(action, operation_id=operation, **(args if action == "release-plan" else {"confirm": True}))
+                self.assertTrue(result["ok"])
+                self.assertFalse(pending.exists())
+                self.assertFalse((trail / archive.RECORD).exists())
+
+    def test_ordinary_configuration_accepts_retiring_unbound_review(self):
+        self.setup_target()
+        operation = uuid.uuid4()
+        self.request("release-plan", operation_id=str(operation), archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        store = admission.AdmissionStore(self.host, self.profile["instance_id"])
+        trail = operations.directory(self.host, str(operation))
+        pending = admission.rename_for_removal(self.host, trail, store.retiring_trails)
+        with patch.object(lifecycle, "uuid", wraps=uuid) as generated, patch.object(release.backup, "archive_keys"):
+            ids = iter([operation])
+            generated.uuid4.side_effect = lambda: next(ids, uuid.uuid4())
+            result = self.request("config-set", secrets={"configuration": {"APP__TEST__TOKEN": "fixture-value"}}, confirm=True)
+        self.assertTrue(result["ok"])
+        self.assertFalse(pending.exists())
+        self.assertFalse((trail / archive.RECORD).exists())
+
+    def test_retiring_bound_review_still_blocks_ordinary_claimant(self):
+        self.setup_target()
+        store = admission.AdmissionStore(self.host, self.profile["instance_id"])
+        with self.locked():
+            binding = self.reserve()
+            pending = admission.rename_for_removal(self.host, self.trail, store._retirement_parent(self.entry, self.trail))
+        with self.assertRaises(c.DeployError) as error:
+            self.request("restart", operation_id=self.operation, confirm=True)
+        self.assertEqual(error.exception.code, "operation_identity")
+        self.assertEqual(archive.binding_at(self.host, pending), binding)
+
+    def test_ordinary_recovery_accepts_retiring_unbound_review(self):
+        registry, entry = recovery.FeatureRecoveryTests.target(self)
+        operation = self.journal["intent"]["operation_id"]
+        trail = operations.directory(self.host, operation)
+        store = admission.AdmissionStore(self.host, entry["profile"]["instance_id"])
+        admission.protected_directory(self.host, trail, 0o700)
+        source = next(operations.root(self.source_host).glob("*/prepared-release.json"))
+        c.atomic_json(trail / "prepared-release.json", c.read_json(source), mode=0o600)
+        pending = admission.rename_for_removal(self.host, trail, store.retiring_trails)
+        with self.host.lock("host"):
+            recovery.FeatureRecoveryTests.prepare(self, registry, entry)
+        self.assertTrue((trail / "recovery.json").is_file())
+        self.assertTrue(pending.is_dir())  # Ordinary recovery has no compaction pass here.

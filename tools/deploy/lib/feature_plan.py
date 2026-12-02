@@ -71,6 +71,7 @@ def retained_release(host, entry, target):
         tree = artifacts.published_path(host, entry["name"], reference)
         try:
             admission.protected_path(host, tree, "directory")
+            artifacts.publication_ancestors(host, host.paths.opt(entry["name"]) / "artifacts", tree, create=False)
             if admission._mode(tree) is None:
                 missing = True
                 continue
@@ -82,6 +83,8 @@ def retained_release(host, entry, target):
             raise DeployError("rollback_artifacts_required", "The existing target artifact tree failed verification. "
                 "Have the administrator restore the verified published tree before retrying.") from None
         roots[reference.artifact] = [lifecycle.absolute(host, tree), reference.sha256]
+    if missing or not proof:
+        artifacts.verify_release_members(declaration, path, exact=True, uid=artifacts.publication_uid(host))
     admission._fsync_directory(path.parent)
     release_publication.record(host, entry, manifest, best_effort=not missing)
     require(not missing, "rollback_payload_absent",

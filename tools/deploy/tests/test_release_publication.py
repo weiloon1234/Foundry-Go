@@ -136,3 +136,20 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         self.assertNotEqual(proof["host_id"], self.journal["intent"]["source_profile"]["host"]["host_id"])
         saved = release.indexed_declaration(self.host, entry, self.version)
         self.assertEqual(saved["profile"], self.journal["intent"]["effective_profile"])
+
+    def test_lookup_io_failure_preserves_deploy_and_authoritative_read_refuses(self):
+        entry = self.bootstrap()
+        with patch.object(publication, "_existing", side_effect=OSError("private canary")), redirect_stderr(io.StringIO()) as warnings:
+            self.assertTrue(self.review()["ok"])
+            with self.host.lock("host"), self.host.lock(self.profile["instance_id"]), self.assertRaises(OSError):
+                feature_plan.retained_release(self.host, entry, self.version)
+        self.assertEqual(warnings.getvalue().strip(), publication.WARNING)
+        self.assertFalse(publication.path(self.host, entry, self.version).exists())
+
+    def test_lookup_io_failure_preserves_replacement_publication(self):
+        registry, entry = recovery.FeatureRecoveryTests.target(self)
+        with patch.object(publication, "_existing", side_effect=OSError("private canary")), redirect_stderr(io.StringIO()) as warnings, self.host.lock("host"):
+            recovery.FeatureRecoveryTests.prepare(self, registry, entry)
+        self.assertEqual(warnings.getvalue().strip(), publication.WARNING)
+        self.assertFalse(publication.path(self.host, entry, self.version).exists())
+        self.assertTrue(release.release_path(self.host, entry, self.version).is_dir())

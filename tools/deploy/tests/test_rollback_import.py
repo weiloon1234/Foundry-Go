@@ -274,3 +274,60 @@ class RollbackImportTests(wiring.FeatureWiringFixture):
         self.hide(self.tree)
         self.assertTrue(self.confirm_plan(self.plan())["ok"])
         self.assertTrue((self.tree / "deploy/artifacts/relay.bin").is_file())
+
+    def test_each_pass_consumes_the_verified_transport_bytes(self):
+        self.pair()
+        self.hide(self.tree)
+        original = self.upload.read_bytes()
+        repack = bytearray(original)
+        repack[4] ^= 1
+        opened = release.tarfile.open
+        streams = []
+        def replace_source(*args, **kwargs):
+            self.upload.write_bytes(repack)
+            stream = kwargs.get("fileobj")
+            self.assertIsNotNone(stream)
+            self.assertEqual(stream.read(), original)
+            stream.seek(0)
+            streams.append(stream)
+            return opened(*args, **kwargs)
+        with patch.object(release.tarfile, "open", side_effect=replace_source):
+            plan = self.plan()
+        self.assertEqual(len(streams), 2)
+        self.assertIs(streams[0], streams[1])
+        self.assertTrue(self.confirm_plan(plan)["ok"])
+
+    def test_modified_staged_manifest_refuses_before_publication(self):
+        self.pair(two=True)
+        self.hide(self.tree)
+        self.hide(self.peers[0])
+        verify = artifacts.verify_release_tree
+        def change_manifest(declaration, staging, *args, **kwargs):
+            prepared = verify(declaration, staging, *args, **kwargs)
+            c.atomic_json(staging / "manifest.json", {**self.manifest, "commit": "12345678"})
+            return prepared
+        with patch.object(artifacts, "verify_release_tree", side_effect=change_manifest), self.assertRaises(c.DeployError) as error:
+            self.plan()
+        self.assertEqual(error.exception.code, "release_identity")
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.peers[0].exists())
+
+    def test_restoring_with_pending_migrations_refuses_without_forward_commands(self):
+        self.pair()
+        self.hide(self.tree)
+        commands = self.host.commands
+        first = len(commands)
+        running = dict(self.host.running)
+        run = self.host.run
+        def pending(args, **kwargs):
+            result = run(args, **kwargs)
+            if "migrate:status" in args:
+                result.stdout = json.dumps({"targets": [{"schema": "public", "problems": [], "migrations": [{"state": "pending"}]}]})
+            return result
+        with patch.object(self.host, "run", side_effect=pending), self.assertRaises(c.DeployError) as refused:
+            self.plan()
+        self.assertEqual(refused.exception.code, "rollback_schema")
+        self.assertTrue(any("migrate:status" in args for args in commands[first:]))
+        self.assertFalse(any("migrate" in args or "db:seed" in args for args in commands[first:]))
+        self.assertEqual(self.host.running, running)
+        self.assertEqual(release.current_version(self.host, self.entry), self.current)

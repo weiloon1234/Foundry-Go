@@ -210,3 +210,24 @@ class OperatorRollbackTests(wiring.FeatureWiringFixture):
         with self.assertRaisesRegex(cli.LocalError, "Remove RELEASE"):
             self.operate(RELEASE=self.target)
         self.assertEqual(self.actions(), [])
+
+    def test_damaged_live_release_or_publication_ancestry_never_invites_upload(self):
+        import release_publication
+        self.pair(two=True)
+        self.local_archive()
+        self.peers[0].rename(self.peers[0].with_suffix(".hidden"))
+        proof = release_publication.path(self.host, self.entry, self.target)
+        proof.unlink()
+        extra = self.tree / "public/unexpected"
+        extra.write_bytes(b"unexpected")
+        for obstruction in ("extra", "ancestry"):
+            with self.subTest(obstruction=obstruction):
+                if obstruction == "ancestry":
+                    extra.unlink()
+                    self.peers[0].parent.chmod(0o700)
+                with self.assertRaises(cli.RemoteError) as failure:
+                    self.operate()
+                self.assertNotEqual(failure.exception.code, "rollback_payload_absent")
+                self.assertEqual(self.actions()[-1], "release-plan")
+                self.assertFalse(self.uploads)
+                self.assertFalse(proof.exists())

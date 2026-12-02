@@ -157,7 +157,7 @@ def host_fixture(request):
                 original.replace(member)
         return
     assert action == "snapshot"
-    _, _, inventory, _ = feature_lifecycle.load(host, entry)
+    store, _, inventory, _ = feature_lifecycle.load(host, entry)
     leaf_state = {}
     for peer in peers:
         if peer.exists():
@@ -175,7 +175,9 @@ def host_fixture(request):
         state = release.service(host, unit)
         result["units"][unit] = [identity.role, identity.ordinal, identity in enabled, state["MainPID"], state["InvocationID"]]
     if "relay" in inventory.roles:
-        paths = services.ServicePaths.for_unit(inventory.identity("relay"), inventory.resolution.id)
+        relay = inventory.identity("relay")
+        origin = store._retained_records(inventory.resolution).get(relay)
+        paths = services.ServicePaths.for_unit(relay, origin["resolution_id"] if origin else inventory.resolution.id)
         token = json.loads(Path(paths.config("private", "rendered-template", "relay.yaml")).read_text().removeprefix("token: "))
         result["token_sha256"] = hashlib.sha256(token.encode()).hexdigest()
     return result
@@ -284,6 +286,7 @@ class Scenarios:
         self.unit_command("stop", first, ROLE="copies", COPY="2")
         self.unit_command("down", first)
         before = self.fixture("snapshot", target)
+        assert before["token_sha256"] == hashlib.sha256(token.encode()).hexdigest()
         self.rollback(target, first)
         after = self.fixture("snapshot", target)
         assert after["version"] == target and before["commands"] == after["commands"]
@@ -301,7 +304,7 @@ class Scenarios:
         commands = self.fixture("snapshot", target)["commands"]
         self.fixture("legacy", legacy)
         self.rollback(legacy, self.second.name)
-        assert self.profile["schema"] == 2 and self.request("sync")["is_feature"]
+        assert self.profile["schema"] == 2 and self.request("sync", rollback_observation=True)["is_feature"]
         self.fixture("hide-release", target)
         before = self.fixture("snapshot", target)
         assert before["commands"] == commands

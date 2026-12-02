@@ -11,7 +11,7 @@ import operations
 import release
 import release_publication
 import rollback_archive
-from contracts import ReleaseDeclaration, atomic_json, require
+from contracts import ReleaseDeclaration, atomic_json, canonical_digest, read_json, require
 from topology import parse_profile, parse_topology
 
 
@@ -63,17 +63,20 @@ def _peers(host, entry, declaration, prepared, progress):
 
 
 def restore(host, registry, entry, operation, target, expected_current, archive, checksum):
-    binding, manifest = rollback_archive.reserve(host, registry, entry, operation, target, expected_current, archive, checksum)
-    trail = operations.directory(host, operation)
-    saved = release.target_declaration(host, entry, manifest, historical=True)
-    declaration = ReleaseDeclaration.parse(manifest["deployment"])
-    topology = parse_topology(saved["topology"])
-    lifecycle.require_import_packages(host, topology, parse_profile(saved["profile"], topology))
-    stage = rollback_archive.scratch(host, entry, binding)
-    staging = stage / "release"
-    budget = artifacts.ExpansionBudget()
-    release.unpack_archive(host, archive, staging, entry, checksum, expansion_budget=budget, reviewed=True,
-                           historical=(target, binding.manifest_sha256))
+    rollback_archive.staging_mount(host, entry, operation)
+    with release.historical_upload(archive, checksum) as snapshot:
+        binding, manifest = rollback_archive.reserve(host, registry, entry, operation, target, expected_current,
+                                                    archive, checksum, snapshot=snapshot)
+        trail = operations.directory(host, operation)
+        saved = release.target_declaration(host, entry, manifest, historical=True)
+        declaration = ReleaseDeclaration.parse(manifest["deployment"])
+        topology = parse_topology(saved["topology"])
+        lifecycle.require_import_packages(host, topology, parse_profile(saved["profile"], topology))
+        stage = rollback_archive.scratch(host, entry, binding)
+        staging = stage / "release"
+        budget = artifacts.ExpansionBudget()
+        release.unpack_archive(host, archive, staging, entry, checksum, expansion_budget=budget, reviewed=True,
+                               historical=(target, binding.manifest_sha256), snapshot=snapshot)
     prepared = artifacts.verify_release_tree(declaration, staging, budget, artifact_staging=stage / "artifacts", outer_charged=True)
     live = admission.protected_path(host, release.release_path(host, entry, target), "directory")
     present = admission._mode(live) is not None
@@ -84,6 +87,8 @@ def restore(host, registry, entry, operation, target, expected_current, archive,
     progress = (rollback_archive.private_record(host, progress_path, lambda v: v)
                 if admission._mode(progress_path) is not None else {})
     peers = _peers(host, entry, declaration, prepared, progress)
+    require(canonical_digest(read_json(staging / "manifest.json")) == binding.manifest_sha256,
+            "release_identity", "Staged manifest differs from the published rollback target.")
     base = host.paths.opt(entry["name"]) / "artifacts"
     for peer in peers:
         if peer.mode is None:

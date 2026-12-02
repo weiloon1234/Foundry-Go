@@ -1250,7 +1250,7 @@ def select_deploy_action():
 
 
 def rollback_observation(ssh, request):
-    observed = ssh.request("sync", request)
+    observed = ssh.request("sync", {**request, "rollback_observation": True})
     if (type(observed.get("is_feature")) is not bool or not {"current", "previous", "profile"} <= observed.keys()
             or any(value is not None and not valid_version(value) for value in (observed["current"], observed["previous"]))):
         raise LocalError("protocol_error: Host sync did not identify the rollback route and observed versions.")

@@ -398,6 +398,7 @@ class AdmissionStore:
         self.instance_id = contract_uuid(instance_id)
         self._pass = None
         self.retiring_trails = retiring_operation_trails(host) / self.instance_id
+        self.retiring_rollbacks = self.retiring_trails / "rollback"
         self.durable = host.paths.state / "admission" / self.instance_id
         self.runtime = host.paths.p("/run/foundry/admission") / self.instance_id
 
@@ -923,21 +924,97 @@ class AdmissionStore:
         if _mode(source) is not None:
             remove_tree(rename_for_removal(self.host, source, paths.removing))
 
-    def _finish_trail(self, entry, pending):
+    def _retirement_parent(self, entry, trail):
+        from rollback_archive import binding_at
+        if binding_at(self.host, trail) is None:
+            return self.retiring_trails
+        self._check_bound_retirement(entry, trail.name, self.retiring_rollbacks / trail.name)
+        protected_directory(self.host, self.retiring_trails, 0o700)
+        return self.retiring_rollbacks
+
+    def _check_bound_retirement(self, entry, identifier, pending):
+        from operations import directory, staging
+        from rollback_archive import checked_mount_path, _check_contents, staging_mount
+        mount = staging_mount(self.host, entry, identifier)
+        stage = staging(self.host, entry, identifier)
+        if _mode(stage) is not None:
+            _check_contents(stage, mount)
+        for anchor, path in ((self.host.paths.state, directory(self.host, identifier)),
+                             (self.host.paths.state, pending),
+                             (self.host.paths.p("/run"), self.host.paths.p(RUNTIME_PINS) / OPERATION_PINS / identifier),
+                             (self.host.paths.p("/run"), self.runtime / "operation-pins-removing" / identifier)):
+            mount = checked_mount_path(self.host, anchor, path)
+            if _mode(path) is not None:
+                _check_contents(path, mount)
+        checked_mount_path(self.host, self.host.paths.p("/run"), self.runtime / "selection.lock", "file")
+        for family in ("operations", "cleanup"):
+            checked_mount_path(self.host, self.host.paths.state, self.durable / family / (identifier + ".json"), "file")
+
+    def _finish_trail(self, entry, pending, item=None):
         from operations import staging
         import rollback_archive
-        self._remove_tree(self.runtime / "operation-pins-removing" / pending.name)
+        pin = self.runtime / "operation-pins-removing" / pending.name
         binding = rollback_archive.binding_at(self.host, pending)
-        if binding is None:
+        if binding is None and pending.parent != self.retiring_rollbacks:
+            self._remove_tree(pin)
             self._remove_tree(staging(self.host, entry, pending.name))
-        else:
-            rollback_archive.scratch(self.host, entry, binding, trail=pending, dispose=True)
-        self._remove_tree(pending)
+            self._remove_tree(pending)
+            return False
+        self._check_bound_retirement(entry, pending.name, pending)
+        active_pins = self.host.paths.p(RUNTIME_PINS) / OPERATION_PINS
+        operation_records = [self.durable / family / (pending.name + ".json") for family in ("operations", "cleanup")]
+        require(_mode(active_pins / pending.name) is None, "admission_obstructed", "The operation pin is still active.")
+        if binding is None:
+            require(all(_mode(path) is None for path in (*operation_records, pin, staging(self.host, entry, pending.name))),
+                    "admission_obstructed", "Bound retirement lost its binding before disposal.")
+            # Only an empty trail can survive the final binding unlink. rmdir
+            # refuses unexpected contents and never descends into them.
+            pending.rmdir()
+            _fsync_directory(pending.parent)
+            return True
+        if item is None:
+            require(all(_mode(path) is None for path in operation_records), "admission_obstructed",
+                    "Bound retirement is waiting for its operation records.")
+        # Finish any interrupted rename before forgetting its ownership evidence.
+        from operations import root
+        _fsync_directory(root(self.host))
+        _fsync_directory(pending.parent)
+        if active_pins.is_dir():
+            _fsync_directory(active_pins)
+        rollback_archive.scratch(self.host, entry, binding, trail=pending, dispose=True)
+        self._remove_tree(pin)
+        if pin.parent.is_dir():
+            _fsync_directory(pin.parent)
+        for child in pending.iterdir():
+            if child.name == rollback_archive.RECORD:
+                continue
+            if child.is_dir():
+                self._remove_tree(child)
+            else:
+                self._unlink_record(child)
+        if item is not None:
+            self._remove_operation_records(item)
+        for path in operation_records:
+            require(_mode(path) is None, "admission_obstructed", "Operation record disposal is unfinished.")
+            if path.parent.is_dir():
+                _fsync_directory(path.parent)
+        _fsync_directory(pending)
+        self._unlink_record(pending / rollback_archive.RECORD)
+        pending.rmdir()
+        _fsync_directory(pending.parent)
+        return True
+
+    def _remove_operation_records(self, item):
+        with self._lock():
+            if item.owner:
+                self._unlink_record(self.durable / "cleanup" / (item.identifier + ".json"))
+            if item.journal:
+                self._unlink_record(self.durable / "operations" / (item.identifier + ".json"))
 
     def _remove_operation(self, entry, item):
         from operations import directory, staging
         identifier = item.identifier
-        pending = self.retiring_trails / identifier
+        retiring = (self.retiring_trails / identifier, self.retiring_rollbacks / identifier)
         trail = directory(self.host, identifier)
         local = False
         if _mode(trail) is not None:
@@ -945,26 +1022,30 @@ class AdmissionStore:
             owner = self.trail_instance(entry, identifier, trail)
             require(owner is not None, "admission_journal", "An operation trail has unknown ownership.")
             local = owner == self.instance_id
-        if _mode(pending) is not None:
-            self._finish_trail(entry, pending)
+        if _mode(retiring[1]) is not None:
+            require(_mode(retiring[0]) is None and _mode(trail) is None, "admission_obstructed",
+                    "Another trail obstructs bound retirement.")
+        bound = False
+        for pending in retiring:
+            if _mode(pending) is not None:
+                bound = self._finish_trail(entry, pending, item) or bound
         if local:
+            parent = self._retirement_parent(entry, trail)
             pin = self.host.paths.p(RUNTIME_PINS) / OPERATION_PINS / identifier
             if _mode(pin) is not None:
                 rename_for_removal(self.host, pin, self.runtime / "operation-pins-removing")
-            pending = rename_for_removal(self.host, trail, self.retiring_trails)
-            self._finish_trail(entry, pending)
-        require(_mode(self.retiring_trails / identifier) is None, "admission_obstructed", "Trail removal is unfinished.")
+            pending = rename_for_removal(self.host, trail, parent)
+            bound = self._finish_trail(entry, pending, item) or bound
+        require(all(_mode(path) is None for path in retiring), "admission_obstructed", "Trail removal is unfinished.")
         # A pin without its trail has no proven owner. Only local records may be removed.
-        self._remove_tree(staging(self.host, entry, identifier))
-        with self._lock():
-            if item.owner:
-                self._unlink_record(self.durable / "cleanup" / (identifier + ".json"))
-            if item.journal:
-                self._unlink_record(self.durable / "operations" / (identifier + ".json"))
+        if not bound:
+            self._remove_tree(staging(self.host, entry, identifier))
+            self._remove_operation_records(item)
 
     def _remove_review(self, entry, identifier):
         from operations import directory
-        pending = rename_for_removal(self.host, directory(self.host, identifier), self.retiring_trails)
+        trail = directory(self.host, identifier)
+        pending = rename_for_removal(self.host, trail, self._retirement_parent(entry, trail))
         self._finish_trail(entry, pending)
 
     def _remove_intent(self, item):
@@ -978,7 +1059,7 @@ class AdmissionStore:
         trail = directory(self.host, identifier)
         paths = [(stage, "directory")]
         if operation:
-            paths.extend((path, "directory") for path in (self.retiring_trails / identifier,
+            paths.extend((path, "directory") for path in (self.retiring_trails / identifier, self.retiring_rollbacks / identifier,
                          self.runtime / "operation-pins-removing" / identifier))
         if _mode(trail) is not None:
             protected_path(self.host, trail, "directory")
@@ -1089,7 +1170,7 @@ class AdmissionStore:
         from operations import staging
         budget = self._pass
         attempted = self._compact_operations(entry, records, fold)
-        for pending in self._uuid_directories(self.retiring_trails):
+        for pending in self._uuid_directories(self.retiring_trails) + self._uuid_directories(self.retiring_rollbacks):
             budget.checkpoint()
             if pending.name in attempted:
                 continue

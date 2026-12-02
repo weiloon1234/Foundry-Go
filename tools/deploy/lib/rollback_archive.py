@@ -11,7 +11,7 @@ import operations
 import release
 import release_publication
 from contracts import (DeployError, atomic_json, canonical_digest, contract_digest, contract_uuid,
-                       is_feature, require)
+                       is_feature, open_directory, require)
 
 RECORD = "rollback-archive.json"
 SCRATCH = "rollback-scratch.json"
@@ -71,8 +71,9 @@ def guard(host, entry, operation, action, *, registry, target=None, expected_cur
     retiring = admission.protected_path(host, retiring_operation_trails(host), "directory")
     if admission._mode(retiring) is not None:
         for instance_id in registry["instances"]:
-            retired = retiring / instance_id / operation
-            identity(admission._mode(admission.protected_path(host, retired, "directory")) is None)
+            store = admission.AdmissionStore(host, instance_id)
+            identity(admission._mode(store.retiring_rollbacks / operation) is None)
+            identity(binding_at(host, store.retiring_trails / operation) is None)
     binding = binding_at(host, trail)
     if binding is not None:
         identity((binding.host_id, binding.project_id, binding.instance_id, binding.operation_id,
@@ -85,21 +86,18 @@ def guard(host, entry, operation, action, *, registry, target=None, expected_cur
     return binding
 
 
-def check_claims(host, registry, entry, operation, *, fresh):
+def check_fresh_claim(host, registry, operation):
     """Exact UUID lookups only. Compaction must not erase a conflicting claim first."""
     trail = operations.directory(host, operation)
     for candidate in registry["instances"].values():
         store = admission.AdmissionStore(host, candidate["profile"]["instance_id"])
         identity(admission._mode(admission.protected_path(host, store.retiring_trails / operation, "directory")) is None)
-        if not fresh and store.instance_id == entry["profile"]["instance_id"]:
-            continue
         for path, kind in ((store.durable / "cleanup" / (operation + ".json"), "file"),
                            (store.durable / "operations" / (operation + ".json"), "file"),
                            (operations.staging(host, candidate, operation), "directory")):
             identity(admission._mode(admission.protected_path(host, path, kind)) is None)
         identity(not release.operation_record_exists(host, candidate, operation))
-    if fresh:
-        identity(admission._mode(admission.protected_path(host, trail, "directory")) is None)
+    identity(admission._mode(admission.protected_path(host, trail, "directory")) is None)
 
 
 def check_bound_trail(host, entry, binding):
@@ -133,18 +131,20 @@ def require_no_executor(host, entry, operation):
     identity(not release.operation_record_exists(host, entry, operation))
 
 
-def reserve(host, registry, entry, operation, target, expected_current, archive, checksum):
+def reserve(host, registry, entry, operation, target, expected_current, archive, checksum, *, snapshot=None):
     """The review owner holds both locks. Validate the header before publishing the binding."""
     from feature_plan import retained_release
     require(is_feature(entry) and release.valid_version(target) and release.valid_version(expected_current)
             and release.current_version(host, entry) == expected_current, "stale_current",
             "Review an explicit rollback target against the current release.")
     binding = guard(host, entry, operation, "rollback", registry=registry, target=target, expected_current=expected_current, checksum=checksum)
-    check_claims(host, registry, entry, operation, fresh=binding is None)
+    staging_mount(host, entry, operation)
+    if binding is None:
+        check_fresh_claim(host, registry, operation)
     require_no_executor(host, entry, operation)
     saved = release.indexed_declaration(host, entry, target)
     manifest = release.unpack_archive(host, Path(archive), None, entry, checksum,
-        historical=(target, saved["manifest_sha256"]), reviewed=True)
+        historical=(target, saved["manifest_sha256"]), reviewed=True, snapshot=snapshot)
     if binding is None:
         try:
             retained_release(host, entry, target)
@@ -174,12 +174,18 @@ def _mount(path, info):
         return info.st_dev
     fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
     try:
-        with open(f"/proc/self/fdinfo/{fd}", encoding="ascii") as stream:
-            for line in stream:
-                if line.startswith("mnt_id:"):
-                    return int(line.split()[1])
+        return _descriptor_mount(fd)
     finally:
         os.close(fd)
+
+
+def _descriptor_mount(fd):
+    if sys.platform != "linux":
+        return os.fstat(fd).st_dev
+    with open(f"/proc/self/fdinfo/{fd}", encoding="ascii") as stream:
+        for line in stream:
+            if line.startswith("mnt_id:"):
+                return int(line.split()[1])
     raise DeployError("operation_identity", "Cannot establish the rollback staging mount.")
 
 
@@ -198,6 +204,49 @@ def _check_contents(root, expected_mount):
             identity((stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)) and _mount(path, info) == expected_mount)
 
 
+def checked_mount_path(host, anchor, path, kind="directory"):
+    """Check even existing intermediate components before a missing child is created."""
+    admission.protected_path(host, path, kind)
+    mount = _mount(anchor, anchor.lstat())
+    parent = anchor
+    for name in path.relative_to(anchor).parts:
+        parent /= name
+        try:
+            info = parent.lstat()
+        except FileNotFoundError:
+            break
+        identity(_mount(parent, info) == mount)
+    return mount
+
+
+def staging_mount(host, entry, operation):
+    base = host.paths.opt(entry["name"])
+    releases = admission.protected_path(host, base / "releases", "directory")
+    mount = checked_mount_path(host, base, operations.staging(host, entry, operation))
+    identity(_mount(releases, releases.lstat()) == mount)
+    return mount
+
+
+def _create_scratch(stage, root, mount):
+    def verified(fd):
+        info = os.fstat(fd)
+        identity(info.st_uid == os.geteuid() and not info.st_mode & 0o022 and _descriptor_mount(fd) == mount)
+
+    with open_directory(stage.parent.parent) as instance:
+        verified(instance)
+        if admission._mode(stage.parent) is None:
+            os.mkdir(stage.parent.name, 0o700, dir_fd=instance)
+            os.fsync(instance)
+        with open_directory(stage.parent.name, dir_fd=instance) as parent:
+            verified(parent)
+            os.mkdir(stage.name, 0o700, dir_fd=parent)
+            os.fsync(parent)
+            with open_directory(stage.name, dir_fd=parent) as directory:
+                verified(directory)
+                os.mkdir(root.name, 0o700, dir_fd=directory)
+                os.fsync(directory)
+
+
 def scratch(host, entry, binding, *, trail=None, dispose=False):
     """Reset the exclusive child only after proving both directory identities and the mount."""
     operation = binding.operation_id
@@ -209,24 +258,20 @@ def scratch(host, entry, binding, *, trail=None, dispose=False):
     if not dispose:
         require_no_executor(host, entry, operation)
     stage = admission.protected_path(host, operations.staging(host, entry, operation), "directory")
+    mount = staging_mount(host, entry, operation)
     root = stage / binding.scratch_id
     receipt = trail / SCRATCH
     owned = private_record(host, receipt, lambda v: v) if admission._mode(receipt) is not None else None
     if admission._mode(stage) is None:
         if dispose:
+            if stage.parent.is_dir():
+                admission._fsync_directory(stage.parent)
             return
         identity(owned is None)
-        admission.protected_directory(host, stage.parent, 0o700)
-        stage.mkdir(mode=0o700)
-        admission._fsync_directory(stage.parent)
-        root.mkdir(mode=0o700)
-        admission._fsync_directory(stage)
+        _create_scratch(stage, root, mount)
         owned = {"scratch_id": binding.scratch_id, "stage": _inode(stage), "root": _inode(root)}
         atomic_json(receipt, owned, mode=0o600)
     identity(owned is not None and owned["scratch_id"] == binding.scratch_id and owned["stage"] == _inode(stage))
-    mount = _mount(stage.parent, stage.parent.lstat())
-    releases = admission.protected_path(host, host.paths.opt(entry["name"]) / "releases", "directory")
-    identity(_mount(stage, stage.lstat()) == mount == _mount(releases, releases.lstat()))
     admission.protected_path(host, root, "directory")
     with os.scandir(stage) as listing:
         identity(all(child.name == binding.scratch_id for child in listing))
@@ -256,10 +301,11 @@ def lookup(host, registry, entry, project, operation, target, expected_current, 
     import feature_lifecycle
     trail = operations.directory(host, operation)
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
-    check_claims(host, registry, entry, operation, fresh=False)
+    if upload:
+        staging_mount(host, entry, operation)
     feature_lifecycle.refuse_replayed_operation(host, entry, operation)
     if upload and binding is None:
-        check_claims(host, registry, entry, operation, fresh=True)
+        check_fresh_claim(host, registry, operation)
     cached = admission._mode(trail / "release-plan.json") is not None
     legacy_review = binding is None and cached and not upload and admission._mode(trail / "prepared-release.json") is None
     if admission._mode(trail / "request.json") is not None:

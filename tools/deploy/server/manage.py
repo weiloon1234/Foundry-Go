@@ -101,14 +101,21 @@ def execute(host, action, request):
         finally:
             del host.secrets
     if action == "sync":
-        with host.lock("host", capacity_transition=True), host.lock(profile["instance_id"]):
+        strict = request.get("rollback_observation") is True
+        with ExitStack() as locks:
+            if strict:
+                locks.enter_context(host.lock("host", capacity_transition=True))
+                locks.enter_context(host.lock(profile["instance_id"]))
             registry = host.read_registry()
             require(registry["host_id"] == profile["host"]["host_id"], "host_mismatch", "Host binding differs.")
             entry = registry["instances"].get(profile["instance_id"])
             require(entry is not None and entry["project_id"] == project["id"], "identity_mismatch", "Unknown project/instance UUID.")
-            state = host.load_state(entry)
-            return {"profile": entry["profile"], "topology": entry["topology"], "is_feature": is_feature(entry),
-                    "current": release.current_version(host, entry), "previous": (state["previous"] or {}).get("version")}
+            result = {"profile": entry["profile"], "topology": entry["topology"]}
+            if strict:
+                state = host.load_state(entry)
+                result.update(is_feature=is_feature(entry), current=release.current_version(host, entry),
+                              previous=(state["previous"] or {}).get("version"))
+            return result
     _, entry = host.require_identity(project, profile)
     if action == "release-plan" and ("target" in request or "expected_current" in request):
         from contracts import contract_digest

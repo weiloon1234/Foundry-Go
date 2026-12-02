@@ -39,6 +39,7 @@ REHEARSAL_FILES = frozenset({
 })
 
 # Required inventory for supported tool bundles.
+ARCHIVE_FILES = frozenset({"lib/release_publication.py", "lib/rollback_archive.py", "lib/rollback_import.py", "lib/payload_inventory.py"})
 REQUIRED_FILES = frozenset({
     'lib/admission.py',
     'lib/artifacts.py',
@@ -105,7 +106,7 @@ REQUIRED_FILES = frozenset({
     'server/templates/nginx-upgrade.conf',
     'server/templates/nginx-upload.conf',
     'server/templates/redis-server@foundry.service',
-}) | REHEARSAL_FILES
+}) | REHEARSAL_FILES | ARCHIVE_FILES
 
 
 def _hash(value: object) -> str:
@@ -132,7 +133,8 @@ def _inventory(tools_dir: Path) -> tuple[Path, list[Path], list[dict]]:
     source = check_path(Path(tools_dir), "directory")
     files = sorted([source / "protocol.json", *source.glob("lib/*.py"), *source.glob("lib/*.json"),
                     *source.glob("server/*.py"), *source.glob("server/templates/*")])
-    check_upgrade_generation(protocol(source))
+    metadata = protocol(source)
+    check_upgrade_generation(metadata)
     files = sorted([*files, *(source / name for name in REHEARSAL_FILES)])
     require(len(files) <= 512, "tools_too_large", "The tool bundle has too many files.")
     inventory, total = [], 0
@@ -145,7 +147,8 @@ def _inventory(tools_dir: Path) -> tuple[Path, list[Path], list[dict]]:
                 "tools_too_large", "The tool bundle exceeds its size limit.")
         inventory.append({"path": path.relative_to(source).as_posix(), "size": size, "mode": 0o644,
                           "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
-    require(REQUIRED_FILES <= {item["path"] for item in inventory},
+    required = REQUIRED_FILES if metadata["generation"] >= ROLLBACK_ARCHIVE_GENERATION else REQUIRED_FILES - ARCHIVE_FILES
+    require(required <= {item["path"] for item in inventory},
             "tools_incomplete", "The tool bundle is incomplete.")
     return source, files, inventory
 

@@ -102,11 +102,9 @@ release without a persisted declaration refuses with `rollback_declaration_missi
 current release can reconstruct it. Missing or mismatched declarations refuse
 before stopping services.
 
-Feature rollback can review any retained target with its recorded declaration and published artifact
-trees, including after its last launch record has been cleaned. Review verifies each tree against
-the target's member inventory. If review returns `rollback_artifacts_required`, upload the
-original archive to recreate an absent tree. If a member could not be read, check access and
-retry. An administrator must restore a publication that failed content verification.
+Feature rollback can review a published target after its last launch record has
+been cleaned. See the [rollback refusal table](deployment-releases.md#rollback-refusals)
+for when the workstation supplies an archive and when a surviving object needs repair.
 
 Application configuration changes use the application's `config:inspect` and
 `config:check`, including private file aliases, storage validation and Redis grant

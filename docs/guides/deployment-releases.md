@@ -148,12 +148,20 @@ an identical embedded manifest and matching members is accepted on a fresh revie
 Once an upload is bound to a UUID, retries must supply the same bytes. The host
 verifies the archive and all surviving peers before publishing a missing object.
 A reviewed-only release qualifies if it was published. An identity index alone
-cannot authorize restoration. For `rollback_declaration_missing`, deploy a current release. For `rollback_artifacts_required`, have the
-administrator check access and restore the verified peer. An index without proof of publication gets
-`rollback_publication_unproved`. A missing managed releases directory gets
-`rollback_release_directory`. A mismatched target manifest or publication record
-gets `release_conflict`. A stale expected current refuses before withdrawal. If maintenance needs reconciliation, run
-`ACTION=status`, inspect the result, then request a fresh review.
+cannot authorize restoration.
+
+#### Rollback refusals
+
+| Host response | Operator action |
+| --- | --- |
+| `rollback_payload_absent` | Supply the indicated version's archive and manifest at the exact workstation path. The CLI handles the upload. |
+| `rollback_declaration_missing` | Deploy a current release with a recorded declaration. |
+| `rollback_artifacts_required` | Have the administrator check access and restore the verified surviving peer. |
+| `rollback_publication_unproved` | Verify the original publication evidence. The index alone cannot authorize an upload. |
+| `rollback_release_directory` | Inspect the missing managed releases directory on the host. |
+| `release_conflict` | Inspect the target manifest, declaration and publication record for disagreement. |
+| `stale_current` | Review the live selection and confirm a fresh rollback against it. |
+| `maintenance_changed` | Run `ACTION=status`, inspect the result, then request a fresh review. |
 
 Confirm the reviewed rollback once. The CLI prints its operation UUID and saves
 the intent in `.deploy/operations/`. After a lost response, retry with
@@ -172,9 +180,11 @@ Rolling back code leaves applied database migrations in place.
 
 Ordinary feature deploy review records publication after verifying the release
 and syncing its parent. Replacement `recover-apply` does the same with the
-replacement's identity and saved effective placement. If only the evidence write
-fails, the command can succeed with a warning. A verified review can backfill the
-record. Forward deploy still runs its usual migrations and seeds, and
+replacement's identity and saved effective placement. If the host cannot read, write
+or sync the evidence after verifying publication, the command succeeds and the host
+emits a redacted warning. A generation-20 workstation filters out that warning.
+Conflicting or unsafely owned evidence refuses review. A verified review can backfill
+the record. Forward deploy still runs its usual migrations and seeds, and
 reactivation of a previously selected release keeps its existing behavior.
 Recovery still needs its matching release archive and the same backup contents.
 

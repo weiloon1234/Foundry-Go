@@ -53,9 +53,8 @@ def record(host, entry, manifest, *, best_effort=False):
     """Caller holds both locks and has verified publication and synced the release parent."""
     record_path = path(host, entry, manifest["version"])
     expected = document(entry, manifest["version"], canonical_digest(manifest))
-    exists = _existing(host, record_path, expected)
     try:
-        if not exists:
+        if not _existing(host, record_path, expected):
             admission.protected_directory(host, record_path.parent, 0o700)
             atomic_json(record_path, expected, mode=0o600)
         _sync_evidence(record_path)
