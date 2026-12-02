@@ -1,7 +1,19 @@
 # Changelog
 
-## Unreleased
+## v0.62.0 — 2026-12-02
 
+- Upgrade notes. (1) Apply the host tools before the first deploy on this pin (`ACTION=tools-plan`, then
+  `ACTION=tools-apply`): the tool generation stays 20 and the bundle changes; on an instance with custom
+  services or host capabilities this order is required. (2) The deployment guide is split: an application
+  document that names `deployment#recipe-storage-probe` writes `deployment-storage#recipe-storage-probe`
+  (the full anchor map is the last entry of this release); `deployment-releases#recipe-upgrade-tools` is the
+  tool upgrade recipe. (3) The tooling floor is generation 20 for hosts and clients. (4) On an instance with
+  custom services or host capabilities: a request's file input (`_FILE` value, service-secret alias, release
+  archive) that lies inside a directory the history cleanup manages, or that is spelled with `//` or
+  non-normalised components, is refused before anything is staged; an operation id whose records were
+  cleaned up is refused with `operation_identity` (use a new operation UUID); rollback by review needs the
+  target release's published artifact trees and no longer a saved launch. (5) `ACTION=validate` prints no
+  `Minimum deploy-tool generation` line and its JSON has no `minimum_generation` fields.
 - Feature deployment requests reclaim unreferenced private intents, runtime resolutions and their
   environment and admission files. Status and root reports show the retained and reclaimable counts.
   Rollback review verifies the retained release's published artifacts independently of launch history.
