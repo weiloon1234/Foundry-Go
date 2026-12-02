@@ -146,6 +146,9 @@ Restarting nginx leaves the per-instance coordinator and opener alone. The share
 pre-nginx prerequisite leaves the entire instance route directory untouched when
 its reference record names the current boot. This also preserves staging residue
 and invalid route files. With a missing or prior-boot record it initializes closed.
+An opening that nginx rejects restores the route files it replaced. An opener
+process killed between writing a route and validating it can leave a file nginx
+rejects; route files live under `/run`, so a reboot clears them.
 
 Selective secret rotations preserve unchanged
 units and their exposure. Boot coordinators validate their per-role generation and
