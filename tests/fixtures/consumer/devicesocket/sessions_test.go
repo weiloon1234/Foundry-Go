@@ -177,7 +177,6 @@ func (f *workerTest) revoked(p *hostkit.Peer, c wire.Challenge) {
 }
 
 func TestRejectionsDeliverDeclaredFinal(t *testing.T) {
-	f := newWorkerTest(t, time.Now().Add(time.Hour), nil)
 	for _, tt := range []struct {
 		name, raw string
 		want      wire.ErrorCode
@@ -190,81 +189,83 @@ func TestRejectionsDeliverDeclaredFinal(t *testing.T) {
 		{"bad-report", `{"type":"worker.report","body":"?","signature":""}`, wire.InvalidReport, 1008},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			sub := *f
-			sub.t = t
-			p, _ := sub.login()
-			if err := p.SendText(t.Context(), []byte(tt.raw)); err != nil {
-				t.Fatal(err)
-			}
-			sub.denial(p, tt.want, tt.status)
+			synctest.Test(t, func(t *testing.T) {
+				f := newWorkerTest(t, time.Now().Add(time.Hour), nil)
+				p, _ := f.login()
+				if err := p.SendText(t.Context(), []byte(tt.raw)); err != nil {
+					t.Fatal(err)
+				}
+				f.denial(p, tt.want, tt.status)
+			})
 		})
 	}
 }
 
 func TestReplacementAndReceiptDeduplication(t *testing.T) {
-	f := newWorkerTest(t, time.Now().Add(time.Hour), nil)
-	old, c1 := f.login()
-	f.w.mu.Lock()
-	key := f.w.rows["worker"].current.key
-	reply := Reply(f.w.rows["worker"].current.socket.Send)
-	f.w.mu.Unlock()
-	wait, release := make(chan struct{}), make(chan struct{})
-	got := make(chan error, 1)
-	frame, err := wire.WorkerFrameFromResult(wire.SignedBody{Signature: f.sign([]byte("worker/result\n" + c1.Connection + "\n"))})
-	if err != nil {
-		t.Fatal(err)
-	}
-	go func() {
-		_, err := f.w.handle(t.Context(), key, frame, func(ctx context.Context, msg wire.CoordinatorFrame) error {
-			close(wait)
-			<-release
-			return reply(ctx, msg)
-		})
-		got <- err
-	}()
-	<-wait
-	next, c2 := f.login()
-	f.denial(old, wire.Superseded, int(supersededClose))
-	close(release)
-	if err := <-got; !errors.Is(err, fault.Closed) {
-		t.Fatal("delayed reply reached a successor", err)
-	}
-	if c1.Connection == c2.Connection {
-		t.Fatal("connection identity reused")
-	}
-	if err := f.w.Offer(t.Context(), "worker", "pick"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.w.Offer(t.Context(), "worker", "pack"); err == nil {
-		t.Fatal("second outstanding job admitted")
-	}
-	if msg, ok := f.frame(next).Offer(); !ok || msg.ID != "pick" {
-		t.Fatal("wrong work assignment")
-	}
-	receipt, err := wire.WorkerFrameFromReceipt(wire.Receipt{ID: "pick", Signature: f.sign([]byte("work/receipt\n" + c2.Connection + "\npick"))})
-	var saved wire.Receipt
-	for i := range 2 {
-		f.send(next, receipt, err)
-		msg, ok := f.frame(next).Confirm()
-		if !ok || msg.ID != "pick" || !verify(f.coordinator, []byte("work/confirm\nworker\npick"), msg.Signature) || i == 1 && msg != saved {
-			t.Fatal("receipt lost its signed confirmation")
+	synctest.Test(t, func(t *testing.T) {
+		f := newWorkerTest(t, time.Now().Add(time.Hour), nil)
+		old, c1 := f.login()
+		f.w.mu.Lock()
+		key := f.w.rows["worker"].current.key
+		reply := Reply(f.w.rows["worker"].current.socket.Send)
+		f.w.mu.Unlock()
+		wait, release := make(chan struct{}), make(chan struct{})
+		got := make(chan error, 1)
+		frame, err := wire.WorkerFrameFromResult(wire.SignedBody{Signature: f.sign([]byte("worker/result\n" + c1.Connection + "\n"))})
+		if err != nil {
+			t.Fatal(err)
 		}
-		saved = msg
-	}
-	f.w.mu.Lock()
-	count := f.w.rows["worker"].completed
-	f.w.mu.Unlock()
-	if count != 1 {
-		t.Fatal("duplicate receipt repeated the business effect", count)
-	}
-	if err := f.w.Offer(t.Context(), "worker", "pick"); err == nil {
-		t.Fatal("completed work offered again")
-	}
-	if err := f.w.Revoke("worker"); err != nil {
-		t.Fatal(err)
-	}
-	f.revoked(next, c2)
-
+		go func() {
+			_, err := f.w.handle(t.Context(), key, frame, func(ctx context.Context, msg wire.CoordinatorFrame) error {
+				close(wait)
+				<-release
+				return reply(ctx, msg)
+			})
+			got <- err
+		}()
+		<-wait
+		next, c2 := f.login()
+		f.denial(old, wire.Superseded, int(supersededClose))
+		close(release)
+		if err := <-got; !errors.Is(err, fault.Closed) {
+			t.Fatal("delayed reply reached a successor", err)
+		}
+		if c1.Connection == c2.Connection {
+			t.Fatal("connection identity reused")
+		}
+		if err := f.w.Offer(t.Context(), "worker", "pick"); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.w.Offer(t.Context(), "worker", "pack"); err == nil {
+			t.Fatal("second outstanding job admitted")
+		}
+		if msg, ok := f.frame(next).Offer(); !ok || msg.ID != "pick" {
+			t.Fatal("wrong work assignment")
+		}
+		receipt, err := wire.WorkerFrameFromReceipt(wire.Receipt{ID: "pick", Signature: f.sign([]byte("work/receipt\n" + c2.Connection + "\npick"))})
+		var saved wire.Receipt
+		for i := range 2 {
+			f.send(next, receipt, err)
+			msg, ok := f.frame(next).Confirm()
+			if !ok || msg.ID != "pick" || !verify(f.coordinator, []byte("work/confirm\nworker\npick"), msg.Signature) || i == 1 && msg != saved {
+				t.Fatal("receipt lost its signed confirmation")
+			}
+			saved = msg
+		}
+		f.w.mu.Lock()
+		count := f.w.rows["worker"].completed
+		f.w.mu.Unlock()
+		if count != 1 {
+			t.Fatal("duplicate receipt repeated the business effect", count)
+		}
+		if err := f.w.Offer(t.Context(), "worker", "pick"); err == nil {
+			t.Fatal("completed work offered again")
+		}
+		if err := f.w.Revoke("worker"); err != nil {
+			t.Fatal(err)
+		}
+		f.revoked(next, c2)
+	})
 }
 
 type pausedAcceptance struct {
@@ -282,49 +283,53 @@ func (p pausedAcceptance) Send(ctx context.Context, f wire.CoordinatorFrame) err
 }
 
 func TestRevokeBetweenAcceptanceAndPublication(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	f := newWorkerTest(t, time.Now().Add(time.Hour), func(c Socket) Socket { return pausedAcceptance{c, entered, release} })
-	p, ch := f.dial()
-	if _, ok := f.frame(p).Accepted(); !ok {
-		t.Fatal("acceptance was not queued")
-	}
-	<-entered
-	other, _ := f.dial()
-	f.denial(other, wire.TemporarilyUnavailable, 1008)
-	if err := f.w.Revoke("worker"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.w.Reapprove("worker"); err != nil {
-		t.Fatal(err)
-	}
-	close(release)
-	f.revoked(p, ch)
-	if err := f.w.Offer(t.Context(), "worker", "pick"); err == nil {
-		t.Fatal("withdrawn pending installation published after reapproval")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		f := newWorkerTest(t, time.Now().Add(time.Hour), func(c Socket) Socket { return pausedAcceptance{c, entered, release} })
+		p, ch := f.dial()
+		if _, ok := f.frame(p).Accepted(); !ok {
+			t.Fatal("acceptance was not queued")
+		}
+		<-entered
+		other, _ := f.dial()
+		f.denial(other, wire.TemporarilyUnavailable, 1008)
+		if err := f.w.Revoke("worker"); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.w.Reapprove("worker"); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		f.revoked(p, ch)
+		if err := f.w.Offer(t.Context(), "worker", "pick"); err == nil {
+			t.Fatal("withdrawn pending installation published after reapproval")
+		}
+	})
 }
 
 func TestRevisionChangesBeforeReservation(t *testing.T) {
-	f := newWorkerTest(t, time.Now().Add(time.Hour), nil)
-	ch := fetchChallenge(t, f.router, "lab-42")
-	headers := signedHeaders(t, f.connect, "lab-42", ch)
-	var sig ProofSignature
-	if err := sig.UnmarshalText([]byte(headers.Get("X-Worker-Signature"))); err != nil {
-		t.Fatal(err)
-	}
-	g, err := f.w.Admit(t.Context(), WorkerHeaders{"lab-42", ChallengeID(ch.Challenge), sig})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.w.Revoke("worker"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.w.Reapprove("worker"); err != nil {
-		t.Fatal(err)
-	}
-	if p, code := f.w.reserve(g, nil); p != nil || code != wire.ApprovalChanged {
-		t.Fatal("stale verified revision reserved a session")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := newWorkerTest(t, time.Now().Add(time.Hour), nil)
+		ch := fetchChallenge(t, f.router, "lab-42")
+		headers := signedHeaders(t, f.connect, "lab-42", ch)
+		var sig ProofSignature
+		if err := sig.UnmarshalText([]byte(headers.Get("X-Worker-Signature"))); err != nil {
+			t.Fatal(err)
+		}
+		g, err := f.w.Admit(t.Context(), WorkerHeaders{"lab-42", ChallengeID(ch.Challenge), sig})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.w.Revoke("worker"); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.w.Reapprove("worker"); err != nil {
+			t.Fatal(err)
+		}
+		if p, code := f.w.reserve(g, nil); p != nil || code != wire.ApprovalChanged {
+			t.Fatal("stale verified revision reserved a session")
+		}
+	})
 }
 
 func TestSessionExpiresAtGrantCutoff(t *testing.T) {
@@ -613,45 +618,49 @@ func (s beforeAcceptance) Send(ctx context.Context, frame wire.CoordinatorFrame)
 }
 
 func TestRevokedBeforeAcceptanceCommit(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	f := newWorkerTest(t, time.Now().Add(time.Hour), func(c Socket) Socket { return beforeAcceptance{c, entered, release} })
-	p, ch := f.dial()
-	<-entered
-	if err := f.w.Revoke("worker"); err != nil {
-		t.Fatal(err)
-	}
-	close(release)
-	f.revoked(p, ch)
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		f := newWorkerTest(t, time.Now().Add(time.Hour), func(c Socket) Socket { return beforeAcceptance{c, entered, release} })
+		p, ch := f.dial()
+		<-entered
+		if err := f.w.Revoke("worker"); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		f.revoked(p, ch)
+	})
 }
 
 func TestEnrollmentRequiresEncodableCredential(t *testing.T) {
-	public, signer, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	connect, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	row := Enrollment{Worker: "worker", Public: public, ConnectKey: &connect.PublicKey, Expires: time.Now().Add(time.Hour)}
-	for _, id := range []CredentialID{" lab-42 ", "café", "lab\n42", CredentialID(strings.Repeat("x", h.DefaultEndpointLimits().Headers.FieldBytes+1))} {
-		row.Credential = id
-		if w, err := NewWorkers(signer, []Enrollment{row}, nil); err == nil || w != nil {
-			t.Fatal("enrolled a credential the client cannot send")
+	synctest.Test(t, func(t *testing.T) {
+		public, signer, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	row.Credential = "lab-42"
-	w, err := NewWorkers(signer, []Enrollment{row}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	challenge, err := w.issue(row.Credential)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := signedHeaders(t, connect, row.Credential, challenge).Get("X-Worker-Credential"); got != string(row.Credential) {
-		t.Fatalf("encoded credential = %q", got)
-	}
+		connect, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := Enrollment{Worker: "worker", Public: public, ConnectKey: &connect.PublicKey, Expires: time.Now().Add(time.Hour)}
+		for _, id := range []CredentialID{" lab-42 ", "café", "lab\n42", CredentialID(strings.Repeat("x", h.DefaultEndpointLimits().Headers.FieldBytes+1))} {
+			row.Credential = id
+			if w, err := NewWorkers(signer, []Enrollment{row}, nil); err == nil || w != nil {
+				t.Fatal("enrolled a credential the client cannot send")
+			}
+		}
+		row.Credential = "lab-42"
+		w, err := NewWorkers(signer, []Enrollment{row}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		challenge, err := w.issue(row.Credential)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := signedHeaders(t, connect, row.Credential, challenge).Get("X-Worker-Credential"); got != string(row.Credential) {
+			t.Fatalf("encoded credential = %q", got)
+		}
+	})
 }
 
 func TestChallengeConsumeHasOneWinner(t *testing.T) {

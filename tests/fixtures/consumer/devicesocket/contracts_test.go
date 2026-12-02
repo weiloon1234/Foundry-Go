@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"foundry.test/consumer/devicesocket"
@@ -109,49 +110,51 @@ func TestDeclarationValueChecks(t *testing.T) {
 }
 
 func TestInvalidCloseValuesLeaveSocketOpen(t *testing.T) {
-	result := make(chan error, 1)
-	route := h.DefineRoute(h.RouteSpec{ID: "workers.connect", Method: h.GET, Access: h.Public}, h.StaticPath("/workers/connect"))
-	final, _ := wire.CoordinatorFrameFromError(wire.ErrorFrame{Code: wire.InvalidMessage})
-	router, err := h.NewRouter(h.HandlePlainWebSocket(route, guestAdmission(), plain.DefaultLimits(), wire.WorkerFrameJSON(), wire.CoordinatorFrameJSON(), final, func(_ context.Context, _ h.NoQuery, c devicesocket.Socket) error {
-		if _, exposed := c.(interface{ Release() }); exposed {
-			result <- errors.New("session exposes listener ownership")
-			return nil
-		}
-		for _, err := range []error{
-			c.Close(plain.CloseCode(1001), ""), c.Close(plain.NormalClosure, strings.Repeat("x", 124)),
-			c.Close(plain.NormalClosure, string([]byte{0xff})), c.CloseWith(wire.CoordinatorFrame{}, plain.CloseCode(0)),
-		} {
-			if !errors.Is(err, fault.Invalid) {
-				result <- errors.New("invalid close status or reason accepted")
+	synctest.Test(t, func(t *testing.T) {
+		result := make(chan error, 1)
+		route := h.DefineRoute(h.RouteSpec{ID: "workers.connect", Method: h.GET, Access: h.Public}, h.StaticPath("/workers/connect"))
+		final, _ := wire.CoordinatorFrameFromError(wire.ErrorFrame{Code: wire.InvalidMessage})
+		router, err := h.NewRouter(h.HandlePlainWebSocket(route, guestAdmission(), plain.DefaultLimits(), wire.WorkerFrameJSON(), wire.CoordinatorFrameJSON(), final, func(_ context.Context, _ h.NoQuery, c devicesocket.Socket) error {
+			if _, exposed := c.(interface{ Release() }); exposed {
+				result <- errors.New("session exposes listener ownership")
 				return nil
 			}
-		}
-		for _, code := range []plain.CloseCode{999, 1001, 1003, 1006, 1007, 1009, 1011, 1013, 3000, 3999, 5000, 65535} {
-			for _, err := range []error{c.Close(code, ""), c.CloseWith(final, code), c.SetDeadline(time.Now().Add(time.Minute), final, code)} {
+			for _, err := range []error{
+				c.Close(plain.CloseCode(1001), ""), c.Close(plain.NormalClosure, strings.Repeat("x", 124)),
+				c.Close(plain.NormalClosure, string([]byte{0xff})), c.CloseWith(wire.CoordinatorFrame{}, plain.CloseCode(0)),
+			} {
 				if !errors.Is(err, fault.Invalid) {
-					result <- errors.New("reserved close code accepted")
+					result <- errors.New("invalid close status or reason accepted")
 					return nil
 				}
 			}
+			for _, code := range []plain.CloseCode{999, 1001, 1003, 1006, 1007, 1009, 1011, 1013, 3000, 3999, 5000, 65535} {
+				for _, err := range []error{c.Close(code, ""), c.CloseWith(final, code), c.SetDeadline(time.Now().Add(time.Minute), final, code)} {
+					if !errors.Is(err, fault.Invalid) {
+						result <- errors.New("reserved close code accepted")
+						return nil
+					}
+				}
+			}
+			result <- nil
+			return nil
+		}))
+		if err != nil {
+			t.Fatal(err)
 		}
-		result <- nil
-		return nil
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	host := hostkit.Start(t, router, h.DefaultServerConfig())
-	p, _, err := host.Dial(t.Context(), "/workers/connect", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = <-result; err != nil {
-		t.Fatal(err)
-	}
-	_, err = p.ReadText(t.Context())
-	if hostkit.CloseStatus(err) != 1000 {
-		t.Fatal("invalid argument sealed the socket", err)
-	}
+		host := hostkit.Start(t, router, h.DefaultServerConfig())
+		p, _, err := host.Dial(t.Context(), "/workers/connect", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = <-result; err != nil {
+			t.Fatal(err)
+		}
+		_, err = p.ReadText(t.Context())
+		if hostkit.CloseStatus(err) != 1000 {
+			t.Fatal("invalid argument sealed the socket", err)
+		}
+	})
 }
 
 func guestAdmission() h.PlainAdmission[h.NoQuery, h.NoQuery] {
