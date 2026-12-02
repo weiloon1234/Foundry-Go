@@ -4,7 +4,9 @@ import (
 	"context"
 	"io"
 	stdhttp "net/http"
+	"reflect"
 	"slices"
+	"strconv"
 
 	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -38,6 +40,7 @@ func (b preparedErrorBody) fits(l contract.JSONLimits) bool {
 }
 
 type errorBodyPool struct {
+	shapes map[contract.TypeID]contract.Schema
 	bodies map[preparedErrorKey]preparedErrorBody
 	bytes  int
 }
@@ -88,6 +91,18 @@ func (pool *errorBodyPool) prepare(r RouteRegistration, catalogue routeErrorCata
 	variants, err := normalizeErrorVariants(info.Shape, info.Map, r.errors, catalogue.definitions, idempotent, r.responseLimits, r.noStore)
 	if err != nil {
 		return nil, safeerror.WrapFault(fault.Invalid, "operation "+string(r.info.ID)+": "+err.Error(), err)
+	}
+	// Type IDs use the public contract name. Distinct Go declarations can
+	// share that name, so establish shape identity before reusing any bytes.
+	if prior, ok := pool.shapes[p.shape]; ok {
+		if !reflect.DeepEqual(prior, info.Shape) {
+			return nil, safeerror.NewFault(fault.Conflict, "HTTP error shape has conflicting representations")
+		}
+	} else {
+		if pool.shapes == nil {
+			pool.shapes = make(map[contract.TypeID]contract.Schema)
+		}
+		pool.shapes[p.shape] = info.Shape
 	}
 	selected := &preparedErrorPresentation{noStore: r.noStore, direct: r.errors, bodies: make(map[ErrorCode][]byte)}
 	if auth := r.info.Authentication; auth != nil && auth.Credential.Kind == TicketCredentialKind {
@@ -150,16 +165,24 @@ func (r *Router) presentationRouter() *Router {
 }
 func (h routedHandler) presentationRouter() *Router { return h.strictRouter }
 
+// A continuation retains the router metadata that middleware constructors inspect.
+type routerContinuation struct{ *Router }
+
+// ServeHTTP continues a request that the outer framework entry already selected.
+func (c routerContinuation) ServeHTTP(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	c.serveSelected(w, r)
+}
+
 // Only framework assembly uses the continuation. A public ServeHTTP call always
 // starts a new dispatch, even if its request inherits a handler's context.
-func presentationContinuation(handler stdhttp.Handler) stdhttp.Handler {
+func presentationContinuation(handler stdhttp.Handler) (stdhttp.Handler, bool) {
 	switch h := handler.(type) {
 	case *Router:
-		return stdhttp.HandlerFunc(h.serveSelected)
+		return routerContinuation{h}, true
 	case routedHandler:
-		return h.continuation
+		return h.continuation, true
 	default:
-		return handler
+		return handler, false
 	}
 }
 
@@ -239,6 +262,11 @@ func (p *preparedErrorPresentation) reject(w stdhttp.ResponseWriter, r *stdhttp.
 	header.Set("Content-Type", "application/json")
 	header.Set("Cache-Control", "no-store")
 	header.Set("X-Content-Type-Options", "nosniff")
+	if code == InternalError {
+		// A preparation failure flushes before reporting. Its complete body
+		// can be consumed while the admitted reporter is still running.
+		header.Set("Content-Length", strconv.Itoa(len(p.bodies[code])))
+	}
 	source, _ := code.definition()
 	if err := p.writeBody(w, r, source.Status, code); err != nil {
 		panic(stdhttp.ErrAbortHandler)

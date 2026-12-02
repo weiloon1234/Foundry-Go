@@ -82,7 +82,13 @@ func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *s
 	// A router that declares larger per-route body limits raises only the early
 	// declared-length ceiling; the router applies each matched route's own limit.
 	router := routerForPresentation(handler)
-	inner := presentationContinuation(handler)
+	var preparationReports chan struct{}
+	if router != nil {
+		// A failed preparation can drain while its caller holds a request
+		// slot. Bound its completion callbacks by the same configured limit.
+		preparationReports = make(chan struct{}, limit)
+	}
+	inner, _ := presentationContinuation(handler)
 	ceiling := max(config.MaxBodyBytes, routeBodyCeiling(handler))
 	return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		if !o.begin() {
@@ -154,21 +160,33 @@ func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *s
 		}
 		// One request copy carries the logger, observation and budget.
 		r = r.WithContext(context.WithValue(ctx, requestScopeKey{}, scope))
-		defer func() {
+		complete := func() {
 			// Completion hooks are owned work; a slow callback cannot release
 			// dependencies while it still uses them.
 			if observation != nil {
 				captured.finish(observation, capture)
 				observation.complete(r.Context(), Method(r.Method), capture, scope, config.AccessLog, observers)
 			}
-		}()
+		}
+		if err != nil && strict != nil {
+			diagnostic := preparationDiagnostic(err)
+			recordRequestDiagnostic(r.Context(), diagnostic)
+			defer func() {
+				preparationReports <- struct{}{}
+				defer func() { <-preparationReports }()
+				defer complete()
+				logServerDiagnostic(r, ErrorResponse{Code: InternalError, Status: stdhttp.StatusInternalServerError}, diagnostic)
+			}()
+			w.Header().Set(RequestIDHeader, string(scope.requestID))
+			strict.reject(w, r, InternalError)
+			if err := strict.FlushError(); err != nil && err != stdhttp.ErrNotSupported {
+				panic(stdhttp.ErrAbortHandler)
+			}
+			return
+		}
+		defer complete()
 		w.Header().Set(RequestIDHeader, string(scope.requestID))
 		if err != nil {
-			if strict != nil {
-				defer reportPreparationFailure(r, err)
-				strict.reject(w, r, InternalError)
-				return
-			}
 			writeRequestError(w, r, err, scope.log())
 			return
 		}

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- HTTP scopes can map framework failures to a generated one-field error DTO while preserving each source status. Opted-in endpoints can enforce `no-store`, and their manifest, OpenAPI responses and TypeScript error unions describe the same status/code pairs. Nested `ApplyMiddleware` calls around a router with an idempotent endpoint now enforce the same replay contract as direct wrapping. Move incompatible middleware such as `StatementDetector` onto non-idempotent routes.
+- HTTP scopes can map framework failures to a generated one-field error DTO while preserving each source status. Opted-in endpoints can enforce `no-store`, and their manifest, OpenAPI responses and TypeScript error unions describe the same status/code pairs. Nested `ApplyMiddleware` calls around an idempotent router now reject wrappers without a replay-preservation contract. Keep wrappers that change replayed responses on non-idempotent routes. The built-in `StatementDetector` supports direct and nested idempotent assembly. A fresh public router dispatch from a kernel handler keeps the caller’s values and cancellation, uses its own route timeout within the caller’s deadline, and leaves the parent’s observed route, outcome and request budget with the parent.
 
 ## v0.63.0 — 2026-12-02
 

@@ -21,7 +21,7 @@ func TestTicketAuthenticatedRequestAllocations(t *testing.T) {
 		return h.NoContent{}, nil
 	}))
 	const runs = 100
-	allocs := testing.AllocsPerRun(runs, func() {
+	allocs, bytes := requestAllocations(runs, func() {
 		req := httptest.NewRequest("GET", "/profile?ticket=test", nil)
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
@@ -33,7 +33,8 @@ func TestTicketAuthenticatedRequestAllocations(t *testing.T) {
 	if calls != runs+1 {
 		t.Fatalf("ticket handler ran %d times including warm-up", calls)
 	}
-	t.Logf("%.0f allocations per run", allocs)
+	t.Logf("%.0f allocations, %.1f bytes per request", allocs, bytes)
+	checkRequestBytes(t, bytes, 14423)
 	if allocs > 141 {
 		t.Fatalf("ticket request allocated %.0f times, main budget is 141", allocs)
 	}

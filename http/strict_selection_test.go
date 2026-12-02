@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestStrictNativeSelectionAndFallbacks(t *testing.T) {
@@ -173,5 +174,100 @@ func TestStrictFreshDispatch(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestKernelParentDirectRouterChildren(t *testing.T) {
+	for _, strict := range []bool{false, true} {
+		group := DefineScope("", "")
+		if strict {
+			group = group.WithErrorPolicy(identityPolicy[ServiceFailure](t))
+		}
+		endpoint := func(id RouteID, timeout time.Duration) Endpoint[NoPath, NoQuery, NoBody, NoContent] {
+			route := DefineRoute(RouteSpec{ID: id, Method: GET, Access: Public}, StaticPath("/"+string(id)), Timeout(timeout))
+			return DefineEndpoint(route, EmptyQuery(), EmptyBody(), EmptyResponse(204), Within(group))
+		}
+		var router *Router
+		type callerDeadline struct{}
+		entered, release := make(chan struct{}, 2), make(chan struct{})
+		child := endpoint("child", time.Minute).Handle(func(ctx context.Context, _ downloadRequest) (NoContent, error) {
+			if ctx.Value(applicationValue{}) != "kept" {
+				t.Error("child lost application context")
+			}
+			if deadline, ok := ctx.Deadline(); !ok || !deadline.Equal(ctx.Value(callerDeadline{}).(time.Time)) {
+				t.Error("child lost caller deadline")
+			}
+			entered <- struct{}{}
+			<-release
+			return NoContent{}, nil
+		})
+		parent := endpoint("parent", 2*time.Minute).Handle(func(ctx context.Context, _ downloadRequest) (NoContent, error) {
+			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			deadline, _ := ctx.Deadline()
+			ctx = context.WithValue(ctx, callerDeadline{}, deadline)
+			var children sync.WaitGroup
+			for range 2 {
+				children.Go(func() {
+					rec := httptest.NewRecorder()
+					router.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, "GET", "/child", nil))
+					if rec.Code != 204 || rec.Body.Len() != 0 {
+						t.Errorf("child: %d %q", rec.Code, rec.Body)
+					}
+				})
+			}
+			<-entered
+			<-entered
+			close(release)
+			children.Wait()
+			return NoContent{}, Conflict
+		})
+		var err error
+		router, err = NewRouter(parent, child)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := DefaultServerConfig()
+		cfg.RequestTimeout = 3 * time.Minute
+		var events []RequestEvent
+		handler := newHandlerLifetime().wrap(router, nil, cfg, RequestObserverFunc(func(_ context.Context, event RequestEvent) { events = append(events, event) }))
+		ctx := context.WithValue(t.Context(), applicationValue{}, "kept")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/parent", nil))
+		if w.Code != 409 || len(events) != 1 || events[0].Route != "parent" || events[0].Result.Status != 409 || events[0].Bytes != int64(w.Body.Len()) {
+			t.Fatalf("strict=%v parent: %d %q observer %+v", strict, w.Code, w.Body, events)
+		}
+	}
+}
+
+type countingPresentationContext struct {
+	context.Context
+	lookups int
+}
+
+func (c *countingPresentationContext) Value(key any) any {
+	if _, ok := key.(presentationKey); ok {
+		c.lookups++
+	}
+	return c.Context.Value(key)
+}
+
+func TestOrdinaryMiddlewareSelectsPresentationOnce(t *testing.T) {
+	router, err := NewRouter(policyProbe("probe", DefineScope("", "")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wrapped stdhttp.Handler = router
+	for depth := range 5 {
+		ctx := &countingPresentationContext{Context: t.Context()}
+		w := httptest.NewRecorder()
+		wrapped.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/probe", nil))
+		if ctx.lookups != 1 || w.Code != 204 {
+			t.Fatalf("depth %d: lookups %d, status %d", depth, ctx.lookups, w.Code)
+		}
+		wrapped, err = ApplyMiddleware(wrapped, SecurityHeaders(DefaultSecurityHeadersConfig()))
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

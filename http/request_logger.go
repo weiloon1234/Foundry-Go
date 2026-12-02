@@ -36,6 +36,25 @@ func requestScopeFrom(ctx context.Context) *requestScope {
 	return scope
 }
 
+// A fresh router dispatch keeps its caller's logging context and cancellation.
+// Route observation, deadline state and mutable upload reservations belong to
+// the serving invocation that acquired them.
+func freshRouterRequest(req *stdhttp.Request) *stdhttp.Request {
+	ctx := req.Context()
+	parent := requestScopeFrom(ctx)
+	if parent == nil {
+		return req
+	}
+	child := &requestScope{base: parent.base, requestID: parent.requestID}
+	child.logger.Store(parent.logger.Load())
+	if parent.budget != nil {
+		// Kernel admission has passed. A hidden router cannot reserve an
+		// upload late or borrow its caller's live upload reservation.
+		ctx = context.WithValue(ctx, uploadReservationKey{}, pastUploadAdmission{})
+	}
+	return req.WithContext(context.WithValue(ctx, requestScopeKey{}, child))
+}
+
 // log derives the request-correlated logger only when something is logged.
 func (s *requestScope) log() *slog.Logger {
 	if logger := s.logger.Load(); logger != nil {
@@ -106,10 +125,7 @@ func reportServerFailure(r *stdhttp.Request, payload ErrorResponse, err error) {
 
 // Preparation happens before admission. Only read the concrete owner's fault
 // snapshot; the cause's error methods are outside that boundary.
-func reportPreparationFailure(r *stdhttp.Request, err error) {
-	if r.Context().Err() == context.Canceled {
-		return
-	}
+func preparationDiagnostic(err error) fault.Diagnostic {
 	d := fault.Diagnostic{Faults: []fault.Note{{Code: fault.Internal, Message: "HTTP request preparation failed"}}}
 	if e, ok := safeerror.UnwrapOwned(err).(*responseError); ok {
 		err = e.cause
@@ -118,12 +134,16 @@ func reportPreparationFailure(r *stdhttp.Request, err error) {
 		d.Faults = append(d.Faults, note)
 		d.Frames = frames
 	}
-	reportServerDiagnostic(r, ErrorResponse{Code: InternalError, Status: stdhttp.StatusInternalServerError}, d)
+	return d
 }
 
 func reportServerDiagnostic(r *stdhttp.Request, payload ErrorResponse, diagnostic fault.Diagnostic) {
+	recordRequestDiagnostic(r.Context(), diagnostic)
+	logServerDiagnostic(r, payload, diagnostic)
+}
+
+func logServerDiagnostic(r *stdhttp.Request, payload ErrorResponse, diagnostic fault.Diagnostic) {
 	ctx := r.Context()
-	recordRequestDiagnostic(ctx, diagnostic)
 	logger := requestLogger(ctx)
 	if logger == nil {
 		return

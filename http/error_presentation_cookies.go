@@ -20,12 +20,12 @@ type strictCredentials struct {
 	clearOnSuccess      bool
 }
 
-func (c *strictCredentials) stage(ctx context.Context, refresh *refreshCookieDelivery, clear bool) error {
+func (c *strictCredentials) stage(ctx context.Context, clear bool) error {
 	session, err := browserState(ctx).takeCookie()
 	if err != nil {
 		return err
 	}
-	c.browser, c.refresh, c.clearOnSuccess = session, refresh, clear
+	c.browser, c.clearOnSuccess = session, clear
 	return nil
 }
 

@@ -41,13 +41,23 @@ func TestStrictIdempotencyInventoryAndOrdinaryVariables(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		issuesCookie := auditedMiddleware("test.issue_cookie", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+			return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+				stdhttp.SetCookie(w, &stdhttp.Cookie{Name: "issued", Value: "new"})
+				next.ServeHTTP(w, r)
+			}), nil
+		})
 		var chain stdhttp.Handler = r
-		for range 3 {
-			_, err := ApplyMiddleware(chain, StatementDetector(detector, slog.Default()))
-			if err == nil || !strings.Contains(err.Error(), "no idempotent-response contract") {
-				t.Fatalf("strict=%t: detector registration: %v", strict, err)
+		var detected stdhttp.Handler
+		for depth := range 4 {
+			if _, err := ApplyMiddleware(chain, issuesCookie); err == nil || !strings.Contains(err.Error(), "no idempotent-response contract") {
+				t.Fatalf("strict=%t depth=%d: cookie issuer registration: %v", strict, depth, err)
 			}
-			chain, err = ApplyMiddleware(chain)
+			detected, err = ApplyMiddleware(chain, StatementDetector(detector, slog.Default()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			chain, err = ApplyMiddleware(chain, SecurityHeaders(DefaultSecurityHeadersConfig()))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -66,7 +76,7 @@ func TestStrictIdempotencyInventoryAndOrdinaryVariables(t *testing.T) {
 			t.Fatalf("strict=%t: missing %s in operation errors", strict, code)
 		}
 		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest("POST", path, nil))
+		detected.ServeHTTP(w, httptest.NewRequest("POST", path, nil))
 		if w.Code != status {
 			t.Fatal(w.Code, w.Body)
 		}

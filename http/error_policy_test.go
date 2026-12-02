@@ -175,3 +175,33 @@ func TestStrictCatalogueBoundIndependentOfRegistrationOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestPreparedErrorBodyRefusesConflictingTypeShapes(t *testing.T) {
+	code := func() ErrorPolicy {
+		type Collision struct {
+			Code ErrorCode `json:"code"`
+		}
+		return identityPolicy[Collision](t)
+	}
+	reason := func() ErrorPolicy {
+		type Collision struct {
+			Code ErrorCode `json:"reason"`
+		}
+		return identityPolicy[Collision](t)
+	}
+	reg := func(name string, p ErrorPolicy) RouteRegistration {
+		return policyProbe(name, DefineScope("", "").WithErrorPolicy(p))
+	}
+	first, second := reg("code", code()), reg("reason", reason())
+	for _, pair := range [][]RouteRegistration{{first, second}, {second, first}} {
+		if _, err := NewRouter(pair[0]); err != nil {
+			t.Fatal("standalone shape", err)
+		}
+		if _, err := NewRouter(pair...); err == nil || !strings.Contains(err.Error(), "HTTP error shape has conflicting representations") {
+			t.Fatalf("conflicting shapes: %v", err)
+		}
+	}
+	if _, err := NewRouter(first, reg("same", code())); err != nil {
+		t.Fatal("identical normalized shapes", err)
+	}
+}

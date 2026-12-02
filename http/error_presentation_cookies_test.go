@@ -33,7 +33,7 @@ func TestStrictSessionExpiryAtCommit(t *testing.T) {
 		}
 		request := httptest.NewRequestWithContext(ctx, "POST", "/session", nil)
 		cookies := strictCredentials{request: request, clearOnUnauthorized: "refresh=; Max-Age=0"}
-		if err := cookies.stage(ctx, nil, true); err != nil {
+		if err := cookies.stage(ctx, true); err != nil {
 			t.Fatal(err)
 		}
 		if !cookies.pending() {

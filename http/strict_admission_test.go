@@ -3,6 +3,7 @@ package http
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	stdhttp "net/http"
 	"net/http/httptest"
@@ -247,4 +248,66 @@ func TestStrictKernelRequestPreparationFailure(t *testing.T) {
 		!strings.Contains(logs.String(), "HTTP request preparation failed") {
 		t.Fatalf("preparation status %d body %q, error method calls %d, diagnostic %s", w.Code, w.Body, cause.calls.Load(), &logs)
 	}
+}
+
+type heldPreparationLog struct {
+	slog.Handler
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (h *heldPreparationLog) WithAttrs([]slog.Attr) slog.Handler       { return h }
+func (h *heldPreparationLog) Enabled(context.Context, slog.Level) bool { return true }
+func (h *heldPreparationLog) Handle(_ context.Context, r slog.Record) error {
+	if r.Message == "HTTP request failed" {
+		h.entered <- struct{}{}
+		<-h.release
+	}
+	return nil
+}
+
+func TestStrictPreparationReportingCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		router, err := NewRouter(policyProbe("probe", admissionScope(t)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		logs := &heldPreparationLog{Handler: slog.DiscardHandler, entered: make(chan struct{}, 2), release: make(chan struct{})}
+		cfg := DefaultServerConfig()
+		cfg.MaxConcurrentRequests = 1
+		owner := newHandlerLifetime()
+		failed := owner.wrapWithPreparation(router, slog.New(logs), cfg, func(r *stdhttp.Request) (*stdhttp.Request, error) {
+			return prepareRequestAt(r, time.Unix(-1, 0))
+		})
+		pipe, _ := runPipeServer(t, t.Context(), failed)
+		defer close(logs.release)
+		readFailure := func() {
+			t.Helper()
+			res := openWire(t, pipe).request(t, "GET", "/strict/probe", "")
+			body, err := io.ReadAll(res.Body)
+			res.Body.Close()
+			if err != nil || res.StatusCode != 500 || string(body) != strictUnavailableBody {
+				t.Fatalf("preparation failure: %d %q %v", res.StatusCode, body, err)
+			}
+		}
+		readFailure()
+		<-logs.entered
+		readFailure()
+		synctest.Wait()
+		select {
+		case <-logs.entered:
+			t.Fatal("two preparation failures entered the logger at capacity one")
+		default:
+		}
+		logs.release <- struct{}{}
+		<-logs.entered
+		owner.seal()
+		select {
+		case <-owner.done:
+			t.Fatal("shutdown released a held diagnostic")
+		default:
+		}
+		logs.release <- struct{}{}
+		<-owner.done
+	})
 }

@@ -49,7 +49,7 @@ func prepareJSONResponse[R any](r Response[R], ctx context.Context, input R, lim
 		if err == nil && delivery.cookie != nil {
 			prepared.setCookie, err = delivery.header()
 			if err == nil && r.stageRefresh {
-				prepared.refresh = &delivery
+				selectedPresentation(ctx).credentials.refresh = &delivery
 				prepared.setCookie = ""
 			}
 		}

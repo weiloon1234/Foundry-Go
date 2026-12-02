@@ -88,7 +88,7 @@ func (t endpointTransport) publish(w stdhttp.ResponseWriter, r *stdhttp.Request,
 	if t.strict {
 		cookies := &selectedPresentation(ctx).credentials
 		cookies.request = r
-		if err := cookies.stage(ctx, data.refresh, t.clearsRefreshCookie); err != nil {
+		if err := cookies.stage(ctx, t.clearsRefreshCookie); err != nil {
 			writeRoutingError(w, r, err)
 			return
 		}

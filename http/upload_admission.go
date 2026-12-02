@@ -73,6 +73,7 @@ type uploadRoute struct {
 	bytes  int64
 }
 type uploadReservationKey struct{}
+type pastUploadAdmission struct{}
 type requestUpload struct {
 	route              uploadRoute
 	reservation        *upload.Reservation
@@ -106,7 +107,8 @@ func beginUpload(r *stdhttp.Request, selectRoute uploadSelector) (*stdhttp.Reque
 		return r, func() {}, nil
 	}
 	route := selectRoute(r)
-	if existing, ok := r.Context().Value(uploadReservationKey{}).(*requestUpload); ok {
+	reservationState := r.Context().Value(uploadReservationKey{})
+	if existing, ok := reservationState.(*requestUpload); ok {
 		if existing.route != route {
 			return r, func() {}, safeerror.NewFault(fault.Invalid, "middleware changed an admitted upload route")
 		}
@@ -115,7 +117,8 @@ func beginUpload(r *stdhttp.Request, selectRoute uploadSelector) (*stdhttp.Reque
 	if route.pool == nil {
 		return r, func() {}, nil
 	}
-	if scope := requestScopeFrom(r.Context()); scope != nil && scope.budget != nil {
+	_, checked := reservationState.(pastUploadAdmission)
+	if scope := requestScopeFrom(r.Context()); checked || scope != nil && scope.budget != nil {
 		return r, func() {}, safeerror.NewFault(fault.Invalid, "upload route metadata was hidden from kernel admission; use ApplyMiddleware")
 	}
 	reservation, err := route.pool.pool.Reserve(r.Context(), route.bytes)

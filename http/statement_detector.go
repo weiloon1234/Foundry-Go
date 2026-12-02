@@ -17,7 +17,7 @@ const StatementDetectorMiddlewareID MiddlewareID = "foundry.database.statement_s
 // after the handler returns. Install the same detector on the database pools.
 // Example: builder.Use(http.StatementDetector(detector,logger)).
 func StatementDetector(detector *database.StatementDetector, logger *slog.Logger) Middleware {
-	return auditedMiddleware(StatementDetectorMiddlewareID, func(next stdhttp.Handler) (stdhttp.Handler, error) {
+	return defineReplayMiddleware(StatementDetectorMiddlewareID, func(next stdhttp.Handler) (stdhttp.Handler, error) {
 		if detector == nil || logger == nil {
 			return nil, safeerror.NewFault(fault.Invalid, "statement detector middleware requires detector and logger")
 		}

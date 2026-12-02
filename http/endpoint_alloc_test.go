@@ -5,6 +5,7 @@ package http_test
 import (
 	"context"
 	"net/http/httptest"
+	"runtime"
 	"testing"
 
 	h "github.com/weiloon1234/Foundry-Go/http"
@@ -12,12 +13,12 @@ import (
 
 func TestOrdinaryTypedEndpointAllocations(t *testing.T) {
 	for _, tc := range []struct {
-		name           string
-		failure        error
-		status, budget int
+		name                  string
+		failure               error
+		status, budget, bytes int
 	}{
-		{"empty", nil, 204, 20},
-		{"bad_request", h.BadRequest, 400, 46},
+		{"empty", nil, 204, 20, 1960},
+		{"bad_request", h.BadRequest, 400, 46, 3712},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			route := h.DefineRoute(h.RouteSpec{ID: "probe", Method: h.GET, Access: h.Public}, h.StaticPath("/probe"))
@@ -33,7 +34,7 @@ func TestOrdinaryTypedEndpointAllocations(t *testing.T) {
 			req := httptest.NewRequest("GET", "/probe", nil)
 			var body string
 			const runs = 1000
-			allocs := testing.AllocsPerRun(runs, func() {
+			allocs, bytes := requestAllocations(runs, func() {
 				w := httptest.NewRecorder()
 				router.ServeHTTP(w, req)
 				body = w.Body.String()
@@ -51,10 +52,39 @@ func TestOrdinaryTypedEndpointAllocations(t *testing.T) {
 			if calls != runs+1 {
 				t.Fatalf("handler calls = %d", calls)
 			}
-			t.Logf("%.0f allocations per request", allocs)
+			t.Logf("%.0f allocations, %.1f bytes per request", allocs, bytes)
+			checkRequestBytes(t, bytes, tc.bytes)
 			if allocs > float64(tc.budget) {
 				t.Fatalf("%.0f allocations, main budget is %d", allocs, tc.budget)
 			}
 		})
+	}
+}
+
+// Measure bytes between the warmed request and the last measured request,
+// inside AllocsPerRun's single-P interval, with the same work for both metrics.
+func requestAllocations(runs int, request func()) (allocs, bytes float64) {
+	var before, after runtime.MemStats
+	i := 0
+	allocs = testing.AllocsPerRun(runs, func() {
+		request()
+		switch i {
+		case 0:
+			runtime.ReadMemStats(&before)
+		case runs:
+			runtime.ReadMemStats(&after)
+		}
+		i++
+	})
+	return allocs, float64(after.TotalAlloc-before.TotalAlloc) / float64(runs)
+}
+
+// The darwin/arm64 reference is Go 1.27.4 at 42d1f22b. Apply the footprint
+// tests' 15% headroom to sampled bytes. Counts and the prepared result size
+// have independent hard ceilings.
+func checkRequestBytes(t *testing.T, measured float64, baseline int) {
+	t.Helper()
+	if measured > float64((baseline*115+99)/100) {
+		t.Fatalf("%.1f bytes per request exceeds the main baseline %d plus 15%% tolerance", measured, baseline)
 	}
 }

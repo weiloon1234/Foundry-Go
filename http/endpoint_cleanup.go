@@ -39,7 +39,6 @@ type preparedResponse struct {
 	release func()
 	// setCookie is a prepared refresh-cookie header, published with the body.
 	setCookie string
-	refresh   *refreshCookieDelivery
 }
 
 func (p preparedResponse) statusOr(declared int) int {

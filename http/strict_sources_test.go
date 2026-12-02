@@ -22,6 +22,11 @@ import (
 // Identity mappings expose the actual source, including classes that share a status.
 func sourceScope(t *testing.T) Scope {
 	t.Helper()
+	return DefineScope("/strict", "strict").WithNoStore().WithErrorPolicy(identityPolicy[ServiceFailure](t))
+}
+
+func identityPolicy[T any](t *testing.T) ErrorPolicy {
+	t.Helper()
 	var rows []FailureMapping
 	for _, d := range errorDefinitions {
 		rows = append(rows, MapFailures(d.Code, d.Code))
@@ -30,7 +35,7 @@ func sourceScope(t *testing.T) Scope {
 		source := IdempotencySource(idempotency.Code(d.Code))
 		rows = append(rows, MapFailures(source, source))
 	}
-	return DefineScope("/strict", "strict").WithNoStore().WithErrorPolicy(DefineErrorPolicy(DefineErrorShape(serviceDescriptor[ServiceFailure](t)), rows...))
+	return DefineErrorPolicy(DefineErrorShape(serviceDescriptor[T](t)), rows...)
 }
 
 func TestStrictWebhookVerificationAndSecurityHeaders(t *testing.T) {
