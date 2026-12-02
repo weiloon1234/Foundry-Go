@@ -2,6 +2,7 @@
 
 How a release activates and rolls back, how configuration and encryption-key changes apply, and how the host tool bundle is upgraded with `tools-plan` and `tools-apply`. Operators read it before a deploy that changes configuration or tools.
 
+<a id="recipe-upgrade-tools"></a>
 ## Tool protocol and upgrades
 
 [`tools/deploy/protocol.json`](../../tools/deploy/protocol.json) owns the current protocol and tool generation. The stable
