@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Deploy tools: the admission of a unit's start also removes the `/run` base (`/run/foundry/services/<instance>/<resolution>/<unit>`)
+  of every older resolution that nothing names, at most 64 per start, so a unit that starts no longer
+  keeps one base per deploy until the next boot. Only a unit's own start removes that unit's older bases;
+  bases of units that do not start stay until the next boot. A base stays for the start's own and the selected
+  resolution, for an origin of the unit in the retained record of the selected or previous resolution, and for
+  any resolution a kept receipt, pin or view names. Nothing is removed when this Python cannot remove directory trees safely.
 - Deploy tools: the floor for hosts and clients is generation 20 (the generation stays 20).
   A host below generation 20 is recreated and recovered from its backups; a client below generation 20
   pins a current framework release. The per-instance minimum-generation checks are removed (the
