@@ -1,5 +1,6 @@
 """Network unit regressions; all host commands are fake and all files task-owned."""
 from dataclasses import replace
+import errno
 import json
 from pathlib import Path
 import subprocess
@@ -375,6 +376,44 @@ class NetworkHostTests(unittest.TestCase):
                     self.assertEqual(list(directory.glob("*.conf")), [])
                 self.assertEqual(residue.read_bytes(), b"inert")
 
+    def test_first_reference_read_error_preserves_serving_gate(self):
+        gate = edge._runtime(self.host, INSTANCE) / "http-open.conf"
+        gate.write_text(edge.HTTP_GATE)
+        edge.retain_references(self.host, INSTANCE, runtime())
+        reference = edge._reference_path(self.host, INSTANCE)
+        before = reference.read_bytes()
+        error = OSError(errno.EIO, "injected reference read failure")
+        with patch.object(edge, "read_json", side_effect=[error, c.read_json(reference)]) as read:
+            with self.assertRaises(OSError) as caught:
+                edge.prepare_boot(self.host, INSTANCE)
+        self.assertIs(caught.exception, error)
+        read.assert_called_once_with(reference)
+        self.assertEqual(reference.read_bytes(), before)
+        self.assertEqual(gate.read_text(), edge.HTTP_GATE)
+
+    def test_rejected_tls_open_removes_new_gate_and_stream_before_another_nginx_check(self):
+        directory = edge._runtime(self.host, INSTANCE)
+        stream = directory / "stream-relay.ingress.conf"
+        gate = directory / "http-open.conf"
+        resolution = runtime()
+        self.host.owned_write(self.host.paths.state / "network/nginx-references.json",
+                              json.dumps({"boot_id": BOOT, "sockets": []}))
+        def nginx(args, **kwargs):
+            self.assertIn(args, (["nginx", "-T"], ["nginx", "-t", "-q"]))
+            if stream.exists():
+                self.assertIn("ssl_certificate ", stream.read_text())
+                self.assertEqual(gate.read_text(), edge.HTTP_GATE)
+                raise c.DeployError("command_failed", "nginx rejects the TLS stream")
+            return subprocess.CompletedProcess(args, 0, "# configuration file /etc/nginx/nginx.conf:\n", "")
+        with patch.object(self.host, "run", side_effect=nginx), patch.object(edge, "_worker_identities", return_value=()):
+            with self.assertRaises(c.DeployError) as caught:
+                edge.open_runtime(self.host, self.profile, resolution, "web.example.org", ("http", "relay"),
+                                  topology=network_topology(), authorize=lambda: True)
+            self.assertEqual(caught.exception.detail, "nginx rejects the TLS stream")
+            self.assertEqual(list(directory.iterdir()), [])
+            self.assertEqual(edge.retained_references(self.host, INSTANCE), resolution.endpoints)
+            self.host.run(["nginx", "-t", "-q"])
+
     def test_concurrent_reference_publication_survives_cold_init(self):
         directory = edge._runtime(self.host, INSTANCE)
         glob = Path.glob
@@ -388,6 +427,20 @@ class NetworkHostTests(unittest.TestCase):
             edge.prepare_boot(self.host, INSTANCE)
         self.assertEqual(edge.retained_references(self.host, INSTANCE), runtime().endpoints)
         self.assertEqual((directory / "http-open.conf").read_text(), edge.HTTP_GATE)
+
+    def test_cold_init_checks_boot_id_of_replaced_reference(self):
+        directory = edge._runtime(self.host, INSTANCE)
+        gate = directory / "http-open.conf"
+        gate.write_text(edge.HTTP_GATE)
+        reference = edge._reference_path(self.host, INSTANCE)
+        self.host.owned_write(reference, json.dumps({"boot_id": OLD, "endpoints": []}))
+        def replace_during_cleanup():
+            yield gate
+            self.host.owned_write(reference, json.dumps({"boot_id": OPERATION, "endpoints": []}))
+        with patch.object(Path, "glob", side_effect=[iter([gate]), replace_during_cleanup()]):
+            edge.prepare_boot(self.host, INSTANCE)
+        self.assertFalse(gate.exists())
+        self.assertEqual(c.read_json(reference), {"boot_id": BOOT, "endpoints": []})
 
     def test_boot_and_reload_keep_reference_quarantine_until_new_boot(self):
         edge.prepare_boot(self.host, INSTANCE)

@@ -127,7 +127,8 @@ class PlainTCPTests(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         profile, topology, resolution = case.profile, fixture.network_topology("none"), fixture.runtime()
         directory = edge._runtime(case.host, fixture.INSTANCE)
-        with patch.object(edge, "retain_global_references"), patch.object(edge, "_reload"), \
+        with patch.object(edge, "retain_global_references"), patch.object(edge, "_validate_reload"), \
+                patch.object(edge, "_reload_workers"), \
                 patch.object(edge, "observe_projection"):
             before = firewall.observe(case.host, fixture.INSTANCE, case.claims)
             self.assertTrue(before.closed)

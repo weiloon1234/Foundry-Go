@@ -140,7 +140,9 @@ def _manager_jobs(host):
 
 
 def boot_job_witness(host, invocation, waiting, eligible):
-    """Resolve the exact waiting starts against the executing oneshot and its loaded job ordering."""
+    """Prove normal systemd start ordering: root's ignore-dependencies submission mode is
+    unobservable, and the exclusive admission lock still serializes Foundry admissions.
+    """
     if not waiting:
         return ()
     boot, _ = admission_units(invocation.unit.instance_id)

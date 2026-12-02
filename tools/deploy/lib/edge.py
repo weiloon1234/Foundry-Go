@@ -1,8 +1,10 @@
 """Versioned Cloudflare trust data and nginx rendering; no server-side fetching."""
+from contextlib import ExitStack
 from datetime import date
 import hashlib
 import ipaddress
 from pathlib import Path
+import stat
 from contracts import copy_key, unit_selection_identities
 from dataclasses import dataclass
 import json
@@ -331,9 +333,13 @@ def retain_global_references(host):
     return combined
 
 
-def _reload(host):
+def _validate_reload(host):
     previous = _worker_identities(host)
     host.run(["nginx", "-t", "-q"], timeout=10)
+    return previous
+
+
+def _reload_workers(host, previous):
     host.run(["systemctl", "reload", "nginx"], timeout=10)
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
@@ -342,6 +348,10 @@ def _reload(host):
             return previous, current
         time.sleep(0.05)
     require(False, "nginx_reload_unverified", "No new nginx worker generation was observed; keep admission pending.")
+
+
+def _reload(host):
+    return _reload_workers(host, _validate_reload(host))
 
 
 def _top_level_include(text, name):
@@ -507,16 +517,25 @@ def retained_references(host, instance_id):
     return tuple(AllocatedEndpoint.parse(e) for e in value["endpoints"])
 
 
-def check_boot(host, instance_id):
-    """Validate every path before boot cleanup removes any runtime routes."""
+def _check_boot_routes(host, instance_id):
     contract_uuid(instance_id)
     directory = host.check_control_directory(host.paths.p(RUNTIME + "/" + instance_id))
     for path in directory.glob("*.conf"):
         check_path(path, "file")
+
+
+def _recorded_boot_id(host, instance_id):
     path = _reference_path(host, instance_id)
     host.check_control_directory(path.parent)
     if path.exists():
-        contract_uuid(read_json(path)["boot_id"])
+        return contract_uuid(read_json(path)["boot_id"])
+    return None
+
+
+def check_boot(host, instance_id):
+    """Validate every path before boot cleanup removes any runtime routes."""
+    _check_boot_routes(host, instance_id)
+    _recorded_boot_id(host, instance_id)
 
 
 def prepare_boot(host, instance_id):
@@ -527,14 +546,14 @@ def prepare_boot(host, instance_id):
     """
     from firewall import boot_id
     try:
-        path = _reference_path(host, instance_id)
-        host.check_control_directory(path.parent)
-        if path.exists() and read_json(path)["boot_id"] == boot_id(host):
-            return
-    except (DeployError, OSError, KeyError, TypeError, UnicodeError):
-        # Let the cold initializer report route and record errors in its original order.
-        pass
-    check_boot(host, instance_id)
+        recorded_boot = _recorded_boot_id(host, instance_id)
+    except (DeployError, KeyError, TypeError):
+        # Preserve the cold preflight's route-error precedence for malformed records.
+        _check_boot_routes(host, instance_id)
+        raise
+    if recorded_boot is not None and recorded_boot == boot_id(host):
+        return
+    _check_boot_routes(host, instance_id)
     directory = _runtime(host, instance_id)
     for path in directory.glob("*.conf"):
         check_path(path, "file").unlink()
@@ -610,10 +629,20 @@ def open_runtime(host, profile, resolution, lineage, roles, *, topology, authori
         projection["http-open.conf"] = HTTP_GATE
     retain_references(host, profile.instance_id, resolution)
     directory = _runtime(host, profile.instance_id)
-    try:
+    with ExitStack() as restore:
         for name, content in projection.items():
-            host.owned_write(directory / name, content)
-        _reload(host)
+            path = check_path(directory / name, "file")
+            if path.exists():
+                info = path.stat()
+                restore.callback(host.owned_write, path, path.read_bytes(), mode=stat.S_IMODE(info.st_mode),
+                                 owner=info.st_uid, group=info.st_gid)
+            else:
+                restore.callback(path.unlink, missing_ok=True)
+            host.owned_write(path, content)
+        previous = _validate_reload(host)
+        restore.pop_all()
+    try:
+        _reload_workers(host, previous)
         require(authorize() is True, "admission_required", "Public-opening authority changed.")
         return observe_projection(host, profile.instance_id, roles, expected=projection)
     except Exception:

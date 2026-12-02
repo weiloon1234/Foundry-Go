@@ -129,8 +129,10 @@ Under the admission lock it checks every copy and backend in the previous and
 selected inventories. A live process or helper, an occupied backend or an
 unreadable liveness observation prevents withdrawal. At host boot, an enabled
 copy can have an inactive, process-free start job waiting behind the executing
-coordinator. Boot verifies the exact manager jobs and their loaded ordering.
-This includes enabled maintenance-held copies. Systemd evaluates their hold
+coordinator. Boot verifies the exact manager jobs and their loaded ordering,
+including enabled maintenance-held copies. This proof assumes normal systemd ordering
+because the manager does not expose a root caller's `ignore-dependencies` override,
+and the exclusive admission lock still serializes Foundry admissions. Systemd evaluates their hold
 markers after the coordinator finishes. An unexpected start of a disabled copy
 refuses boot. Workload admission and the opener enforce their normal operation
 and selection checks after closure.
