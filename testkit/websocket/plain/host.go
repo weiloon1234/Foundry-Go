@@ -44,8 +44,10 @@ func Start(t testing.TB, handler stdhttp.Handler, config h.ServerConfig, options
 	return host
 }
 
-// Stop begins server drain. Done closes only when every admitted owner exits.
-func (h *Host) Stop()                 { h.cancel() }
+// Stop begins server drain.
+func (h *Host) Stop() { h.cancel() }
+
+// Done closes when the server has stopped and every admitted owner has exited.
 func (h *Host) Done() <-chan struct{} { return h.server.Done() }
 
 // Dial returns the first handshake response, including an HTTP refusal.
@@ -60,11 +62,15 @@ func (h *Host) Dial(ctx context.Context, path string, headers stdhttp.Header) (*
 	return p, res, nil
 }
 
+// Peer is the client side of a successful test upgrade.
 type Peer struct{ socket *ws.Conn }
 
+// SendText writes data in one WebSocket text message.
 func (p *Peer) SendText(ctx context.Context, data []byte) error {
 	return p.socket.Write(ctx, ws.MessageText, data)
 }
+
+// ReadText reads one message and returns fault.Invalid for a non-text message.
 func (p *Peer) ReadText(ctx context.Context) ([]byte, error) {
 	kind, data, err := p.socket.Read(ctx)
 	if err != nil {
@@ -75,6 +81,8 @@ func (p *Peer) ReadText(ctx context.Context) ([]byte, error) {
 	}
 	return data, nil
 }
+
+// Close closes the peer immediately without a WebSocket close handshake.
 func (p *Peer) Close() error { return p.socket.CloseNow() }
 
 // CloseStatus returns the peer's transport close code, or -1 for other errors.

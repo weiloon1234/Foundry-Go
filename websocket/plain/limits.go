@@ -10,21 +10,48 @@ import (
 // Limits bounds a plain endpoint. Byte budgets include reserved terminal
 // output and frames held by active codecs and writers.
 type Limits struct {
-	MaxMessageBytes     int
-	InboundQueue        int
-	OutboundQueue       int
-	MaxQueuedBytes      int
+	// MaxMessageBytes caps one encoded message in bytes (default 64 KiB, zero invalid).
+	// Oversized input triggers close 1009. Oversized output fails encoding.
+	MaxMessageBytes int
+	// InboundQueue caps inbound messages from assembly through decoding (default 2, zero invalid).
+	// A new text message arriving while all slots are occupied triggers close 1013.
+	InboundQueue int
+	// OutboundQueue caps ordinary messages from encoding through writing (default 16, zero invalid).
+	// Send returns fault.Overloaded when all slots are occupied.
+	OutboundQueue int
+	// MaxQueuedBytes caps reserved and retained bytes per connection (default 1 MiB, zero invalid).
+	// Insufficient credit for inbound data triggers close 1013. Send returns fault.Overloaded if it cannot reserve credit.
+	MaxQueuedBytes int
+	// MaxTotalQueuedBytes caps reserved and retained bytes across the endpoint (default 32 MiB, zero invalid).
+	// Insufficient credit causes HTTP 503 at reservation, close 1013 during assembly, or fault.Overloaded from Send.
 	MaxTotalQueuedBytes int
-	MaxConnections      int
+	// MaxConnections caps simultaneous connections reserved by the endpoint (default 128, zero invalid).
+	// An otherwise admissible upgrade receives HTTP 503 while all slots are occupied.
+	MaxConnections int
+	// MaxConnectionsPerIP caps simultaneous connections per client IP on this endpoint (default 64, zero invalid).
+	// An otherwise admissible upgrade from that IP receives HTTP 503 while its slots are occupied.
 	MaxConnectionsPerIP int
-	MessagesPerSecond   int
-	AssemblyTimeout     time.Duration
-	PingInterval        time.Duration
-	PongTimeout         time.Duration
-	// PongTimeoutCode selects physical close (1006) or a private-use close frame.
+	// MessagesPerSecond sets the inbound rate per connection in messages per second (default 32, zero invalid).
+	// The bucket holds one second of burst capacity. A message arriving without a token triggers close 1008.
+	MessagesPerSecond int
+	// AssemblyTimeout bounds the duration from the initial frame header through message assembly.
+	// The default is 10 seconds. Zero is invalid. Expiry triggers close 1008.
+	AssemblyTimeout time.Duration
+	// PingInterval sets the interval between server ping ticks (default 25 seconds, zero invalid).
+	// Each tick starts a ping whose response is due within PongTimeout.
+	PingInterval time.Duration
+	// PongTimeout bounds the duration of a server ping and its pong reply (default 10 seconds, zero invalid).
+	// A timeout requests closure with PongTimeoutCode.
+	PongTimeout time.Duration
+	// PongTimeoutCode selects the WebSocket status on ping timeout (default 1006, zero invalid).
+	// Status 1006 closes the transport without a close frame. Codes 4000–4999 request a close frame.
 	PongTimeoutCode CloseCode
-	WriteTimeout    time.Duration
-	CloseTimeout    time.Duration
+	// WriteTimeout bounds the duration of each ordinary outbound message write (default 5 seconds, zero invalid).
+	// A timed-out write closes the transport without sending a close frame.
+	WriteTimeout time.Duration
+	// CloseTimeout bounds the duration allowed to finish closing (default 1 second, zero invalid).
+	// At the cutoff the server closes the physical connection, interrupting any remaining I/O.
+	CloseTimeout time.Duration
 }
 
 const abnormalClosure CloseCode = 1006

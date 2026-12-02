@@ -14,9 +14,15 @@ import (
 // PlainAdmission decodes and validates declared HTTP headers before upgrading.
 // Admit returns an application-owned identity for this connection's handler.
 type PlainAdmission[H, Identity any] struct {
-	Headers     Query[H]
+	// Headers declares the request headers decoded into H. Use EmptyQuery with NoQuery for none.
+	// A zero descriptor fails registration. Malformed header values receive HTTP 400.
+	Headers Query[H]
+	// HeaderRules checks the decoded headers before Admit. A nil or empty slice skips
+	// these checks. A rule violation refuses the upgrade with HTTP 422.
 	HeaderRules []validation.Rule[H]
-	Admit       func(context.Context, H) (Identity, error)
+	// Admit returns the handler's identity or refuses the upgrade with an HTTP error.
+	// A nil callback fails registration. A declared error uses its declared status.
+	Admit func(context.Context, H) (Identity, error)
 }
 
 type plainAdmit func(*stdhttp.Request) (func(*plainsocket.Peer), plainsocket.Refusal, error)
