@@ -7,6 +7,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
+	"github.com/weiloon1234/Foundry-Go/internal/httplisten"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -44,8 +45,13 @@ func Module(name foundation.ProviderID, key foundation.Key[*Server], config Serv
 			if err != nil {
 				return nil, err
 			}
+			if server.plain != nil {
+				return httplisten.ManagedKernel(func(ctx context.Context, shutdown *httplisten.Shutdown) error {
+					return server.run(ctx, runtime.Logger(), true, shutdown)
+				}), nil
+			}
 			return foundation.KernelFunc(func(ctx context.Context) error {
-				return server.run(ctx, runtime.Logger(), true)
+				return server.run(ctx, runtime.Logger(), true, nil)
 			}), nil
 		})
 	}}

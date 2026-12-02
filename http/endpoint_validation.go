@@ -38,8 +38,11 @@ func ValidateQuery[P, Q, B, R any](e Endpoint[P, Q, B, R], rules ...validation.R
 // Preparation and authorization retain the ordinary endpoint lifecycle.
 // Example: endpoint = ValidateHeaders(endpoint, headerRules)
 func ValidateHeaders[P, Q, B, R any](e Endpoint[P, Q, B, R], rules ...validation.Rule[Q]) Endpoint[P, Q, B, R] {
-	field := validation.DefineField("headers", func(input Input[P, Q, B]) Q { return input.Query })
-	return ValidateInput(e, validation.Rules(field, rules...))
+	return ValidateInput(e, headerRule(func(input Input[P, Q, B]) Q { return input.Query }, rules))
+}
+
+func headerRule[T, H any](selectHeaders func(T) H, rules []validation.Rule[H]) validation.Rule[T] {
+	return validation.Rules(validation.DefineField("headers", selectHeaders), rules...)
 }
 
 // ValidateBody adds rules for the decoded body. Use generated field

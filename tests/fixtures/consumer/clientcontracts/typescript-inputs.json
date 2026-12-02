@@ -6,5 +6,6 @@
   "auth.ts",
   "fetch-transport.ts",
   "guide-recipes.ts",
-  "realtime-lifecycle.ts"
+  "realtime-lifecycle.ts",
+  "plain-socket.ts"
 ]

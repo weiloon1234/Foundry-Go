@@ -41,7 +41,7 @@ func invalidUnionCause(err error) error {
 // Union helper bounds also protect direct encoding/json use. An HTTP descriptor
 // additionally applies its configured, usually smaller, complete-document bounds.
 func unionLimits() JSONLimits {
-	return JSONLimits{Bytes: jsonwire.MaxBytes, Depth: jsonwire.MaxDepth, Nodes: jsonwire.MaxNodes, Steps: jsonwire.MaxNodes * 4, Issues: 16}
+	return JSONLimits{Bytes: jsonwire.MaxBytes, Depth: jsonwire.MaxDepth, Nodes: jsonwire.MaxNodes, Steps: jsonwire.GraphSteps, Issues: jsonwire.GraphIssues}
 }
 
 // EncodeUnion captures an owned typed variant once. Its generated caller chooses

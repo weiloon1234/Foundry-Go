@@ -11,7 +11,9 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/httpdeadline"
+	"github.com/weiloon1234/Foundry-Go/internal/httplisten"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/observability"
 	"golang.org/x/net/netutil"
 )
 
@@ -27,6 +29,7 @@ type Server struct {
 	observers []RequestObserver
 	proxy     *proxyPolicy
 	capture   *capturePolicy
+	plain     *plainBindings
 
 	mu        sync.Mutex
 	attempted bool
@@ -71,7 +74,11 @@ func prepare(handler stdhttp.Handler, config ServerConfig, options ...ServerOpti
 	if err := settings.capture.validateRoutes(handler); err != nil {
 		return nil, err
 	}
-	return &Server{capture: settings.capture, observers: settings.observers, proxy: settings.proxy, handler: handler, config: config.Snapshot(), ready: make(chan struct{}), done: make(chan struct{})}, nil
+	plain, err := bindPlainSockets(handler, config.ShutdownTimeout)
+	if err != nil {
+		return nil, err
+	}
+	return &Server{plain: plain, capture: settings.capture, observers: settings.observers, proxy: settings.proxy, handler: handler, config: config.Snapshot(), ready: make(chan struct{}), done: make(chan struct{})}, nil
 }
 
 // Ready waits for the one startup attempt and returns the actual bound TCP
@@ -103,9 +110,9 @@ func (s *Server) Done() <-chan struct{} { return s.done }
 // cancellation stops admission, then allows active requests the configured
 // shutdown grace. Expiry cancels their contexts and closes ordinary connections,
 // but Run still waits for actual handler exit before releasing ownership.
-func (s *Server) Run(ctx context.Context) error { return s.run(ctx, nil, false) }
+func (s *Server) Run(ctx context.Context) error { return s.run(ctx, nil, false, nil) }
 
-func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool) (result error) {
+func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool, shutdown *httplisten.Shutdown) (result error) {
 	if s == nil || s.ready == nil || ctx == nil {
 		return safeerror.NewFault(fault.Invalid, "HTTP startup requires a prepared server and context")
 	}
@@ -135,11 +142,24 @@ func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool) (re
 		}
 		defer func() { result = safeerror.Join("HTTP upload pool shutdown failed", result, pool.Close()) }()
 	}
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", s.config.Address)
+	listener, err := httplisten.Listen(ctx, s.config.Address)
 	if err != nil {
 		err = safeerror.WrapFault(fault.Internal, "HTTP listener could not start", err)
 		s.completeStart("", err)
+		if shutdown != nil && ctx.Err() == nil {
+			shutdown.PublishFailure(err)
+			return nil
+		}
 		return err
+	}
+	if s.plain != nil {
+		if recorder := observability.FromContext(ctx); recorder != nil {
+			if err := s.plain.listener.RegisterCollector(recorder); err != nil {
+				_ = listener.Close()
+				s.completeStart("", err)
+				return err
+			}
+		}
 	}
 	connectionLimit := s.config.MaxConnections
 	if connectionLimit == 0 {
@@ -152,7 +172,11 @@ func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool) (re
 	// expires. Cancelling the kernel should first let active work finish normally.
 	requests, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
+	if s.plain != nil {
+		requests = context.WithValue(requests, plainBindingsKey{}, s.plain)
+	}
 	owners := newHandlerLifetime()
+	owners.plain = s.plain
 	owners.proxy = s.proxy
 	owners.capture = s.capture
 	server := &stdhttp.Server{
@@ -165,7 +189,17 @@ func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool) (re
 		ConnContext:    requestDeadlineContext,
 	}
 	served := make(chan error, 1)
-	go func() { served <- server.Serve(listener) }()
+	go func() {
+		failure := server.Serve(listener)
+		if s.plain != nil && failure != nil && !errors.Is(failure, stdhttp.ErrServerClosed) {
+			failure = safeerror.WrapFault(fault.Internal, "HTTP listener failed", failure)
+			if shutdown != nil {
+				shutdown.PublishFailure(failure)
+				failure = nil
+			}
+		}
+		served <- failure
+	}()
 	s.completeStart(listener.Addr().String(), nil)
 
 	var serveErr error
@@ -178,6 +212,29 @@ func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool) (re
 	owners.seal()
 	grace, stopGrace := context.WithTimeout(context.Background(), s.config.ShutdownTimeout)
 	defer stopGrace()
+	if s.plain != nil {
+		at, _ := grace.Deadline()
+		if shutdown != nil {
+			budget := shutdown.Deadline()
+			if !budget.IsZero() && budget.Before(at) {
+				at = budget
+			}
+			if budget.IsZero() {
+				cancelWatch := make(chan struct{})
+				joined := make(chan struct{})
+				go func() {
+					defer close(joined)
+					select {
+					case <-shutdown.DeadlineSet:
+						s.plain.listener.Drain(shutdown.Deadline())
+					case <-cancelWatch:
+					}
+				}()
+				defer func() { close(cancelWatch); <-joined }()
+			}
+		}
+		s.plain.listener.Drain(at)
+	}
 	shutdownErr := server.Shutdown(grace)
 	if shutdownErr == nil {
 		// The same grace covers handler ownership after hijack, which the

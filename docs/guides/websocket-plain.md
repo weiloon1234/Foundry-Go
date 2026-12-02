@@ -1,0 +1,168 @@
+# Plain WebSocket endpoints
+
+<a id="agent-entry"></a>
+## Agent entry
+
+- [Declare a typed endpoint](#recipe-declare-device-endpoint)
+- [Verify a proof](#recipe-authenticate-and-replace-device)
+- [Test a signed exchange](#recipe-test-device-protocol)
+- [Serve browser channels, subscriptions, tickets and replay](websocket.md#agent-entry)
+
+<a id="recipe-declare-device-endpoint"></a>
+## Declare a typed endpoint
+
+Use a static public GET on the main HTTP listener. Declare the two message directions with generated DTO or union descriptors. Prepare the router with the HTTP kernel. Each serving instance owns its connections.
+
+<!-- compiled-source: tests/fixtures/consumer/devicesocket/router.go#plain-route -->
+```go
+route := h.DefineRoute(h.RouteSpec{ID: "workers.connect", Method: h.GET, Access: h.Public}, h.StaticPath("/workers/connect"), options...)
+invalid, err := wire.CoordinatorFrameFromError(wire.ErrorFrame{Code: wire.InvalidMessage})
+if err != nil {
+	return h.RouteRegistration{}, err
+}
+limits := plain.DefaultLimits()
+limits.MaxMessageBytes = 1 << 20
+limits.MaxConnections, limits.MaxConnectionsPerIP = 96, 64
+limits.MaxQueuedBytes, limits.MaxTotalQueuedBytes = 4<<20, 192<<20
+return h.HandlePlainWebSocket(route, w.admission(), limits, wire.WorkerFrameJSON(), wire.CoordinatorFrameJSON(), invalid, handle, h.Errors(w.failures.badProof, w.failures.revoked, w.failures.conflict, w.failures.quota)), nil
+```
+
+Bind application-owned header names with `HeaderParam` or `OptionalHeaderParam`. Each required name must occur exactly once. The HTTP decoder trims outer spaces and tabs, preserves commas and validates the declared scalar without URL unescaping. Header rules run before the verifier.
+
+<!-- compiled-source: tests/fixtures/consumer/devicesocket/admission.go#plain-headers -->
+```go
+func credentialHeader() h.QueryParameter[WorkerHeaders] {
+	return h.HeaderParam("X-Worker-Credential", h.StringQuery[CredentialID](), func(v *WorkerHeaders) *CredentialID { return &v.Credential })
+}
+
+func WorkerHeaderFields() h.Query[WorkerHeaders] {
+	return h.DefineQuery(
+		credentialHeader(),
+		h.HeaderParam("X-Worker-Challenge", h.StringQuery[ChallengeID](), func(v *WorkerHeaders) *ChallengeID { return &v.Challenge }),
+		h.HeaderParam("X-Worker-Signature", h.TextQuery[ProofSignature, *ProofSignature](), func(v *WorkerHeaders) *ProofSignature { return &v.Signature }),
+	)
+}
+```
+
+Declare distinct frame types for each direction. Go checks the type passed to `Send` and `CloseWith` and the handler’s agreement with both descriptors. Registration validates the actual method, access, path, descriptor roots, limits and rejection frame.
+
+<!-- compiled-source: tests/fixtures/consumer/devicesocket/wire/frames.go#plain-directions -->
+```go
+//foundry:union name=WorkerFrame discriminator=type
+type WorkerVariants struct {
+	Proof   Proof      `union:"auth.prove"`
+	Report  SignedBody `union:"worker.report"`
+	Result  SignedBody `union:"worker.result"`
+	Receipt Receipt    `union:"work.receipt"`
+}
+
+//foundry:union name=CoordinatorFrame discriminator=type
+type CoordinatorVariants struct {
+	Challenge Challenge     `union:"auth.renew"`
+	Accepted  Accepted      `union:"auth.ok"`
+	Ack       Ack           `union:"worker.ack"`
+	Request   SampleRequest `union:"sample.request"`
+	Offer     WorkOrder     `union:"work.offer"`
+	Confirm   Receipt       `union:"work.confirm"`
+	Update    Revocation    `union:"authorization.update"`
+	Result    Ack           `union:"result.ack"`
+	Error     ErrorFrame    `union:"error"`
+}
+```
+
+The binder encodes the rejection frame at registration. The handler receives a complete typed value from each successful read. Any request with an Origin or subprotocol header is refused, including an empty header. Declare request headers and semantic rules with `PlainAdmission`. A malformed header yields 400 with issues under `/headers`. Semantic rejection yields 422. The verifier can return a declared HTTP error, including typed details, through the ordinary correlated error envelope. Its successful identity belongs to this request and is passed directly to the socket handler. Even an anonymous endpoint declares an admission function, using `EmptyQuery()` for an empty header set.
+
+<a id="recipe-authenticate-and-replace-device"></a>
+## Verify the application proof
+
+The worker obtains a ten-second challenge from the typed HTTP endpoint. It signs the connection ID, challenge ID, ASCII credential ID and nonce with the connect-specific prefix, then sends the ASN.1 ECDSA signature as unpadded base64url in a declared header. Admission checks the credential quota, verifies the signature and consumes the challenge atomically. A retry after a consumed challenge requires a fresh challenge even if capacity or transport checks later refused the upgrade.
+
+<!-- compiled-source: tests/fixtures/consumer/devicesocket/admission.go#plain-proof -->
+```go
+record, err := w.lookup(in)
+if err != nil {
+	return WorkerIdentity{}, err
+}
+digest := sha256.Sum256([]byte(strings.Join([]string{"worker/connect", record.Connection, record.Challenge.Challenge, string(in.Credential), record.Nonce}, "\n")))
+if !ecdsa.VerifyASN1(record.public, digest[:], in.Signature) {
+	return WorkerIdentity{}, w.failures.badProof
+}
+if err := ctx.Err(); err != nil {
+	return WorkerIdentity{}, h.Unavailable.WithCause(err)
+}
+return w.consume(in, record)
+```
+
+Reserve the session against the admitted identity and approval revision. Install a deadline bounded by the licence expiry. A successfully installed session starts with `auth.ok`. Revocation before that frame commits can make the signed terminal update the first frame. A close or transport loss can prevent delivery. Recheck approval and generation after committing acceptance and before publishing the session for external sends.
+
+<!-- compiled-source: tests/fixtures/consumer/devicesocket/workers.go#plain-publish -->
+```go
+func (w *Workers) publish(ctx context.Context, id WorkerIdentity, p *session) (*session, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	r := w.rows[p.key.Worker]
+	if !r.allowed || r.revision != id.Approval || r.Credential != id.Credential || r.pending != p || ctx.Err() != nil || !time.Now().Before(p.until) {
+		return nil, false
+	}
+	old := r.current
+	r.pending, r.current = nil, p
+	if old != nil {
+		old.retiring = make(chan struct{})
+	}
+	return old, true
+}
+```
+
+Give business handlers the published generation and the originating connection’s reply function. Check the generation under the lock that commits each effect. Revocation advances the revision and detaches both pending and published sessions before signing their individual notifications.
+
+A session owns one timer and one outstanding renewal challenge. It issues `auth.renew` thirty seconds before expiry when the licence allows an extension. A valid `auth.prove` binds the same credential, connection and challenge. Publish the longer authority only after `SetDeadline` accepts it. Replacement, revocation and handler exit cancel and join the timer callback. A quiet peer may remain connected while it responds to pings and its application deadline permits.
+
+A registry can retain a typed connection. Any goroutine can use `Send`, `CloseWith`, `Close` and `SetDeadline`. Only one `Read` can be active. Send commits to the local queue. When the handler returns nil, the socket flushes committed output and attempts 1000. An error, panic or `runtime.Goexit` while open discards queued output and attempts 1011. Use a peer acknowledgement to confirm delivery.
+
+## Operate the listener
+
+A prepared server with a recorder registers one aggregate collector for all its plain routes. Its `foundry_plain_socket_` metrics count admitted handoffs and socket owners, outstanding frames, retained wire bytes, unused reserved credit, refusals and close outcomes. Collector exhaustion or a name collision fails startup. Header and semantic refusals count as `invalid`. Verifier refusals count as `admission`. Metric labels exclude credentials, identities, private headers and peer reasons.
+
+The manifest lists the endpoint as a raw GET with its access and middleware. TypeScript embeds that inventory in its manifest. Callers use their protocol’s WebSocket client for message exchange. OpenAPI operations and generated HTTP methods describe the neighboring typed HTTP endpoints.
+
+Apply trusted-proxy middleware before the host allowlist and IP rate limit. Configure the forwarded address and public scheme/authority sources for the actual proxy. The per-IP connection ceiling applies to the resolved client address. Size it for workers behind one shared address. Reserve headroom for reconnections while older sessions drain, and include ordinary HTTP requests and co-mounted hub connections in the listener’s TCP and request limits.
+
+Middleware must join the handler through actual return. A blocked admission keeps its HTTP permit and dependencies until the verifier exits, including after timeout or disconnect. It holds zero socket capacity. An ordinary late denial keeps its status, a late success selects 503, and a panic or Goexit selects 500. A disconnected peer or expired write deadline may prevent delivery. Previously committed responses remain with their writer. A valid upgrade through a writer without hijacking support receives 501 before any application admission code runs. For a successful upgrade, response middleware must forward the 101 status line immediately and support hijacking. If middleware buffers the 101, the binder closes the connection before the middleware can publish that response or substitute another status. Ordinary refusals before the binder writes 101 remain with HTTP. A writer panic during a reserved handshake also closes the connection, even before 101. In that case the peer receives EOF even if outer recovery middleware writes a 500.
+
+Build the worker registry once per application and supply it at assembly. Run the HTTP kernel. Each process owns its own registry, including approval revisions and pending work. A deployment relying on a single registry must avoid overlapping process owners.
+
+<!-- compiled-source: tests/fixtures/consumer/devicesocket/assembly.go#plain-assembly -->
+```go
+builder := application.New(settings).Use(h.TrustedProxy(proxy))
+builder.HTTP(func(application.Services) ([]h.RouteRegistration, error) {
+	host := h.PublicURLs(h.PublicURLConfig{AllowedOrigins: []h.Origin{"https://workers.example.test"}})
+	edge := h.Use(host, h.RateLimitByIP(limiter))
+	reg, err := Registration(workers, edge)
+	if err != nil {
+		return nil, err
+	}
+	return []h.RouteRegistration{reg, workers.challengeRoute(edge), statusRoute(edge)}, nil
+})
+return builder.Build(ctx)
+```
+
+Every admitted peer reserves one maximum-size message for a terminal reply. Ordinary messages, encodes in progress and deadline preparations also consume credit. The socket, endpoint and 256 MiB listener limits all apply. An exhausted ordinary send returns overload immediately. Rate exhaustion and assembly timeout attempt close 1008. An oversized message gets 1009 and exhausted inbound capacity gets 1013. Assembly starts when the complete initial frame header arrives. Continuations share the same cutoff. Heartbeat bounds a stall before the header completes. Set `PingInterval` and `PongTimeout` for the deployment. The default `PongTimeoutCode` of 1006 closes the transport without a close frame. A private-use code requests a close frame when the transport remains writable.
+
+Use `CloseWith` to flush committed output and one terminal reply. Use `Close` to discard queued output. Applications may use 1000, 1008 and private-use codes 4000 through 4999. An invalid code returns `fault.Invalid` immediately. `SetDeadline(at, final, code)` sets the frame and close code for expiry. A first or shorter cutoff takes effect immediately. An extension preserves the old cutoff, code and frame until the new final is ready. Expiry or a winning close prevents late publication. Equality with an installed deadline preserves its existing final and code. A transport failure or physical cutoff can interrupt delivery. During maintenance, established connections continue. During drain, the earliest socket, listener or application cutoff bounds physical I/O. Handler and codec ownership lasts through actual exit, including work admitted from another goroutine.
+
+<a id="recipe-test-device-protocol"></a>
+## Test a signed exchange
+
+The test host runs the prepared HTTP server over an in-process pipe with TCP addresses. Dial returns the first handshake response so tests can inspect refusals. Read the terminal reply and then observe the transport close status.
+
+<!-- compiled-source: tests/fixtures/consumer/devicesocket/router_test.go#plain-test-dial -->
+```go
+host := hostkit.Start(t, router, h.DefaultServerConfig())
+headers := signedHeaders(t, connect, "lab-42", challenge)
+peer, res, err := host.Dial(t.Context(), "/workers/connect", headers)
+if err != nil || res.StatusCode != 101 {
+	t.Fatal("upgrade failed", err)
+}
+```
+
+Keep the router inventory visible through preparation. The kernel rejects capture prefixes that overlap a plain route. An opaque native wrapper can hide the inventory and permit upstream capture of a refused request. Such a wrapper cannot host a plain route.

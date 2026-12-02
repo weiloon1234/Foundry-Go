@@ -2,11 +2,14 @@ package idempotenthttp
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
+	"foundry.test/consumer/devicesocket"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/idempotency"
@@ -65,13 +68,29 @@ func TestIdempotentRequestLifecycleAndReplayResponse(t *testing.T) {
 		}
 		return in.Body, nil
 	})
-	router, err := http.NewRouter(registration)
+	_, signer, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workers, err := devicesocket.NewWorkers(signer, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket, err := devicesocket.Registration(workers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := http.NewRouter(registration, socket)
 	if err != nil {
 		t.Fatal(err)
 	}
 	metadata := router.Endpoints()
 	if len(metadata) != 1 || metadata[0].Status != 201 || metadata[0].Idempotency == nil || metadata[0].Response == nil || !metadata[0].Preparation || metadata[0].Validation == nil {
 		t.Fatal("idempotent metadata changed", metadata)
+	}
+	mixed, err := http.ApplyMiddleware(router, http.Compression(http.DefaultCompressionConfig()), http.ETags(http.DefaultETagConfig()))
+	if err != nil {
+		t.Fatal(err)
 	}
 	var first *httptest.ResponseRecorder
 	for _, tc := range []struct {
@@ -91,7 +110,7 @@ func TestIdempotentRequestLifecycleAndReplayResponse(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Idempotency-Key", "lifecycle-request-0001")
 		response := httptest.NewRecorder()
-		router.ServeHTTP(response, req)
+		mixed.ServeHTTP(response, req)
 		if response.Code != tc.status || !slices.Equal(stages, tc.order) {
 			t.Fatalf("%s: status %d, stages %v, body %s", tc.body, response.Code, stages, response.Body.String())
 		}

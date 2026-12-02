@@ -262,14 +262,7 @@ func endpointRegister[P, Q, B, R any](e Endpoint[P, Q, B, R], stage preparedStag
 	registration.contract = endpointContributionContract(e)
 	info := registration.info.clone()
 	registration.endpoint = func() EndpointInfo { return endpointSnapshot(e, info) }
-	registration.errors, _ = endpointErrorDefinitions(e)
-	registration.errorDetails = make(map[ErrorCode]*errorDetails)
-	for _, declaration := range e.errors {
-		if declaration.details != nil {
-			registration.errorDetails[declaration.definition.Code] = declaration.details
-		}
-	}
-	registration.responseLimits = e.limits.Response
+	registration.attachErrors(e.errors, e.route.spec.Method, e.limits.Response)
 	if e.idempotency != nil {
 		registration.handler = idempotentHTTPHandler{registration.handler}
 	}

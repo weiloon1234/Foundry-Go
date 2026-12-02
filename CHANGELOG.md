@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.63.0 — 2026-12-02
+
+- HTTP supports [typed plain WebSocket endpoints](docs/guides/websocket-plain.md) with typed HTTP admission before upgrade, renewable session deadlines, application-selected private close codes and per-listener connection ownership. Consumers that import only HTTP gain an indirect requirement on `github.com/coder/websocket` when they upgrade with `go get github.com/weiloon1234/Foundry-Go@latest`.
+
 ## v0.62.0 — 2026-12-02
 
 - Upgrade notes. (1) Apply the host tools before the first deploy on this pin (`ACTION=tools-plan`, then
