@@ -18,6 +18,8 @@ const (
 	idempotencyFingerprintV2 = "prepared-path-query-headers-body-v2"
 )
 
+const maxIdempotencyRetry = 5 * time.Minute
+
 // IdempotencyInfo is the replay policy used by the handler and generated client.
 // Retention is a minimum until explicit pruning, not automatic callback expiry.
 type IdempotencyInfo struct {
@@ -46,7 +48,7 @@ func idempotencyKeyPattern(maximum int) string { return idempotency.KeyPattern(m
 // Validate checks exported idempotency metadata against supported key, fingerprint,
 // replay-header, wait and retention policies.
 func (i IdempotencyInfo) Validate() error {
-	if (idempotency.Definition{ID: i.Operation, Version: i.Version}).Validate() != nil || i.Header != IdempotencyKeyHeader || i.MinKeyBytes != idempotency.MinKeyBytes || i.MaxKeyBytes < i.MinKeyBytes || i.MaxKeyBytes > idempotency.MaxKeyBytes || i.KeyPattern != idempotencyKeyPattern(i.MaxKeyBytes) || (i.Fingerprint != idempotencyFingerprintV1 && i.Fingerprint != idempotencyFingerprintV2) || !i.SuccessOnly || i.DuplicateWaitMilliseconds < 1 || i.DuplicateWaitMilliseconds > int64(5*time.Minute/time.Millisecond) || i.RetentionSeconds < 3600 || i.RetentionSeconds > int64(365*24*time.Hour/time.Second) {
+	if (idempotency.Definition{ID: i.Operation, Version: i.Version}).Validate() != nil || i.Header != IdempotencyKeyHeader || i.MinKeyBytes != idempotency.MinKeyBytes || i.MaxKeyBytes < i.MinKeyBytes || i.MaxKeyBytes > idempotency.MaxKeyBytes || i.KeyPattern != idempotencyKeyPattern(i.MaxKeyBytes) || (i.Fingerprint != idempotencyFingerprintV1 && i.Fingerprint != idempotencyFingerprintV2) || !i.SuccessOnly || i.DuplicateWaitMilliseconds < 1 || i.DuplicateWaitMilliseconds > int64(maxIdempotencyRetry/time.Millisecond) || i.RetentionSeconds < 3600 || i.RetentionSeconds > int64(365*24*time.Hour/time.Second) {
 		return safeerror.NewFault(fault.Invalid, "invalid HTTP idempotency policy")
 	}
 	if len(i.ApplicationHeaders) != 0 && !slices.Equal(i.ApplicationHeaders, replayHeaderNames) {

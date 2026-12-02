@@ -140,6 +140,9 @@ func applyMiddleware(handler stdhttp.Handler, strictEndpoint bool, middlewares .
 		}
 	}
 	current := handler
+	if router != nil {
+		current = presentationContinuation(handler)
+	}
 	for i := len(owned) - 1; i >= 0; i-- {
 		item := owned[i]
 		var wrapped stdhttp.Handler
@@ -156,19 +159,15 @@ func applyMiddleware(handler stdhttp.Handler, strictEndpoint bool, middlewares .
 		}
 		current = wrapped
 	}
-	if protected {
-		current = idempotentHTTPHandler{current}
-	}
 	if ceiling, inventory := routeBodyCeiling(handler), captureRouteInventory(handler); ceiling > 0 || len(inventory) > 0 || router != nil {
-		admitted := wrapUploadAdmission(current, selectUpload(handler), router != nil)
-		if router != nil {
-			inner := admitted
-			admitted = stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-				w, r = router.withPresentation(w, r)
-				inner.ServeHTTP(w, r)
-			})
-		}
-		current = routedHandler{strictRouter: router, pools: uploadPools(handler), uploads: selectUpload(handler), Handler: admitted, ceiling: ceiling, captureInventory: inventory}
+		inner := wrapUploadAdmission(current, selectUpload(handler), router != nil)
+		entry := stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+			w, r = router.withPresentation(w, r)
+			inner.ServeHTTP(w, r)
+		})
+		current = routedHandler{strictRouter: router, idempotent: protected, continuation: inner, pools: uploadPools(handler), uploads: selectUpload(handler), Handler: entry, ceiling: ceiling, captureInventory: inventory}
+	} else if protected {
+		current = idempotentHTTPHandler{current}
 	}
 	return current, nil
 }

@@ -69,11 +69,17 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 	}
 	router := &Router{uploads: make(map[string]uploadRoute), errorDetails: make(map[ErrorCode]*errorDetails), mux: stdhttp.NewServeMux(), endpoints: make(map[RouteID]func() EndpointInfo), ticketPatterns: make(map[string]bool)}
 	ids := make(map[RouteID]bool, len(registrations))
-	errorCatalog := make(map[ErrorCode]ErrorDefinition)
+	errorCatalog := routeErrorCatalogue{definitions: make(map[ErrorCode]ErrorDefinition)}
 	for _, definition := range ErrorDefinitions() {
-		errorCatalog[definition.Code] = definition
+		errorCatalog.definitions[definition.Code] = definition
 	}
 	var bodyPool errorBodyPool
+	for _, reg := range registrations {
+		if reg.policy != nil {
+			errorCatalog.bounded = true
+			break
+		}
+	}
 	for _, registration := range registrations {
 		if registration.err != nil {
 			return nil, registration.err
@@ -101,10 +107,11 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 		info := registration.info.clone()
 		declaredErrors := slices.Clone(registration.errors)
 		for _, definition := range declaredErrors {
-			if prior, exists := errorCatalog[definition.Code]; exists && prior != definition {
-				return nil, safeerror.NewFault(fault.Conflict, "HTTP error code has conflicting declarations")
+			if presentation == nil {
+				if err := errorCatalog.register(definition); err != nil {
+					return nil, err
+				}
 			}
-			errorCatalog[definition.Code] = definition
 			if details := registration.errorDetails[definition.Code]; details != nil {
 				if prior := router.errorDetails[definition.Code]; prior != nil && prior.fingerprint != details.fingerprint {
 					return nil, safeerror.NewFault(fault.Conflict, "HTTP error code has conflicting details schemas")
@@ -180,7 +187,7 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 		}
 	}
 	slices.SortFunc(router.routes, func(a, b RouteInfo) int { return cmp.Compare(a.ID, b.ID) })
-	for _, definition := range errorCatalog {
+	for _, definition := range errorCatalog.definitions {
 		router.errors = append(router.errors, definition)
 	}
 	slices.SortFunc(router.errors, func(a, b ErrorDefinition) int { return cmp.Compare(a.Code, b.Code) })
@@ -203,6 +210,10 @@ func (r *Router) Routes() []RouteInfo {
 // framework errors and configured fallbacks to unmatched requests.
 func (r *Router) ServeHTTP(w stdhttp.ResponseWriter, request *stdhttp.Request) {
 	w, request = r.withPresentation(w, request)
+	r.serveSelected(w, request)
+}
+
+func (r *Router) serveSelected(w stdhttp.ResponseWriter, request *stdhttp.Request) {
 	admitted, release, err := beginUpload(request, r.uploadRoute)
 	if err != nil {
 		rejectUpload(w, request, err, r != nil && r.strictOperation != "")

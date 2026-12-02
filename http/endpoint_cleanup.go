@@ -50,16 +50,18 @@ func (p preparedResponse) statusOr(declared int) int {
 }
 
 func (p preparedResponse) cleanup() func() error {
+	release := p.release
 	if p.file == nil || p.file.reader == nil {
-		if p.release == nil {
+		if release == nil {
 			return nil
 		}
-		return func() error { p.release(); return nil }
+		return func() error { release(); return nil }
 	}
+	reader := p.file.reader
 	return func() error {
-		err := p.file.reader.Close()
-		if p.release != nil {
-			p.release()
+		err := reader.Close()
+		if release != nil {
+			release()
 		}
 		return err
 	}

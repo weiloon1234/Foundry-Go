@@ -260,7 +260,8 @@ func classifyErrorResponse(ctx context.Context, err error, presenter *errorPrese
 	return payload, details, classificationErr
 }
 
-// WriteError sends the shared JSON error envelope to a fresh response. Call it
+// WriteError sends the active operation’s error representation to a fresh response.
+// A strict operation uses its prepared policy body. Other operations use the shared JSON envelope. Call it
 // before writing status/body; a response already sent cannot be replaced. Nil
 // errors are rejected. Internal causes are retained by their originating error,
 // never exposed in JSON. Raw handlers may use this explicit transport adapter.
@@ -356,7 +357,7 @@ func writeError(w stdhttp.ResponseWriter, r *stdhttp.Request, err error, challen
 		}
 	}
 	if strict != nil {
-		if outcome := strict.outcome; outcome != nil && err == outcome && outcome.retry > 0 && outcome.retry <= 5*time.Minute {
+		if outcome := strict.outcome; outcome != nil && err == outcome && outcome.retry > 0 && outcome.retry <= maxIdempotencyRetry {
 			header.Set("Retry-After", rateLimitSeconds(outcome.retry))
 		}
 	} else if payload.Code == IdempotencyInProgress.definition.Code || payload.Code == IdempotencyCapacity.definition.Code || payload.Code == IdempotencyUnavailable.definition.Code {
@@ -366,7 +367,7 @@ func writeError(w stdhttp.ResponseWriter, r *stdhttp.Request, err error, challen
 			if !complete {
 				return safeerror.NewFault(fault.Invalid, "HTTP idempotency retry classification exceeded traversal bounds")
 			}
-			if found && rejected.retry > 0 && rejected.retry <= 5*time.Minute {
+			if found && rejected.retry > 0 && rejected.retry <= maxIdempotencyRetry {
 				retry = rejected.retry
 			}
 			return nil

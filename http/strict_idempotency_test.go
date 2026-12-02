@@ -3,8 +3,10 @@ package http
 import (
 	"context"
 	"errors"
+	"log/slog"
 	stdhttp "net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,6 +36,21 @@ func TestStrictIdempotencyInventoryAndOrdinaryVariables(t *testing.T) {
 		r, err := NewRouter(registration)
 		if err != nil {
 			t.Fatal(err)
+		}
+		detector, err := database.NewStatementDetector(database.StatementDetectorConfig{Threshold: 1, MaxShapes: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var chain stdhttp.Handler = r
+		for range 3 {
+			_, err := ApplyMiddleware(chain, StatementDetector(detector, slog.Default()))
+			if err == nil || !strings.Contains(err.Error(), "no idempotent-response contract") {
+				t.Fatalf("strict=%t: detector registration: %v", strict, err)
+			}
+			chain, err = ApplyMiddleware(chain)
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 		path, status, code := "/submit", 422, IdempotencyBadKey.definition.Code
 		if strict {

@@ -1110,10 +1110,13 @@ async function collectStrictError(body: ResponseBody, max: number, signal: Abort
   // Abort must close even while next() is pending. The read owner joins the
   // same promise on every exit. The eventual API/contract/abort error takes
   // precedence over cleanup failures.
-  let closing: Promise<void> | undefined;
-  const stop = (): Promise<void> => closing ??= Promise.resolve().then(close).catch(() => {});
-  const abort = (): void => { void stop(); };
   let iterator: ReturnType<AsyncIterable<Uint8Array>[typeof Symbol.asyncIterator]> | undefined, ended = false;
+  let closing: Promise<void> | undefined;
+  const stop = (): Promise<void> => closing ??= Promise.allSettled([
+    Promise.resolve().then(close),
+    ended ? undefined : Promise.resolve().then(() => iterator?.return?.()),
+  ]).then(() => {});
+  const abort = (): void => { void stop(); };
   try {
     signal?.addEventListener("abort", abort, { once: true });
     checkAbort(signal);
@@ -1152,9 +1155,6 @@ async function collectStrictError(body: ResponseBody, max: number, signal: Abort
   } finally {
     signal?.removeEventListener("abort", abort);
     await stop();
-    if (!ended) {
-      try { await iterator?.return?.(); } catch { /* Preserve the primary result. */ }
-    }
   }
 }
 function ownInput(value: unknown, allowed: readonly string[], path: string): Record<string, unknown> {

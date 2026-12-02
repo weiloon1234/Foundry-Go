@@ -171,7 +171,13 @@ func DefineErrorPolicy[T any](shape ErrorShape[T], rows ...FailureMapping) Error
 		total += len(row.sources)
 	}
 	p.targets = make(map[ErrorCode]ErrorDefinition, total)
+	byTarget := make(map[ErrorCode]ErrorDefinition, len(rows))
 	for _, row := range rows {
+		if prior, exists := byTarget[row.target.Code]; exists && prior != row.target {
+			p.err = safeerror.NewFault(fault.Conflict, "conflicting failure target definitions for "+string(row.target.Code))
+			return p
+		}
+		byTarget[row.target.Code] = row.target
 		for _, code := range row.sources {
 			if _, exists := p.targets[code]; exists {
 				p.err = safeerror.NewFault(fault.Duplicate, "duplicate failure mapping for "+string(code))

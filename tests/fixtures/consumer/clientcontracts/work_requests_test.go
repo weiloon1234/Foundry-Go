@@ -13,9 +13,11 @@ import (
 
 	"foundry.test/consumer/clientcontracts"
 	"github.com/weiloon1234/Foundry-Go/application"
+	"github.com/weiloon1234/Foundry-Go/contract/manifest"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	h "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
+	"github.com/weiloon1234/Foundry-Go/openapi"
 	"github.com/weiloon1234/Foundry-Go/ratelimit"
 	"github.com/weiloon1234/Foundry-Go/ratelimit/memory"
 	"github.com/weiloon1234/Foundry-Go/secret"
@@ -208,6 +210,42 @@ func TestWorkApplicationDirectFailures(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || response.Code != tc.code || response.Status != tc.status ||
 			w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("%s: got %d %s", tc.path, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestAdmittedFailureRateHeadersMatchOpenAPI(t *testing.T) {
+	_, router := workFixture(t)
+	w := sendWork(router, "service/approvals", "review", "{", "")
+	if w.Code != 400 || w.Body.String() != `{"code":"invalid_request"}` || w.Header().Get("X-RateLimit-Limit") != "32" ||
+		w.Header().Get("X-RateLimit-Remaining") != "31" || w.Header().Get("X-RateLimit-Reset") == "" {
+		t.Fatal(w.Code, w.Body, w.Header())
+	}
+	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := openapi.Render(source, openapi.Options{Title: "Work", APIVersion: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Headers map[string]struct {
+					Required bool
+					Schema   struct{ Type string }
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	headers := doc.Paths["/api/work/v1/service/approvals"]["post"].Responses["400"].Headers
+	for _, name := range []string{"X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"} {
+		if h, ok := headers[name]; !ok || h.Required || h.Schema.Type != "integer" {
+			t.Fatalf("OpenAPI 400 header %s: %+v", name, h)
 		}
 	}
 }

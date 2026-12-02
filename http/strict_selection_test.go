@@ -4,6 +4,8 @@ import (
 	"context"
 	stdhttp "net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -86,5 +88,90 @@ func TestStrictNativeSelectionAndFallbacks(t *testing.T) {
 		if tc.status == 405 && w.Header().Get("Allow") != "GET, HEAD" {
 			t.Fatal("native Allow", w.Header())
 		}
+	}
+}
+
+func TestStrictFreshDispatch(t *testing.T) {
+	for _, parallel := range []bool{false, true} {
+		name := "separate-recorder"
+		if parallel {
+			name = "concurrent"
+		}
+		t.Run(name, func(t *testing.T) {
+			var entry stdhttp.Handler
+			var entered, release chan struct{}
+			makeRoute := func(id string, scope Scope) Endpoint[NoPath, NoQuery, NoBody, NoContent] {
+				route := DefineRoute(RouteSpec{ID: RouteID(id), Method: GET, Access: Public}, StaticPath("/"+id))
+				return DefineEndpoint(route, EmptyQuery(), EmptyBody(), EmptyResponse(204), Within(scope))
+			}
+			child := makeRoute("child", sourceScope(t)).Handle(func(context.Context, downloadRequest) (NoContent, error) {
+				if parallel {
+					entered <- struct{}{}
+					<-release
+					return NoContent{}, nil
+				}
+				return NoContent{}, Forbidden
+			})
+			ordinary := makeRoute("ordinary", DefineScope("", "")).Handle(func(context.Context, downloadRequest) (NoContent, error) { return NoContent{}, Forbidden })
+			parent := makeRoute("parent", admissionScope(t)).Handle(func(ctx context.Context, _ downloadRequest) (NoContent, error) {
+				check := func(path string) {
+					rec := httptest.NewRecorder()
+					entry.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, "GET", path, nil))
+					if parallel {
+						if rec.Code != 204 || rec.Body.Len() != 0 || rec.Header().Get("Cache-Control") != "no-store" {
+							t.Error("child success", rec.Code, rec.Body)
+						}
+						return
+					}
+					if rec.Code != 403 {
+						t.Errorf("%s status %d", path, rec.Code)
+						return
+					}
+					if path == "/ordinary" {
+						if !strings.Contains(rec.Body.String(), `"error_code":"forbidden"`) {
+							t.Error("ordinary dispatch", rec.Body)
+						}
+					} else if rec.Body.String() != `{"code":"forbidden"}` {
+						t.Error("child dispatch", rec.Body)
+					}
+				}
+				if parallel {
+					entered, release = make(chan struct{}, 2), make(chan struct{})
+					var children sync.WaitGroup
+					for range 2 {
+						children.Go(func() { check("/strict/child") })
+					}
+					// Both handlers have acquired their own response before either publishes.
+					<-entered
+					<-entered
+					close(release)
+					children.Wait()
+				} else {
+					check("/strict/child")
+					check("/ordinary")
+				}
+				return NoContent{}, Forbidden
+			})
+			router, err := NewRouter(parent, child, ordinary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrapped, err := ApplyMiddleware(router, SecurityHeaders(DefaultSecurityHeadersConfig()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			nested, err := ApplyMiddleware(wrapped, ETags(DefaultETagConfig()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, h := range []stdhttp.Handler{router, nested, newHandlerLifetime().wrap(nested, nil, DefaultServerConfig())} {
+				entry = h
+				rec := httptest.NewRecorder()
+				entry.ServeHTTP(rec, httptest.NewRequest("GET", "/strict/parent", nil))
+				if rec.Code != 403 || rec.Body.String() != `{"code":"bad_request"}` {
+					t.Fatal("parent dispatch", rec.Code, rec.Body)
+				}
+			}
+		})
 	}
 }

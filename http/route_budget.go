@@ -174,6 +174,8 @@ func routeBodyCeiling(handler stdhttp.Handler) int64 {
 // routedHandler retains a router's body ceiling across ApplyMiddleware.
 type routedHandler struct {
 	strictRouter *Router
+	continuation stdhttp.Handler
+	idempotent   bool
 	pools        []*UploadPool
 	uploads      uploadSelector
 	stdhttp.Handler
@@ -185,7 +187,7 @@ func (h routedHandler) captureRoutes() []RouteInfo { return h.captureInventory }
 
 func (h routedHandler) routeBodyCeiling() int64 { return h.ceiling }
 func (h routedHandler) requiresIdempotentMiddleware() bool {
-	return requiresIdempotentMiddleware(h.Handler)
+	return h.idempotent
 }
 
 // routeState publishes the matched route's effective request context to

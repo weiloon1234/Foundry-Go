@@ -2,11 +2,13 @@ package http
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/idempotency"
+	"github.com/weiloon1234/Foundry-Go/internal/contractmeta"
 )
 
 func policyProbe(id string, scope Scope, options ...EndpointOption) RouteRegistration {
@@ -131,5 +133,45 @@ func TestStrictShapeRequiresConcreteDTOIdentity(t *testing.T) {
 	}
 	if shape := DefineErrorShape(contract.StringJSON[string]()); shape.err == nil {
 		t.Fatal("accepted a scalar")
+	}
+}
+
+func TestPolicyRequiresConsistentTargetDefinitions(t *testing.T) {
+	// The second target maps only idempotency failures, even on a non-idempotent route.
+	target := DefineError("same_wire", 400, "Invalid.")
+	for _, other := range []ErrorDeclaration{target, DefineError("same_wire", 503, "Invalid."), DefineError("same_wire", 400, "Different.")} {
+		var rows []FailureMapping
+		for _, d := range errorDefinitions {
+			rows = append(rows, MapFailures(target, d.Code))
+		}
+		for _, d := range idempotencyDefinitions {
+			rows = append(rows, MapFailures(other, IdempotencySource(idempotency.Code(d.Code))))
+		}
+		p := DefineErrorPolicy(DefineErrorShape(serviceDescriptor[ServiceFailure](t)), rows...)
+		_, err := NewRouter(policyProbe("probe", DefineScope("", "").WithErrorPolicy(p)))
+		if other == target {
+			if p.err != nil || err != nil {
+				t.Fatal("identical targets", err)
+			}
+		} else if p.err == nil || err == nil || !strings.Contains(err.Error(), "same_wire") {
+			t.Fatal("conflicting target definitions accepted", err)
+		}
+	}
+}
+
+func TestStrictCatalogueBoundIndependentOfRegistrationOrder(t *testing.T) {
+	direct := make([]ErrorDeclarationOption, contractmeta.MaxDeclarations)
+	for i := range direct {
+		direct[i] = DefineError(ErrorCode("direct_"+strconv.Itoa(i)), 409, "Conflict.")
+	}
+	ordinary := policyProbe("ordinary", DefineScope("", ""), Errors(direct...))
+	strict := policyProbe("strict", admissionScope(t))
+	if _, err := NewRouter(ordinary); err != nil {
+		t.Fatal("ordinary catalogue", err)
+	}
+	for _, regs := range [][]RouteRegistration{{ordinary, strict}, {strict, ordinary}} {
+		if _, err := NewRouter(regs...); err == nil || !strings.Contains(err.Error(), "catalogue is too large") {
+			t.Fatal("mixed catalogue", err)
+		}
 	}
 }

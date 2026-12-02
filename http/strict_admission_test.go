@@ -3,9 +3,12 @@ package http
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	stdhttp "net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/maintenance"
@@ -32,41 +35,43 @@ func (w *heldHeaderWriter) WriteHeader(status int) {
 }
 
 func TestStrictKernelSealingAndCapacity(t *testing.T) {
-	router, err := NewRouter(policyProbe("probe", admissionScope(t)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner := newHandlerLifetime()
-	config := DefaultServerConfig()
-	config.MaxConcurrentRequests = 1
-	config.RequestTimeout = 100 * time.Millisecond
-	handler := owner.wrap(router, nil, config)
-	writer := &heldHeaderWriter{httptest.NewRecorder(), make(chan struct{}), make(chan struct{})}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		handler.ServeHTTP(writer, httptest.NewRequest("GET", "/strict/probe", nil))
-	}()
-	defer func() { close(writer.release); <-done }()
-	<-writer.entered
-
-	check := func(wantID bool, retry string) {
-		t.Helper()
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequest("GET", "/strict/probe", nil))
-		if w.Code != 503 || w.Body.String() != strictUnavailableBody || w.Header().Get("Content-Type") != "application/json" ||
-			(w.Header().Get(RequestIDHeader) != "") != wantID || w.Header().Get("Retry-After") != retry {
-			t.Fatalf("503 rejection: %d %q %v", w.Code, w.Body.String(), w.Header())
+	synctest.Test(t, func(t *testing.T) {
+		router, err := NewRouter(policyProbe("probe", admissionScope(t)))
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	check(true, "1")
-	owner.seal()
-	check(false, "")
-	select {
-	case <-owner.done:
-		t.Fatal("sealed lifetime released a pending native write")
-	default:
-	}
+		owner := newHandlerLifetime()
+		config := DefaultServerConfig()
+		config.MaxConcurrentRequests = 1
+		config.RequestTimeout = 100 * time.Millisecond
+		handler := owner.wrap(router, nil, config)
+		writer := &heldHeaderWriter{httptest.NewRecorder(), make(chan struct{}), make(chan struct{})}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			handler.ServeHTTP(writer, httptest.NewRequest("GET", "/strict/probe", nil))
+		}()
+		defer func() { close(writer.release); <-done }()
+		<-writer.entered
+
+		check := func(wantID bool, retry string) {
+			t.Helper()
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest("GET", "/strict/probe", nil))
+			if w.Code != 503 || w.Body.String() != strictUnavailableBody || w.Header().Get("Content-Type") != "application/json" ||
+				(w.Header().Get(RequestIDHeader) != "") != wantID || w.Header().Get("Retry-After") != retry {
+				t.Fatalf("503 rejection: %d %q %v", w.Code, w.Body.String(), w.Header())
+			}
+		}
+		check(true, "1")
+		owner.seal()
+		check(false, "")
+		select {
+		case <-owner.done:
+			t.Fatal("sealed lifetime released a pending native write")
+		default:
+		}
+	})
 }
 
 func TestStrictKernelAdmissionBeforeReading(t *testing.T) {
@@ -211,8 +216,10 @@ func TestStrictKernelRequestPreparationFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	at := time.Unix(-1, 0) // Outside the UUIDv7 timestamp range.
-	handler := newHandlerLifetime().wrapWithPreparation(router, nil, DefaultServerConfig(), func(r *stdhttp.Request) (*stdhttp.Request, error) { return prepareRequestAt(r, at) })
+	handler := newHandlerLifetime().wrapWithPreparation(router, logger, DefaultServerConfig(), func(r *stdhttp.Request) (*stdhttp.Request, error) { return prepareRequestAt(r, at) })
 	request := func() *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("GET", "/strict/probe", nil))
@@ -222,9 +229,22 @@ func TestStrictKernelRequestPreparationFailure(t *testing.T) {
 	if w.Code != 500 || w.Body.String() != strictUnavailableBody || w.Header().Get("Content-Type") != "application/json" || w.Header().Get(RequestIDHeader) != "" {
 		t.Fatal(w.Code, w.Body, w.Header())
 	}
+	if !strings.Contains(logs.String(), `"msg":"HTTP request failed"`) || !strings.Contains(logs.String(), `"error_code":"internal_error"`) || !strings.Contains(logs.String(), "HTTP request preparation failed") || !strings.Contains(logs.String(), "UUIDv7 time is outside") {
+		t.Fatal("missing redacted preparation failure report", logs.String())
+	}
 	at = time.Unix(1, 0)
 	w = request()
 	if w.Code != 204 || w.Header().Get(RequestIDHeader) == "" {
 		t.Fatal(w.Code, w.Header())
+	}
+	logs.Reset()
+	cause := new(pathHostileError)
+	handler = newHandlerLifetime().wrapWithPreparation(router, logger, DefaultServerConfig(), func(r *stdhttp.Request) (*stdhttp.Request, error) {
+		return r, InternalError.WithCause(cause)
+	})
+	w = request()
+	if w.Code != 500 || w.Body.String() != strictUnavailableBody || cause.calls.Load() != 0 ||
+		!strings.Contains(logs.String(), "HTTP request preparation failed") {
+		t.Fatalf("preparation status %d body %q, error method calls %d, diagnostic %s", w.Code, w.Body, cause.calls.Load(), &logs)
 	}
 }

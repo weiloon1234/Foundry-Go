@@ -533,7 +533,7 @@ func compilerCases() []compilerCase {
 		{"http_query_embed_owner", "cannot use"},
 		{"http_query_merge_owner", "cannot use"},
 		{"http_error_code", "cannot use"},
-		{"http_error_policy_json", "cannot infer T"},
+		{"http_error_policy_json", `contract.JSON[clientcontracts.ServiceFailure] of f.ServiceFailureJSON() does not match inferred type "github.com/weiloon1234/Foundry-Go/http".ErrorShape[clientcontracts.ServiceFailure]`},
 		{"http_error_mapping_details", "does not implement"},
 		{"http_error_mapping_source", "not enough arguments"},
 		{"http_error_shape_owner", "cannot use"},

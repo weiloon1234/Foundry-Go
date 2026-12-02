@@ -11,7 +11,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
+	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/observability"
 	"github.com/weiloon1234/Foundry-Go/testkit"
 )
 
@@ -68,7 +71,7 @@ func TestStrictRepresentationDecisions(t *testing.T) {
 }
 
 func TestStrictTypedFailureProducers(t *testing.T) {
-	group := admissionScope(t)
+	group := sourceScope(t)
 	file := ConfigureEndpoint(downloadEndpoint(), Within(group))
 	var closes atomic.Int32
 	patch := ValidateBody(ConfigureEndpoint(patchEndpoint(), Within(group)), endpointNameRules())
@@ -89,14 +92,15 @@ func TestStrictTypedFailureProducers(t *testing.T) {
 	for _, tc := range []struct {
 		method, path, body, header, value string
 		status                            int
+		source                            ErrorCode
 	}{
-		{"GET", "/file", "", "Range", "bytes=42-", 416},
-		{"GET", "/file", "", "If-Match", `"different"`, 412},
-		{"GET", "/search/a%2Fb", "", "", "", 403},
-		{"PATCH", "/items/" + endpointUserID, `{"name":"x"}`, "Content-Type", "application/json", 422},
-		{"PATCH", "/items/" + endpointUserID, "bad", "Content-Type", "text/plain", 415},
-		{"PATCH", "/items/" + endpointUserID, "{", "Content-Type", "application/json", 400},
-		{"PATCH", "/items/invalid", "{}", "Content-Type", "application/json", 400},
+		{"GET", "/file", "", "Range", "bytes=42-", 416, RangeNotSatisfiable},
+		{"GET", "/file", "", "If-Match", `"different"`, 412, PreconditionFailed},
+		{"GET", "/search/a%2Fb", "", "", "", 403, Forbidden},
+		{"PATCH", "/items/" + endpointUserID, `{"name":"x"}`, "Content-Type", "application/json", 422, ValidationFailed},
+		{"PATCH", "/items/" + endpointUserID, "bad", "Content-Type", "text/plain", 415, UnsupportedMediaType},
+		{"PATCH", "/items/" + endpointUserID, "{", "Content-Type", "application/json", 400, BadRequest},
+		{"PATCH", "/items/invalid", "{}", "Content-Type", "application/json", 400, BadRequest},
 	} {
 		req := httptest.NewRequest(tc.method, string(urlTestOrigin)+"/strict"+tc.path, strings.NewReader(tc.body))
 		if tc.header != "" {
@@ -104,7 +108,7 @@ func TestStrictTypedFailureProducers(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
-		if w.Code != tc.status || w.Body.String() != `{"code":"bad_request"}` || w.Header().Get("Content-Type") != "application/json" ||
+		if w.Code != tc.status || w.Body.String() != `{"code":"`+string(tc.source)+`"}` || w.Header().Get("Content-Type") != "application/json" ||
 			tc.status == 416 && w.Header().Get("Content-Range") != "bytes */10" {
 			t.Errorf("%s %s: %d %s %v", tc.method, tc.path, w.Code, w.Body, w.Header())
 		}
@@ -215,40 +219,42 @@ func TestStrictCallbackAndReaderExits(t *testing.T) {
 }
 
 func TestStrictEncoderCapacity(t *testing.T) {
-	scope := DefineScope("", "").WithErrorPolicy(serviceErrorPolicy(t, DefineError("temporarily_unavailable", 429, "Try later.")))
-	route := DefineRoute(RouteSpec{ID: "resource", Method: GET, Access: Public}, StaticPath("/"))
-	ep := DefineEndpoint(route, EmptyQuery(), EmptyBody(), JSONResponse(200, serviceDescriptor[ServiceResult](t)), Within(scope))
-	router, err := NewRouter(ep.Handle(func(context.Context, downloadRequest) (ServiceResult, error) { return ServiceResult{Ready: true}, nil }))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := DefaultCompressionConfig()
-	cfg.MaxConcurrent = 1
-	h, err := ApplyMiddleware(router, Compression(cfg))
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := func() *stdhttp.Request {
-		req := httptest.NewRequest("GET", "/", nil)
-		req.Header.Set("Accept-Encoding", "gzip,identity;q=0")
-		return req
-	}
-	held := &heldHeaderWriter{ResponseRecorder: httptest.NewRecorder(), entered: make(chan struct{}), release: make(chan struct{})}
-	done := make(chan struct{})
-	go func() { defer close(done); h.ServeHTTP(held, request()) }()
-	<-held.entered
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, request())
-	close(held.release)
-	<-done
-	if w.Code != 503 || w.Body.String() != strictUnavailableBody || w.Header().Get("Retry-After") != "1" || w.Header().Get("Content-Encoding") != "" {
-		t.Fatal(w.Code, w.Header(), w.Body)
-	}
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, request())
-	if w.Code != 200 || w.Header().Get("Content-Encoding") != "gzip" {
-		t.Fatal(w.Code, w.Header())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		scope := DefineScope("", "").WithErrorPolicy(serviceErrorPolicy(t, DefineError("temporarily_unavailable", 429, "Try later.")))
+		route := DefineRoute(RouteSpec{ID: "resource", Method: GET, Access: Public}, StaticPath("/"))
+		ep := DefineEndpoint(route, EmptyQuery(), EmptyBody(), JSONResponse(200, serviceDescriptor[ServiceResult](t)), Within(scope))
+		router, err := NewRouter(ep.Handle(func(context.Context, downloadRequest) (ServiceResult, error) { return ServiceResult{Ready: true}, nil }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := DefaultCompressionConfig()
+		cfg.MaxConcurrent = 1
+		h, err := ApplyMiddleware(router, Compression(cfg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := func() *stdhttp.Request {
+			req := httptest.NewRequest("GET", "/", nil)
+			req.Header.Set("Accept-Encoding", "gzip,identity;q=0")
+			return req
+		}
+		held := &heldHeaderWriter{ResponseRecorder: httptest.NewRecorder(), entered: make(chan struct{}), release: make(chan struct{})}
+		done := make(chan struct{})
+		go func() { defer close(done); h.ServeHTTP(held, request()) }()
+		<-held.entered
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, request())
+		close(held.release)
+		<-done
+		if w.Code != 503 || w.Body.String() != strictUnavailableBody || w.Header().Get("Retry-After") != "1" || w.Header().Get("Content-Encoding") != "" {
+			t.Fatal(w.Code, w.Header(), w.Body)
+		}
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, request())
+		if w.Code != 200 || w.Header().Get("Content-Encoding") != "gzip" {
+			t.Fatal(w.Code, w.Header())
+		}
+	})
 }
 
 func TestStrictMiddlewareBeforeConstruction(t *testing.T) {
@@ -290,5 +296,55 @@ func TestStrictMiddlewareBeforeConstruction(t *testing.T) {
 	_, err = NewRouter(policyProbe("legacy", DefineScope("", ""), Use(opaque)), policyProbe("probe", group))
 	if err != nil || calls != 1 {
 		t.Fatal("ordinary scope", err, calls)
+	}
+}
+
+func TestStrictShortWriteObservation(t *testing.T) {
+	route := DefineRoute(RouteSpec{ID: "short", Method: GET, Access: Public}, StaticPath("/wh/short"))
+	scope := DefineScope("", "").WithErrorPolicy(serviceErrorPolicy(t, DefineError("temporarily_unavailable", 503, "Try later.")))
+	ep := DefineEndpoint(route, EmptyQuery(), EmptyBody(), EmptyResponse(204), Within(scope))
+	router, err := NewRouter(ep.Handle(func(context.Context, downloadRequest) (NoContent, error) { return NoContent{}, Conflict }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports := make(chan observability.ErrorReport, 1)
+	recorder, err := observability.New(observability.DefaultConfig(), func(_ context.Context, report observability.ErrorReport) error { reports <- report; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- recorder.Run(t.Context()) }()
+	if err := recorder.Ready(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := recorder.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	captures := captureTestRecorder(t)
+	var event RequestEvent
+	handler := captureTestHandler(t, router, DefaultServerConfig(), captures, RequestObserverFunc(func(_ context.Context, e RequestEvent) { event = e }))
+	r := httptest.NewRequestWithContext(observability.WithContext(t.Context(), recorder), "GET", "/wh/short", nil)
+	expectStrictAbort(t, func() { handler.ServeHTTP(&endpointShortWriter{header: make(stdhttp.Header)}, r) })
+	want := `{"code":"bad_request"}`
+	c := captureTestTake(t, captures).Completion
+	if !c.WriteFailed || string(c.ResponseHead) != want[:len(want)-1] || c.ResponseBytes != int64(len(want)-1) ||
+		event.Bytes != c.ResponseBytes || event.Result.Outcome != observability.Failed || event.Result.Status != 409 {
+		t.Fatalf("capture %+v, completion %+v", c, event)
+	}
+	if err := recorder.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case report := <-reports:
+		if !slices.ContainsFunc(report.Diagnostic.Faults, func(n fault.Note) bool { return n.Message == "HTTP error response could not be written" }) {
+			t.Fatal("write diagnostic", report.Diagnostic)
+		}
+	default:
+		t.Fatal("missing write failure report")
 	}
 }

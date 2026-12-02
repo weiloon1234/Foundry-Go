@@ -13,10 +13,25 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/weiloon1234/Foundry-Go/idempotency"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/testkit"
 	"github.com/weiloon1234/Foundry-Go/webhook"
 )
+
+// Identity mappings expose the actual source, including classes that share a status.
+func sourceScope(t *testing.T) Scope {
+	t.Helper()
+	var rows []FailureMapping
+	for _, d := range errorDefinitions {
+		rows = append(rows, MapFailures(d.Code, d.Code))
+	}
+	for _, d := range idempotencyDefinitions {
+		source := IdempotencySource(idempotency.Code(d.Code))
+		rows = append(rows, MapFailures(source, source))
+	}
+	return DefineScope("/strict", "strict").WithNoStore().WithErrorPolicy(DefineErrorPolicy(DefineErrorShape(serviceDescriptor[ServiceFailure](t)), rows...))
+}
 
 func TestStrictWebhookVerificationAndSecurityHeaders(t *testing.T) {
 	config := webhook.DefaultConfig("notifications", webhook.Standard)
@@ -38,7 +53,7 @@ func TestStrictWebhookVerificationAndSecurityHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	route := DefineRoute(RouteSpec{ID: "ingest", Method: POST, Access: Public}, StaticPath("/ingest"))
-	e := DefineEndpoint(route, EmptyQuery(), JSONBody(serviceDescriptor[ServiceResult](t)), EmptyResponse(204), Within(admissionScope(t)))
+	e := DefineEndpoint(route, EmptyQuery(), JSONBody(serviceDescriptor[ServiceResult](t)), EmptyResponse(204), Within(sourceScope(t)))
 	calls := 0
 	router, err := NewRouter(e.Handle(func(ctx context.Context, in Input[NoPath, NoQuery, ServiceResult]) (NoContent, error) {
 		calls++
@@ -59,11 +74,11 @@ func TestStrictWebhookVerificationAndSecurityHeaders(t *testing.T) {
 		status int
 		body   string
 	}{
-		{"bad signature", 401, `{"code":"bad_request"}`},
-		{"oversize", 413, `{"code":"bad_request"}`},
+		{"bad signature", 401, `{"code":"unauthenticated"}`},
+		{"oversize", 413, `{"code":"payload_too_large"}`},
 		{"read error", 400, `{"code":"bad_request"}`},
-		{"expired request", 408, `{"code":"bad_request"}`},
-		{"clock panic", 500, strictUnavailableBody},
+		{"expired request", 408, `{"code":"request_timeout"}`},
+		{"clock panic", 500, `{"code":"internal_error"}`},
 		{"healthy", 204, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -101,7 +116,7 @@ func TestStrictWebhookVerificationAndSecurityHeaders(t *testing.T) {
 
 func TestStrictCredentialMethodsOriginAndCacheHeaders(t *testing.T) {
 	allow := func(context.Context, Input[NoPath, NoQuery, NoBody]) (NoContent, error) { return NoContent{}, nil }
-	group := admissionScope(t)
+	group := sourceScope(t)
 	var routes []RouteRegistration
 	for _, m := range []Method{GET, POST} {
 		route := DefineRoute(RouteSpec{ID: RouteID("access." + strings.ToLower(string(m))), Method: m, Access: Public}, StaticPath("/access"))
@@ -116,9 +131,9 @@ func TestStrictCredentialMethodsOriginAndCacheHeaders(t *testing.T) {
 		status               int
 		body                 string
 	}{
-		{"GET", "https", "", 405, `{"code":"bad_request"}`},
+		{"GET", "https", "", 405, `{"code":"method_not_allowed"}`},
 		{"POST", "http", "same-origin", 400, `{"code":"bad_request"}`},
-		{"POST", "https", "cross-site", 403, `{"code":"bad_request"}`},
+		{"POST", "https", "cross-site", 403, `{"code":"forbidden"}`},
 		{"POST", "https", "same-origin", 204, ""},
 	} {
 		req := httptest.NewRequest(tc.method, tc.scheme+"://app.test/strict/access", nil)
@@ -136,7 +151,7 @@ func TestStrictCredentialMethodsOriginAndCacheHeaders(t *testing.T) {
 
 func TestStrictSignedEventStreamFailures(t *testing.T) {
 	pause := DefineError("stream_paused", 409, "Stream paused.")
-	stream := Signed(ConfigureEndpoint(eventsEndpoint(), Within(admissionScope(t)), Errors(pause)), urlTestSigner(t, testkit.NewClock(urlTestTime)))
+	stream := Signed(ConfigureEndpoint(eventsEndpoint(), Within(sourceScope(t)), Errors(pause)), urlTestSigner(t, testkit.NewClock(urlTestTime)))
 	location, err := stream.URL(t.Context(), urlTestOrigin, NoPath{}, NoQuery{}, urlTestTime.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +189,7 @@ func TestStrictSignedEventStreamFailures(t *testing.T) {
 			case "declared":
 				status, body, media = 409, `{"code":"stream_paused"}`, "application/json"
 			case "missing producer":
-				status, body, media = 500, strictUnavailableBody, "application/json"
+				status, body, media = 500, `{"code":"internal_error"}`, "application/json"
 			}
 			if w.Code != status || w.Body.String() != body || w.Result().Header.Get("Content-Type") != media || w.Result().Header.Get("Cache-Control") != "no-store" || status == 200 && !w.Flushed {
 				t.Fatalf("%d %q %v", w.Code, w.Body.String(), w.Result().Header)

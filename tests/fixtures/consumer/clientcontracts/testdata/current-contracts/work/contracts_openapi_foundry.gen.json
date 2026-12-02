@@ -1942,6 +1942,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -1967,6 +1985,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -1994,6 +2030,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -2019,6 +2073,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -2051,6 +2123,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -2077,6 +2167,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -2102,6 +2210,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -2130,6 +2256,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -2155,6 +2299,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -2182,6 +2344,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -2207,6 +2387,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -2234,6 +2432,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -2259,6 +2475,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -2336,6 +2570,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -2367,6 +2619,24 @@
                 "schema": {
                   "maximum": 86400,
                   "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
                   "type": "integer"
                 }
               }
@@ -2505,6 +2775,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -2530,6 +2818,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -2558,6 +2864,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -2583,6 +2907,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -2615,6 +2957,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -2641,6 +3001,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -2666,6 +3044,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -2695,6 +3091,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -2720,6 +3134,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -2747,6 +3179,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -2772,6 +3222,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -2799,6 +3267,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -2824,6 +3310,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -2901,6 +3405,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -2932,6 +3454,24 @@
                 "schema": {
                   "maximum": 86400,
                   "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
                   "type": "integer"
                 }
               }
@@ -3114,6 +3654,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -3139,6 +3697,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -3166,6 +3742,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -3191,6 +3785,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -3223,6 +3835,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -3249,6 +3879,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -3274,6 +3922,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -3303,6 +3969,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -3328,6 +4012,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -3355,6 +4057,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -3380,6 +4100,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -3407,6 +4145,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -3432,6 +4188,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -3509,6 +4283,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -3540,6 +4332,24 @@
                 "schema": {
                   "maximum": 86400,
                   "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
                   "type": "integer"
                 }
               }
@@ -3722,6 +4532,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -3747,6 +4575,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -3774,6 +4620,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -3799,6 +4663,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -3831,6 +4713,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -3857,6 +4757,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -3882,6 +4800,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -3910,6 +4846,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -3935,6 +4889,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -3962,6 +4934,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -3987,6 +4977,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -4014,6 +5022,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -4039,6 +5065,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -4116,6 +5160,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -4147,6 +5209,24 @@
                 "schema": {
                   "maximum": 86400,
                   "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
                   "type": "integer"
                 }
               }
@@ -4329,6 +5409,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -4354,6 +5452,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -4381,6 +5497,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -4406,6 +5540,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -4438,6 +5590,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -4464,6 +5634,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -4489,6 +5677,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -4517,6 +5723,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -4542,6 +5766,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -4569,6 +5811,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -4594,6 +5854,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -4621,6 +5899,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -4646,6 +5942,24 @@
                 "schema": {
                   "const": "no-store",
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -4723,6 +6037,24 @@
                   "const": "no-store",
                   "type": "string"
                 }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           },
@@ -4754,6 +6086,24 @@
                 "schema": {
                   "maximum": 86400,
                   "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
                   "type": "integer"
                 }
               }

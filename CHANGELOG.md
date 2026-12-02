@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- HTTP scopes can map framework failures to a generated one-field error DTO while preserving each source status. Opted-in endpoints can enforce `no-store`, and their manifest, OpenAPI responses and TypeScript error unions describe the same status/code pairs.
+- HTTP scopes can map framework failures to a generated one-field error DTO while preserving each source status. Opted-in endpoints can enforce `no-store`, and their manifest, OpenAPI responses and TypeScript error unions describe the same status/code pairs. Nested `ApplyMiddleware` calls around a router with an idempotent endpoint now enforce the same replay contract as direct wrapping. Move incompatible middleware such as `StatementDetector` onto non-idempotent routes.
 
 ## v0.63.0 — 2026-12-02
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/contract/manifest"
 	h "github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/internal/httpheader"
 )
 
 func setResponseHeader(response object, name string, header object) {
@@ -34,6 +35,11 @@ func (r renderer) presentationErrors(op manifest.Operation) object {
 		status := p.Variants[i].Status
 		var codes []string
 		headers := object{"Cache-Control": noStoreHeader()}
+		// A route or global limiter can admit the request before any downstream
+		// failure. Early refusals may omit all three headers.
+		for _, name := range []string{httpheader.RateLimit, httpheader.RateLimitRemaining, httpheader.RateLimitReset} {
+			headers[name] = object{"schema": object{"type": "integer", "minimum": 0}}
+		}
 		var retryMax int
 		for ; i < len(p.Variants) && p.Variants[i].Status == status; i++ {
 			v := p.Variants[i]
@@ -54,10 +60,6 @@ func (r renderer) presentationErrors(op manifest.Operation) object {
 					}
 				case h.MethodNotAllowed:
 					headers["Allow"] = object{"schema": object{"type": "string"}}
-				case h.RateLimited:
-					for _, name := range []string{"X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"} {
-						headers[name] = object{"schema": object{"type": "integer", "minimum": 0}}
-					}
 				}
 			}
 		}

@@ -34,7 +34,7 @@ func TestTicketAuthenticatedRequestAllocations(t *testing.T) {
 		t.Fatalf("ticket handler ran %d times including warm-up", calls)
 	}
 	t.Logf("%.0f allocations per run", allocs)
-	if allocs > 145 {
-		t.Fatalf("ticket request allocated %.0f times, main budget is 145", allocs)
+	if allocs > 141 {
+		t.Fatalf("ticket request allocated %.0f times, main budget is 141", allocs)
 	}
 }

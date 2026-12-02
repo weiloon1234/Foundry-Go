@@ -104,9 +104,29 @@ func (p ErrorPolicy) inspection(idempotent, noStore bool) *ErrorPresentationInfo
 	return result
 }
 
-// NormalizeErrorPresentation validates the concrete direct set, applicable mappings and
-// whole-document budgets. Router preparation and external manifest ingestion share it.
+// NormalizeErrorPresentation validates a manifest's direct errors and mappings
+// and checks each distinct response body against the operation's JSON limits.
 func NormalizeErrorPresentation(shape contract.Schema, sources map[ErrorCode]ErrorCode, direct []ErrorDefinition, catalogue map[ErrorCode]ErrorDefinition, idempotent bool, limits contract.JSONLimits, noStore bool) (NormalizedErrorPresentation, error) {
+	p, err := normalizeErrorVariants(shape, sources, direct, catalogue, idempotent, limits, noStore)
+	if err != nil {
+		return p, err
+	}
+	codec := contract.DefineJSONField[map[string]ErrorCode](shape)
+	checked := make(map[ErrorCode]bool)
+	for _, variant := range p.Variants {
+		if !checked[variant.Code] {
+			if _, err := codec.Encode(context.Background(), map[string]ErrorCode{p.Field: variant.Code}, limits); err != nil {
+				return NormalizedErrorPresentation{}, safeerror.WrapFault(fault.Invalid, "error body exceeds the operation response budget", err)
+			}
+			checked[variant.Code] = true
+		}
+	}
+	return p, nil
+}
+
+// normalizeErrorVariants validates the schema and producer table. Each caller
+// proves the operation budget with its own encoder (manifest or concrete DTO).
+func normalizeErrorVariants(shape contract.Schema, sources map[ErrorCode]ErrorCode, direct []ErrorDefinition, catalogue map[ErrorCode]ErrorDefinition, idempotent bool, limits contract.JSONLimits, noStore bool) (NormalizedErrorPresentation, error) {
 	var out NormalizedErrorPresentation
 	required := applicableFailureDefinitions(idempotent)
 	invalid := func() error { return safeerror.NewFault(fault.Invalid, "invalid operation error presentation") }
@@ -124,25 +144,19 @@ func NormalizeErrorPresentation(shape contract.Schema, sources map[ErrorCode]Err
 	if err := limits.Validate(); err != nil {
 		return out, err
 	}
-	codec := contract.DefineJSONField[map[string]ErrorCode](schema)
 	type pair struct {
 		status int
 		code   ErrorCode
 	}
 	variants := map[pair][]ErrorProducer{}
-	add := func(source, target ErrorDefinition) error {
+	add := func(source, target ErrorDefinition) {
 		key := pair{source.Status, target.Code}
-		if _, seen := variants[key]; !seen {
-			if _, err := codec.Encode(context.Background(), map[string]ErrorCode{field: target.Code}, limits); err != nil {
-				return safeerror.WrapFault(fault.Invalid, "error body exceeds the operation response budget", err)
-			}
-		}
 		producer := ErrorProducer{Source: source.Code}
 		switch source.Code {
 		case RateLimited:
 			producer.RetryAfterMaximum = -1
 		case ErrorCode(idempotency.InProgress), ErrorCode(idempotency.Capacity), ErrorCode(idempotency.Unavailable):
-			producer.RetryAfterMaximum = 300
+			producer.RetryAfterMaximum = int(maxIdempotencyRetry / time.Second)
 		case Unavailable:
 			// The ordinary source may carry no hint. Overload and maintenance
 			// also produce it and have independent bounds.
@@ -150,7 +164,6 @@ func NormalizeErrorPresentation(shape contract.Schema, sources map[ErrorCode]Err
 			producer.RetryAfterMaximum = int(maintenance.MaxRetryAfter / time.Second)
 		}
 		variants[key] = append(variants[key], producer)
-		return nil
 	}
 	for _, source := range required {
 		if actual, ok := catalogue[source.Code]; !ok || actual != source {
@@ -168,9 +181,7 @@ func NormalizeErrorPresentation(shape contract.Schema, sources map[ErrorCode]Err
 		} else if err := DefineError(target.Code, target.Status, target.Message).Validate(); err != nil {
 			return out, err
 		}
-		if err := add(source, target); err != nil {
-			return out, err
-		}
+		add(source, target)
 	}
 	seen := make(map[ErrorCode]bool, len(direct))
 	for _, d := range direct {
@@ -184,9 +195,7 @@ func NormalizeErrorPresentation(shape contract.Schema, sources map[ErrorCode]Err
 			return out, err
 		}
 		seen[d.Code] = true
-		if err := add(d, d); err != nil {
-			return out, err
-		}
+		add(d, d)
 	}
 	out = NormalizedErrorPresentation{Shape: schema.Root, Field: field, NoStore: noStore, Variants: make([]ErrorVariant, 0, len(variants))}
 	for key, producers := range variants {

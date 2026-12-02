@@ -11,6 +11,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/httpheader"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/ratelimit"
 )
@@ -168,9 +169,9 @@ func (e *rateLimitRejection) Is(target error) bool     { return target == RateLi
 func (e *rateLimitRejection) httpErrorCode() ErrorCode { return RateLimited }
 
 func setRateLimitHeaders(header stdhttp.Header, decision ratelimit.Decision) {
-	header.Set("X-RateLimit-Limit", strconv.FormatUint(uint64(decision.Limit), 10))
-	header.Set("X-RateLimit-Remaining", strconv.FormatUint(uint64(decision.Remaining), 10))
-	header.Set("X-RateLimit-Reset", rateLimitSeconds(decision.ResetAfter))
+	header.Set(httpheader.RateLimit, strconv.FormatUint(uint64(decision.Limit), 10))
+	header.Set(httpheader.RateLimitRemaining, strconv.FormatUint(uint64(decision.Remaining), 10))
+	header.Set(httpheader.RateLimitReset, rateLimitSeconds(decision.ResetAfter))
 	if !decision.Allowed {
 		header.Set("Retry-After", rateLimitSeconds(max(decision.RetryAfter, time.Second)))
 	}

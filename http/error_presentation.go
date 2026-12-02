@@ -25,12 +25,41 @@ type preparedErrorKey struct {
 	code  ErrorCode
 }
 
+type preparedErrorBody struct {
+	data   []byte
+	limits contract.JSONLimits
+}
+
+// The bytes are immutable. An encoding that passed tighter structural limits
+// proves the same body fits here, provided its byte length fits this operation.
+func (b preparedErrorBody) fits(l contract.JSONLimits) bool {
+	return b.data != nil && len(b.data) <= l.Bytes && b.limits.Depth <= l.Depth &&
+		b.limits.Nodes <= l.Nodes && b.limits.Steps <= l.Steps && b.limits.Issues <= l.Issues
+}
+
 type errorBodyPool struct {
-	bodies map[preparedErrorKey][]byte
+	bodies map[preparedErrorKey]preparedErrorBody
 	bytes  int
 }
 
-func (pool *errorBodyPool) prepare(r RouteRegistration, catalogue map[ErrorCode]ErrorDefinition) (*preparedErrorPresentation, error) {
+type routeErrorCatalogue struct {
+	definitions map[ErrorCode]ErrorDefinition
+	bounded     bool
+}
+
+func (c routeErrorCatalogue) register(d ErrorDefinition) error {
+	if prior, ok := c.definitions[d.Code]; ok {
+		if prior != d {
+			return safeerror.NewFault(fault.Conflict, "HTTP error code has conflicting declarations")
+		}
+	} else if c.bounded && len(c.definitions) >= contractmeta.MaxDeclarations {
+		return safeerror.NewFault(fault.Invalid, "HTTP error catalogue is too large")
+	}
+	c.definitions[d.Code] = d
+	return nil
+}
+
+func (pool *errorBodyPool) prepare(r RouteRegistration, catalogue routeErrorCatalogue) (*preparedErrorPresentation, error) {
 	p := r.policy
 	if p == nil {
 		if r.noStore {
@@ -44,30 +73,19 @@ func (pool *errorBodyPool) prepare(r RouteRegistration, catalogue map[ErrorCode]
 	if len(r.errorDetails) != 0 {
 		return nil, safeerror.NewFault(fault.Invalid, "HTTP error policies require typed endpoints without error details")
 	}
-	if len(r.errors) > contractmeta.MaxDeclarations || len(catalogue) > contractmeta.MaxDeclarations {
+	if len(r.errors) > contractmeta.MaxDeclarations {
 		return nil, safeerror.NewFault(fault.Invalid, "HTTP error catalogue is too large")
 	}
 	idempotent := r.contract.idempotency.Version != 0
 	info := p.inspection(idempotent, r.noStore)
-	register := func(d ErrorDefinition) error {
-		if prior, ok := catalogue[d.Code]; ok {
-			if prior != d {
-				return safeerror.NewFault(fault.Conflict, "HTTP error code has conflicting declarations")
-			}
-		} else if len(catalogue) >= contractmeta.MaxDeclarations {
-			return safeerror.NewFault(fault.Invalid, "HTTP error catalogue is too large")
-		}
-		catalogue[d.Code] = d
-		return nil
-	}
 	for _, defs := range [][]ErrorDefinition{applicableFailureDefinitions(idempotent), info.Targets, r.errors} {
 		for _, d := range defs {
-			if err := register(d); err != nil {
+			if err := catalogue.register(d); err != nil {
 				return nil, err
 			}
 		}
 	}
-	variants, err := NormalizeErrorPresentation(info.Shape, info.Map, r.errors, catalogue, idempotent, r.responseLimits, r.noStore)
+	variants, err := normalizeErrorVariants(info.Shape, info.Map, r.errors, catalogue.definitions, idempotent, r.responseLimits, r.noStore)
 	if err != nil {
 		return nil, safeerror.WrapFault(fault.Invalid, "operation "+string(r.info.ID)+": "+err.Error(), err)
 	}
@@ -85,26 +103,28 @@ func (pool *errorBodyPool) prepare(r RouteRegistration, catalogue map[ErrorCode]
 	for _, variant := range variants.Variants {
 		key := preparedErrorKey{p.shape, variant.Code}
 		body := pool.bodies[key]
-		limits := r.responseLimits
-		if body == nil {
-			limits.Bytes = min(limits.Bytes, contractmeta.MaxDocumentBytes-pool.bytes)
-		}
-		encoded, err := p.encode(variant.Code, limits)
-		if err != nil {
-			return nil, safeerror.WrapFault(fault.Invalid, "operation "+string(r.info.ID)+": error body exceeds its response or router budget", err)
-		}
-		if body == nil {
-			body = encoded
-			if pool.bodies == nil {
-				pool.bodies = make(map[preparedErrorKey][]byte)
+		if limits := r.responseLimits; !body.fits(limits) {
+			if body.data == nil {
+				limits.Bytes = min(limits.Bytes, contractmeta.MaxDocumentBytes-pool.bytes)
 			}
+			encoded, err := p.encode(variant.Code, limits)
+			if err != nil {
+				return nil, safeerror.WrapFault(fault.Invalid, "operation "+string(r.info.ID)+": error body exceeds its response or router budget", err)
+			}
+			if body.data == nil {
+				body.data = encoded
+				if pool.bodies == nil {
+					pool.bodies = make(map[preparedErrorKey]preparedErrorBody)
+				}
+				pool.bytes += len(encoded)
+			} else if !slices.Equal(body.data, encoded) {
+				return nil, safeerror.NewFault(fault.Conflict, "HTTP error shape has conflicting representations")
+			}
+			body.limits = limits
 			pool.bodies[key] = body
-			pool.bytes += len(body)
-		} else if !slices.Equal(body, encoded) {
-			return nil, safeerror.NewFault(fault.Conflict, "HTTP error shape has conflicting representations")
 		}
 		for _, producer := range variant.Producers {
-			selected.bodies[producer.Source] = body
+			selected.bodies[producer.Source] = body.data
 		}
 	}
 	return selected, nil
@@ -130,6 +150,19 @@ func (r *Router) presentationRouter() *Router {
 }
 func (h routedHandler) presentationRouter() *Router { return h.strictRouter }
 
+// Only framework assembly uses the continuation. A public ServeHTTP call always
+// starts a new dispatch, even if its request inherits a handler's context.
+func presentationContinuation(handler stdhttp.Handler) stdhttp.Handler {
+	switch h := handler.(type) {
+	case *Router:
+		return stdhttp.HandlerFunc(h.serveSelected)
+	case routedHandler:
+		return h.continuation
+	default:
+		return handler
+	}
+}
+
 func routerForPresentation(handler stdhttp.Handler) *Router {
 	if source, ok := handler.(interface{ presentationRouter() *Router }); ok {
 		return source.presentationRouter()
@@ -148,13 +181,19 @@ func (r *Router) selectPresentation(req *stdhttp.Request) *preparedErrorPresenta
 	return nil
 }
 
-func (r *Router) withPresentation(w stdhttp.ResponseWriter, req *stdhttp.Request) (stdhttp.ResponseWriter, *stdhttp.Request) {
-	if r == nil || r.strictOperation == "" || selectedPresentation(req.Context()) != nil {
-		return w, req
+// An ordinary route or miss can also be reached by a fresh dispatch originating
+// in a strict handler. Preserve cancellation and shadow only its presentation.
+func withoutPresentation(req *stdhttp.Request) *stdhttp.Request {
+	if selectedPresentation(req.Context()) != nil {
+		return req.WithContext(context.WithValue(req.Context(), presentationKey{}, (*strictResponse)(nil)))
 	}
+	return req
+}
+
+func (r *Router) withPresentation(w stdhttp.ResponseWriter, req *stdhttp.Request) (stdhttp.ResponseWriter, *stdhttp.Request) {
 	p := r.selectPresentation(req)
 	if p == nil {
-		return w, req
+		return w, withoutPresentation(req)
 	}
 	x := &strictResponse{preparedErrorPresentation: p, observedResponse: &observedResponse{native: w, pinHeaders: p.pinHeaders}}
 	if p.pinHeaders != nil {
@@ -182,7 +221,10 @@ func (p *preparedErrorPresentation) writeBody(w stdhttp.ResponseWriter, req *std
 		err = io.ErrShortWrite
 	}
 	if err != nil {
-		return safeerror.WrapFault(fault.Internal, "HTTP error response could not be written", err)
+		failure := safeerror.WrapFault(fault.Internal, "HTTP error response could not be written", err)
+		note, frames, _ := safeerror.FaultDiagnostic(failure)
+		recordRequestDiagnostic(req.Context(), fault.Diagnostic{Faults: []fault.Note{note}, Frames: frames})
+		return failure
 	}
 	return nil
 }

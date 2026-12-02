@@ -149,6 +149,22 @@ await exercise({
   check(error) { assert(full.isOperationError("serviceProbe", error)); },
 });
 
+// Transport close joins iterator release even when the triggering chunk already arrived.
+{
+  let release, returns = 0;
+  const released = new Promise(resolve => { release = resolve; });
+  await exercise({
+    body: {
+      [Symbol.asyncIterator]() { return this; },
+      async next() { return {done: false, value: new Uint8Array(97)}; },
+      async return() { returns++; release(); throw new Error("secondary iterator failure"); },
+    },
+    async close() { await released; throw new Error("secondary close failure"); },
+    check: limited,
+  });
+  assert.equal(returns, 1);
+}
+
 // This transport wakes its read only from close(). Checking the signal only
 // after next() resolves would leave the invocation pending.
 for (const preAborted of [false, true]) {
