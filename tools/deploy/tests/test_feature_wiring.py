@@ -2443,7 +2443,7 @@ class FeatureWiringTests(FeatureWiringFixture):
         registry, entry = self.host.require_identity(self.project, self.profile)
         store, _, inventory, _ = lifecycle.load(self.host, entry)
         self.assertEqual("ready", entry["provisioning"]["state"])
-        self.assertEqual(20, registry["tools"]["generation"])
+        self.assertEqual(upgrades.protocol(TOOLS)["generation"], registry["tools"]["generation"])
         boot, opener = services.admission_units(store.instance_id)
         directory = self.host.paths.p("/etc/systemd/system")
         # Restore the installed dependency lines of the previous generation-20 host.
