@@ -116,7 +116,8 @@ two receipts, pins and views, however many deploys change its resolution. The sa
 admission removes the `/run/foundry/services/<instance>/<resolution>/<unit>/` base of every older
 resolution that is not the start's own, not the selected one, not an origin of the unit in
 the retained records of the selected or previous resolution, and that no kept receipt, pin or
-view names; at most 64 bases per start. A host boot empties `/run` and starts every count at zero.
+view names; at most 64 bases per start, and only for the unit that starts: bases of units that do not
+start stay until a boot. A host boot empties `/run` and starts every count at zero.
 
 The bounds are 64 receipts per unit, 32 views per unit and resolution, and 128
 validation permits per instance. Validation permits of finished operations are removed

@@ -44,6 +44,16 @@ class BaseReaperTests(test_admission.AdmissionTests):
         c.atomic_json(path, {"deployment_sha256": self.resolution.deployment_sha256,
                              "roles": {role: record}}, mode=0o600)
 
+    def failing_rmtree(self, fails):
+        """A rmtree that raises for the paths `fails` accepts and still reports symlink-safe removal."""
+        real = shutil.rmtree
+        def wrapper(path, *args, **kwargs):
+            if fails(Path(path)):
+                raise OSError(errno.EACCES, "injected")
+            return real(path, *args, **kwargs)
+        wrapper.avoids_symlink_attacks = True
+        return wrapper
+
     def test_old_resolution_base_is_removed_when_nothing_alive_names_it(self):
         self.commit()
         old = self.skeleton(resolution_id(1))
@@ -173,7 +183,7 @@ class BaseReaperTests(test_admission.AdmissionTests):
     def test_a_failed_removal_never_fails_the_admit_and_the_next_one_finishes(self):
         self.commit()
         base = self.skeleton(resolution_id(52))
-        with patch.object(admission.shutil, "rmtree", side_effect=OSError("injected")), \
+        with patch.object(admission.shutil, "rmtree", self.failing_rmtree(lambda path: path == base)), \
                 patch.object(admission, "_warn") as warn:
             self.store.admit(self.newcomer())
         self.assertIn("admission_bases_kept", warn.call_args[0][0])
@@ -220,6 +230,86 @@ class BaseReaperTests(test_admission.AdmissionTests):
         self.assertTrue(base.exists())
         self.assertEqual(1, len(self.receipts()))
 
+
+    def test_one_stuck_base_does_not_starve_the_later_ones(self):
+        self.commit()
+        first, second = self.skeleton(resolution_id(70)), self.skeleton(resolution_id(71))
+        with patch.object(admission.shutil, "rmtree", self.failing_rmtree(lambda path: path == first)), patch.object(admission, "_warn") as warn:
+            self.store.admit(self.newcomer())
+        self.assertTrue(first.exists())
+        self.assertFalse(second.exists())
+        self.assertEqual(1, warn.call_count)
+        self.assertIn("admission_bases_kept", warn.call_args[0][0])
+        self.assertEqual(1, len(self.receipts()))
+
+    def test_a_resolution_directory_that_vanishes_is_not_a_failure(self):
+        # Two units: another unit's reaper removes the empty resolution directory between rmtree and fsync.
+        self.commit()
+        first, second = self.skeleton(resolution_id(72)), self.skeleton(resolution_id(73))
+        real = admission._fsync_directory
+        def vanished(path):
+            if Path(path) == first.parent:
+                shutil.rmtree(path)
+                raise FileNotFoundError(errno.ENOENT, "vanished")
+            return real(path)
+        with patch.object(admission, "_fsync_directory", vanished), patch.object(admission, "_warn") as warn:
+            self.store.admit(self.newcomer())
+        warn.assert_not_called()
+        self.assertFalse(first.parent.exists() or second.exists())
+
+    def test_a_base_that_is_already_gone_is_not_a_failure(self):
+        self.commit()
+        first, second = self.skeleton(resolution_id(74)), self.skeleton(resolution_id(75))
+        real = os.lstat
+        def gone(path, *args, **kwargs):
+            if Path(path) == first:
+                raise FileNotFoundError(errno.ENOENT, "gone")
+            return real(path, *args, **kwargs)
+        with patch.object(admission.os, "lstat", gone), patch.object(admission, "_warn") as warn:
+            self.store.admit(self.newcomer())
+        warn.assert_not_called()
+        self.assertFalse(second.exists())
+
+    def test_candidates_examined_per_admit_are_bounded(self):
+        self.commit()
+        bases = [self.skeleton(resolution_id(200 + n)) for n in range(2 * admission.MAX_BASES_REAPED + 6)]
+        attempts = []
+        def fails(path):
+            if path in bases[:130]:
+                attempts.append(path)
+                return True
+            return False
+        with patch.object(admission.shutil, "rmtree", self.failing_rmtree(fails)), patch.object(admission, "_warn"):
+            self.store.admit(self.newcomer())
+        self.assertEqual(2 * admission.MAX_BASES_REAPED, len(attempts))
+        self.assertTrue(all(base.exists() for base in bases))
+
+    def test_a_base_that_turns_into_a_link_is_never_followed(self):
+        self.commit()
+        target = self.host.paths.p("/elsewhere/target")
+        target.mkdir(parents=True)
+        (target / "marker").write_text("keep")
+        link = self.base(resolution_id(76))
+        link.parent.mkdir(parents=True)
+        real, calls = self.store._scan, []
+        def forged(*args, **kwargs):
+            records = real(*args, **kwargs)
+            calls.append(1)
+            if len(calls) < 2:
+                return records
+            # The first scan belongs to the earlier-start reaper. A base turns into a link after the second one.
+            link.symlink_to(target)
+            return replace(records, bases=((resolution_id(76), link),))
+        with patch.object(self.store, "_scan", forged):
+            self.store.admit(self.newcomer())
+        self.assertEqual("keep", (target / "marker").read_text())
+        self.assertTrue(link.is_symlink())
+
+    def test_a_view_without_receipt_or_pin_keeps_its_base(self):
+        self.commit()
+        view = self.view_directory(5, resolution=resolution_id(77))
+        self.store.admit(self.newcomer())
+        self.assertTrue(view.exists())
 
 # The fixture's own tests run in test_admission; a non-callable attribute keeps the loader from collecting them here.
 for _name in [n for n in dir(test_admission.AdmissionTests) if n.startswith("test_")]:

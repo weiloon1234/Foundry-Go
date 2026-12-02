@@ -704,14 +704,17 @@ class AdmissionStore:
 
         Call under the unit lock after `_authorize`. A base stays when its resolution is the caller's, the
         selected one, an origin of the unit in the retained record of the selected or the previous resolution,
-        names a record `_scan` kept, or holds a view of an invocation `_scan` kept. A reboot drops every base;
-        `boot` and `install_units` recreate only the caller's, selected and origin bases. A partly removed base
-        is read by `_scan` as it is and finished by the next admit. A failure never fails the admit.
+        names a record `_scan` kept, or holds a view of an invocation `_scan` kept. An unreadable or tampered
+        retained record keeps every base. A reboot drops every base; `boot` and `install_units` recreate only
+        the caller's, selected and origin bases. A partly removed base is read by `_scan` as it is and finished
+        by the next admit. One base that cannot be removed does not stop the next: each candidate fails alone,
+        and at most `MAX_BASES_REAPED` removals and twice as many candidates are handled per admit. A failure
+        never fails the admit.
         """
         if not views_removable():
             return 0
         unit = invocation.unit
-        removed = 0
+        removed = examined = failed = 0
         try:
             selection, _ = self._selection()
             records = self._scan(unit, invocation.resolution_id, invocation.process.invocation_id)
@@ -720,14 +723,27 @@ class AdmissionStore:
                 keep |= self._origin_resolutions(unit, selection.previous_resolution_id)
             keep |= {viewed for identifier, views in records.views.items() if identifier not in records.reapable
                      for viewed, _ in views}
-            for candidate, base in records.bases:
-                if candidate in keep or removed == MAX_BASES_REAPED:
-                    continue
-                directory = base.parent
+        except (DeployError, OSError, KeyError, TypeError, ValueError):
+            _warn("admission_bases_kept: older resolution bases could not be removed; the start continues")
+            return 0
+        for candidate, base in records.bases:
+            if candidate in keep:
+                continue
+            if removed == MAX_BASES_REAPED or examined == 2 * MAX_BASES_REAPED:
+                break
+            examined += 1
+            directory = base.parent
+            try:
                 if not all(stat.S_ISDIR(info.st_mode) for info in (os.lstat(directory), os.lstat(base))):
                     continue
-                shutil.rmtree(base)
-                _fsync_directory(directory)
+                try:
+                    shutil.rmtree(base)
+                except FileNotFoundError:
+                    pass
+                try:
+                    _fsync_directory(directory)
+                except FileNotFoundError:
+                    continue
                 removed += 1
                 try:
                     os.rmdir(directory)
@@ -736,7 +752,11 @@ class AdmissionStore:
                         raise
                 else:
                     _fsync_directory(directory.parent)
-        except (DeployError, OSError, KeyError, TypeError, ValueError):
+            except FileNotFoundError:
+                continue
+            except OSError:
+                failed += 1
+        if failed:
             _warn("admission_bases_kept: older resolution bases could not be removed; the start continues")
         return removed
 
