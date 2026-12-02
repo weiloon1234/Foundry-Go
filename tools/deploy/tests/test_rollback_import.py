@@ -562,17 +562,16 @@ class RollbackImportTests(RestoreFixture):
     def test_pinned_rollback_checks_effective_service_access_before_withdrawal(self):
         self.pair()
         plan = self.plan(upload=False)
-        run = self.host.run
+        access = os.access
         checks = []
         before = dict(self.host.running)
-        def deny_pinned(args, **kwargs):
-            result = run(args, **kwargs)
-            if release.ROLLBACK_ACCESS_PROBE in args and args[-1] == str(self.tree):
-                checks.append(args)
+        def deny_pinned(path, mask, **kwargs):
+            if path == self.tree / "artisan":
+                checks.append(path)
                 if len(checks) == 2:
-                    result.returncode = 1
-            return result
-        with patch.object(self.host, "run", side_effect=deny_pinned), self.assertRaises(c.DeployError) as error:
+                    return False
+            return access(path, mask, **kwargs)
+        with patch.object(os, "access", side_effect=deny_pinned), self.assertRaises(c.DeployError) as error:
             self.confirm_plan(plan)
         self.assertEqual(error.exception.code, "release_conflict")
         self.assertEqual(len(checks), 2)
@@ -585,18 +584,14 @@ class RollbackImportTests(RestoreFixture):
         for peer in self.peers:
             self.hide(peer)
         before = dict(self.host.running)
-        run = self.host.run
-        for tree, denied in (("release", "artisan"), ("release", str(self.tree.parent)),
-                             ("second", "relay"), ("second", str(self.peers[1].parent))):
-            def refuse(args, **kwargs):
-                result = run(args, **kwargs)
-                if release.ROLLBACK_ACCESS_PROBE in args and kwargs["cwd"] and kwargs["cwd"].name == tree:
-                    self.assertEqual(args[-1], ".")
-                    if denied in dict(json.loads(kwargs["input"])):
-                        self.assertFalse(any(p.exists() for p in (self.tree, *self.peers)))
-                        result.returncode = 1
-                return result
-            with self.subTest(denied=denied), patch.object(self.host, "run", side_effect=refuse), self.assertRaises(c.DeployError) as error:
+        access = os.access
+        for denied in ("artisan", str(self.tree.parent), "relay", str(self.peers[1].parent)):
+            def refuse(path, mask, **kwargs):
+                if kwargs.get("dir_fd") is not None and path == denied:
+                    self.assertFalse(any(p.exists() for p in (self.tree, *self.peers)))
+                    return False
+                return access(path, mask, **kwargs)
+            with self.subTest(denied=denied), patch.object(os, "access", side_effect=refuse), self.assertRaises(c.DeployError) as error:
                 self.plan()
             self.assertEqual(error.exception.code, "release_conflict")
             self.assertFalse(any(p.exists() for p in (self.tree, *self.peers)))

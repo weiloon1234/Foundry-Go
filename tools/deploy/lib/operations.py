@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 import admission
-from contracts import (AdmissionDisposition, Deployment, DeployError, HostTransition, RuntimeResolution,
+from contracts import (AdmissionDisposition, Deployment, DeployError, HostTransition, ROLLBACK_ACCESS_WARNING, RuntimeResolution,
                        atomic_json, canonical_digest, contract_uuid, record_document, require)
 from host import Host
 import services
@@ -346,7 +346,7 @@ def run(action, pin):
         return 0 if result.get("ok") is True else 1
 
 
-def launch(host, request, owner):
+def launch(host, request, owner, *, warn_unavailable=None):
     operation_id = request["operation_id"]
     root = directory(host, operation_id)
     store = admission.AdmissionStore(host, request["profile"]["instance_id"])
@@ -354,10 +354,15 @@ def launch(host, request, owner):
     cleanup = services.command_line(command("operation-cleanup", operation_id, owner["bundle_sha256"]))
     from rehearsal_storage import environment as rehearsal_environment
     rehearsal = ["--setenv=" + key + "=" + value for key, value in rehearsal_environment({"profile": request["profile"]}).items()]
-    result = host.run(["systemd-run", "--quiet", "--wait", "--collect", "--unit", unit,
+    # Only reviewed rollback relays a fixed executor warning to the waiting CLI.
+    pipe = ["--pipe"] if warn_unavailable is not None else []
+    result = host.run(["systemd-run", "--quiet", "--wait", "--collect", *pipe, "--unit", unit,
               "--property=Type=exec", "--property=Restart=no", "--property=KillMode=control-group",
               "--property=TimeoutStopSec=3600", "--property=RuntimeMaxSec=1800", "--property=ExecStopPost=" + cleanup,
-              *rehearsal, *command("operation", operation_id, owner["bundle_sha256"])], timeout=5400, check=False)
+              *rehearsal, *command("operation", operation_id, owner["bundle_sha256"])], timeout=5400, check=False,
+              **({"input": "", "errors": "replace"} if pipe else {}))
+    if warn_unavailable is not None and ROLLBACK_ACCESS_WARNING in (result.stderr or "").splitlines():
+        warn_unavailable()
     try:
         receipt = admission.read_owned(host, root / "result.json", lambda value: value)
     finally:

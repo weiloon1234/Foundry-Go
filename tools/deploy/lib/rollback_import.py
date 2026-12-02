@@ -20,21 +20,21 @@ class Peer:
     present: bool
 
 
-def verify_peer_access(host, entry, root, members, *, destination_parent=None):
+def verify_peer_access(host, entry, root, members, *, destination_parent=None, warn_unavailable=None):
     directories = {p.as_posix() for member in members for p in Path(member.path).parents}
     access = [(name, os.R_OK | os.X_OK) for name in directories]
     access.extend((member.path, os.R_OK | (os.X_OK if member.kind == "application" else 0)) for member in members)
-    release.check_rollback_access(host, entry, root, access, destination_parent=destination_parent)
+    release.check_rollback_access(host, entry, root, access, destination_parent=destination_parent, warn_unavailable=warn_unavailable)
 
 
-def published_peer(host, entry, ref, payload):
+def published_peer(host, entry, ref, payload, *, warn_unavailable=None):
     target = artifacts.published_path(host, entry["name"], ref)
     admission.protected_path(host, target, "directory")
     artifacts.publication_ancestors(host, host.paths.opt(entry["name"]) / "artifacts", target, create=False, historical=True)
     present = admission._mode(target) is not None
     if present:
         artifacts.verify_tree(target, payload.members, uid=artifacts.publication_uid(host), exact=True)
-        verify_peer_access(host, entry, target, payload.members)
+        verify_peer_access(host, entry, target, payload.members, warn_unavailable=warn_unavailable)
     return target, present
 
 
@@ -121,7 +121,7 @@ def restore(host, project, profile, request):
         require(admission._mode(trail) is None and admission._mode(stage) is None,
                 "operation_identity", "Use a fresh restore operation UUID.")
         try:
-            manifest, declaration, live, _, _ = retained_release(host, entry, target)
+            manifest, declaration, live, _, _ = retained_release(host, entry, target, restore=True)
         except DeployError as error:
             if error.code != "rollback_payload_absent":
                 raise

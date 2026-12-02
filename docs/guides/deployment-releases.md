@@ -170,9 +170,11 @@ cannot authorize restoration.
 
 For a surviving schema-2 release, review checks the published permissions and the
 instance account's access to the release and each surviving artifact’s directories
-and members, including its executables. This also applies to retained rollback.
+and members, including its executables. A retained schema-1 release on a feature instance also receives the instance-account access check.
 A non-executable `artisan` or an inaccessible version directory refuses review
 before an upload or unit withdrawal. Restore the published permissions and review again.
+If the account-access check cannot be performed, retained rollback continues with
+a warning. Archive restore requires the observation before publishing.
 When importing missing payloads, the host checks that the instance account can
 access the staged contents and traverse their destination directories before
 publishing the first payload. Pending maintenance reconciliation can refuse
@@ -185,6 +187,7 @@ feature rollback review before withdrawal. Standard instances use direct confirm
 | `rollback_payload_absent` | Supply the indicated version's archive and manifest at the exact workstation path. The CLI handles the upload. |
 | `rollback_declaration_missing` | Deploy a current release with a recorded declaration. |
 | `rollback_artifacts_required` | Have the administrator check access and restore the verified surviving peer. |
+| `rollback_access_unavailable` (restore) | Verify the instance account and its allocated UID, GID and group membership on the host, then retry the review. |
 | `rollback_publication_unproved` | Verify the original publication evidence. The index alone cannot authorize an upload. |
 | `rollback_release_directory` | Inspect the missing managed releases directory on the host. |
 | `release_conflict` | Inspect release permissions, service-account access, and agreement between the manifest, declaration and publication record. |

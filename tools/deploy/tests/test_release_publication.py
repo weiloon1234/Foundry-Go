@@ -181,10 +181,10 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         self.assertTrue(proof.exists())
 
     def test_recovery_publication_uses_replacement_identity(self):
-        registry, entry = recovery.FeatureRecoveryTests.target(self)
-        with self.host.lock("host"):
-            recovery.FeatureRecoveryTests.prepare(self, registry, entry)
-        self.assertFalse(any(release.ROLLBACK_ACCESS_PROBE in cmd for cmd in self.host.commands))
+        with patch.object(release, "check_rollback_access", side_effect=AssertionError("rollback probe during publication")):
+            registry, entry = recovery.FeatureRecoveryTests.target(self)
+            with self.host.lock("host"):
+                recovery.FeatureRecoveryTests.prepare(self, registry, entry)
         proof = c.read_json(publication.path(self.host, entry, self.version))
         self.assertEqual(proof["host_id"], self.profile["host"]["host_id"])
         self.assertNotEqual(proof["host_id"], self.journal["intent"]["source_profile"]["host"]["host_id"])
@@ -233,7 +233,6 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
             with self.subTest(reused=reused):
                 if reused:
                     proof.unlink()
-                self.host.commands.clear()
-                self.assertTrue(self.review()["ok"])
+                with patch.object(release, "check_rollback_access", side_effect=AssertionError("rollback probe during publication")):
+                    self.assertTrue(self.review()["ok"])
                 self.assertTrue(proof.is_file())
-                self.assertFalse(any(release.ROLLBACK_ACCESS_PROBE in cmd for cmd in self.host.commands))

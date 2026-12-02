@@ -72,6 +72,15 @@ func featureRelay(ctx context.Context, args []string) error {
 }
 
 func featureBindingProbe() (func(context.Context) error, error) {
+	// The mixed-schema drill packages this binary as an HTTP-only legacy release.
+	// Its runtime descriptor predates role bindings, just as a real legacy binary does.
+	if exe, err := os.Executable(); err == nil {
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(exe), "manifest.json"))
+		var manifest struct{ Schema int }
+		if err == nil && json.Unmarshal(data, &manifest) == nil && manifest.Schema == 1 {
+			return func(context.Context) error { return nil }, nil
+		}
+	}
 	bindings, present, err := deployment.LoadBindings()
 	if err != nil {
 		return nil, err
@@ -96,22 +105,6 @@ func featureBindingProbe() (func(context.Context) error, error) {
 		return nil, err
 	}
 	endpoint, err := bindings.Endpoint("relay")
-	// The mixed-schema drill's HTTP-only release has an empty binding descriptor.
-	if errors.Is(err, fault.Missing) {
-		exe, pathErr := os.Executable()
-		if pathErr == nil {
-			data, readErr := os.ReadFile(filepath.Join(filepath.Dir(exe), "manifest.json"))
-			var manifest struct{ Schema int }
-			if readErr == nil && json.Unmarshal(data, &manifest) == nil && manifest.Schema == 1 {
-				return func(context.Context) error {
-					if unit := bindings.Unit(); unit.Role != "http" || unit.Ordinal != 1 {
-						return fmt.Errorf("legacy HTTP descriptor belongs to a different unit")
-					}
-					return nil
-				}, nil
-			}
-		}
-	}
 	if err != nil {
 		return nil, err
 	}

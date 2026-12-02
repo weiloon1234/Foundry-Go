@@ -33,7 +33,7 @@ import journal
 import maintenance
 import release_review
 
-from contracts import (BACKUP_POLICY, DeployError, PREFIX, PUBLICATION_WARNING, RENEWAL_WARNING, SCHEMA, PROFILE_SCHEMA, LAYOUT_VERSION, VERSION_PATTERN, atomic_json, canonical_digest, check_path, digest, identity, instance_name, instance_paths, now, parse_json, read_json, slug,
+from contracts import (BACKUP_POLICY, DeployError, PREFIX, PUBLICATION_WARNING, RENEWAL_WARNING, ROLLBACK_ACCESS_WARNING, SCHEMA, PROFILE_SCHEMA, LAYOUT_VERSION, VERSION_PATTERN, atomic_json, canonical_digest, check_path, digest, identity, instance_name, instance_paths, now, parse_json, read_json, slug,
                        validate_profile, validate_project)
 from release import MAX_CONFIGURATION_CHANGES, unpack_archive, valid_version, validate_manifest
 from topology import load_topology
@@ -441,9 +441,14 @@ class SSH:
         except subprocess.TimeoutExpired as error:
             raise LocalError("remote operation timed out; use status and reconcile before retrying") from error
         stderr_lines = (result.stderr or b"").splitlines()
-        for warning in (RENEWAL_WARNING, PUBLICATION_WARNING):
-            if warning.encode() in stderr_lines:
-                say(warning)
+        for warning in (RENEWAL_WARNING, PUBLICATION_WARNING, ROLLBACK_ACCESS_WARNING):
+            if warning.encode() not in stderr_lines:
+                continue
+            if warning == ROLLBACK_ACCESS_WARNING:
+                if getattr(self, "_rollback_access_warned", False):
+                    continue
+                self._rollback_access_warned = True
+            say(warning)
         check_ssh_exit(result.returncode, result.stderr, mutation=action not in READ_ACTIONS)
         try:
             value = json.loads(result.stdout)

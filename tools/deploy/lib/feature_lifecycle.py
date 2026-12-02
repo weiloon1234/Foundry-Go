@@ -1138,6 +1138,8 @@ def refuse_replayed_operation(host, entry, operation_id):
 
 def request_operation(host, action, project, profile, *, operation_id=None, outer_operation_id=None, **arguments):
     from host import validate_history_inputs
+    from release import RollbackAccessWarning
+    warn_unavailable = RollbackAccessWarning() if action == "rollback" else None
     check_operation(action)
     operation_id = contract_uuid(operation_id or str(uuid.uuid4()))
     with host.lock("host"):
@@ -1147,11 +1149,12 @@ def request_operation(host, action, project, profile, *, operation_id=None, oute
         if outer_operation_id:
             pins.add(contract_uuid(outer_operation_id))
         compact_history(host, entry, pins)
-        request, owner, receipt = _prepare_request(host, registry, entry, action, project, profile, operation_id, **arguments)
-    return operations.launch(host, request, owner) if owner else receipt
+        request, owner, receipt = _prepare_request(host, registry, entry, action, project, profile, operation_id,
+                                                   warn_unavailable=warn_unavailable, **arguments)
+    return operations.launch(host, request, owner, warn_unavailable=warn_unavailable) if owner else receipt
 
 
-def _prepare_request(host, registry, entry, action, project, profile, operation_id, *, before_request_write=None, **arguments):
+def _prepare_request(host, registry, entry, action, project, profile, operation_id, *, before_request_write=None, warn_unavailable=None, **arguments):
     """Publish the request and reserve its cleanup owner under the caller-held host lock."""
     directory = operations.directory(host, operation_id)
     request = {"schema": 1, "action": action, "operation_id": operation_id, "project": project, "profile": profile, **arguments}
@@ -1191,7 +1194,7 @@ def _prepare_request(host, registry, entry, action, project, profile, operation_
         state = host.load_state(entry)
         release.require_idle(state)
         import feature_plan
-        feature_plan.reviewed(host, registry, entry, request)
+        feature_plan.reviewed(host, registry, entry, request, warn_unavailable=warn_unavailable)
     owner = operations.prepare(host, registry, entry, request, before_request_write=before_request_write)
     return request, owner, None
 

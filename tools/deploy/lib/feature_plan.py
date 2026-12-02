@@ -40,13 +40,13 @@ def observations(host, registry, entry, topology, profile, operation_id):
 
 
 
-def retained_artifacts(host, entry, declaration):
+def retained_artifacts(host, entry, declaration, warn_unavailable):
     import rollback_import
     roots = {}
     missing = False
     for reference, payload in zip(artifacts.references(declaration), declaration.artifacts):
         try:
-            tree, present = rollback_import.published_peer(host, entry, reference, payload)
+            tree, present = rollback_import.published_peer(host, entry, reference, payload, warn_unavailable=warn_unavailable)
             if not present:
                 missing = True
                 continue
@@ -55,16 +55,21 @@ def retained_artifacts(host, entry, declaration):
         except OSError:
             raise DeployError("rollback_artifacts_required",
                 "Target artifact tree cannot be inspected. Have the administrator check access before retrying.") from None
-        except DeployError:
+        except DeployError as error:
+            if error.code == "rollback_access_unavailable":
+                raise
+            if error.code == "release_conflict":
+                raise DeployError("rollback_artifacts_required", error.detail) from None
             raise DeployError("rollback_artifacts_required", "The existing target artifact tree failed verification. "
                 "Have the administrator restore the verified published tree before retrying.") from None
         roots[reference.artifact] = [lifecycle.absolute(host, tree), reference.sha256]
     return roots, missing
 
 
-def retained_release(host, entry, target):
+def retained_release(host, entry, target, *, restore=False):
     import release
     import release_publication
+    warn_unavailable = None if restore else release.RollbackAccessWarning()
     path = admission.protected_path(host, release.release_path(host, entry, target), "directory")
     if admission._mode(path) is None:
         require(admission._mode(path.parent) is not None, "rollback_release_directory",
@@ -80,13 +85,14 @@ def retained_release(host, entry, target):
             "release_identity", "Target profile belongs to different host infrastructure.")
     if manifest.get("schema") == 1:
         release.verified_release(host, entry, manifest, reviewed=True)
+        release.verify_rollback_access(host, entry, path, manifest, warn_unavailable=warn_unavailable)
         return manifest, release.runtime_declaration({"schema": 1, "topology": recorded["topology"],
                                                     "profile": recorded["profile"]}), path, {}, recorded["archive_sha256"]
     proof = release_publication.validate_existing(host, entry, target, recorded["manifest_sha256"])
     release.verified_release(host, entry, manifest, reviewed=True, protected=True)
-    release.verify_rollback_access(host, entry, path, manifest)
+    release.verify_rollback_access(host, entry, path, manifest, warn_unavailable=warn_unavailable)
     declaration = ReleaseDeclaration.parse(manifest["deployment"])
-    roots, missing = retained_artifacts(host, entry, declaration)
+    roots, missing = retained_artifacts(host, entry, declaration, warn_unavailable)
     if missing or not proof:
         artifacts.verify_release_members(declaration, path, exact=True, uid=artifacts.publication_uid(host))
     admission._fsync_directory(path.parent)
@@ -120,8 +126,7 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
             if historical_review and not path.with_name("request.json").exists():
                 require(release.current_version(host, entry) == expected_current, "stale_current",
                         "The current release changed since rollback review.")
-                if saved["manifest"]["schema"] == 2:
-                    retained_release(host, entry, target)
+                retained_release(host, entry, target)
             return public
         lifecycle.compact_history(host, entry, {operation_id})
         lifecycle.refuse_replayed_operation(host, entry, operation_id)
@@ -258,7 +263,7 @@ def _stable_observations(host, observed):
     return {**observed, "packages": packages.stable_observation(host, package_observation)}
 
 
-def reviewed(host, registry, entry, request, *, pin=None):
+def reviewed(host, registry, entry, request, *, pin=None, warn_unavailable=None):
     """Reobserve under both locks, before marking pending or withdrawing ingress."""
     path = operations.directory(host, contract_uuid(request["operation_id"])) / "release-plan.json"
     require(path.exists(), "release_plan_required", "Review the release plan before activation.")
@@ -309,9 +314,11 @@ def reviewed(host, registry, entry, request, *, pin=None):
     import release
     manifest = value["manifest"]
     target = release.verified_release(host, entry, manifest, reviewed=True)
+    if public["action"] == "rollback":
+        warn_unavailable = warn_unavailable or release.RollbackAccessWarning()
+        release.verify_rollback_access(host, entry, target, manifest, warn_unavailable=warn_unavailable)
     if public["action"] == "rollback" and manifest["schema"] == 2:
-        release.verify_rollback_access(host, entry, target, manifest)
-        roots, missing = retained_artifacts(host, entry, ReleaseDeclaration.parse(manifest["deployment"]))
+        roots, missing = retained_artifacts(host, entry, ReleaseDeclaration.parse(manifest["deployment"]), warn_unavailable)
         require(not missing and roots == launch["artifact_roots"], "rollback_artifacts_required",
                 "The reviewed artifacts must remain published and accessible before rollback.")
     env = runtime_config.effective_environment_path(host, entry, inventory.resolution, candidate=True)

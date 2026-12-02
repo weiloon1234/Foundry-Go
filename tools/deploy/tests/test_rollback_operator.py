@@ -72,16 +72,12 @@ class OperatorRollbackTests(imported.RestoreFixture):
 
     @contextmanager
     def deny_peer_execution(self, peer):
-        run = self.host.run
-        def deny(args, **kwargs):
-            result = run(args, **kwargs)
-            if release.ROLLBACK_ACCESS_PROBE in args and args[-1] == str(peer):
-                access = dict(json.loads(kwargs["input"]))
-                if access.get("relay", 0) & os.X_OK:
-                    self.assertEqual(access["."], os.R_OK | os.X_OK)
-                    result.returncode = 1
-            return result
-        with patch.object(self.host, "run", side_effect=deny):
+        access = os.access
+        def deny(path, mask, **kwargs):
+            if path == peer / "relay" and mask & os.X_OK:
+                return False
+            return access(path, mask, **kwargs)
+        with patch.object(os, "access", side_effect=deny):
             yield
 
     def test_surviving_peer_account_denial_refuses_review_and_import(self):

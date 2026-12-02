@@ -9,12 +9,15 @@ from __future__ import annotations
 import copy
 from contextlib import contextmanager
 from dataclasses import dataclass
+from enum import IntEnum
 import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import pwd
 import re
 import shutil
+import signal
 import stat
 import sys
 import tarfile
@@ -25,7 +28,7 @@ import unicodedata
 import urllib.request
 import uuid
 
-from contracts import (ATTEMPT_HISTORY, DeployError, HOST_PATHS, LAYOUT_VERSION, MAX_JSON, SCHEMA, VERSION_PATTERN,
+from contracts import (ATTEMPT_HISTORY, DeployError, HOST_PATHS, LAYOUT_VERSION, MAX_JSON, ROLLBACK_ACCESS_WARNING, SCHEMA, VERSION_PATTERN,
                        check_path, digest, dump_env, is_feature, now,
                        parse_env, parse_json, read_json, require, valid_timestamp, valid_uuid, instance_paths,
                        reserve_runtime_storage, select_runtime_storage)
@@ -255,12 +258,6 @@ def release_member_mode(name, *, directory=False, feature=False):
     return 0o600 if name.startswith("private-source-maps/") else 0o644
 
 
-ROLLBACK_ACCESS_PROBE = """import json, os, sys
-root = sys.argv[1]
-sys.exit(not all(os.access(os.path.join(root, name), mask) for name, mask in json.load(sys.stdin)))
-"""
-
-
 def verify_release_modes(host, root, manifest):
     """Check publisher ownership and modes. Return the paths the instance must access."""
     from artifacts import publication_uid
@@ -275,9 +272,10 @@ def verify_release_modes(host, root, manifest):
             # protect_maps grants the instance group access when a release is selected.
             private = name.split("/", 1)[0] == "private-source-maps"
             allowed = (mode, mode | (0o050 if directory else 0o040)) if private else (mode,)
-            require(info.st_uid == uid and stat.S_IMODE(info.st_mode) in allowed
-                    and (stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode),
-                    "release_conflict", "Rollback target has unexpected ownership or release permissions.")
+            if manifest["schema"] == 2:
+                require(info.st_uid == uid and stat.S_IMODE(info.st_mode) in allowed
+                        and (stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode),
+                        "release_conflict", "Rollback target has unexpected ownership or release permissions.")
             # Fresh private maps are root-only until protect_maps. Group-readable
             # maps from a prior selection must also be accessible to this instance.
             if not private or stat.S_IMODE(info.st_mode) != mode:
@@ -285,23 +283,157 @@ def verify_release_modes(host, root, manifest):
     return access
 
 
-def check_rollback_access(host, entry, root, access, *, destination_parent=None):
-    # For staging, enter the opened tree as the manager, then test relative names
-    # as the instance. Its private scratch ancestors must remain inaccessible.
-    cwd = None
-    if destination_parent is not None:
-        cwd = root
-        root = "."
-        access = [*access, (str(destination_parent), os.X_OK)]
-    result = host.run(["runuser", "-u", entry["name"], "--", "/usr/bin/python3", "-I", "-c",
-                       ROLLBACK_ACCESS_PROBE, str(root)], cwd=cwd, input=json.dumps(access), check=False)
-    require(result.returncode == 0, "release_conflict",
-            "The instance account cannot read or traverse the rollback target or execute its binaries.")
+def _rollback_identity(entry):
+    account = pwd.getpwnam(entry["name"])
+    uid, gid = account.pw_uid, account.pw_gid
+    require(uid > 0 and gid > 0 and (uid, gid) == (entry["allocations"]["uid"], entry["allocations"]["gid"]),
+            "rollback_access_unavailable", "Cannot verify the rollback instance account identity.")
+    return uid, gid, os.getgrouplist(account.pw_name, gid)
 
 
-def verify_rollback_access(host, entry, root, manifest, *, destination_parent=None):
+class _RollbackAccess(IntEnum):
+    ALLOWED = 0
+    UNREACHABLE = 1
+    DIRECTORY = 2
+    EXECUTABLE = 3
+    DATA = 4
+    UNAVAILABLE = 5
+
+
+def _rollback_access(root, access, directory_fd):
+    for name, mask in access:
+        path = root / name if directory_fd is None else name
+        try:
+            info = os.stat(path, dir_fd=directory_fd)
+        except (PermissionError, FileNotFoundError, NotADirectoryError):
+            return _RollbackAccess.UNREACHABLE
+        if not os.access(path, mask, dir_fd=directory_fd, effective_ids=True):
+            if stat.S_ISDIR(info.st_mode):
+                return _RollbackAccess.DIRECTORY
+            return _RollbackAccess.EXECUTABLE if mask & os.X_OK else _RollbackAccess.DATA
+    return _RollbackAccess.ALLOWED
+
+
+# One local filesystem observation, including NSS lookup, has this wall-clock budget.
+ROLLBACK_ACCESS_SECONDS = 5
+
+
+def _observe_instance_access(entry, root, access, destination_parent):
+    uid, gid, groups = _rollback_identity(entry)
+    directory_fd = None
+    try:
+        if destination_parent is not None:
+            # Open private staging before dropping credentials. The instance must
+            # still traverse the public destination by its absolute pathname.
+            directory_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            access = [*access, (str(destination_parent), os.X_OK)]
+        if (os.geteuid(), os.getegid(), set(os.getgroups())) != (uid, gid, set(groups)):
+            os.setgroups(groups)
+            os.setgid(gid)
+            os.setuid(uid)
+        return _rollback_access(root, access, directory_fd)
+    finally:
+        if directory_fd is not None:
+            os.close(directory_fd)
+
+
+def _fork_rollback_observer(observe):
+    # The manager's deadline or KeyboardInterrupt must not land between fork
+    # and ownership of the child, or interrupt the final kill/wait pair.
+    guarded = {signal.SIGALRM, signal.SIGINT}
+    status = None
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, guarded)
+    try:
+        pid = os.fork()
+        if pid == 0:
+            outcome = _RollbackAccess.UNAVAILABLE
+            try:
+                signal.signal(signal.SIGALRM, signal.SIG_DFL)
+                signal.setitimer(signal.ITIMER_REAL, ROLLBACK_ACCESS_SECONDS)
+                signal.pthread_sigmask(signal.SIG_SETMASK, previous - {signal.SIGALRM})
+                # Includes stdin/out/err, both deployment locks and any journal.
+                # List actual fds: an inherited fd may exceed today's soft limit.
+                for name in os.listdir("/proc/self/fd" if sys.platform == "linux" else "/dev/fd"):
+                    fd = int(name)
+                    os.closerange(fd, fd + 1)
+                outcome = _RollbackAccess(observe())
+            finally:
+                os._exit(outcome)
+
+        try:
+            # Honor a pending manager deadline on the next poll. Deliver the
+            # signal to its Python handler only after the child is reaped.
+            interruptible = guarded - previous
+            deadline = time.monotonic() + ROLLBACK_ACCESS_SECONDS
+            while True:
+                waited, result = os.waitpid(pid, os.WNOHANG)
+                if waited:
+                    status = result
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or signal.sigpending() & interruptible:
+                    break
+                time.sleep(min(0.01, remaining))
+        finally:
+            if status is None:
+                # Only signal our own unreaped child. It may already have
+                # finished between the final poll and this cleanup.
+                waited, result = os.waitpid(pid, os.WNOHANG)
+                if not waited:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    finally:
+                        _, result = os.waitpid(pid, 0)
+                status = result
+    finally:
+        try:
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+        except OperationTimeout:
+            # The parent's alarm may arrive after waitpid established a result.
+            # In particular a completed denial must still refuse withdrawal.
+            if status is None or not os.WIFEXITED(status):
+                raise
+    return os.WEXITSTATUS(status) if os.WIFEXITED(status) else _RollbackAccess.UNAVAILABLE
+
+
+class RollbackAccessWarning:
+    """At most one fixed stderr line per retained review or confirmation."""
+    def __init__(self):
+        self.shown = False
+
+    def __call__(self):
+        if not self.shown:
+            self.shown = True
+            try:
+                print(ROLLBACK_ACCESS_WARNING, file=sys.stderr, flush=True)
+            except OSError:
+                pass  # The operator may have disconnected from the executor.
+
+
+def check_rollback_access(host, entry, root, access, *, destination_parent=None, warn_unavailable=None):
+    try:
+        outcome = _fork_rollback_observer(lambda: _observe_instance_access(entry, root, access, destination_parent))
+    except Exception:
+        # An observer setup or wait failure establishes no permission denial.
+        outcome = _RollbackAccess.UNAVAILABLE
+    if outcome == _RollbackAccess.ALLOWED:
+        return
+    denial = {
+        _RollbackAccess.UNREACHABLE: "The instance account cannot reach a required rollback member.",
+        _RollbackAccess.DIRECTORY: "The instance account lacks required access to a rollback directory.",
+        _RollbackAccess.EXECUTABLE: "The instance account lacks read or execute access to a rollback executable.",
+        _RollbackAccess.DATA: "The instance account cannot read a required rollback data file.",
+    }.get(outcome)
+    if denial:
+        raise DeployError("release_conflict", denial)
+    if warn_unavailable is None:
+        raise DeployError("rollback_access_unavailable", "The restore account-access check could not be performed.")
+    warn_unavailable()
+
+
+def verify_rollback_access(host, entry, root, manifest, *, destination_parent=None, warn_unavailable=None):
     access = verify_release_modes(host, root, manifest)
-    check_rollback_access(host, entry, root, access, destination_parent=destination_parent)
+    check_rollback_access(host, entry, root, access, destination_parent=destination_parent, warn_unavailable=warn_unavailable)
 
 
 def unpack_archive(host, archive, destination, entry, checksum, *, expansion_budget=None, manifest_check=None, reviewed=False, historical=None, snapshot=None):

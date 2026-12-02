@@ -16,6 +16,7 @@ import tempfile
 import tarfile
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 import uuid
 
@@ -898,6 +899,20 @@ class LocalDeploymentTests(unittest.TestCase):
         with patch.object(cli.subprocess, "run", return_value=result), patch.object(cli, "say") as say:
             ssh.request("bootstrap-apply", {})
         say.assert_called_once_with(cli.RENEWAL_WARNING)
+
+    def test_ssh_shows_only_the_exact_rollback_warning_once_across_review_and_confirmation(self):
+        _, profile = fixture()
+        with patch.object(cli, "execute", return_value="hostname example.com\nport 22\n"):
+            ssh = cli.SSH(profile, {"hosts": {"example.com:22": {"target": "example.com", "key_path": ""}}})
+        warning = cli.ROLLBACK_ACCESS_WARNING
+        result = SimpleNamespace(stderr=(warning + " private detail\n").encode(), stdout=b'{"ok":true}', returncode=0)
+        with patch.object(cli.subprocess, "run", return_value=result), patch.object(cli, "say") as say:
+            ssh.request("release-plan", {})
+            say.assert_not_called()
+            result.stderr += (warning + "\n").encode()
+            ssh.request("release-plan", {})
+            ssh.request("rollback", {})
+            say.assert_called_once_with(warning)
 
     def test_config_action_sends_related_keys_as_one_change(self):
         project, profile = fixture()

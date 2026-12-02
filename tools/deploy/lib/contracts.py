@@ -33,6 +33,7 @@ INSTANCE_STATUSES = frozenset({"never_deployed", "deploying", "healthy", "failed
 RENEWAL_WARNING = ("WARNING: Certificate renewal verification is deferred; "
                    "ACTION=report shows the reason and the next ACTION=deploy retries it.")
 PUBLICATION_WARNING = "Release published, but historical archive fallback is unproved until verified review."
+ROLLBACK_ACCESS_WARNING = "WARNING: The rollback account-access check could not be performed."
 LAYOUT_VERSION = 2
 REGISTRY_SCHEMA = 2
 PROFILE_SCHEMA = 2

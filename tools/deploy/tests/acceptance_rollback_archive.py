@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import secrets
 import shlex
+import struct
 import sys
 import tarfile
 import tempfile
@@ -141,11 +142,24 @@ def host_fixture(request):
     manifest = read_json(saved / "manifest.json")
     refs = artifacts.references(ReleaseDeclaration.parse(manifest["deployment"]))
     peers = [artifacts.published_path(host, entry["name"], ref) for ref in refs]
-    if action in ("hide-leaf", "damage", "repair"):
+    if action in ("hide-leaf", "damage", "repair", "deny-execute", "allow-execute"):
         assert target != current and [r.artifact for r in refs] == ["relay", "second"]
         selected = read_json(release.release_path(host, entry, current) / "manifest.json")
         assert not set(refs).intersection(artifacts.references(ReleaseDeclaration.parse(selected["deployment"])))
-        if action == "hide-leaf":
+        if action in ("deny-execute", "allow-execute"):
+            member = peers[1] / "relay"
+            attribute = "system.posix_acl_access"
+            if action == "deny-execute":
+                # Linux POSIX ACL xattr v2. Only the named instance loses execute;
+                # owner, group, mask and other retain r-x and stat still reports 0555.
+                uid = entry["allocations"]["uid"]
+                entries = [(1, 5, -1), (2, 4, uid), (4, 5, -1), (16, 5, -1), (32, 5, -1)]
+                acl = struct.pack("<I", 2) + b"".join(struct.pack("<HHi", *row) for row in entries)
+                os.setxattr(member, attribute, acl, os.XATTR_CREATE)
+            else:
+                os.removexattr(member, attribute)
+            assert member.stat().st_mode & 0o777 == 0o555
+        elif action == "hide-leaf":
             peers[0].rename(holding / (target + "-relay"))
         else:
             member = peers[1] / "relay"
@@ -255,10 +269,12 @@ class Scenarios:
         try:
             self.rollback(target, current)
         except self.cli.RemoteError as error:
-            assert error.code == code, error.code
+            assert error.code == code, str(error)
+            reason = error.detail
         else:
             raise AssertionError("Expected a structured remote refusal: " + code)
         assert before == self.fixture("snapshot", target)
+        return reason
 
     def reviewed_rollback(self):
         self.second = variant(self.first, copies=2, separate_leaves=True)
@@ -270,6 +286,20 @@ class Scenarios:
         self.refusal("stale_current", target, target)
         self.fixture("hide-leaf", target)
         original = type(self.ssh).request
+        reviews = []
+        def observe(transport, action, request, tools=None):
+            if action in ("release-plan", "restore", "rollback"):
+                reviews.append(action)
+            return original(transport, action, request, tools)
+        self.fixture("deny-execute", target)
+        try:
+            with patch.object(type(self.ssh), "rollback_upload", side_effect=AssertionError("Unexpected upload")), \
+                    patch.object(type(self.ssh), "request", observe):
+                detail = self.refusal("rollback_artifacts_required", target, first)
+            assert reviews == ["release-plan"] and "execute access to a rollback executable" in detail, detail
+            print("PASS surviving executable ACL denied at first review; MainPID and InvocationID unchanged:", detail, flush=True)
+        finally:
+            self.fixture("allow-execute", target)
         def wrong_archive(transport, action, req, tools=None):
             if action == "restore":
                 archive = self.first / "app.tar.gz"
@@ -297,14 +327,21 @@ class Scenarios:
         assert copies == {1: True, 2: False}
         assert after["token_sha256"] == hashlib.sha256(token.encode()).hexdigest()
         assert all(after["leaves"].values())
+        print("PASS archive restore and rollback under instance-account access checks", flush=True)
         self.unit_command("up", target)
         self.unit_command("restart", target, ROLE="copies", COPY="2")
+        with patch.object(type(self.ssh), "rollback_upload", side_effect=AssertionError("Unexpected upload")):
+            self.rollback(first, target)
+            self.rollback(target, first)
+        print("PASS retained schema-2 rollback without upload", flush=True)
 
     def lost_response(self):
         target, legacy = self.first.name, version()
         commands = self.fixture("snapshot", target)["commands"]
         self.fixture("legacy", legacy)
-        self.rollback(legacy, self.second.name)
+        with patch.object(type(self.ssh), "rollback_upload", side_effect=AssertionError("Unexpected upload")):
+            self.rollback(legacy, self.second.name)
+        print("PASS retained legacy rollback with schema-1 descriptor", flush=True)
         assert self.profile["schema"] == 2 and self.request("sync", rollback_observation=True)["is_feature"]
         self.fixture("hide-release", target)
         before = self.fixture("snapshot", target)

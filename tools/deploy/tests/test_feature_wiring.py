@@ -22,7 +22,7 @@ import tarfile
 import tempfile
 import threading
 import time
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stderr
 import unittest
 from unittest.mock import Mock, patch
 import uuid
@@ -161,7 +161,7 @@ class WiringHost(Host):
     def run(self, args, **kwargs):
         args = list(map(str, args))
         self.commands.append(args)
-        output, code = "", 0
+        output, code, stderr = "", 0, ""
         if self.public_profile and args[0] in ("ufw", "iptables", "ip6tables", "iptables-save", "ip6tables-save", "iptables-restore", "ip6tables-restore", "nft", "ip"):
             from network_firewall_fixture import live_rules
             family = 6 if args[0].startswith("ip6") else 4
@@ -224,9 +224,12 @@ class WiringHost(Host):
             pin = {**owner, "boot_id": BOOT, "invocation_id": uuid.uuid4().hex}
             self.operation_pin = pin
             self.proc(os.getpid(), pin["invocation_id"])
-            with patch.dict(os.environ, INVOCATION_ID=pin["invocation_id"]):
+            captured = io.StringIO()
+            with patch.dict(os.environ, INVOCATION_ID=pin["invocation_id"]), \
+                    redirect_stderr(captured) if "--pipe" in args else nullcontext():
                 code = operations.run("operation", pin)
                 cleanup = operations.run("operation-cleanup", pin)
+            stderr = captured.getvalue()
             code = code or cleanup
         elif args[0] == "systemctl":
             action = args[1]
@@ -341,9 +344,6 @@ class WiringHost(Host):
             if Path(args[4]).name == "python3":
                 if args[5] == release.service_script(self):
                     assert args[6] in ("copy-runtime-maps", "prune-runtime-maps")
-                elif args[4:8] == ["/usr/bin/python3", "-I", "-c", release.ROLLBACK_ACCESS_PROBE]:
-                    root = Path(kwargs.get("cwd") or ".") / args[8]
-                    code = int(not all(os.access(root / name, mask) for name, mask in json.loads(kwargs["input"])))
                 else:
                     assert args[4:7] == ["/usr/bin/python3", "-I", "-c"], "Instance probes must not open files from the tool bundle"
                     assert args[7] == Path(unix_sockets.__file__).with_name("unix_socket_probe.py").read_text(encoding="utf-8")
@@ -374,7 +374,7 @@ class WiringHost(Host):
             output = json.dumps(upgrades._prune_bundles(self))
         elif args[0] not in ("chown", "chmod"):
             raise AssertionError(args)
-        result = subprocess.CompletedProcess(args, code, output, "")
+        result = subprocess.CompletedProcess(args, code, output, stderr)
         return self.check_result(result, check=kwargs.get("check", True))
 
 
@@ -385,6 +385,9 @@ class FeatureWiringFixture(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.enterContext(patch.object(listeners, "observe_dns", side_effect=lambda binding: c.DNSObservation(binding.hostname, tuple(binding.public_addresses), c.now(), "recursive")))
         self.host = WiringHost(Path(temporary.name))
+        self.enterContext(patch.object(release, "_fork_rollback_observer", side_effect=lambda observe: observe()))
+        # No system account is provisioned in this fixture. Exercise filesystem access as its real owner.
+        self.enterContext(patch.object(release, "_rollback_identity", return_value=(os.geteuid(), os.getegid(), os.getgroups())))
         prepare_shared = shared_directories.prepare
         def prepare(host, topology, instance, uid, gid):
             prepare_shared(host, topology, instance, uid, gid)
