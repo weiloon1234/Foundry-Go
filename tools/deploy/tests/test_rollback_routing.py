@@ -55,26 +55,47 @@ class FeatureRoutingTests(wiring.FeatureWiringFixture):
         before = dict(self.host.running)
         with patch.object(feature_maintenance, "live", side_effect=AssertionError("maintenance before validation")), \
                 patch.object(operations, "launch", side_effect=AssertionError("launched")):
-            for invalid in ({"target": "../bad"}, {"expected_current": self.target}, {"expected_current": None},
+            for invalid in ({"target": "../bad"}, {"expected_current": None},
                             {"archive": str(self.archive)}, {"archive_sha256": c.digest(self.upload)}, {"secrets": {}}):
                 with self.subTest(invalid=invalid), self.assertRaises(c.DeployError):
                     self.request("release-plan", **{**args, **invalid})
         self.assertEqual(before, self.host.running)
         self.assertFalse(operations.directory(self.host, self.operation).exists())
 
-    def test_pending_maintenance_requires_explicit_reconciliation(self):
+    def test_archive_review_with_pending_maintenance_requires_explicit_reconciliation(self):
         self.pair()
         args = self.arguments()
+        self.tree.rename(self.tree.with_suffix(".away"))
         self.host.maintenance_down = True
         before = dict(self.host.running)
         with patch.object(operations, "launch", side_effect=AssertionError("submitted maintenance")), self.assertRaises(c.DeployError) as caught:
+            with self.assertRaises(c.DeployError) as stale:
+                self.request("release-plan", **{**args, "expected_current": self.target})
+            self.assertEqual(stale.exception.code, "stale_current")
             self.request("release-plan", **args)
         self.assertIn("ACTION=status", caught.exception.detail)
         self.assertEqual(before, self.host.running)
         self.assertFalse(operations.directory(self.host, self.operation).exists())
         self.request("status")
         self.assertTrue(feature_maintenance.record(self.host, self.entry)["holds"])
+        with self.assertRaises(c.DeployError) as absent:
+            self.request("release-plan", **args)
+        self.assertEqual(absent.exception.code, "rollback_payload_absent")
+        self.assertEqual(imported.RollbackImportTests.restore(self), {"ok": True})
         self.assertTrue(self.request("release-plan", **args)["restoring"])
+
+    def test_uncertain_request_record_preserves_fully_present_cached_review(self):
+        self.pair()
+        args = self.arguments()
+        plan = self.request("release-plan", **args)
+        request_record = operations.directory(self.host, self.operation) / "request.json"
+        lstat = Path.lstat
+        def unobservable(path):
+            if path == request_record:
+                raise OSError(errno.EIO, "fixture read failure")
+            return lstat(path)
+        with patch.object(Path, "lstat", unobservable):
+            self.assertEqual(self.request("release-plan", **args), plan)
 
     def test_restore_rejects_private_input_and_cached_plan_before_maintenance(self):
         self.pair()

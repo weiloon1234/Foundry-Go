@@ -20,13 +20,23 @@ class Peer:
     present: bool
 
 
+def verify_peer_tree(tree, members, uid):
+    # rglob in the ordinary verifier can skip unreadable directories. Require a
+    # complete walk of the declared names before relying on that verifier.
+    names = {Path(member.path) for member in members}
+    expected = names | {parent for name in names for parent in name.parents if parent != Path(".")}
+    for child in artifacts.tree_members(tree):
+        require(child.relative_to(tree) in expected, "artifact_inventory", "Published artifact tree differs from its inventory.")
+    artifacts.verify_tree(tree, members, uid=uid)
+
+
 def published_peer(host, entry, ref, payload):
     target = artifacts.published_path(host, entry["name"], ref)
     admission.protected_path(host, target, "directory")
     artifacts.publication_ancestors(host, host.paths.opt(entry["name"]) / "artifacts", target, create=False, historical=True)
     present = admission._mode(target) is not None
     if present:
-        artifacts.verify_tree(target, payload.members, uid=artifacts.publication_uid(host), exact=True)
+        verify_peer_tree(target, payload.members, artifacts.publication_uid(host))
     return target, present
 
 
@@ -71,7 +81,7 @@ def _peers(host, entry, declaration, prepared):
                     "artifact_filesystem", "Artifact staging and publication must share a mount.")
         abi = lifecycle.artifact_abi(host, topology, item)
         artifacts.validate_abi(item.artifact, abi)
-        artifacts.verify_tree(item.tree, item.payload.members, uid=uid, exact=True)
+        verify_peer_tree(item.tree, item.payload.members, uid)
         for bundle, _ in item.artifact.bundles:
             artifacts.export_directory(ref, item.artifact, target if present else item.tree, bundle)
         peers.append(Peer(item, target, present))
@@ -92,8 +102,90 @@ def _sync_tree(root):
         os.fsync(parent)
 
 
+def payload_missing(host, entry, target):
+    """Route only positive whole-object absence. Other inspection outcomes belong to ordinary review."""
+    try:
+        path = release.release_path(host, entry, target)
+        if admission._mode(path) is None:
+            return True
+        manifest = read_json(path / "manifest.json")
+        if not isinstance(manifest, dict) or manifest.get("schema") != 2:
+            return False
+        declaration = ReleaseDeclaration.parse(manifest.get("deployment"))
+        return any(admission._mode(artifacts.published_path(host, entry["name"], ref)) is None
+                   for ref in artifacts.references(declaration))
+    except (DeployError, OSError):
+        return False
+
+
+def review_if_missing(host, entry, target, expected_current):
+    """Only an absent payload can turn an ordinary review into an archive invitation."""
+    if payload_missing(host, entry, target):
+        import feature_maintenance
+        require(release.current_version(host, entry) == expected_current, "stale_current",
+                "The current release changed since rollback review.")
+        require(feature_maintenance.pending_reconciliation(host, entry, allow_start=True) is None,
+                "maintenance_changed", "Run ACTION=status to reconcile maintenance, then review rollback again.")
+        verify_payload(host, entry, target)
+
+
+def verify_live_release(host, entry, path, manifest, declaration):
+    release.validate_manifest(manifest, entry, reviewed=True)
+    require(admission.read_owned(host, path / "manifest.json", lambda value: value) == manifest,
+            "release_conflict", "Published release manifest differs from the archived manifest.")
+    release.verify_release_modes(host, path, manifest)
+    artifacts.verify_release_members(declaration, path, exact=True, uid=artifacts.publication_uid(host))
+
+
+def verify_peers(host, entry, declaration):
+    missing = False
+    for reference, payload in zip(artifacts.references(declaration), declaration.artifacts):
+        try:
+            tree, present = published_peer(host, entry, reference, payload)
+            if not present:
+                missing = True
+                continue
+            # A restore may have stopped immediately after renaming this leaf.
+            admission._fsync_directory(tree.parent)
+        except OSError:
+            raise DeployError("rollback_artifacts_required",
+                "Target artifact tree cannot be inspected. Have the administrator check access before retrying.") from None
+        except DeployError:
+            raise DeployError("rollback_artifacts_required", "The existing target artifact tree failed verification. "
+                "Have the administrator restore the verified published tree before retrying.") from None
+    return missing
+
+
+def verify_payload(host, entry, target):
+    import release_publication
+    path = admission.protected_path(host, release.release_path(host, entry, target), "directory")
+    if admission._mode(path) is None:
+        require(admission._mode(path.parent) is not None, "rollback_release_directory",
+                "The managed releases directory is missing. Inspect the host before retrying.")
+        release.verify_rollback_parents(host, path)
+        release_publication.prove_absent_release(host, entry, target)
+        raise DeployError("rollback_payload_absent", "Published rollback target is absent. "
+                          "Use current workstation tools to supply its release archive.")
+    manifest = admission.read_owned(host, path / "manifest.json", lambda v: v)
+    require(isinstance(manifest, dict) and manifest.get("version") == target,
+            "release_conflict", "Target directory and manifest version differ.")
+    require(manifest.get("schema") == 2, "invalid_request", "Restore requires a published schema-2 release.")
+    recorded = release.indexed_declaration(host, entry, target)
+    require(recorded["manifest_sha256"] == canonical_digest(manifest), "release_conflict",
+            "Target declaration differs from its retained manifest.")
+    release.verify_rollback_parents(host, path)
+    release_publication.validate_existing(host, entry, target, recorded["manifest_sha256"])
+    declaration = ReleaseDeclaration.parse(manifest["deployment"])
+    verify_live_release(host, entry, path, manifest, declaration)
+    missing = verify_peers(host, entry, declaration)
+    admission._fsync_directory(path.parent)
+    release_publication.record(host, entry, manifest, best_effort=not missing)
+    require(not missing, "rollback_payload_absent",
+            "Published rollback artifact is absent. Use current workstation tools to supply its release archive.")
+    return declaration
+
+
 def restore(host, project, profile, request):
-    from feature_plan import retained_release
     operation = contract_uuid(request.get("operation_id"))
     target, expected = request.get("target"), request.get("expected_current")
     require(release.valid_version(target) and release.valid_version(expected) and isinstance(request.get("archive"), str)
@@ -113,12 +205,11 @@ def restore(host, project, profile, request):
         require(admission._mode(trail) is None and admission._mode(stage) is None,
                 "operation_identity", "Use a fresh restore operation UUID.")
         try:
-            manifest, declaration, _, _, _ = retained_release(host, entry, target)
+            declaration = verify_payload(host, entry, target)
         except DeployError as error:
             if error.code != "rollback_payload_absent":
                 raise
         else:
-            require(manifest["schema"] == 2, "invalid_request", "Restore requires a published schema-2 release.")
             _historical_references(host, entry, declaration)
             return {"ok": True}  # A concurrent restore already published every object.
         lifecycle.compact_history(host, entry, {operation})
@@ -148,9 +239,7 @@ def _publish_missing(host, entry, stage, target, archive, checksum, saved):
     release.verify_rollback_parents(host, live)
     present = admission._mode(live) is not None
     if present:
-        release.verified_release(host, entry, manifest, reviewed=True, protected=True)
-        artifacts.verify_release_members(declaration, live, exact=True, uid=artifacts.publication_uid(host))
-        release.verify_release_modes(host, live, manifest)
+        verify_live_release(host, entry, live, manifest, declaration)
     peers = _peers(host, entry, declaration, prepared)
     require(canonical_digest(read_json(staging / "manifest.json")) == saved["manifest_sha256"],
             "release_identity", "Staged manifest differs from the published rollback target.")

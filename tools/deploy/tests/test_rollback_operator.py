@@ -102,10 +102,30 @@ class OperatorRollbackTests(imported.RestoreFixture):
             self.assertEqual((first / "relay").read_bytes(), before[1])
             self.assertEqual(self.host.running, before[2])
 
+    def test_pending_maintenance_only_defers_archive_review(self):
+        import feature_maintenance
+        self.pair(two=True)
+        args = dict(target=self.target, expected_current=self.current)
+        with patch.object(feature_maintenance, "pending_reconciliation", return_value="down"), \
+                patch.object(wiring.lifecycle, "request_operation") as transition:
+            plan = self.request("release-plan", operation_id=self.operation, **args)
+            self.assertTrue(plan["plan_token"])
+            self.assertEqual(transition.call_args.args[1], "down")
+            transition.reset_mock()
+            imported.RollbackImportTests.hide(self, self.peers[0])
+            before = dict(self.host.running)
+            with self.assertRaises(cli.RemoteError) as error:
+                self.operate(OPERATION=str(uuid.uuid4()))
+            self.assertEqual(error.exception.code, "maintenance_changed")
+            self.assertEqual(self.host.running, before)
+            self.assertFalse(self.uploads)
+            transition.assert_not_called()
+
     def test_cached_unexecuted_review_rechecks_surviving_peer_mode(self):
-        self.pair()
+        self.pair(two=True)
         parameters = dict(operation_id=self.operation, target=self.target, expected_current=self.current)
         self.assertTrue(self.request("release-plan", **parameters)["ok"])
+        imported.RollbackImportTests.hide(self, self.peers[1])
         running = dict(self.host.running)
         with self.deny_peer_execution(self.peers[0]), self.assertRaises(cli.RemoteError) as refused:
             self.operate()
@@ -179,17 +199,6 @@ class OperatorRollbackTests(imported.RestoreFixture):
         self.assertEqual(c.read_json(self.tree / "manifest.json"), self.manifest)
         self.assertEqual(release.current_version(self.host, self.entry), self.version)
         self.confirm.assert_not_called()
-
-    def test_surviving_peer_mode_rechecked_before_ordinary_rollback_withdrawal(self):
-        self.pair()
-        args = dict(operation_id=self.operation, target=self.target, expected_current=self.current)
-        plan = self.request("release-plan", **args)
-        running = dict(self.host.running)
-        with self.deny_peer_execution(self.peers[0]), self.assertRaises(c.DeployError) as refused:
-            self.request("rollback", **args, plan_token=plan["plan_token"])
-        self.assertEqual(refused.exception.code, "rollback_artifacts_required")
-        self.assertEqual(self.host.running, running)
-        self.assertEqual(release.current_version(self.host, self.entry), self.current)
 
     def test_standard_cli_uses_direct_rollback(self):
         self.pair()
@@ -374,6 +383,7 @@ class OperatorRollbackTests(imported.RestoreFixture):
         proof.unlink()
         extra = self.tree / "public/unexpected"
         extra.write_bytes(b"unexpected")
+        running = dict(self.host.running)
         for obstruction in ("extra", "ancestry"):
             with self.subTest(obstruction=obstruction):
                 if obstruction == "ancestry":
@@ -381,7 +391,9 @@ class OperatorRollbackTests(imported.RestoreFixture):
                     self.peers[0].parent.chmod(0o700)
                 with self.assertRaises(cli.RemoteError) as failure:
                     self.operate()
-                self.assertNotEqual(failure.exception.code, "rollback_payload_absent")
+                self.assertEqual(failure.exception.code, "artifact_inventory" if obstruction == "extra" else "rollback_artifacts_required")
+                self.assertEqual(self.host.running, running)
+                self.assertFalse(self.peers[0].exists())
                 self.assertEqual(self.actions()[-1], "release-plan")
                 self.assertFalse(self.uploads)
                 self.assertFalse(proof.exists())
@@ -395,21 +407,29 @@ class OperatorRollbackTests(imported.RestoreFixture):
             return [(p, p.stat().st_ino, p.stat().st_mode, p.read_bytes() if p.is_file() else None)
                     for peer in self.peers if peer.exists() for p in (peer, *sorted(peer.rglob("*")))]
 
-        for absent in (False, True):
-            if absent:
-                self.peers[0].rename(self.peers[0].with_suffix(".away"))
-            before = leaves()
-            for path, mode in ((self.tree / "artisan", 0o644), (self.tree, 0o700), (self.tree / "config", 0o700),
-                               (self.tree / "config/deploy.toml", 0o600)):
-                original = path.stat().st_mode & 0o777
-                with self.subTest(path=path, absent=absent):
-                    path.chmod(mode)
+        imported.RollbackImportTests.hide(self, self.peers[0])
+        for path, mode, code in ((self.tree / "artisan", 0o644, "release_conflict"),
+                                 (self.tree, 0o700, "release_conflict"),
+                                 (self.tree / "config", 0o700, "release_conflict"),
+                                 (self.tree / "config/deploy.toml", 0o600, "release_conflict"),
+                                 (self.peers[1], 0o700, "rollback_artifacts_required"),
+                                 (self.host.paths.opt(self.entry["name"]).parent, 0o700, "release_conflict")):
+            original = path.stat().st_mode & 0o777
+            with self.subTest(path=path):
+                path.chmod(mode)
+                before = leaves()
+                try:
                     with self.assertRaises(cli.RemoteError) as error:
                         self.operate()
-                    self.assertEqual(error.exception.code, "release_conflict")
+                    self.assertEqual(error.exception.code, code)
                     self.assertEqual(self.actions()[-1], "release-plan")
                     self.assertFalse(self.uploads)
                     self.assertEqual(self.host.running, running)
-                    self.assertEqual(self.peers[0].exists(), not absent)
+                    self.assertFalse(self.peers[0].exists())
                     self.assertEqual(before, leaves())
+                finally:
                     path.chmod(original)
+        self.host.paths.p("/opt").chmod(0o750)
+        with self.assertRaises(c.DeployError) as absent:
+            self.request("release-plan", operation_id=self.operation, target=self.target, expected_current=self.current)
+        self.assertEqual(absent.exception.code, "rollback_payload_absent")

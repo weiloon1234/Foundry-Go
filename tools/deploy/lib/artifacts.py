@@ -691,24 +691,20 @@ def validate_abi(artifact: Artifact, observed_service_abi: str | None):
                 "artifact_abi", "Bundle compatibility with the selected service ABI is unproven.")
 
 
-def verify_tree(path: Path, members: tuple[PayloadMember, ...], *, uid=0, exact=False):
+def verify_tree(path: Path, members: tuple[PayloadMember, ...], *, uid=0):
     path = check_path(path, "directory")
     expected, actual = {m.path: m for m in members}, set()
-    from itertools import chain
-    for child in chain((path,), tree_members(path) if exact else sorted(path.rglob("*"))):
+    for child in [path, *sorted(path.rglob("*"))]:
         check_path(child)
-        info = child.lstat() if exact else child.stat()
-        directory = stat.S_ISDIR(info.st_mode) if exact else child.is_dir()
-        regular = stat.S_ISREG(info.st_mode) if exact else child.is_file()
-        require(info.st_uid == uid and not info.st_mode & 0o222 and (regular or directory),
+        info = child.stat()
+        require(info.st_uid == uid and not info.st_mode & 0o222 and (child.is_file() or child.is_dir()),
                 "artifact_ownership", "Immutable artifact tree has unsafe ownership or modes.")
-        if directory:
-            require(stat.S_IMODE(info.st_mode) == 0o555,
-                    "artifact_ownership", "Immutable artifact directory has unsafe modes.")
-        if directory and child != path:
+        if child.is_dir():
+            require(stat.S_IMODE(info.st_mode) == 0o555, "artifact_ownership", "Immutable artifact directory has unsafe modes.")
+        if child.is_dir() and child != path:
             require(any(name.startswith(child.relative_to(path).as_posix() + "/") for name in expected),
                     "artifact_inventory", "Published artifact has an uninventoried directory.")
-        if not directory:
+        if child.is_file():
             name = child.relative_to(path).as_posix()
             member = expected.get(name)
             require(member is not None and info.st_nlink == 1 and info.st_size == member.size

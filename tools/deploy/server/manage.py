@@ -134,9 +134,13 @@ def execute(host, action, request):
             require(release.valid_version(request.get("target")) and release.valid_version(request.get("expected_current"))
                     and "secrets" not in request, "invalid_rollback",
                     "Rollback needs exact target and expected current versions and accepts no private changes.")
-            import feature_plan
-            return feature_plan.plan(host, project, profile, None, None, request.get("operation_id"),
-                                     target=request["target"], expected_current=request["expected_current"], historical_review=True)
+            # A durable request replays its ordinary plan before maintenance or live payload observations.
+            import operations
+            trail = operations.directory(host, request.get("operation_id"))
+            if os.path.isfile(trail / "release-plan.json") and os.path.isfile(trail / "request.json"):
+                import feature_plan
+                return feature_plan.plan(host, project, profile, None, None, request["operation_id"],
+                                         target=request["target"], expected_current=request["expected_current"])
     if "copy" in request:
         operation_selection.units(entry, request["role"], request["copy"])
     changes = None
@@ -155,7 +159,8 @@ def execute(host, action, request):
             import feature_maintenance
             feature_maintenance.reconcile(host, project, profile,
                 outer_operation_id=request.get("operation_id"),
-                allow_start=action in ("status", "restart", "config-set", "keys-rotate"))
+                allow_start=action in ("status", "restart", "config-set", "keys-rotate"),
+                rollback_target=request.get("target") if action == "release-plan" else None)
             _, entry = host.require_identity(project, profile)
     if action == "release-plan":
         if not is_feature(entry):

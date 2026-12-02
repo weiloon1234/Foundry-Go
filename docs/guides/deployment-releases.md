@@ -168,13 +168,15 @@ review compaction.
 A reviewed-only release qualifies if it was published. An identity index alone
 cannot authorize restoration.
 
-For a schema-2 release, rollback verifies the inventory, ownership and published Unix modes
-of the release and its declared artifacts. It does not evaluate ACLs or other access controls
-an administrator sets outside the deployment tooling. A non-executable `artisan` or a version
-directory with mode `0700` refuses review before an upload or unit withdrawal. Restore the
-published permissions and review again. Archive restore checks the staged members and the
-modes of their destination directories before publishing the first payload. Pending maintenance reconciliation can refuse
-feature rollback review before withdrawal. Standard instances use direct confirmation.
+A fully present target uses ordinary retained rollback, including the application's
+`config:check` as the instance account before withdrawal. When a declared leaf is
+missing and the release manifest is present, review checks the exact inventory,
+ownership and published modes of the surviving release and peers before inviting an
+upload. When the whole release is absent, restore checks every declared peer after
+upload and before its first publication. Restore also checks staged members and the
+managed destination directories. These checks do not evaluate ACLs or other access
+controls set by an administrator. Pending maintenance reconciliation can refuse an
+archive review before upload. Standard instances use direct confirmation.
 
 #### Rollback refusals
 

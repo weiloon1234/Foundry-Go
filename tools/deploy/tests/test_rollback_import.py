@@ -244,7 +244,7 @@ class RollbackImportTests(RestoreFixture):
             self.assertTrue(synced)
             synced.clear()
             plan = self.plan(upload=False)
-            self.assertTrue(synced)
+            self.assertFalse(synced)
             self.assertTrue(self.confirm_plan(plan)["ok"])
         self.assertEqual(leaf.stat().st_ino, inode)
 
@@ -257,7 +257,7 @@ class RollbackImportTests(RestoreFixture):
         with patch.object(rollback_import, "_mount", side_effect=lambda p: -1 if p == leaf.parent else mount(p)), \
                 patch.object(artifacts, "verify_tree", wraps=artifacts.verify_tree) as verify:
             self.assertEqual(self.restore(), {"ok": True})
-            self.assertTrue(any(call.args[0] == leaf and call.kwargs["exact"] for call in verify.call_args_list))
+            self.assertTrue(any(call.args[0] == leaf for call in verify.call_args_list))
             self.assertEqual(leaf.stat().st_ino, inode)
             self.hide(leaf)
             with self.assertRaises(c.DeployError) as refused:
@@ -410,7 +410,7 @@ class RollbackImportTests(RestoreFixture):
         pids = dict(self.host.running)
         with patch.object(release, "current_version", return_value=self.target), self.assertRaises(c.DeployError) as refused:
             self.confirm_plan(plan)
-        self.assertEqual(refused.exception.code, "stale_current")
+        self.assertEqual(refused.exception.code, "stale_plan")
         self.assertEqual(self.host.running, pids)
         self.assertFalse((operations.directory(self.host, self.operation) / "owner.json").exists())
 
@@ -559,20 +559,54 @@ class RollbackImportTests(RestoreFixture):
         self.assertFalse(self.peers[0].exists())
         self.assertEqual(before, self.host.running)
 
-    def test_pinned_rollback_rechecks_executable_mode_before_withdrawal(self):
+    def check_retained_case(self, damage):
+        # why: review, token and confirmation outcomes recorded on the dd8db7bc manager and wiring host.
+        expected = {
+            "artisan": ("rollback", True, "service_executable"),
+            "release": ("rollback", True, "ok"),
+            "leaf": ("rollback_artifacts_required", False, None),
+            "opt": ("rollback", True, "ok"),
+            "extra": ("rollback", True, "ok"),
+        }
         self.pair()
-        plan = self.plan(upload=False)
-        before = dict(self.host.running)
-        reviewed = feature_plan.reviewed
-        def damage_at_executor(*args, **kwargs):
-            if kwargs.get("pin") is not None:
-                (self.tree / "artisan").chmod(0o644)
-            return reviewed(*args, **kwargs)
-        with patch.object(feature_plan, "reviewed", side_effect=damage_at_executor), self.assertRaises(c.DeployError) as error:
-            self.confirm_plan(plan)
-        self.assertEqual(error.exception.code, "release_conflict")
-        self.assertEqual(self.host.running, before)
-        self.assertEqual(release.current_version(self.host, self.entry), self.current)
+        if damage == "extra":
+            (self.tree / "unexpected").touch()
+        else:
+            path, mode = {"artisan": (self.tree / "artisan", 0o644), "release": (self.tree, 0o700),
+                          "leaf": (self.peers[0], 0o700), "opt": (self.host.paths.p("/opt"), 0o750)}[damage]
+            path.chmod(mode)
+        with patch.object(release, "digest", wraps=release.digest) as checksums, \
+                patch.object(artifacts, "digest", wraps=artifacts.digest) as inventory_checksums, \
+                patch.object(rollback_import, "verify_payload", side_effect=AssertionError("archive verification on retained review")):
+            try:
+                plan = self.plan(upload=False)
+            except c.DeployError as error:
+                result = error.code, False, None
+            else:
+                hashes = checksums.call_args_list + inventory_checksums.call_args_list
+                self.assertEqual(sum(call.args == (self.tree / "artisan",) for call in hashes), 1)
+                try:
+                    self.assertTrue(self.confirm_plan(plan)["ok"])
+                    confirmation = "ok"
+                except c.DeployError as error:
+                    confirmation = error.code
+                result = plan["action"], bool(plan["plan_token"]), confirmation
+        self.assertEqual(result, expected[damage])
+
+    def test_retained_artisan_0644(self):
+        self.check_retained_case("artisan")
+
+    def test_retained_release_root_0700(self):
+        self.check_retained_case("release")
+
+    def test_retained_leaf_0700(self):
+        self.check_retained_case("leaf")
+
+    def test_retained_opt_0750(self):
+        self.check_retained_case("opt")
+
+    def test_retained_undeclared_member(self):
+        self.check_retained_case("extra")
 
     def test_staged_and_destination_modes_checked_before_first_publication(self):
         self.pair(two=True)

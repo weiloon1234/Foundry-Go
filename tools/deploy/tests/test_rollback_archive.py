@@ -17,6 +17,7 @@ import contracts as c
 import feature_plan
 import release
 import release_publication
+import rollback_import
 from topology import parse_topology
 
 
@@ -35,7 +36,7 @@ class RollbackPayloadTests(wiring.FeatureWiringFixture):
 
     def code(self):
         with self.assertRaises((c.DeployError, OSError)) as failure:
-            self.retained()
+            rollback_import.verify_payload(self.host, self.entry, self.version)
         return getattr(failure.exception, "code", "filesystem_failed")
 
     def test_only_whole_proved_payload_absence_is_actionable(self):

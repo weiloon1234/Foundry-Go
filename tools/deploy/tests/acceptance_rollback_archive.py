@@ -293,6 +293,7 @@ class Scenarios:
             if action in ("release-plan", "restore", "rollback"):
                 reviews.append(action)
             return original(transport, action, request, tools)
+        assert list(self.fixture("snapshot", target)["leaves"].values()).count(None) == 1, "Mode refusal requires one missing peer"
         self.fixture("deny-execute", target)
         try:
             with patch.object(type(self.ssh), "rollback_upload", side_effect=AssertionError("Unexpected upload")), \

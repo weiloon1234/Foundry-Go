@@ -194,7 +194,7 @@ def pending_reconciliation(host, entry, *, allow_start):
     return "down" if observed["down"] else "up"
 
 
-def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=None):
+def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=None, rollback_target=None):
     """Observe first; the owned executor rechecks before any marker or stop."""
     import feature_lifecycle as lifecycle
     with host.lock("host"), host.lock(profile["instance_id"]):
@@ -202,5 +202,9 @@ def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=No
         action = pending_reconciliation(host, entry, allow_start=allow_start)
         if action is None:
             return
+        if rollback_target is not None:
+            import rollback_import
+            if rollback_import.payload_missing(host, entry, rollback_target):
+                return  # Archive review must refuse before any maintenance transition.
     lifecycle.request_operation(host, action, project, profile,
         outer_operation_id=outer_operation_id, maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))

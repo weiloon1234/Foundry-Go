@@ -12,7 +12,7 @@ import test_feature_recovery as recovery
 import admission
 import artifacts
 import contracts as c
-import feature_plan
+import rollback_import
 import operations
 import release
 import release_publication as publication
@@ -177,7 +177,7 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         proof = publication.path(self.host, entry, self.version)
         self.assertFalse(proof.exists())
         with self.host.lock("host"), self.host.lock(self.profile["instance_id"]):
-            feature_plan.retained_release(self.host, entry, self.version)
+            rollback_import.verify_payload(self.host, entry, self.version)
         self.assertTrue(proof.exists())
 
     def test_recovery_publication_uses_replacement_identity(self):
@@ -195,7 +195,7 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         with patch.object(publication, "_existing", side_effect=OSError("private canary")), redirect_stderr(io.StringIO()) as warnings:
             self.assertTrue(self.review()["ok"])
             with self.host.lock("host"), self.host.lock(self.profile["instance_id"]), self.assertRaises(OSError):
-                feature_plan.retained_release(self.host, entry, self.version)
+                rollback_import.verify_payload(self.host, entry, self.version)
         self.assertEqual(warnings.getvalue().strip(), publication.WARNING)
         self.assertFalse(publication.path(self.host, entry, self.version).exists())
 

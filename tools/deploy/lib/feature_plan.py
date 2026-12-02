@@ -14,7 +14,7 @@ import runtime_config
 import services
 from contracts import unit_selection_names
 from contracts import (Deployment, DeployError, ReleaseDeclaration, RuntimeResolution, atomic_json,
-                       canonical_digest, contract_uuid, digest, is_feature, read_json, require)
+                       canonical_digest, contract_uuid, digest, read_json, require)
 from topology import parse_profile, parse_topology
 
 
@@ -40,71 +40,46 @@ def observations(host, registry, entry, topology, profile, operation_id):
 
 
 
-def retained_artifacts(host, entry, declaration):
-    import rollback_import
-    roots = {}
-    missing = False
-    for reference, payload in zip(artifacts.references(declaration), declaration.artifacts):
-        try:
-            tree, present = rollback_import.published_peer(host, entry, reference, payload)
-            if not present:
-                missing = True
-                continue
-            # A restore may have stopped immediately after renaming this leaf.
-            admission._fsync_directory(tree.parent)
-        except OSError:
-            raise DeployError("rollback_artifacts_required",
-                "Target artifact tree cannot be inspected. Have the administrator check access before retrying.") from None
-        except DeployError:
-            raise DeployError("rollback_artifacts_required", "The existing target artifact tree failed verification. "
-                "Have the administrator restore the verified published tree before retrying.") from None
-        roots[reference.artifact] = [lifecycle.absolute(host, tree), reference.sha256]
-    return roots, missing
-
-
 def retained_release(host, entry, target):
     import release
-    import release_publication
-    path = admission.protected_path(host, release.release_path(host, entry, target), "directory")
-    if admission._mode(path) is None:
-        require(admission._mode(path.parent) is not None, "rollback_release_directory",
-                "The managed releases directory is missing. Inspect the host before retrying.")
-        release.verify_rollback_parents(host, path)
-        release_publication.prove_absent_release(host, entry, target)
-        raise DeployError("rollback_payload_absent", "Published rollback target is absent. "
-                          "Use current workstation tools to supply its release archive.")
-    manifest = admission.read_owned(host, path / "manifest.json", lambda v: v)
-    require(isinstance(manifest, dict) and manifest.get("version") == target,
-            "release_conflict", "Target directory and manifest version differ.")
-    recorded = release.target_declaration(host, entry, manifest, historical=manifest.get("schema") == 2)
+    path = release.release_path(host, entry, target)
+    manifest = read_json(path / "manifest.json")
+    release.verified_release(host, entry, manifest, reviewed=True)
+    recorded = release.target_declaration(host, entry, manifest)
     require(release.legacy_profile(recorded["profile"]) == release.legacy_profile(entry["profile"]),
             "release_identity", "Target profile belongs to different host infrastructure.")
-    if manifest.get("schema") == 1:
-        release.verified_release(host, entry, manifest, reviewed=True)
+    if manifest["schema"] == 1:
         return manifest, release.runtime_declaration({"schema": 1, "topology": recorded["topology"],
                                                     "profile": recorded["profile"]}), path, {}, recorded["archive_sha256"]
-    release.verify_rollback_parents(host, path)
-    release_publication.validate_existing(host, entry, target, recorded["manifest_sha256"])
-    release.verified_release(host, entry, manifest, reviewed=True, protected=True)
-    release.verify_release_modes(host, path, manifest)
     declaration = ReleaseDeclaration.parse(manifest["deployment"])
-    roots, missing = retained_artifacts(host, entry, declaration)
-    artifacts.verify_release_members(declaration, path, exact=True, uid=artifacts.publication_uid(host))
-    admission._fsync_directory(path.parent)
-    release_publication.record(host, entry, manifest, best_effort=not missing)
-    require(not missing, "rollback_payload_absent",
-            "Published rollback artifact is absent. Use current workstation tools to supply its release archive.")
+    roots = {}
+    for reference, payload in zip(artifacts.references(declaration), declaration.artifacts):
+        tree = artifacts.published_path(host, entry["name"], reference)
+        try:
+            admission.protected_path(host, tree, "directory")
+            artifacts.verify_tree(tree, payload.members, uid=artifacts.publication_uid(host))
+        except (DeployError, OSError) as failure:
+            detail = "Target artifact tree cannot be inspected. Have the administrator check access before retrying."
+            try:
+                tree.lstat()
+            except FileNotFoundError:
+                detail = "Target artifact tree is absent. Upload the original release archive for reviewed reactivation."
+            except OSError:
+                pass
+            else:
+                if isinstance(failure, DeployError):
+                    detail = ("The existing target artifact tree failed verification. Have the administrator "
+                              "restore the verified published tree before retrying.")
+            raise DeployError("rollback_artifacts_required", detail) from None
+        roots[reference.artifact] = [lifecycle.absolute(host, tree), reference.sha256]
     return manifest, declaration, path, roots, recorded["archive_sha256"]
 
 
-def plan(host, project, profile, archive, checksum, operation_id, configuration=None, *, target=None, expected_current=None,
-         historical_review=False):
+def plan(host, project, profile, archive, checksum, operation_id, configuration=None, *, target=None, expected_current=None):
     import release
     operation_id = contract_uuid(operation_id)
     with host.lock("host"), host.lock(profile["instance_id"]):
         registry, entry = host.require_identity(project, profile)
-        if target is not None:
-            require(is_feature(entry), "capability_unavailable", "The instance classification changed; refresh the deployment profile.")
         runtime_config.validate_configuration_inputs(host, entry, configuration, archive=archive, checksum=checksum)
         path = operations.directory(host, operation_id) / "release-plan.json"
         if path.exists():
@@ -118,11 +93,14 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                     public["action"] == "activate" and checksum == public["archive_sha256"]
                     and digest(Path(archive)) == checksum)
             require(same and not configuration, "operation_identity", "Use a fresh operation UUID for a changed review.")
-            if historical_review and not path.with_name("request.json").exists():
-                require(release.current_version(host, entry) == expected_current, "stale_current",
-                        "The current release changed since rollback review.")
-                if saved["manifest"]["schema"] == 2:
-                    retained_release(host, entry, target)
+            if target is not None:
+                try:
+                    path.with_name("request.json").lstat()
+                except FileNotFoundError:
+                    import rollback_import
+                    rollback_import.review_if_missing(host, entry, target, expected_current)
+                except OSError:
+                    pass  # An uncertain request record leaves the ordinary cached plan authoritative.
             return public
         lifecycle.compact_history(host, entry, {operation_id})
         lifecycle.refuse_replayed_operation(host, entry, operation_id)
@@ -138,11 +116,14 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                     "stale_current", "Review an explicit rollback target against the current release.")
             require(not configuration and archive is None and checksum is None,
                     "invalid_rollback", "Rollback retains current credentials; private restoration is a separate operation.")
-            if historical_review:
-                import feature_maintenance
-                require(feature_maintenance.pending_reconciliation(host, entry, allow_start=True) is None,
-                        "maintenance_changed", "Run ACTION=status to reconcile maintenance, then review rollback again.")
-            manifest, declaration, target_path, roots, checksum = retained_release(host, entry, target)
+            try:
+                manifest, declaration, target_path, roots, checksum = retained_release(host, entry, target)
+            except (FileNotFoundError, DeployError) as error:
+                if isinstance(error, DeployError) and error.code != "rollback_artifacts_required":
+                    raise
+                import rollback_import
+                rollback_import.review_if_missing(host, entry, target, expected_current)
+                raise
         else:
             request = {"operation_id": operation_id, "archive": str(archive), "archive_sha256": checksum}
             prepared = path.with_name("prepared-release.json")
@@ -269,9 +250,6 @@ def reviewed(host, registry, entry, request, *, pin=None):
             and public["plan_token"] == canonical_digest({k: v for k, v in public.items() if k != "plan_token"})
             and request["action"] == public["action"], "stale_plan", "Release request differs from its reviewed token.")
     if public["action"] == "rollback":
-        import release
-        require(release.current_version(host, entry) == public["expected_current"], "stale_current",
-                "The current release changed after rollback review.")
         require(request.get("target") == public["release"] and request.get("expected_current") == public["expected_current"],
                 "stale_plan", "Rollback selection differs from review.")
     else:
@@ -308,16 +286,7 @@ def reviewed(host, registry, entry, request, *, pin=None):
     inventory = services.UnitInventory(entry["name"], topology, profile,
         Deployment.parse(launch["deployment"]), RuntimeResolution.parse(launch["resolution"]))
     import release
-    manifest = value["manifest"]
-    target = release.verified_release(host, entry, manifest, reviewed=True)
-    if public["action"] == "rollback" and manifest["schema"] == 2:
-        release.verify_rollback_parents(host, target)
-        release.verify_release_modes(host, target, manifest)
-        declaration = ReleaseDeclaration.parse(manifest["deployment"])
-        artifacts.verify_release_members(declaration, target, exact=True, uid=artifacts.publication_uid(host))
-        roots, missing = retained_artifacts(host, entry, declaration)
-        require(not missing and roots == launch["artifact_roots"], "rollback_artifacts_required",
-                "The reviewed artifacts must remain published and accessible before rollback.")
+    target = release.verified_release(host, entry, value["manifest"], reviewed=True)
     env = runtime_config.effective_environment_path(host, entry, inventory.resolution, candidate=True)
     release.app(host, entry, target, "config:check", env_file=env)
     if public["restoring"]:
