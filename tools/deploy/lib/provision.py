@@ -304,6 +304,8 @@ def _install_unit(host, registry, entry, tools_dir, *, http_only=False):
         if "deployment_selection" in entry:
             _, _, inventory, launch = load(host, entry)
             install_units(host, registry, entry, inventory, launch, tools_dir)
+            from boot_admission import refresh_projection
+            refresh_projection(host, entry)
         return
     postgres_unit = registry["shared"]["postgresql"]["unit"]
     require(bool(re.fullmatch(r"postgresql@[0-9]+-foundry\.service", postgres_unit)), "postgres_identity", "Only the Foundry PostgreSQL cluster may be a dependency.")

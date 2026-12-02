@@ -1201,7 +1201,7 @@ class AdmissionStore:
             require(stat.S_ISDIR(mode), "admission_obstructed", "A link or file where a record directory belongs was left alone.")
             remove_tree(protected_path(self.host, path, "directory"))
 
-    def _units(self, resolution):
+    def _deployment(self, resolution):
         from contracts import Deployment, canonical_digest
         entry = self.host.read_registry()["instances"][self.instance_id]
         path = self.host.paths.opt(entry["name"]) / "runtime" / resolution.id / "launch.json"
@@ -1210,7 +1210,10 @@ class AdmissionStore:
         require(deployment.instance_id == self.instance_id
                 and canonical_digest(record_document(deployment)) == resolution.deployment_sha256,
                 "admission_selection", "Deployment differs from the selected runtime resolution.")
-        return {spec.identity for spec in deployment.units}
+        return deployment
+
+    def _units(self, resolution):
+        return {spec.identity for spec in self._deployment(resolution).units}
 
     def _matching(self, selection, resolution):
         from contracts import unit_selection_identities
@@ -1246,7 +1249,9 @@ class AdmissionStore:
                 all(u.instance_id == self.instance_id for u in evidence.units),
                 "admission_closed_required", "Boot preparation requires complete current-boot closure.")
         with self._lock():
+            from boot_admission import publish_projection
             self._write(self.runtime / "boot.json", evidence)
+            publish_projection(self)
 
     def retain_units(self, old, candidate, names, operation_id):
         """Freeze unchanged per-role origins before selecting a partial transition."""
@@ -1316,8 +1321,13 @@ class AdmissionStore:
 
     def retained_origin(self, invocation, resolution):
         record = self._retained_records(resolution).get(invocation.unit)
-        if (record is None or record["resolution_id"] != invocation.resolution_id
-                or record["unit_spec_sha256"] != invocation.unit_spec_sha256):
+        if record is None or record["resolution_id"] != invocation.resolution_id:
+            return None
+        return self.retained_closure(record, invocation.unit_spec_sha256)
+
+    @staticmethod
+    def retained_closure(record, spec_sha256):
+        if record["unit_spec_sha256"] != spec_sha256:
             return None
         return ClosureEvidence.parse(record["closure"])
 
@@ -1393,6 +1403,18 @@ class AdmissionStore:
                     for key, a in operations.items()),
                 "admission_permit_invalid", "Validation requires a live owner in the permitted journal phase.")
 
+    def boot_closure(self):
+        return read_owned(self.host, self.runtime / "boot.json", ClosureEvidence.parse)
+
+    @staticmethod
+    def require_boot_scope(evidence, boot, resolution, unit, continuation):
+        if unit not in evidence.units and continuation is not None:
+            evidence = continuation
+        require(evidence.boot_id == boot and evidence.stage is ClosureStage.APPLICATION_CLOSED and
+                (evidence.candidate_resolution_id == resolution.id or evidence == continuation) and unit in evidence.units and
+                {e for e in resolution.endpoints if e.role == unit.role and e.ordinal == unit.ordinal} <= set(evidence.endpoints),
+                "admission_boot_required", "Scoped boot preparation is missing or stale.")
+
     def _authorize(self, invocation, permit_id):
         selection, resolution = self._selection()
         require(permit_id is not None or not (self.durable / "configuration-hold.json").exists(),
@@ -1411,14 +1433,8 @@ class AdmissionStore:
                 (invocation.resolution_id == resolution.id or origin is not None) and unit in units and unit.role in resolution.roles and
                 unit not in unit_selection_identities(self.instance_id, selection.maintenance_holds),
                 "admission_denied", "Start identity is stale, unselected or held.")
-        evidence = read_owned(self.host, self.runtime / "boot.json", ClosureEvidence.parse)
         continuation = origin if selection.admission.disposition is AdmissionDisposition.COMMITTED else retained
-        if unit not in evidence.units and continuation is not None:
-            evidence = continuation
-        require(evidence.boot_id == invocation.boot_id and evidence.stage is ClosureStage.APPLICATION_CLOSED and
-                (evidence.candidate_resolution_id == resolution.id or evidence == continuation) and unit in evidence.units and
-                {e for e in resolution.endpoints if e.role == unit.role and e.ordinal == unit.ordinal} <= set(evidence.endpoints),
-                "admission_boot_required", "Scoped boot preparation is missing or stale.")
+        self.require_boot_scope(self.boot_closure(), invocation.boot_id, resolution, unit, continuation)
         if selection.admission.disposition is AdmissionDisposition.COMMITTED or retained is not None:
             from services import enabled_units
             require(permit_id is None and unit in enabled_units(self.host, {unit: units[unit]}),

@@ -106,6 +106,10 @@ def require(condition, code, detail):
         raise DeployError(code, detail)
 
 
+def valid_error_code(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,127}", value) is not None
+
+
 def now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -132,7 +136,7 @@ def validate_attempt(value):
             and valid_timestamp(value["started_at"]), code, detail)
     require(value["outcome"] in ("running", "succeeded", "failed", "failed_applied", "needs_reconciliation", "reconciled")
             and value["phase"] in ("validation", "redis", "backup", "migration", "seed", "switch", "health", "configuration")
-            and (value["error"] is None or isinstance(value["error"], str) and re.fullmatch(r"[a-z][a-z0-9_]{0,127}", value["error"]) is not None), code, detail)
+            and (value["error"] is None or valid_error_code(value["error"])), code, detail)
     require(value["finished_at"] is None if value["outcome"] == "running" else valid_timestamp(value["finished_at"]), code, detail)
     if "role" in value:
         require(value["action"] in ("restart", "stop"), code, detail)

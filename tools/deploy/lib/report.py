@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 import maintenance
 
-from contracts import BACKUP_FRESH_SECONDS, BACKUP_POLICY, DeployError, INSTANCE_STATUSES, PREFIX, SCHEMA, SLUG_PATTERN, check_path, instance_paths, now, parse_json, valid_uuid
+from contracts import BACKUP_FRESH_SECONDS, BACKUP_POLICY, DeployError, INSTANCE_STATUSES, PREFIX, SCHEMA, SLUG_PATTERN, check_path, instance_paths, now, parse_json, valid_error_code, valid_uuid
 from topology import instance_units, selected_units
 from contracts import unit_selection_identities
 from release import MIGRATION_REPORT_TIMEOUT, enabled_roles, readiness_body, service as role_service
@@ -68,9 +68,8 @@ def attempt(value):
         return None
     result = {key: string(value.get(key)) for key in ("id", "action", "release", "started_at", "finished_at", "outcome", "phase")}
     # Failure details may contain command diagnostics; publish only the machine code.
-    error = value.get("error")
-    code = error
-    result["error_code"] = code if isinstance(code, str) and len(code) <= 128 and re.fullmatch(r"[a-z][a-z0-9_]*", code) else None
+    code = value.get("error")
+    result["error_code"] = code if valid_error_code(code) else None
     return result
 
 
@@ -713,6 +712,11 @@ def instance_report(host, entry, deadline, problems, *, host_claims=(), host_con
             (not item.get("enabled") or not (item.get("readiness") or {}).get("ready")) for item in topology.values()):
         result["status"] = "degraded"
         problem(problems, "instance_degraded", instance_id)
+    if "deployment_selection" in entry:
+        from boot_admission import observe
+        result["boot_admission"], findings = observe(host, entry, deadline)
+        for code in findings:
+            problem(problems, code, instance_id)
     return result
 
 

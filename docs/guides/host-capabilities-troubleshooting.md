@@ -2,6 +2,23 @@
 
 Recovering a closed health failure, diagnosing a runtime helper refusal, and the bounds on start receipts. Operators read it when a feature deploy, rollback or restart refuses.
 
+## Diagnose boot admission
+
+Read `boot_admission` in `ACTION=report` or `ACTION=status` for the selected instance.
+`boot` is the coordinator and `open` is the opener. A failed `active_state` is current.
+The manager’s `result` describes the unit outcome. An inactive opener with `success` is normal.
+Each phase keeps its last runtime refusal across successes and reboots. Compare its
+`boot_id` and `failed_at` with the incident. A null `last_failure` means no readable
+runtime refusal is available. A dependency can prevent the opener from executing.
+
+Closure `current` means the recorded evidence covers the selected copies on this boot.
+`stale` means a scope or boot check failed, `missing` means the record is absent,
+`invalid` means the evidence is malformed or unsafe, and `unknown` means the check
+could not finish. Check workload readiness and ingress separately. After correcting
+the reported cause, try a confirmed whole-instance `ACTION=restart` with no role or
+copy, or a reviewed deploy. A deploy can commit with `ok=true` and still report
+`degraded` for a failed boot unit or `unknown` for unavailable health evidence.
+
 ## Recover a closed health failure
 
 An activation failure during `health` can leave every role stopped and the

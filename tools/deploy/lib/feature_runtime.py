@@ -2,13 +2,13 @@
 import os
 from pathlib import Path
 import pwd
-import re
 import sys
 import time
 
 import admission
+import boot_admission
 from contracts import (Deployment, DeployError, HelperInvocation, RuntimeResolution, canonical_digest,
-                       check_path, digest, read_json, record_document, require)
+                       check_path, digest, read_json, record_document, require, valid_error_code)
 from host import Host
 import runtime_config
 import services
@@ -37,11 +37,23 @@ def selected(host, pin, launch, *, require_selection=True):
 
 
 def run(action, pin, launch):
+    phase_action = action in ("boot", "open")
+    started = time.monotonic_ns() if phase_action else None
     try:
         return _run(action, pin, launch)
-    except DeployError as error:
+    except Exception as error:
         # Codes are framework identifiers. Details can contain private paths/values.
-        code = error.code if isinstance(error.code, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,127}", error.code) else "invalid_error_code"
+        if isinstance(error, DeployError):
+            code = error.code if valid_error_code(error.code) else "invalid_error_code"
+        elif phase_action:
+            code = "feature_runtime_failed"
+        else:
+            raise
+        if phase_action and os.geteuid() == 0:
+            try:
+                boot_admission.record_failure(Host(), action, pin, started, code)
+            except Exception:
+                pass  # Recording a refusal must preserve the phase outcome.
         phase = action if action in ("admit", "prepare", "dispatch", "running", "cleanup", "boot", "open") else "unknown"
         sys.stderr.write(f"feature_runtime_refused: {phase}: {code}\n")
         return 1

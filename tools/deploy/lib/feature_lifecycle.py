@@ -779,6 +779,11 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
         copy["evidence"] == "missing" for copy in review.get("restored_copies", ()))
     state["status"] = "degraded" if missing_enablement else "stopped" if not enabled else (
         "healthy" if running | holds == set(inventory.units) else "degraded")
+    if review is not None:
+        from boot_admission import deploy_health
+        state["status"], findings = deploy_health(host, entry, state["status"])
+        if findings:
+            maintenance_result["problems"] = findings
     if attempt.get("redis_inventory") is not None:
         release.queue_redis_narrowing(state, attempt["redis_inventory"])
     atomic_json(store.durable / "maintenance.json", maintenance_intent, mode=0o600)
@@ -1064,6 +1069,7 @@ def execute(host, request, *, pin=None):
         warnings = release.backup.initial_backup(host, entry) if action == "activate" else []
         return {"ok": True, "instance": entry["name"], "version": inventory.deployment.release,
                 **({"warnings": warnings} if warnings else {}),
+                **({"problems": maintenance_result["problems"]} if "problems" in maintenance_result else {}),
                 **({"maintenance": {"down": action == "down"},
                     **({"bypass_path": maintenance_result["bypass_path"]}
                        if "bypass_path" in maintenance_result else {})} if action in ("down", "up") else {}),

@@ -356,6 +356,8 @@ values are `null`, never zero or false.
 | `host.network.firewall` | `ufw status`, root only | None: a cloud firewall cannot be seen from the host |
 | `host.ssh` | `sshd -T`, root only: password login and root login settings | `ssh_password_login` |
 | `host.resources` | Memory and disk | `memory_low` under 10% available; `disk_low` under 10% or 2 GiB available |
+| selected instance `boot_admission.boot`, `boot_admission.open` | Exact systemd units. Each has `active_state`, manager `result`, and the phase’s last recorded `error_code`, UTC `failed_at` and `boot_id` under `last_failure`. | `boot_coordinator_failed`, `boot_opener_failed` when the corresponding unit is failed |
+| selected instance `boot_admission.closure` | Closure `state`, `recorded_boot_id` and UTC `observed_at`. Missing or stale closure is flagged after the coordinator has run or failed. | `boot_closure_missing`, `boot_closure_stale`, `boot_admission_unavailable` for incomplete or invalid observations |
 | instance `certificate` | TLS handshake on 443 | `certificate_expiring` under 14 days; `certificate_invalid`, `certificate_renewal_unverified` |
 | instance `backup` | Backup receipts | `backup_missing`, `backup_stale`, `backup_failed` |
 | instance `migrations` | Live application `migrate:status`, root only (5-second limit, capped by remaining report budget) | `migration_status_unavailable` (detail: `The probe exceeded its 5-second limit. Run ACTION=migrate-status to see how long the command takes.` on probe timeout; `Run ACTION=migrate-status to see why.` for every other failure) |

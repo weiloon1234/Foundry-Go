@@ -24,7 +24,7 @@ ACTIONS = ("capacity-plan", "capacity-apply", "hello", "sync", "tools-plan", "to
 
 def execute(host, action, request):
     from provision import inspect_host, bootstrap_plan, bootstrap_apply
-    from report import collect_report
+    from report import collect_report, problem
     import release
     import runtime_config
     import upgrades
@@ -120,12 +120,18 @@ def execute(host, action, request):
         runtime_config.validate_configuration_inputs(host, entry, changes, archive=request.get("archive"),
                                                      checksum=request.get("archive_sha256"))
     import feature_lifecycle
+    status_problems = []
     if is_feature(entry):
         if action not in ("down", "up", "activate", "rollback", "reconcile", "migrate-status"):
             import feature_maintenance
-            feature_maintenance.reconcile(host, project, profile,
-                outer_operation_id=request.get("operation_id"),
-                allow_start=action in ("status", "restart", "config-set", "keys-rotate"))
+            try:
+                feature_maintenance.reconcile(host, project, profile,
+                    outer_operation_id=request.get("operation_id"),
+                    allow_start=action in ("status", "restart", "config-set", "keys-rotate"))
+            except (DeployError, OSError, KeyError, ValueError):
+                if action != "status" or "deployment_selection" not in entry:
+                    raise
+                problem(status_problems, "maintenance_hold_unavailable", entry["profile"]["instance_id"])
             _, entry = host.require_identity(project, profile)
     if action == "release-plan":
         if not is_feature(entry):
@@ -237,14 +243,28 @@ def execute(host, action, request):
     if action == "status":
         state = release.public_state(host.load_state(entry))
         version = release.current_version(host, entry)
-        live = maintenance.status(host, entry, release.release_path(host, entry, version)) if version else None
-        from report import services_document
-        observations = release.services(host, entry)
+        from report import checked, services_document
+        path = release.release_path(host, entry, version) if version else None
+        if "deployment_selection" in entry:
+            instance_id = entry["profile"]["instance_id"]
+            live = checked(status_problems, "maintenance_probe_unavailable", instance_id,
+                           maintenance.status, host, entry, path) if path else None
+            observations = checked(status_problems, "service_check_unavailable", instance_id,
+                                   release.services, host, entry) or {}
+        else:
+            live = maintenance.status(host, entry, path) if path else None
+            observations = release.services(host, entry)
         result = {"instance": entry, "state": state, "maintenance": live,
                   "live_version": version, "services": services_document(observations)}
         if "deployment_selection" in entry:
+            from boot_admission import observe
             from admission import use
             from feature_lifecycle import load
+            result["boot_admission"], codes = observe(host, entry)
+            for code in codes:
+                problem(status_problems, code, instance_id)
+            if status_problems:
+                result["problems"] = status_problems
             try:
                 result["admission_use"] = use(host, entry["profile"]["instance_id"], load(host, entry)[2])
             except Exception:

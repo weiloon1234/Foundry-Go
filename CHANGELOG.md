@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Selected feature instances report boot and opener failures and closure freshness in `ACTION=report` and `ACTION=status`. A committed deploy reports degraded health for a failed boot unit. Install the updated host tools with `ACTION=tools-plan` and `ACTION=tools-apply`.
+
 ## v0.63.0 — 2026-12-02
 
 - HTTP supports [typed plain WebSocket endpoints](docs/guides/websocket-plain.md) with typed HTTP admission before upgrade, renewable session deadlines, application-selected private close codes and per-listener connection ownership. Consumers that import only HTTP gain an indirect requirement on `github.com/coder/websocket` when they upgrade with `go get github.com/weiloon1234/Foundry-Go@latest`.
