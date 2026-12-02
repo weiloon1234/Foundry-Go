@@ -276,9 +276,7 @@ package. Reopening other instances after UFW adoption requires fresh health and
 admission through their own restart. Unchanged selected instances instead validate
 runtime exposure against their committed listener bindings without reloading UFW.
 The shared pre-nginx coordinator skips the route directory when the instance reference record
-names the current boot and has no `opening` marker. An interrupted route publication
-leaves the marker set, so the next prerequisite run clears that instance's routes.
-Missing and prior-boot records also use the closed initializer.
+names the current boot. Missing and prior-boot records use the closed initializer.
 At boot the per-instance coordinator checks queued workload starts against systemd ordering,
 prepares every copy and publishes closure before systemd admits the workloads. A reviewed
 tools upgrade advances its verified bundle pin and reinstalls the per-instance boot

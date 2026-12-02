@@ -143,13 +143,9 @@ closure and just before publishing the new admission record. If a job changes or
 preparation fails, workloads cannot use the old record. The opener requires the
 coordinator, runs after the workloads and checks nginx and readiness before opening.
 Restarting nginx leaves the per-instance coordinator and opener alone. The shared
-pre-nginx prerequisite leaves an instance's route directory untouched when its
-reference record names the current boot and has no `opening` marker. The opener
-sets the marker before writing routes and clears it after nginx accepts them or
-after it restores the previous files. If the opener dies during publication, the
-next prerequisite run removes that instance's routes. Its same-boot upstream
-reservations survive, and a later successful open can serve traffic again.
-Missing and prior-boot records also initialize closed.
+pre-nginx prerequisite leaves the entire instance route directory untouched when
+its reference record names the current boot. This also preserves staging residue
+and invalid route files. With a missing or prior-boot record it initializes closed.
 
 Selective secret rotations preserve unchanged
 units and their exposure. Boot coordinators validate their per-role generation and
