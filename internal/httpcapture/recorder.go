@@ -11,6 +11,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/tokenbucket"
 )
 
 const (
@@ -95,7 +96,7 @@ func (r *Recorder[S]) BodyBytes() int { return r.config.BodyBytes }
 // NewLane returns one producer's admission state: its own token bucket, its
 // share of rows and bytes, and the loss count its next record carries.
 func (r *Recorder[S]) NewLane() *Lane[S] {
-	return &Lane[S]{recorder: r, tokens: float64(r.config.Burst), last: time.Now()}
+	return &Lane[S]{recorder: r, bucket: tokenbucket.Full(r.config.Burst), last: time.Now()}
 }
 
 // Drops returns owned cumulative counters indexed by DropReason.
@@ -146,7 +147,7 @@ func (r *Recorder[S]) Drain() *Record[S] {
 // own tokens and share and its losses reach only its own next record.
 type Lane[S any] struct {
 	recorder      *Recorder[S]
-	tokens        float64
+	bucket        tokenbucket.Bucket
 	last          time.Time
 	active        int
 	retained      int64
@@ -172,13 +173,12 @@ func (l *Lane[S]) reserve(now time.Time, initial int64) *Reservation[S] {
 		l.drop(DropBytes)
 		return nil
 	}
-	l.tokens = min(float64(r.config.Burst), l.tokens+max(0, now.Sub(l.last).Seconds())*float64(r.config.Rate))
+	elapsed := now.Sub(l.last)
 	l.last = now
-	if l.tokens < 1 {
+	if !l.bucket.Take(elapsed.Seconds(), r.config.Rate, r.config.Burst) {
 		l.drop(DropRate)
 		return nil
 	}
-	l.tokens--
 	l.charge(1, initial)
 	return &Reservation[S]{lane: l, cost: initial}
 }

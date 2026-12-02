@@ -1,6 +1,7 @@
 """Persistent start authority with filesystem/process evidence, no host actions."""
 from dataclasses import replace
 import contextlib
+from datetime import datetime, timedelta
 import io
 import json
 import os
@@ -19,6 +20,7 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import admission
 import contracts as c
+import operations
 from host import Host, Paths
 from test_host_capabilities import (INSTANCE, OPERATION, BOOT, CURRENT, CLOSURE, PERMIT,
                                     DIGEST, OTHER, INVOCATION, admission as admission_record,
@@ -703,11 +705,14 @@ class AdmissionTests(unittest.TestCase):
         self.store.record_operation(attempt("failed", operation=FINISHED))
         permits = self.store.runtime / "permits"
         kept = {}
-        for name, evidence in (("unknown", replace(self.closure, operation_id=UNKNOWN)),
+        for name, evidence in (("unreadable", None),
                                ("running", self.closure), ("active", replace(self.closure, operation_id=FINISHED))):
             directory = permits / str(uuid.uuid4())
             admission.protected_directory(self.host, directory, 0o700)
-            c.atomic_json(directory / "closure.json", c.record_document(evidence), mode=0o600)
+            if evidence is None:
+                (directory / "closure.json").write_text("{}")
+            else:
+                c.atomic_json(directory / "closure.json", c.record_document(evidence), mode=0o600)
             kept[name] = directory
         c.atomic_write(self.store.runtime / "active-permit", kept["active"].name, mode=0o600)
         self.store.issue_permit(self.permit, self.closure)
@@ -718,7 +723,7 @@ class AdmissionTests(unittest.TestCase):
         for number in range(admission.MAX_PERMITS):
             directory = permits / str(uuid.UUID(int=100 + number, version=4))
             admission.protected_directory(self.host, directory, 0o700)
-            c.atomic_json(directory / "closure.json", c.record_document(replace(self.closure, operation_id=UNKNOWN)), mode=0o600)
+            (directory / "closure.json").write_text("{}")
         with self.assertRaises(c.DeployError) as raised:
             self.store.issue_permit(self.permit, self.closure)
         self.assertEqual("admission_retained", raised.exception.code)
@@ -751,7 +756,7 @@ class AdmissionTests(unittest.TestCase):
                     with self.assertRaises(c.DeployError) as raised:
                         self.store.require_start_capacity(self.inventory(**roles), {unit})
                 self.assertEqual(code, raised.exception.code)
-                self.assertIn("nothing was stopped" if label != "malformed" else "boot", raised.exception.detail)
+                self.assertIn("of executors" if label != "malformed" else "boot", raised.exception.detail)
 
     def test_preflight_passes_when_everything_at_the_bound_is_reapable(self):
         import topology
@@ -780,7 +785,7 @@ class AdmissionTests(unittest.TestCase):
         for number in range(admission.MAX_PERMITS):
             directory = permits / str(uuid.UUID(int=100 + number, version=4))
             admission.protected_directory(self.host, directory, 0o700)
-            c.atomic_json(directory / "closure.json", c.record_document(replace(self.closure, operation_id=UNKNOWN)), mode=0o600)
+            (directory / "closure.json").write_text("{}")
         self.assert_denied(lambda: self.store.require_start_capacity(self.inventory(), {unit}), "admission_retained")
         self.store.require_start_capacity(self.inventory(), set())
         shutil.rmtree(permits)
@@ -837,8 +842,10 @@ class AdmissionTests(unittest.TestCase):
             unit = {"receipts": admission._block(used.get("receipts", 0), 0, 64), "views": admission._block(used.get("views", 0), 0, 32)}
             return {"units": {"relay": unit}, "permits": admission._block(used.get("permits", 0), 0, 128),
                     "operations": admission._block(used.get("operations", 0), 0, 1024),
-                    "cleanup_owners": admission._block(used.get("cleanup_owners", 0), 0, 1024)}
-        for name, bound in (("receipts", 64), ("views", 32), ("permits", 128), ("operations", 1024), ("cleanup_owners", 1024)):
+                    "cleanup_owners": admission._block(used.get("cleanup_owners", 0), 0, 1024),
+                    **{name: admission._block(used.get(name, 0), 0, bound) for name, bound in private}}
+        private = (("service_secret_intents", 128), ("configuration_intents", 128), ("runtime_resolutions", 256))
+        for name, bound in (*private, ("receipts", 64), ("views", 32), ("permits", 128), ("operations", 1024), ("cleanup_owners", 1024)):
             with self.subTest(name):
                 threshold = bound * 3 // 4
                 self.assertEqual([], admission.use_high(block(**{name: threshold - 1})))
@@ -900,9 +907,817 @@ class AdmissionTests(unittest.TestCase):
             self.assert_denied(lambda: self.store.require_start_capacity(
                 self.inventory(), {c.UnitIdentity(INSTANCE, "http", 1)}), "admission_journal")
 
+    # Operation history: one classifier for the pass, the bounds and `use`; the pass removes only what is provably this instance's.
+
+    @property
+    def entry(self):
+        return self.host.read_registry()["instances"][INSTANCE]
+
+    def operation_id(self, number):
+        return str(uuid.UUID(int=10_000 + number, version=4))
+
+    def stamp(self, number):
+        return (datetime(2027, 1, 1) + timedelta(seconds=number)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def seed(self, number, *, outcome="succeeded", phase="health", release=None, owner="complete", journal=True,
+             trail=True, pin=True, stage=True, instance=INSTANCE, started=None, seal=False):
+        """One operation of this instance with every record family; returns its id."""
+        identifier = self.operation_id(number)
+        if journal:
+            record = {**attempt(outcome, phase, identifier), "started_at": started or self.stamp(number)}
+            if release:
+                record["release"] = release
+            self.store.record_operation(record)
+        if owner:
+            self.store.cleanup_status(identifier, self.ident(number), owner)
+        if trail:
+            root = operations.directory(self.host, identifier)
+            admission.protected_directory(self.host, root, 0o700)
+            c.atomic_json(root / "owner.json", {"schema": 1, "operation_id": identifier, "instance_id": instance}, mode=0o600)
+            c.atomic_json(root / "result.json", {"ok": True}, mode=0o600)
+        if pin:
+            directory = self.host.paths.p(admission.RUNTIME_PINS) / "operations" / identifier
+            admission.protected_directory(self.host, directory)
+            (directory / (self.ident(number) + ".json")).write_text("{}")
+        if stage:
+            stage_root = operations.staging(self.host, self.entry, identifier)
+            (stage_root / "release/bin").mkdir(parents=True)
+            (stage_root / "release/bin/tool").write_text("x")
+            if seal:
+                os.chmod(stage_root / "release/bin", 0o500)
+        return identifier
+
+    def seed_review(self, number, *, evidence="release-plan", instance=INSTANCE, mtime=None):
+        """A trail that no journal or owner names, attributed to `instance` by the named evidence."""
+        identifier = self.operation_id(2000 + number)
+        root = operations.directory(self.host, identifier)
+        admission.protected_directory(self.host, root, 0o700)
+        c.atomic_json(root / "prepared-release.json", {"archive_sha256": DIGEST}, mode=0o600)
+        value = {"owner": ("owner.json", {"instance_id": instance}),
+                 "request": ("request.json", {"profile": {"instance_id": instance}}),
+                 "release-plan": ("release-plan.json", {"launch": {"profile": {"instance_id": instance}}})}.get(evidence)
+        if value:
+            c.atomic_json(root / value[0], value[1], mode=0o600)
+        else:
+            stage_root = operations.staging(self.host, self.entry, identifier)
+            (stage_root / "release").mkdir(parents=True)
+        if mtime is not None:
+            os.utime(root, (mtime, mtime))
+        return identifier
+
+    def listed(self, directory):
+        return {path.name.removesuffix(".json") for path in directory.iterdir()} if directory.exists() else set()
+
+    def journals(self):
+        return self.listed(self.store.durable / "operations")
+
+    def owners(self):
+        return self.listed(self.store.durable / "cleanup")
+
+    def trails(self):
+        return self.listed(operations.root(self.host))
+
+    def stagings(self):
+        return self.listed(self.host.paths.opt(self.entry["name"]) / "operations")
+
+    def pin_directories(self):
+        return self.listed(self.host.paths.p(admission.RUNTIME_PINS) / "operations")
+
+    def compact(self, pins=frozenset(), **kwargs):
+        fold = kwargs.pop("fold", MagicMock())
+        capture = io.StringIO()
+        with contextlib.redirect_stderr(capture):
+            self.store.compact_history(self.entry, pins, fold=fold, **kwargs)
+        return fold, capture.getvalue()
+
+    def numbers(self, *numbers):
+        return {self.operation_id(n) for n in numbers}
+
+    def test_history_keeps_selected_nonterminal_and_the_newest_fifty(self):
+        self.commit()
+        for number in range(1, 61):
+            self.seed(number)
+        running = self.seed(0, outcome="running", owner="armed")
+        self.compact()
+        kept = self.numbers(*range(11, 61)) | {running}
+        self.assertEqual(kept | {OPERATION}, self.journals())
+        for records in (self.owners(), self.trails(), self.stagings(), self.pin_directories()):
+            self.assertEqual(kept, records)
+        self.assertIsNone(self.store.history_reason())
+
+    def test_history_ranks_by_started_at_not_by_id(self):
+        self.commit()
+        for number in range(1, 52):
+            self.seed(number, started=self.stamp(1000 - number), trail=False, pin=False, stage=False)
+        self.compact()
+        self.assertEqual(self.numbers(*range(1, 51)) | {OPERATION}, self.journals())
+
+    def test_history_breaks_ties_on_the_id(self):
+        self.commit()
+        for number in range(1, 52):
+            self.seed(number, started=self.stamp(5), trail=False, pin=False, stage=False)
+        self.compact()
+        self.assertEqual(self.numbers(*range(2, 52)) | {OPERATION}, self.journals())
+
+    def test_an_owner_without_a_journal_ranks_by_its_file_time(self):
+        self.commit()
+        for number in range(1, 51):
+            self.seed(number, trail=False, pin=False, stage=False)
+        newest = self.seed(60, journal=False, trail=False, pin=False, stage=False)
+        future = 1_900_000_000
+        os.utime(self.store.durable / "cleanup" / (newest + ".json"), (future, future))
+        self.compact()
+        self.assertEqual(self.numbers(*range(2, 51)) | {OPERATION}, self.journals())
+        self.assertIn(newest, self.owners())
+        self.assertEqual(self.numbers(*range(2, 51)) | {newest}, self.owners())
+
+    def test_an_owner_without_a_journal_goes_last_and_a_failed_step_keeps_it(self):
+        self.commit()
+        for number in range(1, 51):
+            self.seed(number, trail=False, pin=False, stage=False)
+        oldest = self.seed(60, journal=False)
+        os.utime(self.store.durable / "cleanup" / (oldest + ".json"), (1_000_000_000, 1_000_000_000))
+        with patch.object(admission, "remove_tree", side_effect=OSError("injected")):
+            self.compact()
+        self.assertIn(oldest, self.owners())
+        self.assertIn(oldest, self.trails() | self.stagings() | self.pin_directories() | self.owners())
+        self.compact()
+        self.assertNotIn(oldest, self.owners() | self.trails() | self.stagings() | self.pin_directories())
+
+    def test_an_unresolved_owner_keeps_its_terminal_journal_and_a_running_journal_keeps_its_complete_owner(self):
+        for status in ("reserved", "armed", "pending", "closed"):
+            with self.subTest(owner=status):
+                self.reset_history()
+                kept = self.seed(0, outcome="failed", owner=status)
+                for number in range(1, 52):
+                    self.seed(number, trail=False, pin=False, stage=False)
+                self.compact()
+                self.assertIn(kept, self.journals() & self.owners())
+                self.assertNotIn(self.operation_id(1), self.journals())
+        for outcome in ("running", "needs_reconciliation"):
+            with self.subTest(journal=outcome):
+                self.reset_history()
+                kept = self.seed(0, outcome=outcome, owner="complete")
+                for number in range(1, 52):
+                    self.seed(number, trail=False, pin=False, stage=False)
+                self.compact()
+                self.assertIn(kept, self.journals() & self.owners())
+                self.assertNotIn(self.operation_id(1), self.journals())
+
+    def reset_history(self):
+        for path in (self.store.durable / "operations", self.store.durable / "cleanup", operations.root(self.host),
+                     self.host.paths.opt(self.entry["name"]) / "operations",
+                     self.host.paths.p(admission.RUNTIME_PINS) / "operations"):
+            shutil.rmtree(path, ignore_errors=True)
+        self.store.record_operation(attempt("succeeded"))
+
+    def assert_oldest_survives(self, pins):
+        self.commit()
+        for number in range(1, 61):
+            self.seed(number)
+        self.compact(pins)
+        self.assertIn(self.operation_id(1), self.journals() & self.owners() & self.trails() & self.stagings())
+        self.assertNotIn(self.operation_id(2), self.journals())
+
+    def test_the_requested_id_survives(self):
+        self.assert_oldest_survives(admission.history_pins({}, {}, {self.operation_id(1)}))
+
+    def test_the_last_attempt_survives_a_clock_that_ran_backwards(self):
+        self.assert_oldest_survives(admission.history_pins({}, {"last_attempt": {"operation_id": self.operation_id(1)}}, ()))
+
+    def test_the_recovered_from_operation_survives(self):
+        self.assert_oldest_survives(admission.history_pins(
+            {"recovered_from": {"operation_id": self.operation_id(1), "mode": "takeover"}}, {"last_attempt": None}, ()))
+
+    def test_history_pins_name_exactly_the_three_sources(self):
+        entry = {"recovered_from": {"operation_id": "r"}}
+        self.assertEqual({"k", "l", "r"}, admission.history_pins(entry, {"last_attempt": {"operation_id": "l"}}, {"k"}))
+        self.assertEqual(frozenset(), admission.history_pins({}, {"last_attempt": None}, ()))
+
+    def test_the_selected_operation_survives_even_when_it_is_the_oldest(self):
+        self.commit()
+        for number in range(1, 52):
+            self.seed(number, trail=False, pin=False, stage=False)
+        self.compact()
+        self.assertIn(OPERATION, self.journals())
+        self.assertEqual(51, len(self.journals() - {OPERATION}) + 1)
+
+    def test_an_unreadable_selection_keeps_everything(self):
+        self.commit()
+        for number in range(1, 61):
+            self.seed(number, trail=False, pin=False, stage=False)
+        (self.store.durable / "selection.json").write_text("{not json")
+        self.compact()
+        self.assertEqual(61, len(self.journals()))
+
+    def test_unreadable_and_foreign_records_are_kept_with_one_warning(self):
+        self.commit()
+        for number in range(1, 61):
+            self.seed(number, trail=False, pin=False, stage=False)
+        damaged = self.operation_id(1)
+        (self.store.durable / "operations" / (damaged + ".json")).write_text("{not json")
+        damaged_owner = self.operation_id(2)
+        (self.store.durable / "cleanup" / (damaged_owner + ".json")).write_text("{}")
+        _, written = self.compact()
+        self.assertIn(damaged, self.journals())
+        self.assertIn(damaged_owner, self.owners() & self.journals())
+        self.assertEqual(1, written.count("admission_history_incomplete"))
+        self.assertEqual("evidence_refused", self.store.history_reason())
+        self.assertNotIn(str(self.host.paths.root), written)
+
+    def test_removal_order_and_every_crash_prefix_is_accepted(self):
+        original = Path.unlink
+        victim = self.operation_id(1)
+        targets = {"pin": self.store.runtime / "operation-pins-removing" / victim,
+                   "trail": self.store.retiring_trails / victim,
+                   "staging": operations.staging(self.host, self.entry, victim)}
+        for step in ("pin", "trail", "staging", "owner", "journal"):
+            with self.subTest(step=step):
+                self.reset_history()
+                self.commit_once()
+                for number in range(1, 52):
+                    self.seed(number)
+                tree = admission.remove_tree
+                def removal(path, step=step):
+                    if step in targets and path == targets[step]:
+                        raise OSError("injected")
+                    return tree(path)
+                def unlink(path, missing_ok=False, step=step):
+                    family = {"owner": "cleanup", "journal": "operations"}.get(step)
+                    if family and path.parent.name == family and path.name == victim + ".json":
+                        raise OSError("injected")
+                    return original(path, missing_ok=missing_ok)
+                with patch.object(admission, "remove_tree", removal), patch.object(Path, "unlink", unlink):
+                    _, written = self.compact()
+                self.assertIn("admission_history_incomplete", written)
+                self.assertNotIn(str(self.host.paths.root), written)
+                self.assertEqual("filesystem_error", self.store.history_reason())
+                # Every prefix is readable by every reader.
+                self.store.require_cleanup_clear()
+                self.assertIn(OPERATION, self.store._operations())
+                self.store._completed(self.store._selection()[0])
+                admission.use(self.host, INSTANCE, SimpleNamespace(units={}, resolution=self.resolution))
+                self.assertTrue(self.store.history(self.entry).operations)
+                # The next pass finishes whatever the first left.
+                self.compact()
+                self.assertIsNone(self.store.history_reason())
+                self.assertNotIn(victim, self.journals() | self.owners() | self.trails() | self.stagings() | self.pin_directories())
+                self.assertEqual(self.numbers(*range(2, 52)), self.journals() - {OPERATION})
+
+    def test_removal_takes_sealed_staging_of_removed_operations_only(self):
+        self.commit()
+        victim = self.seed(1, seal=True)
+        for number in range(2, 52):
+            self.seed(number)
+        self.compact()
+        self.assertNotIn(victim, self.stagings())
+        self.assertEqual(self.numbers(*range(2, 52)), self.stagings())
+
+    def test_nothing_is_removed_when_symlink_safe_removal_is_unavailable(self):
+        self.commit()
+        for number in range(1, 61):
+            self.seed(number)
+        before = (self.journals(), self.owners(), self.trails(), self.stagings(), self.pin_directories())
+        with patch.object(admission, "views_removable", return_value=False):
+            fold, written = self.compact()
+        self.assertEqual(before, (self.journals(), self.owners(), self.trails(), self.stagings(), self.pin_directories()))
+        fold.assert_not_called()
+        self.assertEqual("unsafe_removal", self.store.history_reason())
+        self.assertIn("admission_history_incomplete", written)
+        with patch.object(admission, "MAX_OPERATION_RECORDS", 10):
+            with self.assertRaises(c.DeployError) as raised:
+                self.store._operations()
+        self.assertIn("this Python cannot remove history safely", raised.exception.detail)
+
+    def test_release_evidence_is_folded_before_a_journal_goes(self):
+        self.commit()
+        releases = ["20261113T00000%dZ-abcdef1%d" % (n, n) for n in range(4)]
+        self.seed(1, phase="health", release=releases[0])
+        self.seed(2, phase="switch", release=releases[1])
+        self.seed(3, phase="validation", release=releases[2])
+        for number in range(4, 61):
+            self.seed(number, phase="validation")
+        seen = []
+        def fold(versions):
+            seen.append((set(versions), self.journals() >= self.numbers(1, 2, 3), self.trails() >= self.numbers(1, 2, 3)))
+        self.compact(fold=fold)
+        self.assertEqual([({releases[0], releases[1]}, True, True)], seen)
+        self.assertFalse(self.numbers(1, 2, 3) & self.journals())
+
+    def test_no_removal_when_the_fold_fails(self):
+        self.commit()
+        for number in range(1, 61):
+            self.seed(number, release="20261113T000001Z-abcdef11")
+        before = (self.journals(), self.owners(), self.trails(), self.stagings(), self.pin_directories())
+        for error, reason in ((c.DeployError("release_history", "bound"), "evidence_refused"), (OSError("disk"), "filesystem_error")):
+            with self.subTest(reason=reason):
+                _, written = self.compact(fold=MagicMock(side_effect=error))
+                self.assertEqual(before, (self.journals(), self.owners(), self.trails(), self.stagings(), self.pin_directories()))
+                self.assertEqual(reason, self.store.history_reason())
+                self.assertEqual(1, written.count("admission_history_incomplete"))
+
+    def test_the_fold_is_skipped_when_no_removed_journal_names_a_release(self):
+        self.commit()
+        for number in range(1, 61):
+            self.seed(number, phase="validation")
+        fold, _ = self.compact()
+        fold.assert_not_called()
+        self.assertEqual(51, len(self.journals()))
+
+    def test_the_listings_still_refuse_above_the_bound_and_the_pass_works_there_in_steps(self):
+        self.commit()
+        for number in range(1, 131):  # Existing over-limit state from before writer enforcement.
+            self.seed(number, trail=False, pin=False, stage=False)
+        with patch.object(admission, "MAX_OPERATION_RECORDS", 100):
+            for refusal, code, noun in ((self.store._operations, "admission_journal", "131 operation records"),
+                                        (self.store.cleanup_records, "operation_cleanup", "130 cleanup owners")):
+                with self.assertRaises(c.DeployError) as raised:
+                    refusal()
+                self.assertEqual(code, raised.exception.code)
+                for text in (noun, "bound 100", "newest 50 finished operations", "operation requests"):
+                    self.assertIn(text, raised.exception.detail)
+            self.assertEqual(131, len(self.store.history(self.entry).operations))
+            self.compact()
+            self.assertEqual("pass_limit", self.store.history_reason())
+            self.assertEqual(131 - admission.MAX_REMOVALS_PER_PASS, len(self.store._operations()))
+            self.assertEqual(130 - admission.MAX_REMOVALS_PER_PASS, len(self.store.cleanup_records()))
+
+    def test_one_pass_removes_at_most_the_cap_oldest_first(self):
+        self.commit()
+        for number in range(1, 151):
+            self.seed(number, trail=False, pin=False, stage=False)
+        self.compact()
+        cap = admission.MAX_REMOVALS_PER_PASS
+        self.assertEqual(self.numbers(*range(cap + 1, 151)) | {OPERATION}, self.journals())
+        self.assertEqual(self.numbers(*range(cap + 1, 151)), self.owners())
+
+    def test_one_pass_removes_at_most_the_cap_of_review_trails(self):
+        self.commit()
+        reviews = [self.seed_review(n, mtime=1_000_000 + n) for n in range(1, 91)]
+        self.compact()
+        cap = admission.MAX_REMOVALS_PER_PASS
+        self.assertEqual(set(reviews[cap:]), self.trails())
+
+    def test_a_pass_starts_no_removal_after_its_time_is_used(self):
+        self.commit()
+        for number in range(1, 61):
+            self.seed(number, trail=False, pin=False, stage=False)
+        ticks = iter(range(0, 10_000, admission.PASS_SECONDS - 5))
+        _, _ = self.compact(clock=lambda: next(ticks))
+        # Scanning consumes this deadline before the first mutation.
+        self.assertEqual(self.numbers(*range(1, 61)) | {OPERATION}, self.journals())
+        self.assertEqual("pass_limit", self.store.history_reason())
+
+    def test_review_trails_keep_the_newest_fifty_and_the_pinned_ids(self):
+        self.commit()
+        reviews = [self.seed_review(n, mtime=1_000_000 + n) for n in range(1, 56)]
+        self.compact({reviews[0]})
+        self.assertEqual({reviews[0], *reviews[5:]}, self.trails())
+
+    def test_every_attribution_evidence_makes_a_trail_ours_and_a_failed_parse_attributes_nothing(self):
+        for evidence in ("owner", "request", "release-plan", "staging"):
+            with self.subTest(evidence=evidence):
+                self.reset_history()
+                reviews = [self.seed_review(n, evidence=evidence, mtime=1_000_000 + n) for n in range(1, 52)]
+                self.compact()
+                self.assertEqual(set(reviews[1:]), self.trails())
+                if evidence == "staging":
+                    self.assertEqual(set(reviews[1:]), self.stagings())
+        self.reset_history()
+        reviews = [self.seed_review(n, evidence="staging", mtime=1_000_000 + n) for n in range(1, 52)]
+        broken = operations.directory(self.host, reviews[0])
+        (broken / "owner.json").write_text("{not json")
+        os.utime(broken, (1_000_001, 1_000_001))
+        self.compact()
+        self.assertIn(reviews[0], self.trails())
+        self.assertTrue((broken / "owner.json").is_file())
+        # Without any readable evidence and without staging, the trail is nobody's and stays.
+        stranger = self.seed_review(99, evidence="none", mtime=500)
+        shutil.rmtree(operations.staging(self.host, self.entry, stranger))
+        self.compact()
+        self.assertIn(stranger, self.trails())
+
+    def test_a_pass_never_touches_another_instances_records_or_a_trail_it_cannot_attribute(self):
+        other = str(uuid.UUID(int=77, version=4))
+        other_entry = {**self.entry, "name": "other-production"}
+        other_store = admission.AdmissionStore(self.host, other)
+        self.commit()
+        # Instance A (this one): 60 finished operations.
+        for number in range(1, 61):
+            self.seed(number)
+        # Instance B: every record family, all older than A's, so any misattribution would remove them.
+        def foreign(number, outcome, owner):
+            identifier = self.operation_id(3000 + number)
+            other_store.record_operation({**attempt(outcome, operation=identifier), "started_at": "2020-01-01T00:00:00Z"})
+            other_store.cleanup_status(identifier, self.ident(number), owner)
+            root = operations.directory(self.host, identifier)
+            admission.protected_directory(self.host, root, 0o700)
+            c.atomic_json(root / "owner.json", {"schema": 1, "operation_id": identifier, "instance_id": other}, mode=0o600)
+            pin = self.host.paths.p(admission.RUNTIME_PINS) / "operations" / identifier
+            admission.protected_directory(self.host, pin)
+            stage = operations.staging(self.host, other_entry, identifier)
+            (stage / "release").mkdir(parents=True)
+            return identifier
+        executing = foreign(1, "running", "armed")
+        reserved = foreign(2, "failed", "reserved")
+        finished = [foreign(number, "succeeded", "complete") for number in range(3, 70)]
+        reviews = []
+        for number in range(1, 61):
+            identifier = self.operation_id(4000 + number)
+            root = operations.directory(self.host, identifier)
+            admission.protected_directory(self.host, root, 0o700)
+            c.atomic_json(root / "release-plan.json", {"launch": {"profile": {"instance_id": other}}}, mode=0o600)
+            os.utime(root, (1_000, 1_000))
+            reviews.append(identifier)
+        unattributable = []
+        for number, content in enumerate(("{not json", "{}", "[]"), 1):
+            identifier = self.operation_id(5000 + number)
+            root = operations.directory(self.host, identifier)
+            admission.protected_directory(self.host, root, 0o700)
+            (root / "owner.json").write_text(content)
+            (root / "request.json").write_text("{}")
+            os.utime(root, (500, 500))
+            unattributable.append(identifier)
+        foreign_ids = {executing, reserved, *finished, *reviews, *unattributable}
+        before = (other_store.durable / "operations", other_store.durable / "cleanup")
+        counts = tuple(len(list(path.iterdir())) for path in before)
+        self.compact()
+        # Instance A lost its ten oldest and nothing else.
+        self.assertEqual(self.numbers(*range(11, 61)) | {OPERATION}, self.journals())
+        self.assertGreaterEqual(self.trails(), foreign_ids)
+        self.assertEqual(counts, tuple(len(list(path.iterdir())) for path in before))
+        self.assertGreaterEqual(self.pin_directories(), {executing, reserved, *finished})
+        self.assertGreaterEqual(self.listed(self.host.paths.opt("other-production") / "operations"), {executing, reserved, *finished})
+        self.assertEqual(self.numbers(*range(11, 61)), self.trails() - foreign_ids)
+
+    def test_links_and_files_named_like_ids_are_skipped_and_never_followed(self):
+        self.commit()
+        for number in range(1, 61):
+            self.seed(number)
+        target = self.host.paths.root / "outside"
+        (target / "keep").mkdir(parents=True)
+        (target / "keep/file").write_text("x")
+        stray = {}
+        # feature-operations: a link and a regular file named like trail ids.
+        link = operations.directory(self.host, self.operation_id(7000))
+        link.symlink_to(target)
+        plain = operations.directory(self.host, self.operation_id(7001))
+        plain.write_text("x")
+        # operations and cleanup: a link and a regular-file lookalike of a journal/owner.
+        (self.store.durable / "operations" / (self.operation_id(7002) + ".json")).symlink_to(target / "keep/file")
+        (self.store.durable / "cleanup" / (self.operation_id(7003) + ".json")).symlink_to(target / "keep/file")
+        # An operation pin directory of a removed operation that is a link: never followed.
+        pins = self.host.paths.p(admission.RUNTIME_PINS) / "operations"
+        shutil.rmtree(pins / self.operation_id(1))
+        (pins / self.operation_id(1)).symlink_to(target)
+        _, written = self.compact()
+        self.assertTrue((target / "keep/file").exists())
+        self.assertTrue(link.is_symlink() and plain.is_file())
+        self.assertTrue((pins / self.operation_id(1)).is_symlink())
+        self.assertIn("unreadable or foreign", written)
+        self.assertIn("a link or file where a record directory belongs", written)
+        # The lookalike journal and owner are kept as unreadable; the real oldest operations went.
+        self.assertIn(self.operation_id(7002), self.journals())
+        self.assertIn(self.operation_id(7003), self.owners())
+        # The operation with the obstructed pin directory keeps its journal and owner, so a later pass still finds it.
+        self.assertIn(self.operation_id(1), self.journals() & self.owners())
+        self.assertNotIn(self.operation_id(2), self.journals() | self.owners())
+
+    def test_names_outside_the_grammar_are_counted_as_used_and_never_read(self):
+        self.commit()
+        (self.store.durable / "cleanup").mkdir(parents=True)
+        (self.store.durable / "operations" / "notes.txt").write_text("x")
+        (self.store.durable / "cleanup" / "notes.txt").write_text("x")
+        records = self.store.history(self.entry)
+        self.assertEqual({"journal": 1, "owner": 1}, records.stray)
+        self.assertEqual((2, 0), records.counts("journal"))
+
+    def test_history_examines_at_most_the_inventory_bound_of_entries_per_directory(self):
+        self.commit()
+        for number in range(1, 8):
+            self.seed(number, trail=False, pin=False, stage=False)
+        with patch.object(admission, "MAX_ENTRIES", 3), contextlib.redirect_stderr(io.StringIO()) as written:
+            records = self.store.history(self.entry)
+        self.assertEqual(3, len(records.operations))
+        self.assertIn("admission_history_truncated", written.getvalue())
+
+    def test_unlocked_readers_tolerate_files_that_vanish_after_listing(self):
+        self.commit()
+        for number in range(1, 4):
+            self.seed(number, trail=False, pin=False, stage=False)
+        original = admission.read_owned
+        def vanish(host, path, parser):
+            if path.parent.name in ("operations", "cleanup") and path.stem == self.operation_id(2):
+                path.unlink()
+            return original(host, path, parser)
+        with patch.object(admission, "read_owned", vanish):
+            records = self.store.cleanup_records()
+        self.assertEqual({self.operation_id(1), self.operation_id(3)}, set(records))
+        with patch.object(admission, "read_owned", vanish):
+            attempts = self.store._operations()
+        self.assertEqual({OPERATION, self.operation_id(1), self.operation_id(3)}, set(attempts))
+        # Other errors stay refusals.
+        (self.store.durable / "cleanup" / (self.operation_id(1) + ".json")).write_text("{}")
+        self.assert_denied(self.store.cleanup_records, "operation_cleanup")
+
+    def test_the_classifier_ignores_entries_that_vanish_during_its_listing(self):
+        self.commit()
+        for number in range(1, 4):
+            self.seed(number, trail=False, pin=False, stage=False)
+        listing = admission.AdmissionStore._listed
+        ghosts = (self.operation_id(8000) + ".json", self.operation_id(8001))
+        def listed(store, directory):
+            return [*listing(store, directory), *(directory / name for name in ghosts)]
+        with patch.object(admission.AdmissionStore, "_listed", listed):
+            records = self.store.history(self.entry)
+        self.assertEqual(self.numbers(1, 2, 3) | {OPERATION}, set(records.operations))
+
+    def test_a_busy_exclusive_lock_never_fails_the_pass_and_the_next_pass_finishes(self):
+        self.commit()
+        for number in range(1, 61):
+            self.seed(number)
+        busy = c.DeployError("admission_busy", "busy")
+        with patch.object(admission.AdmissionStore, "_lock", side_effect=busy):
+            _, written = self.compact()
+        self.assertEqual("coordination_busy", self.store.history_reason())
+        self.assertEqual(1, written.count("admission_history_incomplete"))
+        # Trees went first; the records that enumerate the operations all remain for the next pass.
+        self.assertEqual(61, len(self.journals()))
+        self.compact()
+        self.assertEqual(51, len(self.journals()))
+
+    def test_a_first_deploy_is_a_pass_that_does_nothing(self):
+        fresh = admission.AdmissionStore(self.host, str(uuid.UUID(int=99, version=4)))
+        fold = MagicMock()
+        fresh.compact_history(self.entry, frozenset(), fold=fold)
+        fold.assert_not_called()
+        self.assertFalse(fresh.durable.exists() or fresh.runtime.exists())
+        self.assertIsNone(fresh.history_reason())
+        self.assertEqual({}, fresh.history(self.entry).operations)
+        config = self.host.paths.instance_config(self.entry["name"])
+        opt = self.host.paths.opt(self.entry["name"])
+        self.assertFalse(any(path.exists() for path in (opt / "runtime", opt / "runtime-removing", config / "runtime",
+                             *(config / name for name in admission.INTENT_DIRECTORIES))))
+
+    def test_a_permit_of_a_removed_operation_is_reapable(self):
+        self.store.record_operation(attempt("failed", operation=FINISHED))
+        permits = self.store.runtime / "permits"
+        removed = permits / str(uuid.UUID(int=500, version=4))
+        admission.protected_directory(self.host, removed, 0o700)
+        c.atomic_json(removed / "closure.json", c.record_document(replace(self.closure, operation_id=UNKNOWN)), mode=0o600)
+        (removed / "unit.claim").write_text("x")
+        self.assertEqual([removed], self.store._permit_scan(self.store._operations())[0])
+        self.store.issue_permit(self.permit, self.closure)
+        self.assertEqual([PERMIT], sorted(path.name for path in permits.iterdir()))
+
+    def test_use_reports_retained_and_reclaimable_history(self):
+        self.commit()
+        for number in range(1, 61):
+            self.seed(number, trail=False, pin=False, stage=False)
+        inventory = SimpleNamespace(units={}, resolution=self.resolution)
+        (self.host.paths.opt(self.entry["name"]) / "runtime").mkdir(parents=True, exist_ok=True)
+        original = admission.AdmissionStore._listed
+        def listed(store, path):
+            self.assertNotEqual(operations.root(self.host), path, "Empty runtime inventory needs no shared trails")
+            return original(store, path)
+        with patch.object(admission.AdmissionStore, "_listed", listed):
+            report = admission.use(self.host, INSTANCE, inventory)
+        self.assertEqual({"used": 51, "reclaimable": 10, "bound": 1024}, report["operations"])
+        self.assertEqual({"used": 50, "reclaimable": 10, "bound": 1024}, report["cleanup_owners"])
+        self.compact()
+        report = admission.use(self.host, INSTANCE, inventory)
+        self.assertEqual({"used": 51, "reclaimable": 0, "bound": 1024}, report["operations"])
+        self.assertEqual({"used": 50, "reclaimable": 0, "bound": 1024}, report["cleanup_owners"])
+        self.assertEqual([], admission.use_high(report))
+
+    def test_use_works_above_the_bound_and_tolerates_vanishing_entries(self):
+        self.commit()
+        for number in range(1, 61):
+            self.seed(number, trail=False, pin=False, stage=False)
+        inventory = SimpleNamespace(units={}, resolution=self.resolution)
+        listing = admission.AdmissionStore._listed
+        ghosts = (self.operation_id(8000) + ".json",)
+        with patch.object(admission, "MAX_OPERATION_RECORDS", 20), \
+                patch.object(admission.AdmissionStore, "_listed", lambda store, d: [*listing(store, d), *(d / g for g in ghosts)]):
+            report = admission.use(self.host, INSTANCE, inventory)
+        self.assertEqual({"used": 51, "reclaimable": 10, "bound": 20}, report["operations"])
+        self.assertEqual(["operations: 51 of 20", "cleanup owners: 50 of 20"], admission.use_high(report))
+
+    def test_use_pins_everything_when_the_state_cannot_be_read(self):
+        self.commit()
+        for number in range(1, 61):
+            self.seed(number, trail=False, pin=False, stage=False)
+        inventory = SimpleNamespace(units={}, resolution=self.resolution)
+        with patch.object(self.host, "load_state", side_effect=c.DeployError("invalid_state", "bad")):
+            report = admission.use(self.host, INSTANCE, inventory)
+        self.assertEqual({"used": 61, "reclaimable": 0, "bound": 1024}, report["operations"])
+
+    def test_the_trail_root_has_one_owner(self):
+        self.assertEqual(self.host.paths.state / "feature-operations", operations.root(self.host))
+        self.assertEqual(operations.root(self.host) / OPERATION, operations.directory(self.host, OPERATION))
+
+    def test_tree_removal_follows_no_link_opens_sealed_directories_and_needs_the_safe_python(self):
+        root = self.host.paths.root / "trees"
+        target = root / "outside"
+        target.mkdir(parents=True)
+        (target / "file").write_text("x")
+        link, plain = root / "link", root / "plain"
+        link.symlink_to(target)
+        plain.write_text("x")
+        for obstacle in (link, plain):
+            with self.assertRaises(c.DeployError) as raised:
+                admission.remove_tree(obstacle)
+            self.assertEqual("admission_obstructed", raised.exception.code)
+        self.assertTrue((target / "file").exists() and link.is_symlink() and plain.exists())
+        admission.remove_tree(root / "missing")
+        # A link inside a tree is removed as a link; its target survives.
+        inner = root / "inner"
+        (inner / "a/b").mkdir(parents=True)
+        (inner / "a/b/f").write_text("x")
+        (inner / "a/escape").symlink_to(target)
+        os.chmod(inner / "a/b", 0o500)
+        os.chmod(inner / "a", 0o500)
+        admission.remove_tree(inner)
+        self.assertFalse(inner.exists())
+        self.assertTrue((target / "file").exists())
+        # The staging cleanup of a verified completion is the same helper.
+        stage = operations.staging(self.host, self.entry, OPERATION)
+        (stage / "a/b").mkdir(parents=True)
+        os.chmod(stage / "a/b", 0o500)
+        operations.clean_staging(self.host, self.entry, OPERATION)
+        self.assertFalse(stage.exists())
+        stage.mkdir(parents=True)
+        with patch.object(admission, "views_removable", return_value=False):
+            self.assert_denied(lambda: admission.remove_tree(stage), "admission_unsafe_removal")
+        self.assertTrue(stage.exists())
+
     def test_pins_path_matches_the_trampoline(self):
         source = (Path(__file__).resolve().parents[1] / "server/runtime_v1.py").read_text()
         self.assertEqual(admission.RUNTIME_PINS, re.search(r'^PINS = Path\("([^"]+)"\)$', source, re.M).group(1))
+        self.assertEqual(admission.OPERATION_PINS, re.search(r'^\s*key = PINS / "([^"]+)" / operation /', source, re.M).group(1))
+
+
+    def test_reused_operation_trail_and_pins_are_owned_by_the_new_instance(self):
+        self.commit()
+        victim = self.seed(1)
+        for number in range(2, 52):
+            self.seed(number, trail=False, stage=False, pin=False)
+        foreign = str(uuid.uuid4())
+        root = operations.directory(self.host, victim)
+        pin = self.host.paths.p(admission.RUNTIME_PINS) / admission.OPERATION_PINS / victim
+        # A failed after removing its trees. B prepared a request under the same ID.
+        admission.remove_tree(root)
+        admission.protected_directory(self.host, root, 0o700)
+        c.atomic_json(root / "owner.json", {"instance_id": foreign})
+        c.atomic_json(root / "request.json", {"profile": {"instance_id": foreign}})
+        c.atomic_json(pin / "new-invocation.json", {"instance_id": foreign})
+        self.compact()
+        self.assertEqual(foreign, c.read_json(root / "owner.json")["instance_id"])
+        self.assertTrue((pin / "new-invocation.json").is_file())
+        self.assertNotIn(victim, self.journals() | self.owners() | self.stagings())
+
+    def test_a_host_wide_operation_pin_without_a_trail_has_no_owner(self):
+        self.commit()
+        victim = self.seed(1, trail=False)
+        for number in range(2, 52):
+            self.seed(number, trail=False, stage=False, pin=False)
+        self.compact()
+        self.assertIn(victim, self.pin_directories())
+        self.assertNotIn(victim, self.journals() | self.owners() | self.stagings())
+
+    def test_review_staging_goes_before_its_trail_at_every_crash_prefix(self):
+        self.commit()
+        reviews = [self.seed_review(n, mtime=100 + n) for n in range(52)]
+        op = reviews[0]
+        trail = operations.directory(self.host, op)
+        stage = operations.staging(self.host, self.entry, op)
+        (stage / "release").mkdir(parents=True)
+        # The only durable trail input at this point in review is the prepared manifest.
+        (trail / "release-plan.json").unlink()
+        c.atomic_json(trail / "prepared-release.json", {"manifest": {"instance_id": INSTANCE}})
+        os.utime(trail, (100, 100))
+        tree = admission.remove_tree
+        retired = self.store.retiring_trails / op
+        for target in (stage, retired):
+            with self.subTest(target=target.name):
+                def remove(path):
+                    if path == target:
+                        raise OSError()
+                    tree(path)
+                with patch.object(admission, "remove_tree", remove):
+                    self.compact()
+                self.assertFalse(trail.exists())
+                self.assertTrue(retired.is_dir())
+                self.assertEqual(target == stage, stage.is_dir())
+                self.assertFalse(operations.directory(self.host, reviews[1]).exists())
+        self.compact()
+        self.assertFalse(trail.exists() or retired.exists() or stage.exists())
+
+    def test_local_records_and_proven_reviews_retire_on_an_incomplete_shared_scan(self):
+        self.commit()
+        operations_to_remove = [self.seed(i, phase="validation") for i in range(1, 4)]
+        reviews = [self.seed_review(i, mtime=10+i) for i in range(4)]
+        shared = operations.root(self.host)
+        listing = admission.reference_entries
+        def partial(host, directory, *args, **kwargs):
+            if directory != shared:
+                yield from listing(host, directory, *args, **kwargs)
+                return
+            yield from (shared / i for i in reviews[:3])
+            raise c.DeployError("history_inventory_limit", "incomplete")
+        private = self.host.paths.instance_config(self.entry["name"]) / "configuration-intents" / (self.operation_id(1700) + ".json")
+        c.atomic_json(private, {})
+        pending = self.store.retiring_trails / self.operation_id(1900)
+        pending.mkdir(parents=True)
+        detached = self.host.paths.opt(self.entry["name"]) / "runtime-removing" / self.operation_id(1901)
+        detached.mkdir(parents=True)
+        with patch.object(admission, "ATTEMPT_HISTORY", 1), patch.object(admission, "reference_entries", partial):
+            self.compact()
+        self.assertFalse(pending.exists())
+        self.assertFalse(detached.exists())
+        self.assertFalse(set(operations_to_remove[:2]) & (self.journals() | self.owners() | self.trails() | self.stagings()))
+        self.assertFalse(set(reviews[:2]) & self.trails())
+        self.assertTrue(set(reviews[2:]) <= self.trails())
+        self.assertTrue(private.is_file())
+        self.assertEqual("inventory_incomplete", self.store.history_reason())
+
+    def test_shared_scan_deadline_does_not_preempt_local_retirement(self):
+        self.commit()
+        old = self.seed(1, phase="validation")
+        self.seed(2, phase="validation")
+        detached = self.host.paths.opt(self.entry["name"]) / "runtime-removing" / self.operation_id(1901)
+        detached.mkdir(parents=True)
+        duration = [0]
+        original = admission.reference_entries
+        def slow(host, path, checkpoint=None, **kwargs):
+            if path == operations.root(host):
+                duration[0] = admission.PASS_SECONDS - 0.5
+                checkpoint()
+            yield from original(host, path, checkpoint, **kwargs)
+        with patch.object(admission, "ATTEMPT_HISTORY", 1), patch.object(admission, "reference_entries", slow):
+            self.compact(clock=lambda: duration[0])
+        self.assertNotIn(old, self.journals() | self.owners() | self.trails())
+        self.assertFalse(detached.exists())
+        self.assertEqual("pass_limit", self.store.history_reason())
+
+    def test_journal_and_owner_only_records_each_free_a_physical_slot(self):
+        self.commit()
+        journal = self.seed(1, owner=None, phase="validation")
+        owner = self.seed(2, journal=False)
+        self.seed(3, phase="validation")
+        with patch.object(admission, "ATTEMPT_HISTORY", 0), patch.object(admission, "MAX_REMOVALS_PER_PASS", 1):
+            self.compact()
+        self.assertNotIn(journal, self.journals())
+        self.assertNotIn(owner, self.owners())
+
+    def test_owner_bound_permits_updates_and_refuses_a_new_reservation(self):
+        first = self.operation_id(1)
+        self.store.cleanup_status(first, self.ident(1), "complete")
+        with patch.object(admission, "MAX_OPERATION_RECORDS", 1):
+            self.store.cleanup_status(first, self.ident(1), "complete")
+            self.assert_denied(lambda: self.store.cleanup_status(self.operation_id(2), "0" * 32, "reserved"), "operation_cleanup")
+        self.assertEqual({first}, self.owners())
+
+    def test_one_attempt_opens_both_full_directories(self):
+        self.commit()
+        older_journal = self.seed(1, owner=None)
+        pair = self.seed(2)
+        for n in (3, 4):
+            self.seed(n, journal=False, owner="pending")
+        with patch.object(admission, "MAX_OPERATION_RECORDS", 3), patch.object(admission, "ATTEMPT_HISTORY", 0), \
+                patch.object(admission, "MAX_REMOVALS_PER_PASS", 1):
+            self.compact()
+            self.store.require_owner_slot(self.operation_id(5))
+            self.store.require_journal_slot(self.operation_id(5))
+        self.assertNotIn(pair, self.journals() | self.owners())
+        self.assertIn(older_journal, self.journals())
+
+    def test_cheap_obstructions_do_not_spend_the_family_attempt_budget(self):
+        self.commit()
+        for n in range(1, 185):
+            identifier = self.seed(n, trail=False, stage=False, pin=False)
+            if n <= 70:
+                stage = operations.staging(self.host, self.entry, identifier)
+                stage.parent.mkdir(parents=True, exist_ok=True)
+                stage.touch()
+        _, warning = self.compact()
+        self.assertEqual(1, len(warning.splitlines()))
+        self.assertIn("70 failed", warning)
+        self.assertTrue(self.numbers(*range(1, 71)) <= self.owners() & self.journals())
+        self.assertFalse(self.numbers(*range(71, 103)) & self.journals())
+        self.assertIn(self.operation_id(103), self.journals())
+        with patch.object(self.store, "_remove_operation", side_effect=OSError()) as remove:
+            _, warning = self.compact()
+        self.assertEqual(admission.MAX_REMOVALS_PER_PASS, remove.call_count)
+        self.assertEqual("filesystem_error", self.store.history_reason())
+        self.assertEqual(1, len(warning.splitlines()))
+        executor = admission.AdmissionStore(Host(self.host.paths), INSTANCE)
+        with patch.object(admission, "MAX_OPERATION_RECORDS", 100):
+            for store in (self.store, executor):
+                with self.assertRaises(c.DeployError) as refused:
+                    store.cleanup_records()
+                self.assertEqual(store is self.store,
+                                 admission.HISTORY_REASONS["filesystem_error"] in refused.exception.detail)
 
 
 if __name__ == "__main__":

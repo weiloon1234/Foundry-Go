@@ -14,7 +14,7 @@ import sys
 import time
 import threading
 
-from contracts import (DeployError, INSTANCE_STATUSES, PREFIX, SCHEMA, HOST_PATHS, atomic_write, atomic_json, check_path,
+from contracts import (ATTEMPT_HISTORY, DeployError, INSTANCE_STATUSES, PREFIX, SCHEMA, HOST_PATHS, atomic_write, atomic_json, check_path,
                        identity, instance_paths, now, parse_json, read_json, require, validate_attempt,
                        validate_registry, valid_timestamp, valid_uuid)
 
@@ -201,6 +201,120 @@ class Paths:
 
     def data(self, name):
         return self.p(instance_paths(name)["data"])
+
+
+INTENT_DIRECTORIES = ("service-secret-intents", "configuration-intents")
+
+
+def operation_trails(host):
+    return host.paths.state / "feature-operations"
+
+
+def retiring_operation_trails(host):
+    return host.paths.state / "feature-operations-removing"
+
+
+def revision_path(config_directory, identifier):
+    return config_directory / ("revision-" + identifier + ".env")
+
+
+class HistoryPaths:
+    """Instance history layout and reserved locations used by request validation."""
+    def __init__(self, host, name):
+        self.opt = host.paths.opt(name)
+        self.config = host.paths.instance_config(name)
+        self.runtime = self.opt / "runtime"
+        self.removing = self.opt / "runtime-removing"
+        self.staging = self.opt / "operations"
+        self.environment = self.config / "runtime"
+        self.intents = tuple(self.config / name for name in INTENT_DIRECTORIES)
+        self.trails = operation_trails(host)
+        self.retiring = retiring_operation_trails(host)
+
+    def revision(self, identifier):
+        return revision_path(self.config, identifier)
+
+    def revision_id(self, path):
+        identifier = path.name.removeprefix("revision-").removesuffix(".env")
+        return identifier if valid_uuid(identifier) and path == self.revision(identifier) else None
+
+    def managed_location(self, host, path):
+        from admission import OPERATION_PINS, RUNTIME_PINS
+        for root in (self.trails, self.retiring, host.paths.p(RUNTIME_PINS) / OPERATION_PINS):
+            if path.is_relative_to(root):
+                return root
+        # Compare layout components. An archive can belong to another instance,
+        # including one that has no registry entry at the time of this request.
+        for parent, roots in ((self.opt, (self.runtime, self.removing, self.staging)),
+                              (self.config, (self.environment, *self.intents))):
+            if path.is_relative_to(parent.parent):
+                parts = path.relative_to(parent.parent).parts
+                if len(parts) >= 2:
+                    for root in roots:
+                        if parts[1] == root.name:
+                            return parent.parent / "<instance>" / root.name
+                    if parent == self.config and Path(parts[1]).match("revision-*.env"):
+                        return parent.parent / "<instance>" / "revision-*.env"
+        for base, names in ((host.paths.state / "admission", ("operations", "cleanup", "generations", "retained")),
+                            (host.paths.p("/run/foundry/admission"), ("operation-pins-removing",))):
+            if path.is_relative_to(base):
+                parts = path.relative_to(base).parts
+                if len(parts) >= 2 and parts[1] in names:
+                    return base / "<instance>" / parts[1]
+        return None
+
+    def input_location(self, host, supplied):
+        # Check the route as it exists now. Activation reopens the archive and
+        # checks its digest. A caller that replaces the pathname can make it fail.
+        path = supplied.absolute()
+        for _ in range(41):  # Linux permits at most 40 symbolic link traversals.
+            if path.anchor == "//":
+                raise ValueError("Ambiguous file input root.")
+            current = Path(path.anchor)
+            for index, name in enumerate(path.parts[1:], start=2):
+                if name == "..":
+                    current = current.parent
+                    continue
+                current /= name
+                location = self.managed_location(host, current)
+                if location is not None:
+                    return location
+                try:
+                    mode = current.lstat().st_mode
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISLNK(mode):
+                    path = current.parent / current.readlink() / Path(*path.parts[index:])
+                    break
+            else:
+                return None
+        raise ValueError("File input has too many symbolic links.")
+
+
+def validate_history_inputs(host, name, changes=None, archive=None, *, literal_key=None):
+    paths = HistoryPaths(host, name)
+    def check(value, code, key=None):
+        if not isinstance(value, (str, Path)):
+            return  # The input's normal reader reports its type.
+        try:
+            normalized = os.path.normpath(value)
+            if normalized != os.fspath(value) or Path(normalized).anchor == "//":
+                if key is not None and literal_key and literal_key(key):
+                    return
+                raise DeployError(code, "Supply a normalized file path with an unambiguous root.")
+            location = paths.input_location(host, Path(normalized))
+        except (OSError, ValueError, RuntimeError):
+            if key is not None and literal_key and literal_key(key):
+                return
+            raise DeployError(code, "Cannot resolve the supplied file input.") from None
+        if location is not None and not (key is not None and literal_key and literal_key(key)):
+            label = "/" + str(location.relative_to(host.paths.root))
+            raise DeployError(code, f"Supply a file outside cleanup-managed history at {label}.")
+    if archive is not None:
+        check(archive, "invalid_archive")
+    for key, value in (changes.items() if isinstance(changes, dict) else ()):
+        if isinstance(key, str) and key.endswith("_FILE") and isinstance(value, str) and Path(value).is_absolute():
+            check(value, "invalid_configuration", key)
 
 
 class Host:
@@ -455,7 +569,7 @@ class Host:
                 and type(state["schema"]) is int and state["schema"] == SCHEMA and state["instance_id"] == entry["profile"]["instance_id"]
                 and state["status"] in INSTANCE_STATUSES
                 and type(state["configuration_revision"]) is int and state["configuration_revision"] >= 1
-                and isinstance(state["history"], list) and len(state["history"]) <= 50
+                and isinstance(state["history"], list) and len(state["history"]) <= ATTEMPT_HISTORY
                 and ("updated_at" not in state or valid_timestamp(state["updated_at"])), code, detail)
         for key in ("current", "previous"):
             if state[key] is not None:

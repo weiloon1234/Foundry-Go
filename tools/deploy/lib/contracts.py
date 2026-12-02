@@ -37,6 +37,8 @@ REGISTRY_SCHEMA = 2
 PROFILE_SCHEMA = 2
 PORT_FIRST, PORT_LAST = 8100, 8999
 MAX_JSON = 4 * 1024 * 1024
+# Attempts the instance state keeps; operation history cleanup keeps the same number of finished operations.
+ATTEMPT_HISTORY = 50
 VERSION_PATTERN = re.compile(r"[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8,40}")
 SLUG_PATTERN = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 

@@ -112,7 +112,7 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 				router.errorDetails[definition.Code] = details
 			}
 		}
-		state := &matchedRoute{errorDetails: maps.Clone(registration.errorDetails), responseLimits: registration.responseLimits, info: info, errors: declaredErrors, typed: registration.endpoint != nil, budget: routeBudget{timeout: info.Timeout, bodyBytes: info.MaxBodyBytes}}
+		state := &matchedRoute{errorDetails: maps.Clone(registration.errorDetails), responseLimits: registration.responseLimits, info: info, errors: declaredErrors, typed: registration.endpoint != nil || info.plainSocket != nil, budget: routeBudget{timeout: info.Timeout, bodyBytes: info.MaxBodyBytes}}
 		router.bodyCeiling = max(router.bodyCeiling, info.MaxBodyBytes)
 		handoff := registration.handoff
 		matched := stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, request *stdhttp.Request) {

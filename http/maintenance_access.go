@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -82,12 +83,17 @@ type maintenanceDecision struct {
 	secure   bool
 }
 
-func admitMaintenance(r *stdhttp.Request, config ServerConfig, proxy *proxyPolicy) maintenanceDecision {
-	gate := maintenance.FromContext(r.Context())
+func requestMaintenanceGate(ctx context.Context) *maintenance.Gate {
+	gate := maintenance.FromContext(ctx)
 	if gate == nil {
 		// Standalone servers may attach only an observation recorder.
-		gate = observability.FromContext(r.Context()).Gate()
+		gate = observability.FromContext(ctx).Gate()
 	}
+	return gate
+}
+
+func admitMaintenance(r *stdhttp.Request, config ServerConfig, proxy *proxyPolicy) maintenanceDecision {
+	gate := requestMaintenanceGate(r.Context())
 	err := gate.Admit()
 	if err == nil {
 		return maintenanceDecision{admitted: true}

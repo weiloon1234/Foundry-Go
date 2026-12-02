@@ -75,7 +75,13 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	"foundation.taskName":       "String",
 	// Existing HTTP, codec, body, diagnostic, and response-controller adapters; lead review deferred.
 	// Runtime proxy adapters implement io.Closer and native response control.
+	// Strict transport implements native response controls; callback cancellation hides request values.
+	"http.strictResponse":          "FlushError Header ReadFrom Unwrap Write WriteHeader",
+	"http.callbackCancellation":    "Value",
 	"http.replayCaptureBody":       "Close Read",
+	"http.plainResponse":           "FlushError ReadFrom Unwrap Write WriteHeader",
+	"http.plainHandshake":          "Write WriteHeader",
+	"http.plainHijacker":           "Hijack",
 	"http.spaRuntimeProxyBody":     "Close",
 	"http.spaRuntimeHeadWriter":    "Unwrap Write",
 	"http.assetBody":               "Close",

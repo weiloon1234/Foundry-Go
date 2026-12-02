@@ -172,12 +172,13 @@ func routeHandle[P any](r Route[P], handler RawHandler[P], raw bool) RouteRegist
 // come from the same declaration used for runtime matching and URL generation.
 // Raw marks a payload boundary without generated request/response guarantees.
 type RouteInfo struct {
+	plainSocket     *plainDeclaration
+	ID              RouteID  `json:"id"`
+	Method          Method   `json:"method"`
+	Path            string   `json:"path"`
+	Parameters      []string `json:"parameters"`
+	Access          Access   `json:"access"`
 	uploadAdmission bool
-	ID              RouteID             `json:"id"`
-	Method          Method              `json:"method"`
-	Path            string              `json:"path"`
-	Parameters      []string            `json:"parameters"`
-	Access          Access              `json:"access"`
 	Raw             bool                `json:"raw"`
 	Middlewares     []MiddlewareID      `json:"middlewares,omitempty"`
 	Assets          *AssetRouteInfo     `json:"assets,omitempty"`

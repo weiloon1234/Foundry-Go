@@ -1,4 +1,5 @@
 """Feature lifecycle: reviewed transitions, private configuration and scoped admission."""
+from contextlib import ExitStack
 from dataclasses import asdict, replace
 import json
 import os
@@ -101,14 +102,26 @@ def network_report(host, entry, host_claims, host_confinement=None):
                             resolution=inventory.resolution, closure=closure, host_claims=host_claims, host_confinement=host_confinement)
 
 
+MAX_SELECTED_RELEASES = 4096
+
+
+def _selected_releases_path(host, entry):
+    return admission.AdmissionStore(host, entry["profile"]["instance_id"]).durable / "selected-releases.json"
+
+
+def _recorded_versions(host, entry):
+    import release
+    path = _selected_releases_path(host, entry)
+    recorded = admission.read_owned(host, path, lambda v: v) if path.exists() else []
+    require(isinstance(recorded, list) and len(recorded) <= MAX_SELECTED_RELEASES and all(release.valid_version(v) for v in recorded),
+            "release_history", "Invalid retained selection history.")
+    return set(recorded)
+
+
 def selected_releases(host, entry, state):
     import release
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
-    path = store.durable / "selected-releases.json"
-    recorded = admission.read_owned(host, path, lambda v: v) if path.exists() else []
-    require(isinstance(recorded, list) and len(recorded) <= 4096 and all(release.valid_version(v) for v in recorded),
-            "release_history", "Invalid retained selection history.")
-    versions = set(recorded)
+    versions = _recorded_versions(host, entry)
     for manifest in (state.get("current"), state.get("previous")):
         if manifest:
             versions.add(manifest["version"])
@@ -116,17 +129,38 @@ def selected_releases(host, entry, state):
     if (store.durable / "operations").exists():
         attempts.extend(store._operations().values())
     versions.update(a["release"] for a in attempts if a.get("phase") in ("switch", "health") and a.get("release"))
-    require(len(versions) <= 4096 and all(release.valid_version(v) for v in versions),
+    require(len(versions) <= MAX_SELECTED_RELEASES and all(release.valid_version(v) for v in versions),
             "release_history", "Retained selection history exceeds its supported bounds.")
     return versions
 
 
+def record_selection_versions(host, entry, versions):
+    """The one writer of selected-releases.json: unites with the recorded file and refuses above its bound."""
+    import release
+    united = _recorded_versions(host, entry) | set(versions)
+    require(len(united) <= MAX_SELECTED_RELEASES and all(release.valid_version(v) for v in united),
+            "release_history", "Retained selection history exceeds its supported bounds.")
+    path = _selected_releases_path(host, entry)
+    admission.protected_directory(host, path.parent, 0o700)
+    atomic_json(path, sorted(united), mode=0o600)
+
 
 def record_selection(host, entry, state, version):
-    versions = selected_releases(host, entry, state) | {version}
-    path = admission.AdmissionStore(host, entry["profile"]["instance_id"]).durable / "selected-releases.json"
-    admission.protected_directory(host, path.parent, 0o700)
-    atomic_json(path, sorted(versions), mode=0o600)
+    record_selection_versions(host, entry, selected_releases(host, entry, state) | {version})
+
+
+def compact_history(host, entry, keep):
+    """The one request-side trigger of operation history cleanup; call under the host lock, first thing.
+
+    `keep` are the operation ids of the request.
+    """
+    require(host.host_lock_fd is not None, "operation_locked", "History cleanup requires the caller-held host lock.")
+    store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
+    try:
+        pins = admission.history_pins(entry, host.load_state(entry), keep)
+    except (DeployError, OSError):
+        return store.history_failed("evidence_refused")
+    store.compact_history(entry, pins, fold=lambda versions: record_selection_versions(host, entry, versions))
 
 
 def transition_request(entry, inventory, operation, *, names=None, previous=None):
@@ -213,6 +247,8 @@ def changed_units(previous, inventory):
 
 def resolve(host, entry, manifest, declaration, release_path, roots, operation_id, *,
             private_paths=None, values=None, revision=None, previous=None, affected=None, profile=None, preserve_private=False):
+    store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
+    store.require_launch_slot(entry)
     topology = parse_topology(declaration.topology_json)
     profile = parse_profile(profile if profile is not None else declaration.profile_json, topology)
     expanded = expand_placement(topology, profile.instance_id, profile.placement)
@@ -322,18 +358,38 @@ def resolve(host, entry, manifest, declaration, release_path, roots, operation_i
     return inventory, secrets
 
 
-def save_launch(host, entry, inventory, declaration, roots, secret_paths):
+def save_launch(host, entry, inventory, declaration, roots, secret_paths, *, before_publish=None):
+    path = host.paths.opt(entry["name"]) / "runtime" / inventory.resolution.id / "launch.json"
+    if admission._mode(path) is None:
+        admission.AdmissionStore(host, inventory.profile.instance_id).require_launch_slot(entry)
     descriptors = {name.record_key: runtime_config.write_binding_descriptor(host, entry, inventory.deployment,
                    inventory.resolution, spec, candidate=True) for name, spec in inventory.specs.items()}
     launch = {"schema": 1, "topology": inventory.topology.projection(), "profile": inventory.profile.projection(),
               "deployment": record_document(inventory.deployment), "resolution": record_document(inventory.resolution),
               "declaration": declaration.projection(), "artifact_roots": roots, "secret_paths": {identity.record_key: paths for identity, paths in secret_paths.items()},
               "descriptors": descriptors}
-    path = host.paths.opt(entry["name"]) / "runtime" / inventory.resolution.id / "launch.json"
     if path.exists():
         require(read_json(path) == launch, "runtime_resolution_conflict", "Immutable launch record already differs.")
-    host.owned_write(path, json.dumps(launch, sort_keys=True) + "\n", mode=0o640, group=entry["name"])
+    destination = path if before_publish is None else path.with_name(".pending-launch.json")
+    host.owned_write(destination, json.dumps(launch, sort_keys=True) + "\n", mode=0o640, group=entry["name"])
+    if before_publish is not None:
+        before_publish()
+        publish_pending_launch(host, entry, inventory.resolution.id)
     return launch
+
+
+def publish_pending_launch(host, entry, identifier):
+    """Promote the exact sealed recovery candidate under the caller's host lock."""
+    directory = host.paths.opt(entry["name"]) / "runtime" / contract_uuid(identifier)
+    target = admission.protected_path(host, directory / "launch.json", "file")
+    require(admission._mode(target) is None, "runtime_resolution_conflict", "The recovery launch already exists.")
+    admission.AdmissionStore(host, entry["profile"]["instance_id"]).require_launch_slot(entry)
+    pending = admission.protected_path(host, directory / ".pending-launch.json", "file")
+    candidate = admission.read_owned(host, pending, lambda value: value)
+    require(candidate["resolution"]["id"] == identifier and candidate["profile"]["instance_id"] == entry["profile"]["instance_id"],
+            "recovery_conflict", "The staged recovery launch belongs to another identity.")
+    pending.rename(target)
+    admission._fsync_directory(directory)
 
 
 def prepare_shared_directories(host, entry, inventory):
@@ -361,7 +417,8 @@ def install_units(host, registry, entry, inventory, launch, tools_dir):
         if name in origins:
             source, source_launch = load_resolution(host, entry, origins[name]["resolution_id"])
             require(source.specs[name] == spec, "admission_retained", "Retained generation differs from its selected specification.")
-        generation = store.durable / "generations" / (canonical_digest(record_document(spec)) + "-" + checksum + ".json")
+        reference = services.UnitGeneration(spec.identity, source.resolution.id, checksum, canonical_digest(record_document(spec)))
+        generation = store.durable / "generations" / reference.filename
         admission.protected_directory(host, generation.parent, 0o700)
         generations[name] = {"unit": asdict(spec.identity), "resolution_id": source.resolution.id,
                             "launch_file": entry["allocations"]["paths"]["application"] + "/runtime/" + source.resolution.id + "/launch.json"}
@@ -379,8 +436,8 @@ def install_units(host, registry, entry, inventory, launch, tools_dir):
         provision._owned_write(host, host.paths.p("/etc/systemd/system/" + inventory.units[name]), content)
     http = inventory.identity("http")
     spec = inventory.specs[http]
-    command = services.command_line(["/usr/bin/python3", "-I", services.RUNTIME_ENTRY, "boot", spec.identity.instance_id,
-                                    "http", "1", generations[http]["resolution_id"], checksum, canonical_digest(record_document(spec))])
+    generation = services.UnitGeneration(spec.identity, generations[http]["resolution_id"], checksum, canonical_digest(record_document(spec)))
+    command = generation.command("boot")
     content = (Path(tools_dir) / "server/templates/admission.service").read_text()
     content = content.replace("@MARKER@", marker(entry)).replace("@BOOT@", command)
     boot_unit = "foundry-admission-" + spec.identity.instance_id + ".service"
@@ -388,7 +445,7 @@ def install_units(host, registry, entry, inventory, launch, tools_dir):
     host.run(["systemctl", "daemon-reload"])
     opener = "foundry-admission-open-" + spec.identity.instance_id + ".service"
     content = content.replace("Description=", "Description=Open ").replace("RemainAfterExit=yes", "RemainAfterExit=no")
-    content = content.replace('"boot"', '"open"').replace("After=network-online.target ufw.service nginx.service",
+    content = content.replace(command, generation.command("open")).replace("After=network-online.target ufw.service nginx.service",
               "After=" + boot_unit + " " + " ".join(inventory.units.values()))
     content = content.replace("Requires=nginx.service", "Requires=nginx.service " + boot_unit)
     provision._owned_write(host, host.paths.p("/etc/systemd/system/" + opener), content)
@@ -792,22 +849,28 @@ def open_boot(host, entry, inventory):
         feature_network.open_public(host, entry, resolution, evidence)
 
 
-def configuration_request(host, project, profile, changes):
+def configuration_request(host, project, profile, changes, *, outer_operation_id=None):
     import release
     with host.lock("host"), host.lock(profile["instance_id"]):
         registry, entry = host.require_identity(project, profile)
+        runtime_config.validate_configuration_inputs(host, entry, changes)
+        compact_history(host, entry, (contract_uuid(outer_operation_id),) if outer_operation_id else ())
         release.require_idle(host.load_state(entry))
         store, _, inventory, _ = load(host, entry)
         store.require_cleanup_clear()
-        runtime_config.validate_configuration_changes(changes, entry)
-        application, _ = runtime_config.configuration_parts(changes, entry)
-        identifier = runtime_config.stage_configuration_revision(host, entry, changes, inventory.topology, inventory.profile)
-        record, values = runtime_config.read_configuration_revision(host, entry, identifier)
-        if (record["paths"] == runtime_config.service_secret_snapshot(host, entry)
-                and values == runtime_config.validate_runtime_environment(host, entry)
-                and not (store.durable / "configuration-hold.json").exists()):
-            return {"ok": True, "unchanged": True, "configuration_revision": entry["configuration_revision"]}
-    return request_operation(host, "config-set", project, profile, configuration_intent=identifier)
+        operation = str(uuid.uuid4())
+        with ExitStack() as staging:
+            identifier = runtime_config.stage_configuration_revision(host, entry, changes, inventory.topology,
+                                                                     inventory.profile, staging)
+            record, values = runtime_config.read_configuration_revision(host, entry, identifier)
+            if (record["paths"] == runtime_config.service_secret_snapshot(host, entry)
+                    and values == runtime_config.validate_runtime_environment(host, entry)
+                    and not (store.durable / "configuration-hold.json").exists()):
+                return {"ok": True, "unchanged": True, "configuration_revision": entry["configuration_revision"]}
+            store.require_launch_slot(entry)
+            request, owner, receipt = _prepare_request(host, registry, entry, "config-set", project, profile,
+                                                     operation, before_request_write=staging.pop_all, configuration_intent=identifier)
+    return operations.launch(host, request, owner) if owner else receipt
 
 
 def configuration_candidate(host, entry, state, request):
@@ -845,29 +908,16 @@ def configuration_candidate(host, entry, state, request):
     return inventory, launch, affected, attempt
 
 
-def prepare_release(host, entry, state, request, *, recovery_declaration=None):
+def prepare_release(host, entry, request, manifest, declaration, topology, profile_record):
     import release
     archive = check_path(Path(request["archive"]), "file")
-    manifest = release.unpack_archive(host, archive, None, entry, request["archive_sha256"], reviewed=True)
-    if recovery_declaration is not None:
-        require(manifest["deployment"] == recovery_declaration and
-                manifest["commit"] == entry["recovered_from"]["release_commit"],
-                "recovery_release_changed", "Recovery requires the exact archived declaration and release commit.")
     stage_root = operations.staging(host, entry, request["operation_id"])
     admission.protected_directory(host, stage_root, 0o700)
     staging = stage_root / "release"
     budget = artifacts.ExpansionBudget()
-    manifest = release.unpack_archive(host, archive, staging, entry, request["archive_sha256"],
-                                      expansion_budget=budget, reviewed=True)
-    declaration = ReleaseDeclaration.parse(manifest["deployment"])
-    topology = parse_topology(declaration.topology_json)
-    if recovery_declaration is not None:
-        profile = entry["profile"]
-    elif release.declaration_index(host, entry, manifest).exists():
-        profile = release.target_declaration(host, entry, manifest)["profile"]
-    else:
-        profile = declaration.profile_json
-    profile_record = parse_profile(profile, topology)
+    extracted = release.unpack_archive(host, archive, staging, entry, request["archive_sha256"],
+                                       expansion_budget=budget, reviewed=True)
+    require(extracted == manifest, "release_identity", "Extracted release differs from the inspected archive.")
     feature_maintenance.stopped_roles(topology)
     require(release.legacy_profile(profile_record.projection()) == release.legacy_profile(entry["profile"]),
             "release_identity", "Reviewed releases cannot change the instance host or infrastructure profile.")
@@ -911,7 +961,7 @@ def prepare_release(host, entry, state, request, *, recovery_declaration=None):
             os.fsync(fd)
         finally:
             os.close(fd)
-    return manifest, declaration, release_path, roots
+    return release_path, roots
 
 
 def execute(host, request, *, pin=None):
@@ -1021,45 +1071,98 @@ def execute(host, request, *, pin=None):
                 "retention": helper_bundle_retention_notice()}
 
 
-def request_operation(host, action, project, profile, *, operation_id=None, **arguments):
+def refuse_replayed_operation(host, entry, operation_id):
+    """A retired outcome or foreign trail cannot authorize a new request."""
+    import release
+    trail = operations.directory(host, operation_id)
+    store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
+    require(not (store.retiring_trails / operation_id).exists(), "operation_identity", "This operation is retiring; use a new operation UUID.")
+    if trail.exists():
+        require(store.trail_instance(entry, operation_id, trail) in (None, store.instance_id),
+                "operation_identity", "This operation UUID belongs to another instance; use a new operation UUID.")
+    if (trail / "result.json").exists() or (not (trail / "request.json").exists()
+            and release.operation_record_exists(host, entry, operation_id)):
+        request = trail / "request.json"
+        result = trail / "result.json"
+        require(request.is_file() and result.is_file(), "operation_identity",
+                "This operation UUID has no intact request and result; use a new operation UUID.")
+        saved = admission.read_owned(host, request, lambda v: v)
+        receipt = admission.read_owned(host, result, lambda v: v)
+        require(isinstance(saved, dict) and saved.get("operation_id") == operation_id and isinstance(receipt, dict)
+                and (receipt.get("ok") is True or (isinstance(receipt.get("error"), dict)
+                     and isinstance(receipt["error"].get("code"), str) and isinstance(receipt["error"].get("detail"), str))),
+                "operation_identity", "Completed operation receipt is incomplete; use a new operation UUID.")
+        owner_path = trail / "owner.json"
+        if owner_path.exists():
+            owner = admission.read_owned(host, owner_path, lambda v: v)
+            require(owner.get("request_sha256") == canonical_digest(saved), "operation_identity",
+                    "Completed operation request differs from its owner; use a new operation UUID.")
+        complete_path = trail / "complete.json"
+        if complete_path.exists():
+            complete = admission.read_owned(host, complete_path, lambda v: v)
+            require(complete.get("result_sha256") == canonical_digest(receipt), "operation_identity",
+                    "Completed operation result differs from its receipt; use a new operation UUID.")
+
+
+
+def request_operation(host, action, project, profile, *, operation_id=None, outer_operation_id=None, **arguments):
+    from host import validate_history_inputs
     check_operation(action)
     operation_id = contract_uuid(operation_id or str(uuid.uuid4()))
     with host.lock("host"):
         registry, entry = host.require_identity(project, profile)
-        directory = operations.directory(host, operation_id)
-        request = {"schema": 1, "action": action, "operation_id": operation_id, "project": project, "profile": profile, **arguments}
-        path = directory / "request.json"
-        if path.exists():
-            previous_request = read_json(path)
-            if (directory / "result.json").exists():
-                import release
-                require(release.legacy_profile(previous_request["profile"]) == release.legacy_profile(profile),
-                        "operation_identity", "Operation profile identity changed.")
-                request["profile"] = previous_request["profile"]
-            require(previous_request == request, "operation_identity", "Operation UUID belongs to another request.")
-            if (directory / "result.json").exists():
-                admission.AdmissionStore(host, profile["instance_id"]).require_cleanup_clear()
-                receipt = read_json(directory / "result.json")
-                if "error" in receipt:
-                    raise DeployError(receipt["error"]["code"], receipt["error"]["detail"])
-                return receipt
-            refuse("interrupted-operation reconciliation")
-        store = admission.AdmissionStore(host, profile["instance_id"])
-        store.require_cleanup_clear()
-        if action not in ("activate", "rollback", "stop"):
-            require(not any(item.get("public_admission") == dns.PublicAdmission.FAILED.value
-                            for item in dns.load(host, entry)["operations"].values()),
-                    "dns_review_required", "Rejected DNS requires a newly reviewed release or rollback before admission.")
-        require(action not in ("restart", "down", "up") or not (store.durable / "configuration-hold.json").exists(),
-                "configuration_held", "The published configuration is held; submit corrective config or a reviewed release transition.")
-        if action in ("activate", "rollback"):
+        validate_history_inputs(host, entry["name"], archive=arguments.get("archive"))
+        pins = {operation_id}
+        if outer_operation_id:
+            pins.add(contract_uuid(outer_operation_id))
+        compact_history(host, entry, pins)
+        request, owner, receipt = _prepare_request(host, registry, entry, action, project, profile, operation_id, **arguments)
+    return operations.launch(host, request, owner) if owner else receipt
+
+
+def _prepare_request(host, registry, entry, action, project, profile, operation_id, *, before_request_write=None, **arguments):
+    """Publish the request and reserve its cleanup owner under the caller-held host lock."""
+    directory = operations.directory(host, operation_id)
+    request = {"schema": 1, "action": action, "operation_id": operation_id, "project": project, "profile": profile, **arguments}
+    refuse_replayed_operation(host, entry, operation_id)
+    path = directory / "request.json"
+    if path.exists():
+        previous_request = read_json(path)
+        if (directory / "result.json").exists():
             import release
-            state = host.load_state(entry)
-            release.require_idle(state)
-            import feature_plan
-            feature_plan.reviewed(host, registry, entry, request)
-        owner = operations.prepare(host, registry, entry, request)
-    return operations.launch(host, request, owner)
+            require(release.legacy_profile(previous_request["profile"]) == release.legacy_profile(profile),
+                    "operation_identity", "Operation profile identity changed.")
+            request["profile"] = previous_request["profile"]
+        require(previous_request == request, "operation_identity", "Operation UUID belongs to another request.")
+        if (directory / "result.json").exists():
+            admission.AdmissionStore(host, profile["instance_id"]).require_cleanup_clear()
+            receipt = read_json(directory / "result.json")
+            if "error" in receipt:
+                raise DeployError(receipt["error"]["code"], receipt["error"]["detail"])
+            return request, None, receipt
+        refuse("interrupted-operation reconciliation")
+    store = admission.AdmissionStore(host, profile["instance_id"])
+    store.require_cleanup_clear()
+    needs_launch = (action in ("restart", "stop") and
+                    (arguments.get("role", "all") != "all" or arguments.get("copy") is not None))
+    if action in ("down", "up"):
+        needs_launch = feature_maintenance.affected_units(host, entry, load(host, entry)[2])
+    if needs_launch:
+        store.require_launch_slot(entry)
+    if action not in ("activate", "rollback", "stop"):
+        require(not any(item.get("public_admission") == dns.PublicAdmission.FAILED.value
+                        for item in dns.load(host, entry)["operations"].values()),
+                "dns_review_required", "Rejected DNS requires a newly reviewed release or rollback before admission.")
+    require(action not in ("restart", "down", "up") or not (store.durable / "configuration-hold.json").exists(),
+            "configuration_held", "The published configuration is held; submit corrective config or a reviewed release transition.")
+    if action in ("activate", "rollback"):
+        import release
+        state = host.load_state(entry)
+        release.require_idle(state)
+        import feature_plan
+        feature_plan.reviewed(host, registry, entry, request)
+    owner = operations.prepare(host, registry, entry, request, before_request_write=before_request_write)
+    return request, owner, None
 
 
 def prepare_recovery(host, registry, entry, journal, snapshot, archive, checksum, tools_dir):

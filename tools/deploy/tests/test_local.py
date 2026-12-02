@@ -1563,7 +1563,7 @@ class LocalDeploymentTests(unittest.TestCase):
 
         with patch.object(cli, "ROOT", self.root), patch.object(cli, "SSH", return_value=Remote()), \
                 patch.object(cli, "remember_releases"), patch.object(cli, "confirm"), \
-                patch.dict(os.environ, {"ACTION": "rollback", "TARGET": target, "OPERATION": operation}, clear=True), \
+                patch.dict(os.environ, {"ACTION": "rollback", "TARGET": target, "OPERATION": operation.upper()}, clear=True), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             cli.deploy(project, profile, {})
             os.environ.pop("TARGET")
@@ -1574,6 +1574,16 @@ class LocalDeploymentTests(unittest.TestCase):
         self.assertEqual(rollbacks[0]["target"], target)
         self.assertNotEqual(rollbacks[0]["expected_current"], target)
         self.assertEqual(rollbacks[0]["operation_id"], operation)
+        self.assertEqual([operation] * 4, [payload.get("operation_id") for action, payload in requests if action == "status"])
+
+    def test_invalid_resume_id_is_refused_before_preliminary_manager_calls(self):
+        project, profile = fixture()
+        for action in ("deploy", "rollback", "up", "down", "keys rotate", "tools-apply", "upgrade-resume"):
+            with self.subTest(action=action), patch.object(cli, "SSH") as ssh, \
+                    patch.dict(os.environ, {"ACTION": action, "OPERATION": "invalid"}, clear=True):
+                with self.assertRaisesRegex(cli.LocalError, "OPERATION must be a UUIDv4"):
+                    cli.deploy(project, profile, {})
+                ssh.return_value.request.assert_not_called()
 
 
 class ReleaseToolFloorTests(unittest.TestCase):

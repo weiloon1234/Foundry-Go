@@ -288,3 +288,35 @@ func TestHeaderBudgetIsDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestCompetingDropReasonsKeepAdmissionOrder(t *testing.T) {
+	cfg := testConfig()
+	cfg.Burst, cfg.Rate, cfg.QueueSize, cfg.RetainedBytes = 1, 1, 2, inboundCost
+	r, err := New[Snapshot](cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lane := r.NewLane()
+	now := time.Now()
+	first := lane.reserve(now, inboundCost)
+	if first == nil || lane.reserve(now, 1) != nil || lane.reserve(now, 0) != nil {
+		t.Fatal("byte/rate admission")
+	}
+	second := lane.reserve(now.Add(time.Second), 0)
+	if second == nil || lane.reserve(now.Add(time.Second), 1) != nil {
+		t.Fatal("count admission")
+	}
+	r.Seal()
+	if lane.reserve(now.Add(time.Second), 1) != nil {
+		t.Fatal("sealed admission")
+	}
+	for _, reason := range []DropReason{DropSealed, DropCapacity, DropBytes, DropRate} {
+		if r.Drops()[reason] != 1 {
+			t.Fatal(r.Drops())
+		}
+	}
+	first.Complete(Snapshot{}, 0)
+	second.Complete(Snapshot{}, 0)
+	r.Drain().Release()
+	r.Drain().Release()
+}

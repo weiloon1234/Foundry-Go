@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/i18n"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
@@ -101,9 +102,13 @@ func (e *declaredResponseError) Unwrap() error { return e.cause }
 func (e *declaredResponseError) Is(target error) bool { return target == e.ErrorDeclaration }
 
 func endpointErrorDefinitions[P, Q, B, R any](e Endpoint[P, Q, B, R]) ([]ErrorDefinition, error) {
-	definitions := make([]ErrorDefinition, 0, len(e.errors))
-	seen := make(map[ErrorCode]bool, len(e.errors))
-	for _, declaration := range e.errors {
+	return declaredErrorDefinitions(e.errors, e.route.spec.Method, e.limits.Response)
+}
+
+func declaredErrorDefinitions(declarations []errorDeclaration, method Method, limits contract.JSONLimits) ([]ErrorDefinition, error) {
+	definitions := make([]ErrorDefinition, 0, len(declarations))
+	seen := make(map[ErrorCode]bool, len(declarations))
+	for _, declaration := range declarations {
 		definition, err := declaration.description()
 		if err != nil {
 			return nil, err
@@ -111,11 +116,11 @@ func endpointErrorDefinitions[P, Q, B, R any](e Endpoint[P, Q, B, R]) ([]ErrorDe
 		if seen[definition.Code] {
 			return nil, safeerror.NewFault(fault.Duplicate, "endpoint error code is already declared")
 		}
-		if declaration.details != nil && e.route.spec.Method == HEAD {
+		if declaration.details != nil && method == HEAD {
 			return nil, safeerror.NewFault(fault.Invalid, "HEAD endpoints cannot declare HTTP error details")
 		}
 		if declaration.details != nil {
-			if err := validateErrorDetailsLimits(declaration, e.limits.Response); err != nil {
+			if err := validateErrorDetailsLimits(declaration, limits); err != nil {
 				return nil, err
 			}
 		}
@@ -148,4 +153,23 @@ func (r *Router) ErrorDefinitions() []ErrorDefinition {
 		return nil
 	}
 	return slices.Clone(r.errors)
+}
+
+func (r *RouteRegistration) attachErrors(declarations []errorDeclaration, method Method, limits contract.JSONLimits) {
+	if r.err != nil {
+		return
+	}
+	r.errors, r.err = declaredErrorDefinitions(declarations, method, limits)
+	if r.err != nil {
+		return
+	}
+	for _, declaration := range declarations {
+		if declaration.details != nil {
+			if r.errorDetails == nil {
+				r.errorDetails = make(map[ErrorCode]*errorDetails)
+			}
+			r.errorDetails[declaration.definition.Code] = declaration.details
+		}
+	}
+	r.responseLimits = limits
 }

@@ -11,6 +11,7 @@ import (
 // values that might expose a writer, body, connection or mutable request.
 type callbackCancellation struct{ context.Context }
 
+// Value isolates the callback from values on the original request context.
 func (callbackCancellation) Value(any) any { return nil }
 
 func callbackRequest(r *stdhttp.Request, ctx context.Context) *stdhttp.Request {

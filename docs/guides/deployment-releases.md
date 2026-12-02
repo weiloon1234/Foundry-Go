@@ -2,6 +2,7 @@
 
 How a release activates and rolls back, how configuration and encryption-key changes apply, and how the host tool bundle is upgraded with `tools-plan` and `tools-apply`. Operators read it before a deploy that changes configuration or tools.
 
+<a id="recipe-upgrade-tools"></a>
 ## Tool protocol and upgrades
 
 [`tools/deploy/protocol.json`](../../tools/deploy/protocol.json) owns the current protocol and tool generation. The stable
@@ -109,16 +110,30 @@ does not establish which release is running.
 
 Rollback requires an explicit retained `TARGET`, `EXPECTED_CURRENT`, and durable
 operation UUID. The local CLI records the operation under `.deploy/operations/`
-and prints its ID before sending the request. Repeating the same intent and UUID
-returns its recorded result; changing the intent refuses. Rollback selects code
+and prints its ID before sending the request. A feature rollback can replay the same intent
+and UUID while its request and result remain together. After that trail retires, a new feature
+rollback requires a fresh UUID. Changing the intent refuses. Rollback selects code
 and does not reverse database migrations. `ACTION=reconcile` inspects interrupted
 operations and requires process identity evidence before adopting a live release.
 An unproven outcome remains blocked for reconciliation.
 
+Feature rollback can review any retained target with its recorded declaration and published artifact
+trees, including after its last launch record has been cleaned. Review verifies each tree against
+the target's member inventory. If review returns `rollback_artifacts_required`, upload the
+original archive to recreate an absent tree. If a member could not be read, check access and
+retry. An administrator must restore a publication that failed content verification.
+
 Configuration edits accept 1 through 16 string-valued settings in one revision.
 The current application's `config:inspect` and `config:check` commands own key
-validation, including supported `_FILE` aliases. The server snapshots referenced
-files under the instance configuration directory before activation. It validates
+validation, including supported `_FILE` aliases. Supply configuration files, service-secret aliases
+and release archives from outside cleanup-managed history, using normalized paths with a
+single root. Keep the upload at its reviewed path until activation completes. The executor
+reopens the archive and verifies its digest. A missing upload or replacement with different
+contents fails the request. Supplying an application `_FILE` value creates a fresh private
+snapshot and configuration revision even when its contents match the current file.
+With no configuration hold, resubmitting unchanged inline settings returns `unchanged`
+and leaves no staged revision or intent.
+The server validates
 candidate Redis key and channel inventories, widens grants before the switch,
 and narrows them after every required role is ready. Failed narrowing remains a
 durable cleanup obligation retried by reconciliation and later transitions.

@@ -26,6 +26,7 @@ func abortWriterPanic() {
 	}
 }
 
+// Header returns the response headers and aborts if the transport cannot supply them.
 func (w *strictResponse) Header() stdhttp.Header {
 	defer abortWriterPanic()
 	h := w.observedResponse.Header()
@@ -47,6 +48,7 @@ func (w *strictResponse) reject(dst stdhttp.ResponseWriter, r *stdhttp.Request, 
 	w.preparedErrorPresentation.reject(dst, r, code)
 }
 
+// WriteHeader pins the cache policy and publishes eligible credentials at final commitment.
 func (w *strictResponse) WriteHeader(status int) {
 	defer abortWriterPanic()
 	if w.attempted || w.hijacked {
@@ -66,6 +68,7 @@ func (w *strictResponse) WriteHeader(status int) {
 	w.observedResponse.WriteHeader(status)
 }
 
+// Write records the bytes accepted by the transport and reports a short write.
 func (w *strictResponse) Write(body []byte) (int, error) {
 	defer abortWriterPanic()
 	if !w.attempted && !w.hijacked {
@@ -82,6 +85,7 @@ func (w *strictResponse) Write(body []byte) (int, error) {
 	return n, err
 }
 
+// ReadFrom commits before copying from the source through the observed transport.
 func (w *strictResponse) ReadFrom(src io.Reader) (int64, error) {
 	defer abortWriterPanic()
 	if !w.attempted && !w.hijacked {
@@ -93,6 +97,7 @@ func (w *strictResponse) ReadFrom(src io.Reader) (int64, error) {
 	return w.observedResponse.ReadFrom(src)
 }
 
+// FlushError commits and flushes when the underlying transport supports flushing.
 func (w *strictResponse) FlushError() error {
 	defer abortWriterPanic()
 	if !responseFlushSupported(w.native) {
@@ -109,4 +114,5 @@ func (w *strictResponse) hijackResponse() (net.Conn, *bufio.ReadWriter, error) {
 	return w.observedResponse.hijackResponse()
 }
 
+// Unwrap exposes the supported response-controller operations.
 func (w *strictResponse) Unwrap() stdhttp.ResponseWriter { return responseController{w} }

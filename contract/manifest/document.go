@@ -97,9 +97,12 @@ type Operation struct {
 // ErrorPresentation declares the closed failure shape and the applicable
 // framework source-to-wire-code mappings for one operation.
 type ErrorPresentation struct {
-	Shape   contract.TypeID                                 `json:"shape"`
-	Map     map[foundryhttp.ErrorCode]foundryhttp.ErrorCode `json:"map"`
-	NoStore bool                                            `json:"no_store,omitempty"`
+	// Shape identifies the error DTO in the manifest schema.
+	Shape contract.TypeID `json:"shape"`
+	// Map maps each applicable framework failure to its wire code.
+	Map map[foundryhttp.ErrorCode]foundryhttp.ErrorCode `json:"map"`
+	// NoStore reports whether the operation enforces Cache-Control: no-store.
+	NoStore bool `json:"no_store,omitempty"`
 }
 
 // Parameter describes a typed transport parameter and its encoding requirements.

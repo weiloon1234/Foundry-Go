@@ -13,11 +13,11 @@ import (
 )
 
 type preparedErrorPresentation struct {
-	bodies  map[ErrorCode][]byte
-	direct  []ErrorDefinition
-	noStore bool
-	cache   string
-	privacy stdhttp.Header
+	bodies     map[ErrorCode][]byte
+	direct     []ErrorDefinition
+	noStore    bool
+	cache      string
+	pinHeaders func(stdhttp.ResponseWriter)
 }
 
 type preparedErrorKey struct {
@@ -38,7 +38,10 @@ func (pool *errorBodyPool) prepare(r RouteRegistration, catalogue map[ErrorCode]
 		}
 		return nil, nil
 	}
-	if r.endpoint == nil || r.info.Raw || len(r.errorDetails) != 0 {
+	if r.endpoint == nil || r.info.Raw {
+		return nil, safeerror.NewFault(fault.Invalid, "route "+string(r.info.ID)+": raw routes cannot use an error policy; register this route in a scope without WithErrorPolicy")
+	}
+	if len(r.errorDetails) != 0 {
 		return nil, safeerror.NewFault(fault.Invalid, "HTTP error policies require typed endpoints without error details")
 	}
 	if len(r.errors) > contractmeta.MaxDeclarations || len(catalogue) > contractmeta.MaxDeclarations {
@@ -70,7 +73,7 @@ func (pool *errorBodyPool) prepare(r RouteRegistration, catalogue map[ErrorCode]
 	}
 	selected := &preparedErrorPresentation{noStore: r.noStore, direct: r.errors, bodies: make(map[ErrorCode][]byte)}
 	if auth := r.info.Authentication; auth != nil && auth.Credential.Kind == TicketCredentialKind {
-		selected.privacy = ticketPrivacyHeaders()
+		selected.pinHeaders = pinTicketHeaders
 	}
 	if r.noStore {
 		compiled, err := (CachePolicy{NoStore: true}).compile()
@@ -153,8 +156,8 @@ func (r *Router) withPresentation(w stdhttp.ResponseWriter, req *stdhttp.Request
 	if p == nil {
 		return w, req
 	}
-	x := &strictResponse{preparedErrorPresentation: p, observedResponse: &observedResponse{native: w, protectedHeaders: p.privacy}}
-	if p.privacy != nil {
+	x := &strictResponse{preparedErrorPresentation: p, observedResponse: &observedResponse{native: w, pinHeaders: p.pinHeaders}}
+	if p.pinHeaders != nil {
 		defer abortWriterPanic()
 		x.protectHeaders()
 	}
@@ -187,8 +190,8 @@ func (p *preparedErrorPresentation) writeBody(w stdhttp.ResponseWriter, req *std
 func (p *preparedErrorPresentation) reject(w stdhttp.ResponseWriter, r *stdhttp.Request, code ErrorCode) {
 	defer abortWriterPanic()
 	header := w.Header()
-	if p.privacy != nil {
-		(&observedResponse{native: w, protectedHeaders: p.privacy}).protectHeaders()
+	if p.pinHeaders != nil {
+		p.pinHeaders(w)
 	}
 	clearResponseRepresentation(header)
 	header.Set("Content-Type", "application/json")

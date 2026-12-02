@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"foundry.test/consumer/clientcontracts"
+	"foundry.test/consumer/devicesocket"
 	"github.com/weiloon1234/Foundry-Go/contract/manifest"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/openapi"
@@ -152,6 +153,13 @@ func TestTypeScriptClientAgainstRealHTTPAndWebSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	workerDir := filepath.Join(dir, "workers")
+	if err := os.Mkdir(workerDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := devicesocket.Export(t.Context(), workerDir); err != nil {
+		t.Fatal(err)
+	}
 	budgetHandler := memberErrorBudgetClients(t, dir)
 	strictRouter, strictSource := clientcontracts.ErrorShapeClientFixture(t)
 	strictDir := filepath.Join(dir, "strict")

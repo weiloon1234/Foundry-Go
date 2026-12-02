@@ -11,6 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
+	"github.com/weiloon1234/Foundry-Go/internal/httplisten"
 	"github.com/weiloon1234/Foundry-Go/internal/lifecycle"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/maintenance"
@@ -54,16 +55,18 @@ type App struct {
 	startErr   error
 	bootErr    error
 	// startupExpired is the cause the startup deadline cancelled boot with.
-	startupExpired error
-	done           chan struct{}
-	cleanupErr     error
-	shutdownErr    error
-	stopOnce       sync.Once
-	runClaimed     bool
-	selected       []KernelKind
-	started        time.Time
-	stopStarted    time.Time
-	deadline       time.Time
+	startupExpired      error
+	done                chan struct{}
+	cleanupErr          error
+	shutdownErr         error
+	listenerFailure     error
+	listenerDeadlineSet chan struct{}
+	stopOnce            sync.Once
+	runClaimed          bool
+	selected            []KernelKind
+	started             time.Time
+	stopStarted         time.Time
+	deadline            time.Time
 }
 
 func newApp(settings settings, providers []providerEntry, services *Services, kernels map[KernelKind]kernelDefinition) *App {
@@ -361,7 +364,12 @@ func (r *runtimeState) runKernel(lifetime, caller context.Context, kind KernelKi
 	})
 	if err == nil {
 		err = r.observe(runCtx, observability.Operation{Kind: observability.Kernel, Name: observability.Name(kind)}, func(ctx context.Context) error {
-			return invoke("run kernel "+string(kind), func() error { return kernel.Run(ctx) })
+			return invoke("run kernel "+string(kind), func() error {
+				if plain, ok := kernel.(httplisten.ManagedKernel); ok && kind == HTTP {
+					return plain(ctx, r.app.listenerShutdown())
+				}
+				return kernel.Run(ctx)
+			})
 		})
 	}
 	// A drained service kernel stopped gracefully. A one-shot command that was
@@ -458,6 +466,9 @@ func (a *App) beginShutdown(reason stopReason) {
 		a.state = Stopping
 		a.stopStarted = time.Now()
 		a.deadline = a.stopStarted.Add(a.settings.shutdownTimeout)
+		if a.listenerDeadlineSet != nil {
+			close(a.listenerDeadlineSet)
+		}
 		runtime := a.runtime
 		a.mu.Unlock()
 		a.settings.logger.LogAttrs(context.Background(), slog.LevelInfo, "application shutdown started", slog.String("reason", string(reason)), slog.Duration("stop_delay", delay), slog.Duration("budget", a.settings.shutdownTimeout))
@@ -493,6 +504,9 @@ func (a *App) stop(delay time.Duration) {
 	runtime.mu.Unlock()
 	a.mu.Lock()
 	deadline := a.deadline
+	if a.listenerFailure != nil {
+		failures = append(failures, a.listenerFailure)
+	}
 	a.mu.Unlock()
 	for i := len(cleanups) - 1; i >= 0; i-- {
 		resource := cleanups[i]
@@ -565,4 +579,32 @@ func carriesTimeout(err error) bool {
 // callback to finish, so it never closes an earlier dependency prematurely.
 func closeResource(ctx context.Context, resource cleanup) error {
 	return callback.Isolated("close resource "+resource.name, func() error { return resource.close(ctx) })
+}
+
+// listenerShutdown is claimed by the single selected HTTP kernel. Its failure
+// stays with the memoized stop result even when Run returns a pending timeout.
+func (a *App) listenerShutdown() *httplisten.Shutdown {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.listenerDeadlineSet = make(chan struct{})
+	if !a.deadline.IsZero() {
+		close(a.listenerDeadlineSet)
+	}
+	return &httplisten.Shutdown{DeadlineSet: a.listenerDeadlineSet, Deadline: func() time.Time {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.deadline
+	}, PublishFailure: func(err error) {
+		a.mu.Lock()
+		if a.listenerFailure != nil {
+			a.mu.Unlock()
+			return
+		}
+		a.listenerFailure = err
+		runtime := a.runtime
+		a.mu.Unlock()
+		a.beginShutdown(stopFailed)
+		a.settings.maintenance.Drain()
+		runtime.cancel(context.Canceled)
+	}}
 }

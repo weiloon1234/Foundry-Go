@@ -44,10 +44,11 @@ type EndpointInfo struct {
 	Validation  *validation.Description `json:"validation,omitempty"`
 	Idempotency *IdempotencyInfo        `json:"idempotency,omitempty"`
 	Errors      []ErrorDefinition       `json:"errors,omitempty"`
+	// ErrorPresentation describes the effective error policy when the endpoint has one.
+	ErrorPresentation *ErrorPresentationInfo `json:"error_presentation,omitempty"`
 	// RefreshCookie describes a browser refresh-token cookie the endpoint
 	// reads, sets or clears; it never contains a credential value.
-	ErrorPresentation *ErrorPresentationInfo `json:"error_presentation,omitempty"`
-	RefreshCookie     *RefreshCookieInfo     `json:"refresh_cookie,omitempty"`
+	RefreshCookie *RefreshCookieInfo `json:"refresh_cookie,omitempty"`
 }
 
 // InspectEndpoint validates before returning owned metadata for inspection.

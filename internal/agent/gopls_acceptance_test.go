@@ -277,6 +277,9 @@ type consumerEditorInspection struct {
 
 func consumerEditorProbes() []consumerEditorInspection {
 	existing := []consumerEditorProbe{
+		{"plain-socket-binder", "devicesocket/router.go", "return h.", "HandlePlainWebSocket", []string{"HandlePlainWebSocket", "HandleRaw"}, []string{"HandlePlainWebSocket", "PlainAdmission[", "Route[", "JSON[", "Conn["}, "/http/plain_websocket.go"},
+		{"plain-socket-send", "devicesocket/workers.go", "if err = c.", "Send", []string{"Send", "Read", "SetDeadline", "CloseWith"}, []string{"Send", "context.Context", "CoordinatorFrame"}, "/websocket/plain/conn.go"},
+		{"plain-socket-inbound", "devicesocket/router.go", "limits, wire.", "WorkerFrameJSON", []string{"WorkerFrameJSON", "CoordinatorFrameJSON"}, []string{"JSON[", "WorkerFrame"}, "/devicesocket/wire/worker_frame_foundry.gen.go"},
 		{"ticket-http-endpoint", "reporting/ticket_route.go", "return foundryhttp.", "TicketAuthenticated", []string{"TicketAuthenticated", "ValidateTicketAuthenticated", "InspectTicketAuthenticated"}, []string{"GuardBinding", "TicketRedeemer", "TicketEndpoint"}, "/http/ticket_endpoint.go"},
 		{"ticket-http-url", "reporting/ticket_route.go", "endpoint.", "URL", []string{"URL", "Handle"}, []string{"secret.String", "NoPath", "NoQuery"}, "/http/ticket_endpoint.go"},
 		{"ticket-datatable-model", "reporting/table_routes.go", "return datatable.", "TokenTickets", []string{"TokenTickets", "Routes"}, []string{"Identifiable", "Tokens", "Tickets"}, "/datatable/routes.go"},

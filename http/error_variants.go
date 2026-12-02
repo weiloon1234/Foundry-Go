@@ -19,31 +19,43 @@ import (
 
 // ErrorPresentationInfo is an owned snapshot of the mapping applicable to an endpoint.
 type ErrorPresentationInfo struct {
-	Shape   contract.Schema
-	Map     map[ErrorCode]ErrorCode
+	// Shape describes the closed DTO used to encode failure responses.
+	Shape contract.Schema
+	// Map maps each applicable framework failure to its wire code.
+	Map map[ErrorCode]ErrorCode
+	// Targets lists the distinct definitions referenced by the mapping.
 	Targets []ErrorDefinition
+	// NoStore reports whether the endpoint enforces Cache-Control: no-store.
 	NoStore bool
 }
 
 // ErrorProducer records a source and the retry delay its transport can advertise.
-// A zero maximum means no hint. A negative maximum means an unbounded positive hint.
 type ErrorProducer struct {
-	Source            ErrorCode
+	// Source identifies the failure before the operation maps its wire code.
+	Source ErrorCode
+	// RetryAfterMaximum bounds Retry-After in seconds. Zero means no hint and a negative value means no upper bound.
 	RetryAfterMaximum int
 }
 
 // ErrorVariant groups all producers of one legal status and wire code.
 type ErrorVariant struct {
-	Status    int
-	Code      ErrorCode
+	// Status is the HTTP response status for this variant.
+	Status int
+	// Code is the error code sent in the response body.
+	Code ErrorCode
+	// Producers lists the failures that can produce this status and code.
 	Producers []ErrorProducer
 }
 
 // NormalizedErrorPresentation is the operation's wire contract after validation.
 type NormalizedErrorPresentation struct {
-	Shape    contract.TypeID
-	Field    string
-	NoStore  bool
+	// Shape identifies the closed error DTO in the schema.
+	Shape contract.TypeID
+	// Field is the JSON property carrying the wire code.
+	Field string
+	// NoStore reports whether this operation enforces Cache-Control: no-store.
+	NoStore bool
+	// Variants lists the distinct status and code pairs this operation can return.
 	Variants []ErrorVariant
 }
 

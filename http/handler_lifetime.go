@@ -24,6 +24,7 @@ type handlerLifetime struct {
 	// proxy lets maintenance admission see the TrustedProxy client address.
 	proxy   *proxyPolicy
 	capture *capturePolicy
+	plain   *plainBindings
 }
 
 func newHandlerLifetime() *handlerLifetime {
@@ -115,6 +116,10 @@ func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *s
 			observation = &requestObservation{returned: true}
 		}
 		var capture *observedResponse
+		var eligible bool
+		if o.plain != nil && r.URL != nil && (r.Method == stdhttp.MethodGet || r.Method == stdhttp.MethodHead) {
+			_, eligible = o.plain.paths[r.URL.Path]
+		}
 		if observation != nil {
 			observation.started = time.Now()
 			for _, observer := range observers {
@@ -129,8 +134,15 @@ func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *s
 				}
 			}
 			scope.observation = observation
+		}
+		if observation != nil || eligible {
 			if strict != nil {
 				capture = strict.observedResponse
+			} else if eligible {
+				final := &plainResponse{observedResponse: observedResponse{native: w}}
+				capture = &final.observedResponse
+				ctx = context.WithValue(ctx, plainWriterKey{}, final)
+				w = responseCapabilities(final)
 			} else {
 				capture = &observedResponse{native: w}
 				w = responseCapabilities(capture)

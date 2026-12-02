@@ -125,6 +125,8 @@ after the policy. It pins `Cache-Control: no-store` on success, errors, HEAD
 and idempotent replays. A public cache header supplied by the endpoint cannot
 make a conditional GET eligible for 304.
 
+Register plain WebSocket routes in a scope without an effective error policy because their HTTP upgrade uses a raw route.
+
 Apply per-operation authorization, direct declarations, quotas and input limits
 alongside the scope. These remain properties of each concrete route. The example
 also tightens its success-response budget. Registration validates every distinct
@@ -324,9 +326,9 @@ transport payload extraction API. A model-owned identifier prevents mixing Go
 owners; it does **not** authorize disclosure. Check current resource and tenant
 authorization before exposing the existing record's identifier or state.
 
-Details reach the wire only when the matched typed endpoint declares that exact
+A typed endpoint or a plain WebSocket admission can send details only when it declares that exact
 code, status, message, details type and schema. An undeclared or mismatched error,
-an unmatched request, or a raw route fails closed to `internal_error` without
+an unmatched request, or a raw route without declared admission errors fails closed to `internal_error` without
 details. Encoding failures, panics, and whole-envelope size or depth overruns do
 the same and are reported as server failures. Encoding runs once and is independent
 of request cancellation, so a canceled context does not turn a valid 409 into 500.

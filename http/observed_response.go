@@ -13,13 +13,13 @@ import (
 // head. Native controls retain the same ownership/capability adapter
 // used by compression and conditional responses.
 type observedResponse struct {
-	native           stdhttp.ResponseWriter
-	protectedHeaders stdhttp.Header
-	status           int
-	bytes            int64
-	hijacked         bool
-	err              error
-	head             *captureResponse
+	native     stdhttp.ResponseWriter
+	pinHeaders func(stdhttp.ResponseWriter)
+	status     int
+	bytes      int64
+	hijacked   bool
+	err        error
+	head       *captureResponse
 }
 
 // Header returns the native writer's mutable response headers.
@@ -134,10 +134,13 @@ func (w *observedResponse) enableFullDuplexResponse() error {
 // protectHeaders pins framework-owned transport policy before the first commit.
 // An empty slice removes a header, including an inapplicable credential challenge.
 func (w *observedResponse) protectHeaders() {
-	if w.status != 0 {
-		return
+	if w.status == 0 && w.pinHeaders != nil {
+		w.pinHeaders(w.native)
 	}
-	for name, values := range w.protectedHeaders {
+}
+
+func pinResponseHeaders(w stdhttp.ResponseWriter, pins stdhttp.Header) {
+	for name, values := range pins {
 		w.Header().Del(name)
 		for _, value := range values {
 			w.Header().Add(name, value)
