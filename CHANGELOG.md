@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Selected feature instances report boot and opener failures and closure freshness in `ACTION=report` and `ACTION=status`. A committed deploy reports degraded health for a failed boot unit. Install the updated host tools with `ACTION=tools-plan` and `ACTION=tools-apply`.
+- Selected feature instances report boot and opener failures and closure freshness in root `ACTION=report` and `ACTION=status`. A committed deploy reports degraded health for a failed boot unit. Install the updated host tools with `ACTION=tools-plan` and `ACTION=tools-apply`.
 
 ## v0.64.1 — 2026-12-03
 

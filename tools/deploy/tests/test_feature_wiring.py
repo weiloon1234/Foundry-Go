@@ -255,7 +255,8 @@ class WiringHost(Host):
             pin = {**owner, "boot_id": BOOT, "invocation_id": uuid.uuid4().hex}
             self.operation_pin = pin
             self.proc(os.getpid(), pin["invocation_id"])
-            with patch.dict(os.environ, INVOCATION_ID=pin["invocation_id"]):
+            env = dict(arg.removeprefix("--setenv=").split("=", 1) for arg in args if arg.startswith("--setenv="))
+            with patch.dict(os.environ, env, INVOCATION_ID=pin["invocation_id"]):
                 code = operations.run("operation", pin)
                 cleanup = operations.run("operation-cleanup", pin)
             code = code or cleanup
@@ -327,6 +328,11 @@ class WiringHost(Host):
                     elif not arg.startswith("-"):
                         names.append(arg)
                 rows = [self.show_unit(name) for name in names]
+                if len(names) > 1:
+                    properties = {key for arg in args if arg.startswith("--property=")
+                                  for key in arg.split("=", 1)[1].split(",")}
+                    if properties:
+                        rows = [{k: v for k, v in row.items() if k in properties} for row in rows]
                 if "--value" in args:
                     assert args[-2:] == ["--property=ControlGroup", "--value"]
                     output = "\n".join(row["ControlGroup"] for row in rows)

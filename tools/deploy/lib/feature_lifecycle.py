@@ -779,11 +779,13 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
         copy["evidence"] == "missing" for copy in review.get("restored_copies", ()))
     state["status"] = "degraded" if missing_enablement else "stopped" if not enabled else (
         "healthy" if running | holds == set(inventory.units) else "degraded")
-    if review is not None:
-        from boot_admission import deploy_health
-        state["status"], findings = deploy_health(host, entry, state["status"])
+    if attempt["action"] == "deploy":
+        health, findings = operations.deploy_health(host, entry["profile"]["instance_id"])
         if findings:
+            state["status"] = "degraded"
             maintenance_result["problems"] = findings
+        elif health == "unknown":
+            maintenance_result["boot_admission"] = {"state": "unknown"}
     if attempt.get("redis_inventory") is not None:
         release.queue_redis_narrowing(state, attempt["redis_inventory"])
     atomic_json(store.durable / "maintenance.json", maintenance_intent, mode=0o600)
@@ -1093,7 +1095,7 @@ def execute(host, request, *, pin=None):
         warnings = release.backup.initial_backup(host, entry) if action == "activate" else []
         return {"ok": True, "instance": entry["name"], "version": inventory.deployment.release,
                 **({"warnings": warnings} if warnings else {}),
-                **({"problems": maintenance_result["problems"]} if "problems" in maintenance_result else {}),
+                **{key: maintenance_result[key] for key in ("problems", "boot_admission") if key in maintenance_result},
                 **({"maintenance": {"down": action == "down"},
                     **({"bypass_path": maintenance_result["bypass_path"]}
                        if "bypass_path" in maintenance_result else {})} if action in ("down", "up") else {}),

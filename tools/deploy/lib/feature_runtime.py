@@ -6,7 +6,6 @@ import sys
 import time
 
 import admission
-import boot_admission
 from contracts import (Deployment, DeployError, HelperInvocation, RuntimeResolution, canonical_digest,
                        check_path, digest, read_json, record_document, require, valid_error_code)
 from host import Host
@@ -37,11 +36,10 @@ def selected(host, pin, launch, *, require_selection=True):
 
 
 def run(action, pin, launch):
-    phase_action = action in ("boot", "open")
-    started = time.monotonic_ns() if phase_action else None
     try:
         return _run(action, pin, launch)
     except Exception as error:
+        phase_action = action in ("boot", "open")
         # Codes are framework identifiers. Details can contain private paths/values.
         if isinstance(error, DeployError):
             code = error.code if valid_error_code(error.code) else "invalid_error_code"
@@ -51,7 +49,8 @@ def run(action, pin, launch):
             raise
         if phase_action and os.geteuid() == 0:
             try:
-                boot_admission.record_failure(Host(), action, pin, started, code)
+                from boot_admission import record_failure
+                record_failure(Host(), action, pin, code)
             except Exception:
                 pass  # Recording a refusal must preserve the phase outcome.
         phase = action if action in ("admit", "prepare", "dispatch", "running", "cleanup", "boot", "open") else "unknown"

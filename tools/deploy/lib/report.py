@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 import maintenance
 
-from contracts import BACKUP_FRESH_SECONDS, BACKUP_POLICY, DeployError, INSTANCE_STATUSES, PREFIX, SCHEMA, SLUG_PATTERN, check_path, instance_paths, now, parse_json, valid_error_code, valid_uuid
+from contracts import BACKUP_FRESH_SECONDS, BACKUP_POLICY, DeployError, INSTANCE_STATUSES, PREFIX, SCHEMA, SLUG_PATTERN, check_path, instance_paths, now, parse_json, valid_uuid
 from topology import instance_units, selected_units
 from contracts import unit_selection_identities
 from release import MIGRATION_REPORT_TIMEOUT, enabled_roles, readiness_body, service as role_service
@@ -68,8 +68,9 @@ def attempt(value):
         return None
     result = {key: string(value.get(key)) for key in ("id", "action", "release", "started_at", "finished_at", "outcome", "phase")}
     # Failure details may contain command diagnostics; publish only the machine code.
-    code = value.get("error")
-    result["error_code"] = code if valid_error_code(code) else None
+    error = value.get("error")
+    code = error
+    result["error_code"] = code if isinstance(code, str) and len(code) <= 128 and re.fullmatch(r"[a-z][a-z0-9_]*", code) else None
     return result
 
 
@@ -712,11 +713,6 @@ def instance_report(host, entry, deadline, problems, *, host_claims=(), host_con
             (not item.get("enabled") or not (item.get("readiness") or {}).get("ready")) for item in topology.values()):
         result["status"] = "degraded"
         problem(problems, "instance_degraded", instance_id)
-    if "deployment_selection" in entry:
-        from boot_admission import observe
-        result["boot_admission"], findings = observe(host, entry, deadline)
-        for code in findings:
-            problem(problems, code, instance_id)
     return result
 
 
@@ -930,6 +926,28 @@ def declared_network(host, profile, *, topology, entry=None, resolution=None, cl
             "unexpected_exposure": unexpected}
 
 
+def publish_boot_admission(host, entry, row, problems, deadline=None):
+    """Status owns a short local budget. Report owns its outer inventory alarm."""
+    row["boot_admission"] = {"state": "unknown"}
+    try:
+        if deadline is None:
+            with wall_clock_budget(CHECK_TIMEOUT):
+                from boot_admission import observe
+                observed, codes = observe(host, entry, time.monotonic() + CHECK_TIMEOUT)
+        else:
+            from boot_admission import observe
+            observed, codes = observe(host, entry, deadline)
+    except ReportBudgetExceeded:
+        if deadline is not None:
+            raise
+        return
+    except Exception:
+        return
+    row["boot_admission"] = observed
+    for code in codes:
+        problem(problems, code, entry["profile"]["instance_id"])
+
+
 def collect_report(host):
     """Collect on the main Unix thread, retaining partial results at the deadline."""
     deadline = time.monotonic() + REPORT_BUDGET
@@ -982,6 +1000,7 @@ def collect_inventory(host, result, deadline):
             continue
         result["shared_services"][name] = checked(problems, "shared_service_check_unavailable", None, service, host, unit, deadline)
     projects = {}
+    selected = []
     entries = list(registry["instances"].values())
     if len(entries) > MAX_INSTANCES:
         problem(problems, "instance_limit_exceeded")
@@ -998,3 +1017,8 @@ def collect_inventory(host, result, deadline):
             projects[entry["project_id"]] = project
             result["projects"].append(project)
         project["instances"].append(item)
+        if os.geteuid() == 0 and "deployment_selection" in entry:
+            selected.append((entry, item))
+    for entry, item in selected:
+        remaining(deadline)
+        publish_boot_admission(host, entry, item, problems, deadline)

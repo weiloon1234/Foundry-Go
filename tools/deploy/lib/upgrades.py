@@ -37,8 +37,9 @@ REHEARSAL_FILES = frozenset({
     'local/rehearsal_probe.py',
 })
 
-# Required inventory for supported tool bundles.
-REQUIRED_FILES = frozenset({
+# Installed generation-20 bundles can predate boot diagnostics. Their registered digest
+# and manifest still authenticate every file they shipped.
+INSTALLED_REQUIRED_FILES = frozenset({
     'lib/admission.py',
     'lib/artifacts.py',
     'lib/backup.py',
@@ -105,6 +106,7 @@ REQUIRED_FILES = frozenset({
     'server/templates/nginx-upload.conf',
     'server/templates/redis-server@foundry.service',
 }) | REHEARSAL_FILES
+REQUIRED_FILES = INSTALLED_REQUIRED_FILES | {"lib/boot_admission.py"}
 
 
 def _hash(value: object) -> str:
@@ -127,7 +129,7 @@ def protocol(tools_dir: Path | None = None) -> dict:
     return value
 
 
-def _inventory(tools_dir: Path) -> tuple[Path, list[Path], list[dict]]:
+def _inventory(tools_dir: Path, *, installed=False) -> tuple[Path, list[Path], list[dict]]:
     source = check_path(Path(tools_dir), "directory")
     files = sorted([source / "protocol.json", *source.glob("lib/*.py"), *source.glob("lib/*.json"),
                     *source.glob("server/*.py"), *source.glob("server/templates/*")])
@@ -144,14 +146,15 @@ def _inventory(tools_dir: Path) -> tuple[Path, list[Path], list[dict]]:
                 "tools_too_large", "The tool bundle exceeds its size limit.")
         inventory.append({"path": path.relative_to(source).as_posix(), "size": size, "mode": 0o644,
                           "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
-    require(REQUIRED_FILES <= {item["path"] for item in inventory},
+    required = INSTALLED_REQUIRED_FILES if installed else REQUIRED_FILES
+    require(required <= {item["path"] for item in inventory},
             "tools_incomplete", "The tool bundle is incomplete.")
     return source, files, inventory
 
 
-def tool_bundle(tools_dir: Path) -> tuple[Path, list[Path], str]:
+def tool_bundle(tools_dir: Path, *, installed=False) -> tuple[Path, list[Path], str]:
     """Inventory host and shipped rehearsal files; digest covers paths, sizes, modes and bytes."""
-    source, files, inventory = _inventory(tools_dir)
+    source, files, inventory = _inventory(tools_dir, installed=installed)
     protocol(source)
     return source, files, _hash({"schema": 1, "files": inventory})
 
@@ -173,10 +176,10 @@ def _installed(host, record: dict) -> Path:
     path = _bundle_path(host, record["bundle_sha256"])
     require(record["active_path"] == HOST_PATHS["tools"] + "/tools/" + record["bundle_sha256"],
             "tools_version_conflict", "Registered tool path is not canonical.")
-    require(path.exists() and tool_bundle(path)[2] == record["bundle_sha256"],
+    require(path.exists() and tool_bundle(path, installed=True)[2] == record["bundle_sha256"],
             "tools_version_conflict", "Installed tool content differs from its registered digest.")
     manifest = read_json(path / "manifest.json")
-    require(manifest == {"schema": 1, "files": _inventory(path)[2]},
+    require(manifest == {"schema": 1, "files": _inventory(path, installed=True)[2]},
             "tools_version_conflict", "Installed tool manifest differs from its inventory.")
     for directory in [path, *[p for p in path.rglob("*") if p.is_dir()]]:
         host.check_control_directory(directory)
@@ -558,7 +561,7 @@ def tools_upgrade(host, registry: dict, tools_dir: Path) -> dict | None:
         _installed(host, current)
     if digest == current["bundle_sha256"] and not current["upgrade_operation"] and not fresh:
         return None
-    old = ({item["path"]: item for item in _inventory(installed)[2]}
+    old = ({item["path"]: item for item in _inventory(installed, installed=True)[2]}
            if installed.exists() and not current["upgrade_operation"] else {})
     new = {item["path"]: item for item in _inventory(source)[2]}
     effects = []

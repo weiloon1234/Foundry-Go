@@ -1294,17 +1294,17 @@ def assert_refusal_reports(host, project, profile, root_report):
     import admission
     instance = profile["instance_id"]
     status = json.loads(run([LAUNCHER, "status"], input=json.dumps(request(project, profile))).stdout)
-    public = json.loads(run(["runuser", "-u", "nobody", "--", HOST_PATHS["report"]]).stdout)
     failure = status["boot_admission"]["boot"]["last_failure"]
     assert failure.keys() == {"error_code", "failed_at", "boot_id"}
     assert failure["error_code"] == "network_backend_alive" and failure["boot_id"] == admission.boot_id(host)
     assert valid_timestamp(failure["failed_at"])
     finding = {"code": "boot_coordinator_failed", "instance_id": instance}
-    for document, observation in ((status, status["boot_admission"]), (root_report, boot_report_instance(root_report, instance)),
-                                  (public, boot_report_instance(public, instance))):
-        assert observation["boot"] == {"active_state": "failed", "result": "exit-code", "last_failure": failure}
+    for document, observation in ((status, status["boot_admission"]), (root_report, boot_report_instance(root_report, instance))):
+        boot = observation["boot"]
+        assert (boot["active_state"], boot["result"], boot["last_failure"]) == ("failed", "exit-code", failure)
+        assert int(boot["exec_main_start_timestamp_monotonic"]) > 0 and "invocation_id" in boot
         assert finding in document["problems"]
-    print("PASS live boot refusal attributed by status, root report and unprivileged report", flush=True)
+    print("PASS live boot refusal attributed by root status and root report", flush=True)
     return failure
 
 
@@ -1319,7 +1319,8 @@ def assert_cold_admission_reports(project, profile, failure):
     status = json.loads(run([LAUNCHER, "status"], input=json.dumps(request(project, profile))).stdout)
     reported = json.loads(run([HOST_PATHS["report"]]).stdout)
     for document, observation in ((status, status["boot_admission"]), (reported, boot_report_instance(reported, instance))):
-        assert observation["boot"] == {"active_state": "active", "result": "success", "last_failure": failure}
+        boot = observation["boot"]
+        assert (boot["active_state"], boot["result"], boot["last_failure"]) == ("active", "success", failure)
         assert observation["closure"]["state"] == "current"
         assert {"code": "boot_coordinator_failed", "instance_id": instance} not in document.get("problems", [])
     print("PASS cold transaction cleared the active boot problem and retained the last refusal", flush=True)

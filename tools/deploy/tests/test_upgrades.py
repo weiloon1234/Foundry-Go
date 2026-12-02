@@ -574,6 +574,25 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual("unchanged", upgrades.apply_upgrade(self.host, self.source, plan["plan_token"],
                                                              result["operation_id"])["outcome"])
 
+    def test_previous_generation_20_install_upgrades_to_complete_diagnostics_candidate(self):
+        module = self.source / "lib/boot_admission.py"
+        module.unlink()
+        # Reproduce the prior installer's manifest and registration.
+        with patch.object(upgrades, "REQUIRED_FILES", upgrades.INSTALLED_REQUIRED_FILES):
+            old = upgrades.tool_bundle(self.source)[2]
+            self.host.registry["tools"] = upgrades._active_record(self.source, old, None)
+            self.install()
+        with self.assertRaises(DeployError) as incomplete:
+            upgrades.plan_upgrade(self.host, self.source)
+        self.assertEqual(incomplete.exception.code, "tools_incomplete")
+        self.assertEqual(self.host.read_registry()["tools"]["bundle_sha256"], old)
+        module.write_text("# new diagnostics module")
+        plan = upgrades.plan_upgrade(self.host, self.source)
+        self.assertEqual(plan["upgrade"]["from_digest"], old)
+        result = upgrades.apply_upgrade(self.host, self.source, plan["plan_token"], str(uuid.uuid4()))
+        self.assertEqual(result["outcome"], "succeeded")
+        self.assertTrue((upgrades._installed(self.host, self.host.read_registry()["tools"]) / "lib/boot_admission.py").is_file())
+
     def test_supported_bundle_requires_upload_files(self):
         (self.source / "protocol.json").write_text(json.dumps(self.metadata))
         for name in ("lib/uploads.py", "server/templates/nginx-upload.conf"):
@@ -605,7 +624,7 @@ class UpgradeTests(unittest.TestCase):
         _, files, _ = upgrades.tool_bundle(source)
         expected = {name for name in upgrades.REQUIRED_FILES | upgrades.REHEARSAL_FILES if name.endswith('.py')}
         expected.update({'lib/unix_socket_probe.py', 'lib/copy_enablement.py', 'lib/operation_selection.py',
-                         'lib/rehearsal_storage.py', 'lib/release_review.py', 'lib/disposable.py', 'lib/boot_admission.py'})
+                         'lib/rehearsal_storage.py', 'lib/release_review.py', 'lib/disposable.py'})
         self.assertEqual(expected, {path.relative_to(source).as_posix() for path in files if path.suffix == '.py'})
 
     def test_supported_bundles_require_the_complete_inventory(self):

@@ -1247,8 +1247,6 @@ class AdmissionStore:
             self._record_boot_closure_locked(evidence)
 
     def invalidate_boot_closure_locked(self):
-        from boot_admission import invalidate_projection
-        invalidate_projection(self)
         path = protected_path(self.host, self.runtime / "boot.json", "file")
         path.unlink(missing_ok=True)
         _fsync_directory(path.parent)
@@ -1259,10 +1257,7 @@ class AdmissionStore:
                 evidence.stage is ClosureStage.APPLICATION_CLOSED and
                 all(u.instance_id == self.instance_id for u in evidence.units),
                 "admission_closed_required", "Boot preparation requires complete current-boot closure.")
-        from boot_admission import invalidate_projection, publish_projection
-        invalidate_projection(self)
         self._write(self.runtime / "boot.json", evidence)
-        publish_projection(self)
 
     def retain_units(self, old, candidate, names, operation_id):
         """Freeze unchanged per-role origins before selecting a partial transition."""

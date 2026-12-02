@@ -4,12 +4,14 @@ Recovering a closed health failure, diagnosing a runtime helper refusal, and the
 
 ## Diagnose boot admission
 
-Read `boot_admission` in `ACTION=report` or `ACTION=status` for the selected instance.
+As root, read `boot_admission` in the host report or `ACTION=status` for the selected instance.
 `boot` is the coordinator and `open` is the opener. A failed `active_state` is current.
-The manager’s `result` describes the unit outcome. An inactive opener with `success` is normal.
+The manager supplies `result`, `invocation_id` and `exec_main_start_timestamp_monotonic`
+(microseconds since boot, zero for no recorded start). A dependency-blocked opener can
+still show an earlier successful start. These fields alone cannot tie it to this boot transaction.
 Each phase keeps its last runtime refusal across successes and reboots. Compare its
 `boot_id` and `failed_at` with the incident. A null `last_failure` means no readable
-runtime refusal is available. A dependency can prevent the opener from executing.
+runtime refusal is available.
 
 A live invocation can refuse with `network_backend_alive` while an earlier closure
 is still current. The coordinator checks for live workloads before withdrawing ingress.
@@ -24,7 +26,8 @@ Closure `current` means the recorded evidence covers the selected copies on this
 could not finish. Check workload readiness and ingress separately. After correcting
 the reported cause, try a confirmed whole-instance `ACTION=restart` with no role or
 copy, or a reviewed deploy. A deploy can commit with `ok=true` and still report
-`degraded` for a failed boot unit or `unknown` for unavailable health evidence.
+`degraded` for a currently failed coordinator or opener. If the manager observation
+is unavailable, the deploy keeps its workload health and returns `boot_admission.state=unknown`.
 
 ## Recover a closed health failure
 
