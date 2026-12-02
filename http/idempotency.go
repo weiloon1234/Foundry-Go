@@ -184,7 +184,7 @@ func PrepareIdempotent[P, Q, B, R any](e IdempotentEndpoint[P, Q, B, R], prepare
 					return preparedResponse{}, certifiedFailure(strict, source, err, e.store.Config().DuplicateWait)
 				}
 				if err == nil {
-					return preparedResponse{}, InternalError
+					return preparedResponse{}, InternalError.WithCause(nil)
 				}
 				return preparedResponse{}, err
 			}
