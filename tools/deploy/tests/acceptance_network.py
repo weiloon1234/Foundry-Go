@@ -678,11 +678,17 @@ class NetworkPreviewAcceptance(unittest.TestCase):
         self.expose(self.old)
         self.reachable(True)
         boot = firewall.boot_id(self.host)
+        route, = (Path(edge.RUNTIME) / self.instance_id).glob("stream-*.conf")
+        incomplete = "".join(line for line in route.read_text().splitlines(True) if "listen " not in line)
+        edge.withdraw(self.host, self.instance_id, ("relay",))
         self.host.run(["systemctl", "stop", "nginx"], timeout=30)
         old.close()
+        self.host.owned_write(route, incomplete)
         self.host.run(["ufw", "reload"], timeout=30)  # Flush runtime allows via normal persistent restoration.
         edge.prepare_boot(self.host, self.instance_id)
-        self.assertEqual(list((Path(edge.RUNTIME) / self.instance_id).glob("*.conf")), [])
+        self.assertEqual(route.read_text(), incomplete)
+        # This fixture deliberately planted invalid same-boot input. Withdraw it before starting nginx.
+        route.unlink()
         self.assertEqual(firewall.boot_id(self.host), boot)  # No fake reboot identity or retired reservations.
         self.assertTrue(edge.retained_references(self.host, self.instance_id))
         self.host.run(["systemctl", "start", "nginx"], timeout=30)

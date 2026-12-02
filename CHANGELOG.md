@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.64.1 — 2026-12-03
+
+- Feature boot admission accepts enabled workload starts queued behind the coordinator after a reboot. Maintenance-held copies stay stopped while continuing copies can start. Restarting nginx leaves a serving feature instance and its routes alone. Before this release a feature instance stayed closed after a host reboot until the next deploy or restart, and an explicit nginx restart could close a serving instance. On hosts with feature instances, run `ACTION=tools-plan` and then `ACTION=tools-apply` to install the updated tools and units. Automatic boot startup takes effect at the next boot.
+
 ## v0.64.0 — 2026-12-02
 
 - HTTP scopes can map framework failures to a generated one-field error DTO while preserving each source status. Opted-in endpoints can enforce `no-store`, and their manifest, OpenAPI responses and TypeScript error unions describe the same status/code pairs.

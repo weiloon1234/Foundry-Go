@@ -394,7 +394,8 @@ class OperationTests(unittest.TestCase):
                            admission=replace(selected.admission, disposition=c.AdmissionDisposition.COMMITTED))
         self.store._write(self.store.runtime / "boot.json", c.ClosureEvidence.parse(closure()))
         with patch.object(admission.AdmissionStore, "_selection", return_value=(selected, self.inventory.resolution)), \
-                patch.object(admission.AdmissionStore, "_completed"), patch.object(self.host, "run") as commands, \
+                patch.object(admission.AdmissionStore, "_completed"), patch.object(services, "require_boot_nginx"), \
+                patch.object(self.host, "run") as commands, \
                 patch.object(services, "enabled_units", return_value=tuple(self.inventory.units)), \
                 patch.object(services, "wait_ready_set", return_value=False) as whole, \
                 patch.object(network, "open_public") as opening:

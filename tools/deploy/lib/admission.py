@@ -1240,13 +1240,21 @@ class AdmissionStore:
             self._write(self.durable / "resolution.json", resolution)
 
     def record_boot_closure(self, evidence):
+        with self._lock():
+            self._record_boot_closure_locked(evidence)
+
+    def invalidate_boot_closure_locked(self):
+        path = protected_path(self.host, self.runtime / "boot.json", "file")
+        path.unlink(missing_ok=True)
+        _fsync_directory(path.parent)
+
+    def _record_boot_closure_locked(self, evidence):
         evidence = ClosureEvidence.parse(record_document(evidence))
         require(evidence.boot_id == boot_id(self.host) and
                 evidence.stage is ClosureStage.APPLICATION_CLOSED and
                 all(u.instance_id == self.instance_id for u in evidence.units),
                 "admission_closed_required", "Boot preparation requires complete current-boot closure.")
-        with self._lock():
-            self._write(self.runtime / "boot.json", evidence)
+        self._write(self.runtime / "boot.json", evidence)
 
     def retain_units(self, old, candidate, names, operation_id):
         """Freeze unchanged per-role origins before selecting a partial transition."""

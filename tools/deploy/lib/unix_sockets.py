@@ -82,7 +82,7 @@ def ready(host, endpoint, uid, gid, unit, deadline):
         return False
 
 
-def _remove_stale(host, directory_fd, directory, name, uid, gid):
+def _stale_leaf(host, directory_fd, directory, name, uid, gid):
     try:
         info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
     except FileNotFoundError:
@@ -91,7 +91,26 @@ def _remove_stale(host, directory_fd, directory, name, uid, gid):
     result = _run_probe(host, directory, name, uid, gid, 1, expected=(info.st_dev, info.st_ino))
     require(result != Result.LIVE, "service_socket_busy", "Declared socket is still accepting connections.")
     require(result == Result.STALE, "service_socket_busy", "Socket liveness is uncertain; retain it for inspection.")
-    current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+    try:
+        current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        raise DeployError("service_socket_changed", "Socket disappeared during inspection.") from None
     require(stat.S_ISSOCK(current.st_mode) and (info.st_dev, info.st_ino) == (current.st_dev, current.st_ino),
             "service_socket_changed", "Socket changed during preparation; retain it for inspection.")
-    os.unlink(name, dir_fd=directory_fd)
+    return True
+
+
+def require_quiescent(host, endpoint, uid, gid):
+    from admission import protected_path
+    directory = host.paths.p(endpoint.directory)
+    protected_path(host, directory.parent, "directory")
+    try:
+        with open_directory(directory) as fd:
+            _stale_leaf(host, fd, directory, endpoint.name, uid, gid)
+    except FileNotFoundError:
+        return
+
+
+def _remove_stale(host, directory_fd, directory, name, uid, gid):
+    if _stale_leaf(host, directory_fd, directory, name, uid, gid):
+        os.unlink(name, dir_fd=directory_fd)

@@ -1,4 +1,4 @@
-# Recorded at release v0.64.0.
+# Recorded at release v0.64.1.
 # Declarations that need a doc comment and still lack one, one per line:
 # package, kind (const, var or field) and name, separated by tabs, sorted.
 # Checked by internal/cmd/apicomments (make docs-check). The file only shrinks:
