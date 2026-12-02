@@ -50,16 +50,61 @@ func (h *Host) Stop() { h.cancel() }
 // Done closes when the server has stopped and every admitted owner has exited.
 func (h *Host) Done() <-chan struct{} { return h.server.Done() }
 
-// Dial returns the first handshake response, including an HTTP refusal.
+// Dial returns the first handshake response, including an HTTP refusal. Use
+// Start and Dial for a handler running in the test's process, and DialURL for an
+// application running on an address, such as testkit/application.RunHTTP.
 func (h *Host) Dial(ctx context.Context, path string, headers stdhttp.Header) (*Peer, *stdhttp.Response, error) {
-	c, res, err := ws.Dial(ctx, "ws://"+h.address+path, &ws.DialOptions{HTTPClient: h.client, HTTPHeader: headers})
+	p, res, err := dial(ctx, "ws://"+h.address+path, headers, h.client)
+	if err != nil {
+		return nil, res, err
+	}
+	h.t.Cleanup(func() { _ = p.Close() })
+	return p, res, nil
+}
+
+// DialOption configures DialURL.
+type DialOption func(*dialOptions) error
+
+type dialOptions struct{ client *stdhttp.Client }
+
+// WithHTTPClient dials through client instead of the default HTTP client, for
+// example one that trusts a private CA behind a TLS front proxy. It must not be nil.
+func WithHTTPClient(client *stdhttp.Client) DialOption {
+	return func(o *dialOptions) error {
+		if client == nil {
+			return fault.New(fault.Invalid, "plain WebSocket test HTTP client is nil")
+		}
+		o.client = client
+		return nil
+	}
+}
+
+// DialURL dials a plain WebSocket route at an http, https, ws or wss URL and
+// returns the first handshake response, including an HTTP refusal. It sends no
+// Origin or Sec-WebSocket-Protocol header unless headers contains one. The caller
+// closes the returned Peer. Use it for an application running on an address, such
+// as testkit/application.RunHTTP; use Start and Host.Dial for a handler in the
+// test's process.
+func DialURL(ctx context.Context, url string, headers stdhttp.Header, options ...DialOption) (*Peer, *stdhttp.Response, error) {
+	var o dialOptions
+	for _, option := range options {
+		if option == nil {
+			return nil, nil, fault.New(fault.Invalid, "plain WebSocket test dial option is nil")
+		}
+		if err := option(&o); err != nil {
+			return nil, nil, err
+		}
+	}
+	return dial(ctx, url, headers, o.client)
+}
+
+func dial(ctx context.Context, url string, headers stdhttp.Header, client *stdhttp.Client) (*Peer, *stdhttp.Response, error) {
+	c, res, err := ws.Dial(ctx, url, &ws.DialOptions{HTTPClient: client, HTTPHeader: headers})
 	if err != nil {
 		return nil, res, safeerror.Wrap("plain WebSocket test dial failed", err)
 	}
 	c.SetReadLimit(1 << 20)
-	p := &Peer{c}
-	h.t.Cleanup(func() { _ = p.Close() })
-	return p, res, nil
+	return &Peer{c}, res, nil
 }
 
 // Peer is the client side of a successful test upgrade.

@@ -12,6 +12,7 @@ from network_seam_fixture import c, BOOT, OPERATION, DIGEST
 from host import Host, Paths
 import certificates
 import edge
+from edge import retain_global_references, retained_references, upstream_references, withdraw
 import firewall
 import listeners
 
@@ -325,6 +326,53 @@ class FeatureAdapterTests(unittest.TestCase):
     def test_committed_boot_selection_opens_without_validation_permit(self):
         evidence = self.start(committed=True)
         self.assertIs(listeners.feature_open(self.host, self.entry, self.current.resolution, evidence), True)
+
+    def test_rejected_routes_are_restored_before_outer_withdrawal_retries_nginx(self):
+        open_routes = edge.open_runtime
+        evidence = self.start()
+        edge.open_runtime.side_effect = open_routes
+        self.withdraw.side_effect = withdraw
+        self.retain.side_effect = retain_global_references
+        self.references.side_effect = upstream_references
+        directory = edge._runtime(self.host, self.instance)
+        gate = directory / "http-open.conf"
+        stream = directory / "stream-relay.ingress.conf"
+        sibling = directory / "stream-relay.ingress@2.conf"
+        self.host.owned_write(stream, "# previous stream\n", mode=0o640)
+        self.host.owned_write(sibling, "# continuing copy\n")
+        def routes():
+            return {p.name: (p.read_bytes(), p.stat().st_mode) for p in directory.iterdir()}
+        before = routes()
+        global_refs = self.host.paths.state / "network/nginx-references.json"
+        self.host.owned_write(global_refs, json.dumps({"boot_id": BOOT, "sockets": []}))
+        commands = []
+        def nginx(args, **kwargs):
+            if args[0] != "nginx":
+                return self.command(args, **kwargs)
+            commands.append(args[1])
+            if commands == ["-T", "-t"]:
+                self.assertEqual(gate.read_text(), edge.HTTP_GATE)
+                self.assertIn("proxy_pass", stream.read_text())
+                raise c.DeployError("command_failed", "nginx rejected the candidate")
+            self.assertEqual(routes(), before)
+            if commands == ["-T", "-t", "-T"]:
+                raise c.DeployError("command_failed", "rollback dump unavailable")
+            dump = "# configuration file /etc/nginx/nginx.conf:\nhttp { server { location / { proxy_pass http://127.0.0.1:17001; } } }\n"
+            return subprocess.CompletedProcess(args, 0, dump, "")
+        self.host.run.side_effect = nginx
+        self.withdraw.reset_mock()
+        with self.assertRaises(c.DeployError) as caught:
+            self.seam.open_public(self.host, self.entry, self.current.resolution, evidence)
+        self.assertEqual(caught.exception.detail, "rollback dump unavailable")
+        self.withdraw.assert_called_once()
+        firewall.open_runtime.assert_not_called()
+        self.assertEqual(commands, ["-T", "-t", "-T"])
+        self.assertEqual(routes(), before)
+        self.assertEqual(retained_references(self.host, self.instance), self.current.resolution.endpoints)
+        self.assertEqual([s["port"] for s in edge.read_json(global_refs)["sockets"]], [17001])
+        edge.prepare_boot(self.host, self.instance)
+        self.host.run(["nginx", "-t", "-q"])
+        self.assertEqual(commands[-1], "-t")
 
     def test_dead_operation_owner_refuses_and_withdraws(self):
         evidence = self.start()

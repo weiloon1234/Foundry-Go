@@ -127,7 +127,8 @@ class PlainTCPTests(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         profile, topology, resolution = case.profile, fixture.network_topology("none"), fixture.runtime()
         directory = edge._runtime(case.host, fixture.INSTANCE)
-        with patch.object(edge, "retain_global_references"), patch.object(edge, "_reload"), \
+        with patch.object(edge, "retain_global_references"), patch.object(edge, "_validate_reload"), \
+                patch.object(edge, "_reload_workers"), \
                 patch.object(edge, "observe_projection"):
             before = firewall.observe(case.host, fixture.INSTANCE, case.claims)
             self.assertTrue(before.closed)
@@ -143,8 +144,10 @@ class PlainTCPTests(unittest.TestCase):
             self.assertFalse((directory / "stream-relay.ingress.conf").exists())
             self.assertEqual(edge.retained_references(case.host, fixture.INSTANCE), resolution.endpoints)
             edge.open_runtime(case.host, profile, resolution, None, ("relay",), topology=topology, authorize=lambda: True)
+            route = directory / "stream-relay.ingress.conf"
+            before = route.read_bytes()
             edge.prepare_boot(case.host, fixture.INSTANCE)
-            self.assertEqual(list(directory.glob("*.conf")), [])
+            self.assertEqual(route.read_bytes(), before)
             self.assertEqual(edge.retained_references(case.host, fixture.INSTANCE), resolution.endpoints)
             self.assertTrue(firewall.observe(case.host, fixture.INSTANCE, case.claims).closed)
 

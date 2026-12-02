@@ -22,7 +22,13 @@ interface RealtimeDescription {
   readonly limits: { readonly subscriptions: number; readonly frame_bytes: number; readonly presence_members: number; readonly member_bytes: number; readonly deduplication_entries: number; readonly operation_ms: number; readonly inbound_queue: number; readonly message_rate: { readonly requests: number; readonly window_ms: number }; readonly payload: JSONLimits };
   readonly channels: readonly RealtimeChannel[];
 }
+// #strict-errors
+type strictShape = { readonly shape: string; readonly field: string; readonly variants: readonly (readonly [number, string])[] };
+// #end-strict-errors
 interface RuntimeDocument {
+// #strict-errors
+  readonly strictErrors?: Readonly<Record<string, strictShape>>;
+// #end-strict-errors
   readonly version: number; readonly types: readonly WireType[]; readonly http: readonly Operation[]; readonly error_type: string;
   readonly locales?: {
     readonly messages: readonly { readonly key: string; readonly plural?: string; readonly plural_kind?: "cardinal" | "ordinal" }[];
@@ -57,6 +63,9 @@ export interface HTTPRequest {
   readonly requestTimeoutMs?: number;
 }
 export type ResponseBody = string | Uint8Array | AsyncIterable<Uint8Array>;
+// #strict-errors
+/** A stream's pending next() must settle when its signal aborts or close() is called. */
+// #end-strict-errors
 export interface HTTPResponse { readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly body: ResponseBody; close(): void | Promise<void> }
 export type HTTPTransport = (request: HTTPRequest) => Promise<HTTPResponse>;
 /**
@@ -101,6 +110,14 @@ function operationErrorResponse(document: RuntimeDocument, codec: WireCodec, nam
   const operation = document.http.find(operation => operation.name === name);
   if (!operation || operation.route.method === "HEAD") return undefined;
   try {
+// #strict-errors
+    const shape = operationStrictShape(document, operation);
+    if (shape) {
+      const response = object(codec.transform(shape.shape, object(error.response), operation.limits.Response, false, false, false, [], true));
+      const code = strictWireCode(shape, error.status, response);
+      return code === error.code ? response : undefined;
+    }
+// #end-strict-errors
     const response = decodeErrorResponse(document, codec, operation, error.status, object(error.response), true);
     return response.error_code === error.code ? response : undefined;
   } catch { return undefined; }
@@ -153,6 +170,81 @@ async function collectBody(body: ResponseBody, max: number, signal?: AbortSignal
   for await (const chunk of boundedBody(body, max, signal)) { chunks.push(chunk.slice()); count += chunk.byteLength; }
   const result = new Uint8Array(count); let at = 0; for (const chunk of chunks) { result.set(chunk, at); at += chunk.byteLength; } return result;
 }
+// #strict-errors
+function operationStrictShape(document: RuntimeDocument, op: Operation): strictShape | undefined {
+  const shapes = document.strictErrors;
+  return shapes && Object.hasOwn(shapes, op.name) ? shapes[op.name] : undefined;
+}
+function strictWireCode(shape: strictShape, status: number, body: Record<string, unknown>): string {
+  const code = body[shape.field];
+  if (typeof code !== "string" || !shape.variants.some(([s, c]) => s === status && c === code)) reject("", "error_presentation");
+  return code;
+}
+// Compute the UTF-8 size without allocating an over-budget encoding.
+function strictTextBytes(text: string, max: number): Uint8Array {
+  if (text.length > max || !validUnicode(text)) reject("", "limit");
+  let bytes = text.length;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit < 0x80) continue;
+    bytes += unit < 0x800 ? 1 : 2;
+    if (bytes > max) reject("", "limit");
+    if (unit >= 0xd800 && unit <= 0xdbff) i++; // four bytes for the validated pair
+  }
+  return encoder.encode(text);
+}
+async function collectStrictError(body: ResponseBody, max: number, signal: AbortSignal | undefined, close: () => Promise<void>): Promise<Uint8Array> {
+  // Abort must close even while next() is pending. The read owner joins the
+  // same promise on every exit. The eventual API/contract/abort error takes
+  // precedence over cleanup failures.
+  let iterator: ReturnType<AsyncIterable<Uint8Array>[typeof Symbol.asyncIterator]> | undefined, ended = false;
+  let closing: Promise<void> | undefined;
+  const stop = (): Promise<void> => closing ??= Promise.allSettled([
+    Promise.resolve().then(close),
+    ended ? undefined : Promise.resolve().then(() => iterator?.return?.()),
+  ]).then(() => {});
+  const abort = (): void => { void stop(); };
+  try {
+    signal?.addEventListener("abort", abort, { once: true });
+    checkAbort(signal);
+    if (typeof body === "string") return strictTextBytes(body, max);
+    if (body instanceof Uint8Array) {
+      if (body.byteLength > max) reject("", "limit");
+      return new Uint8Array(body);
+    }
+    if (!body || typeof body[Symbol.asyncIterator] !== "function") reject("", "type");
+    iterator = body[Symbol.asyncIterator]();
+    let buffer = new Uint8Array(0), used = 0, empty = 0;
+    for (;;) {
+      checkAbort(signal);
+      const part = await iterator.next();
+      checkAbort(signal);
+      if (part.done) { ended = true; return buffer.subarray(0, used); }
+      const chunk = part.value;
+      if (!(chunk instanceof Uint8Array) || chunk.byteLength > max - used) reject("", "limit");
+      if (chunk.byteLength === 0) {
+        if (++empty >= 64) reject("", "limit");
+        continue;
+      }
+      empty = 0;
+      const needed = used + chunk.byteLength;
+      if (needed > buffer.byteLength) {
+        const grown = new Uint8Array(Math.min(max, Math.max(needed, 64, buffer.byteLength * 2)));
+        grown.set(buffer.subarray(0, used));
+        buffer = grown;
+      }
+      buffer.set(chunk, used);
+      used = needed;
+    }
+  } catch (error) {
+    checkAbort(signal);
+    throw error;
+  } finally {
+    signal?.removeEventListener("abort", abort);
+    await stop();
+  }
+}
+// #end-strict-errors
 function ownInput(value: unknown, allowed: readonly string[], path: string): Record<string, unknown> {
   const record = object(value, path); for (const key of Object.keys(record)) if (!allowed.includes(key)) reject(pointer(path, key), "unknown"); return record;
 }
@@ -415,6 +507,22 @@ function createHTTPInvoker(document: RuntimeDocument, transport: HTTPTransport, 
       if (!Number.isInteger(response.status) || response.status < 100 || response.status > 599) reject("", "status");
       const headers = mergeHeaders(response.headers);
       if (response.status >= 400) {
+// #strict-errors
+        const shape = operationStrictShape(document, operation);
+        if (shape) {
+          if (!shape.variants.some(([status]) => status === response.status)) reject("", "status");
+          const head = operation.route.method === "HEAD";
+          if (!head) requireJSON(headers);
+          const bytes = await collectStrictError(response.body, head ? 0 : operation.limits.Response.Bytes, call.signal, close);
+          checkAbort(call.signal);
+          if (head) throw new APIError(response.status, "http_error", undefined);
+          const decoded = object(codec.decode(shape.shape, bytes, operation.limits.Response));
+          const code = strictWireCode(shape, response.status, decoded);
+          const hint = headers["retry-after"];
+          const seconds = hint && /^[0-9]{1,3}$/.test(hint) ? Number(hint) : undefined;
+          throw new APIError(response.status, code, decoded, seconds !== undefined && seconds >= 1 && seconds <= 300 ? seconds : undefined);
+        }
+// #end-strict-errors
         const allowed = document.errors.filter(error => operation.errors.includes(error.error_code) && error.status === response.status);
         if (!allowed.length) reject("", "status");
         if (operation.route.method === "HEAD") { await collectBody(response.body, 0, call.signal); throw new APIError(response.status, "http_error", undefined); }

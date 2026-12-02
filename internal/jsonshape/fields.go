@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/weiloon1234/Foundry-Go/internal/jsonwire"
+	"github.com/weiloon1234/Foundry-Go/internal/modelmeta"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -150,6 +151,13 @@ func Collect[T comparable](typ T, adapter Adapter[T]) ([]Property[T], error) {
 }
 
 func invalid() error { return safeerror.New("invalid or ambiguous JSON field declaration") }
+
+// RequiredFieldName accepts a single unambiguous, explicitly named JSON tag without options.
+func RequiredFieldName(tags string) (string, bool) {
+	parsed, err := modelmeta.ParseTags(tags)
+	name := parsed["json"]
+	return name, err == nil && name != "" && name != "-" && !strings.ContainsRune(name, ',') && validTagName(name)
+}
 
 // Go's JSON compatibility mode may suppress malformed-tag errors and use a
 // partial name. Reject those declarations so generated paths cannot disagree

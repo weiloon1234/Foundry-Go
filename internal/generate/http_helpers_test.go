@@ -182,3 +182,28 @@ func TestTestCollisionInputsAreGuarded(t *testing.T) {
 		t.Fatal("published after test source changed")
 	}
 }
+
+func TestErrorDTORejectsAmbiguousDeclarations(t *testing.T) {
+	for _, test := range []struct{ name, fields, methods string }{
+		{"wrong type", "Code string `json:\"code\"`", ""},
+		{"optional", "Code h.ErrorCode `json:\"code,omitempty\"`", ""},
+		{"ignored", "Code h.ErrorCode `json:\"-\"`", ""},
+		{"extra ignored", "Code h.ErrorCode `json:\"code\"`; Other int `json:\"-\"`", ""},
+		{"embedded", "h.ErrorCode `json:\"code\"`", ""},
+		{"unexported", "code h.ErrorCode `json:\"code\"`", ""},
+		{"nullable", "Code *h.ErrorCode `json:\"code\"`", ""},
+		{"implicit name", "Code h.ErrorCode", ""},
+		{"repeated tag", "Code h.ErrorCode `json:\"code\" json:\"other\"`", ""},
+		{"custom codec", "Code h.ErrorCode `json:\"code\"`", "func (Failure) MarshalJSON() ([]byte,error) {return nil,nil}"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := fixture(t, "package sample\nimport h \""+framework+"/http\"\nvar _ h.ErrorCode\n//foundry:dto http=error\ntype Failure struct { "+test.fields+" }\n"+test.methods)
+			if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "http=error") {
+				t.Fatal(err)
+			}
+			if len(generatedSnapshot(t, dir)) != 0 {
+				t.Fatal("invalid error DTO published output")
+			}
+		})
+	}
+}

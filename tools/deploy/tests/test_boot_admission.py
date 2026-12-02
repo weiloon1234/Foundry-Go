@@ -224,7 +224,35 @@ class BootObservationTests(FeatureWiringFixture):
         self.assertIsNone(result["admission_use"])
         self.assertNotIn("private-canary", json.dumps(result))
 
-    def test_projection_backfill_and_interrupted_or_old_writer(self):
+    def test_locked_publication_invalidates_summary_before_changing_private_closure(self):
+        self.activate()
+        evidence = self.store.boot_closure()
+        write = self.store._write
+        def write_private(path, value):
+            self.assertEqual(self.store.boot_closure(), evidence)
+            self.assertEqual(diag._public_closure(self.store, self.entry)["state"], "unknown")
+            write(path, value)
+        with self.store._lock(), patch.object(self.store, "_write", side_effect=write_private):
+            self.store._record_boot_closure_locked(replace(evidence, id=OLD))
+        self.assertEqual(diag._public_closure(self.store, self.entry)["state"], "current")
+        with self.store._lock():
+            self.store.invalidate_boot_closure_locked()
+            self.assertEqual(diag._public_closure(self.store, self.entry)["state"], "unknown")
+            self.assertFalse((self.store.runtime / "boot.json").exists())
+
+    def test_old_writer_and_retired_runtime_invalidate_public_closure(self):
+        self.activate()
+        evidence = self.store.boot_closure()
+        # Earlier bundles replace only the private file; the cold fixture retires the whole tree.
+        self.store._write(self.store.runtime / "boot.json", replace(evidence, id=OLD))
+        self.assertEqual(diag._public_closure(self.store, self.entry)["state"], "unknown")
+        diag.refresh_projection(self.host, self.entry)
+        self.assertEqual(diag._public_closure(self.store, self.entry)["state"], "current")
+        self.store.runtime.rename(self.store.runtime.with_suffix(".retired"))
+        self.store.runtime.mkdir(mode=0o700)
+        self.assertEqual(diag._public_closure(self.store, self.entry)["state"], "unknown")
+
+    def test_projection_backfill_and_interrupted_publication(self):
         self.activate()
         evidence = self.store.boot_closure()
         with patch.object(diag, "publish_projection"):

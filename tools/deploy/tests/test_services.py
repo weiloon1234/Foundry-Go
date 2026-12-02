@@ -66,6 +66,108 @@ class ServiceInventoryTests(unittest.TestCase):
         self.clock = self.enterContext(readiness_clock(ManualClock()))
         self.inventory, self.entry, self.members = inventory_fixture()
 
+    def test_boot_wait_accepts_only_exact_ordered_start(self):
+        invocation = helper()
+        boot, _ = services.admission_units(invocation.unit.instance_id)
+        unit = self.inventory.units[self.inventory.identity("relay")]
+        group = "/system.slice/" + boot
+        coord = dict(Id=boot, LoadState="loaded", ActiveState="activating", Type="oneshot", MainPID="0",
+                     ControlPID=str(invocation.process.pid), ControlGroup=group, Job="12", Before=unit,
+                     InvocationID=invocation.process.invocation_id)
+        workload = dict(Id=unit, LoadState="loaded", ActiveState="inactive", Job="34", After=boot)
+        host = MagicMock()
+        host.paths.p.return_value.read_text.return_value = "0::" + group
+        row = [34, unit, "start", "waiting", "/org/freedesktop/systemd1/job/34",
+               "/org/freedesktop/systemd1/unit/" + unit.replace("-", "_2d").replace("@", "_40").replace(".", "_2e")]
+        for case in ("valid", "unit", "id", "job path", "unit path", "restart", "stop", "running",
+                     "after", "before", "invocation", "cgroup", "manager pid", "disabled", "prior-only", "read error"):
+            with self.subTest(case=case):
+                leader, copy = dict(coord), dict(workload)
+                neighbor = list(row)
+                if case in ("unit", "id", "job path", "unit path"):
+                    index = {"unit": 1, "id": 0, "job path": 4, "unit path": 5}[case]
+                    neighbor[index] = "foreign"
+                if case == "after":
+                    copy["After"] = "another.service"
+                if case in ("before", "invocation", "cgroup", "manager pid"):
+                    leader[{"before": "Before", "invocation": "InvocationID", "cgroup": "ControlGroup",
+                            "manager pid": "ControlPID"}[case]] = ""
+                kind = case if case in ("restart", "stop") else "start"
+                state = "running" if case == "running" else "waiting"
+                def run(args, **kwargs):
+                    if args[0] == "busctl":
+                        self.assertEqual(args[-1], "ListJobs")
+                        main_row = [12, boot, "start", "running", "/org/freedesktop/systemd1/job/12",
+                                    "/org/freedesktop/systemd1/unit/" + boot.replace("-", "_2d").replace(".", "_2e")]
+                        output = json.dumps({"type": "a(usssoo)", "data": [[main_row, neighbor]]})
+                    elif args[1] == "show":
+                        values = leader if args[2] == boot else copy
+                        output = "\n".join(k + "=" + v for k, v in values.items())
+                    elif args[1] == "is-enabled":
+                        if case == "disabled":
+                            return subprocess.CompletedProcess(args, 1, "disabled", "")
+                        output = "enabled-runtime"
+                    else:
+                        self.assertEqual(args[1], "list-jobs")
+                        if case == "read error":
+                            raise c.DeployError("command_failed", "manager unavailable")
+                        output = f"12 {boot} start running\n34 {unit} {kind} {state}"
+                    return subprocess.CompletedProcess(args, 0, output, "")
+                host.run.side_effect = run
+                if case == "valid":
+                    self.assertEqual(("12", ((unit, "34"),)), services.boot_job_witness(host, invocation, {unit: "34"}, {unit}))
+                else:
+                    with self.assertRaises(c.DeployError):
+                        services.boot_job_witness(host, invocation, {unit: "34"}, set() if case == "prior-only" else {unit})
+
+    def test_nginx_activation_and_reload_settle_within_deadline(self):
+        from timing_support import SteppingClock
+        clock = SteppingClock()
+        for states, ok in ((["activating", "reloading", "active"], True), (["failed"], False),
+                           (["reloading"] * 6, False)):
+            with self.subTest(states=states), patch.object(services, "time", clock), patch.object(
+                    services, "unit_state", side_effect=[dict(LoadState="loaded", ActiveState=s) for s in states]):
+                if ok:
+                    services.require_boot_nginx(None, clock.monotonic() + .4)
+                else:
+                    with self.assertRaises(c.DeployError) as error:
+                        services.require_boot_nginx(None, clock.monotonic() + .4)
+                    self.assertEqual(error.exception.code, "boot_nginx_unavailable")
+
+    def test_cgroup_disappearance_restarts_manager_and_descendant_observation(self):
+        host = MagicMock()
+        path = Path("/sys/fs/cgroup/system.slice/demo.service")
+        host.paths.p.return_value = path
+        first = dict(ControlGroup="/system.slice/demo.service", ActiveState="inactive", LoadState="loaded",
+                     MainPID="0", ControlPID="0", Job="")
+        final = {**first, "ControlGroup": ""}
+        def walk(root, onerror):
+            onerror(FileNotFoundError())
+        with patch.object(services, "unit_state", side_effect=[first, final]) as manager, patch.object(
+                services.os, "walk", side_effect=walk), patch.object(admission, "protected_path", return_value=path):
+            self.assertEqual(services.stopped_unit(host, "demo.service"), final)
+            self.assertEqual(manager.call_count, 2)
+        with patch.object(services, "unit_state", return_value=first), patch.object(services.os, "walk",
+                side_effect=lambda root, onerror: onerror(PermissionError())), patch.object(admission, "protected_path", return_value=path):
+            with self.assertRaises(c.DeployError) as error:
+                services.stopped_unit(host, "demo.service")
+            self.assertEqual(error.exception.code, "feature_stop_unverified")
+
+    def test_nonboot_exit_never_accepts_waiting_start(self):
+        import listeners
+        unit = self.inventory.units[self.inventory.identity("worker")]
+        with patch.object(services, "unit_state", return_value=dict(LoadState="loaded", ActiveState="inactive",
+                Job="34", MainPID="0", ControlPID="0", ControlGroup="")), patch.object(services, "boot_job_witness") as boot:
+            with self.assertRaises(c.DeployError) as error:
+                listeners._feature_exit(None, self.inventory, {self.inventory.identity("worker"): unit})
+            self.assertEqual(error.exception.code, "network_backend_alive")
+            boot.assert_not_called()
+
+    def test_scoped_exit_without_tcp_claim_skips_socket_scan(self):
+        import listeners
+        with patch.object(listeners, "observe_sockets", side_effect=AssertionError("unexpected socket scan")):
+            listeners._require_free_backends(None, {self.inventory.identity("worker")}, self.inventory)
+
     def test_readiness_refuses_empty_selection_without_weakening_unit_guard(self):
         identity = self.inventory.identity("http")
         for names, code in (((), "readiness_failed"), ((identity, identity), "service_selection"),

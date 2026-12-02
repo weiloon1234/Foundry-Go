@@ -235,6 +235,27 @@ class UnixPreparationTests(unittest.TestCase):
             server.listen(16)
         return server
 
+    def test_relative_unix_listener_refuses_boot_probe_without_unlink(self):
+        from contextlib import chdir
+        endpoint, = self.inventory.resolution.unix_endpoints
+        with socket.socket(socket.AF_UNIX) as server, chdir(self.directory):
+            server.bind(endpoint.name)
+            server.listen()
+            self.assertEqual(server.getsockname(), endpoint.name)
+            leaf = self.path.stat()
+            def probe(host, directory, name, uid, gid, timeout, *, expected):
+                self.assertEqual(expected, (leaf.st_dev, leaf.st_ino))
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.connect(str(directory / name))
+                return Result.LIVE
+            # Linux's production helper connects the pinned descriptor under /proc.
+            with patch.object(unix_sockets, "_run_probe", side_effect=probe), self.assertRaises(c.DeployError) as error:
+                unix_sockets.require_quiescent(self.host, endpoint, os.getuid(), os.getgid())
+            self.assertEqual(error.exception.code, "service_socket_busy")
+        with patch.object(unix_sockets, "_run_probe", return_value=Result.STALE):
+            unix_sockets.require_quiescent(self.host, endpoint, os.getuid(), os.getgid())
+        self.assertEqual(self.path.stat().st_ino, leaf.st_ino)
+
     def test_numbered_provider_removes_only_its_own_stale_socket(self):
         self.socket().close()
         self.socket('wl0@2').close()

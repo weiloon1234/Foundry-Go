@@ -1157,7 +1157,9 @@ class RecoveryTests(unittest.TestCase):
         seed = vm.cloud_config("ssh-ed25519 public-fixture-key")
         self.assertEqual(len(seed["bootcmd"]), 2)
         command = seed["bootcmd"][1][2]
-        self.assertIn("systemd-run --no-block --unit=foundry-boot-diag", command)
+        self.assertIn("systemd-run --no-block --unit=acceptance-boot-diag", command)
+        # why: recovery refuses a target whose systemd directories hold any *foundry* unit, transient ones included.
+        self.assertNotIn("foundry", command.split("--unit=", 1)[1].split()[0])
         encoded = shlex.split(command.split("printf %s ", 1)[1])[0]
         script = base64.b64decode(encoded).decode()
         self.assertEqual(script, vm.boot_diagnostic_script())
@@ -1196,7 +1198,7 @@ class RecoveryTests(unittest.TestCase):
         reexec = seed["bootcmd"][0][2]
         self.assertIn("printf %b '[Manager]\\nDefaultEnvironment=FOUNDRY_DISPOSABLE_HOST=1\\n' > " + vm.MANAGER_DROP_IN, reexec)
         self.assertTrue(reexec.endswith("&& chmod 0644 " + vm.MANAGER_DROP_IN + " && systemctl daemon-reexec"))
-        self.assertIn("foundry-boot-diag", seed["bootcmd"][1][2])
+        self.assertIn("acceptance-boot-diag", seed["bootcmd"][1][2])
         self.assertNotIn("daemon-reexec", json.dumps(seed["runcmd"]))
         self.assertEqual(len(seed["runcmd"]), 1)
         self.assertNotIn(vm.MANAGER_DROP_IN, [row["path"] for row in seed["write_files"]])

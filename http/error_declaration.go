@@ -130,6 +130,13 @@ func declaredErrorDefinitions(declarations []errorDeclaration, method Method, li
 	return definitions, nil
 }
 
+func (strict *strictResponse) allowsError(ctx context.Context, definition ErrorDefinition) bool {
+	if strict != nil {
+		return slices.Contains(strict.direct, definition)
+	}
+	return allowsError(ctx, definition)
+}
+
 func allowsError(ctx context.Context, definition ErrorDefinition) bool {
 	state, matched := ctx.Value(matchedRouteKey{}).(*matchedRoute)
 	if !matched || state == nil || !state.typed {

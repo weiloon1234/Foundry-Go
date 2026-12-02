@@ -18,6 +18,8 @@ import (
 
 const currentContractCohort = "testdata/current-contracts"
 
+var contractCohorts = []string{"client", "reporting", "work"}
+
 func TestPublishClientContracts(t *testing.T) {
 	if os.Getenv("FOUNDRY_PUBLISH_CLIENT_CONTRACTS") != "1" {
 		t.Skip("explicit make publish-client-contracts only")
@@ -27,7 +29,7 @@ func TestPublishClientContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(pending)
-	for _, name := range []string{"client", "reporting"} {
+	for _, name := range contractCohorts {
 		cohortDir := filepath.Join(pending, name)
 		if err := os.Mkdir(cohortDir, 0755); err != nil {
 			t.Fatal(err)
@@ -55,7 +57,7 @@ func TestPublishClientContracts(t *testing.T) {
 	}
 
 	artifacts := map[string]contractHashChange{}
-	for _, name := range []string{"client", "reporting"} {
+	for _, name := range contractCohorts {
 		oldDir := filepath.Join(currentContractCohort, name)
 		newDir := filepath.Join(pending, name)
 
@@ -100,7 +102,7 @@ func TestPublishClientContracts(t *testing.T) {
 		Sources:   map[string]string{},
 		Artifacts: artifacts,
 	}
-	for _, path := range []string{"client_publication_test.go", "contracts.go", "request_headers.go", "member_create.go", "reporting_contracts_test.go"} {
+	for _, path := range []string{"client_publication_test.go", "contracts.go", "request_headers.go", "member_create.go", "reporting_contracts_test.go", "error_shapes.go", "work_requests.go", "work_requests_test.go"} {
 		evidence.Sources[path] = artifactHash(readArtifact(t, path))
 	}
 	data, err := json.MarshalIndent(evidence, "", "  ")
@@ -317,7 +319,7 @@ func verifyCohortProvenance(cohort string) error {
 			return fmt.Errorf("provenance hash mismatch in %s for %s: recorded %s, actual %s", cohort, relative, change.New, actualHash)
 		}
 	}
-	for _, sub := range []string{"client", "reporting"} {
+	for _, sub := range contractCohorts {
 		subDir := filepath.Join(cohort, sub)
 		if _, err := os.Stat(subDir); err != nil {
 			continue

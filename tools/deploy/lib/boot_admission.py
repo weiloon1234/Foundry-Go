@@ -7,7 +7,7 @@ import admission
 from contracts import (DeployError, atomic_json, canonical_digest, contract_uuid, now, record_document, require, valid_error_code,
                        valid_timestamp, valid_uuid)
 from host import OperationTimeout
-from services import _generation_names
+from services import admission_units
 
 
 def failure_path(host, entry, phase):
@@ -18,11 +18,12 @@ def failure_path(host, entry, phase):
 def record_failure(host, phase, pin, started, code):
     instance = contract_uuid(pin["unit"]["instance_id"])
     entry = host.read_registry()["instances"][instance]
-    names, _, _ = _generation_names(entry)
+    boot_unit, opener = admission_units(instance)
+    expected = boot_unit if phase == "boot" else opener
     groups = host.paths.p("/proc/self/cgroup").read_text().splitlines()
     boot = admission.boot_id(host)
     require(pin["boot_id"] == boot and valid_error_code(code) and
-            any(names.get(line.rsplit("/", 1)[-1]) == phase for line in groups),
+            any(line.split(":", 2)[-1].endswith("/" + expected) for line in groups),
             "feature_runtime_identity", "Failure must come from its own boot unit.")
     store = admission.AdmissionStore(host, instance)
     with store._lock(phase + "-last-failure"):
@@ -89,6 +90,15 @@ def _projection(store):
     return store.host.paths.p("/run/foundry/boot-admission") / (store.instance_id + ".json")
 
 
+def invalidate_projection(store):
+    """Drop the public summary before the private writer changes authority."""
+    try:
+        admission.protected_path(store.host, _projection(store), "file").unlink(missing_ok=True)
+    except (OSError, DeployError):
+        # Even if unlink fails, replacing/removing boot.json invalidates its inode witness.
+        pass
+
+
 def publish_projection(store):
     """Under the selection lock, bind the safe summary to this exact private file."""
     try:
@@ -114,7 +124,7 @@ def publish_projection(store):
         os.link(private, witness)
         info = witness.stat()
         atomic_json(path, {"selection": key, "closure": summary, "inode": info.st_ino,
-                           "modified": info.st_mtime_ns})
+                           "modified": info.st_mtime_ns, "directory_inode": store.runtime.stat().st_ino})
     except Exception:
         # The private closure was published. A missing/mismatched witness yields unknown.
         pass
@@ -132,7 +142,7 @@ def _public_closure(store, entry):
             witness = admission.protected_path(store.host, store.runtime, "directory").stat()
         else:
             witness = admission.protected_path(store.host, path.with_suffix(".inode"), "file").stat()
-            if witness.st_nlink != 2:
+            if witness.st_nlink != 2 or store.runtime.stat().st_ino != record.get("directory_inode"):
                 return _closure("unknown")
         if witness.st_ino != record["inode"] or witness.st_mtime_ns != record["modified"]:
             return _closure("unknown")
@@ -169,7 +179,8 @@ def refresh_projection(host, entry):
 
 def _units(host, entry, deadline):
     from report import probe
-    names, _, _ = _generation_names(entry)
+    boot, opener = admission_units(entry["profile"]["instance_id"])
+    names = {boot: "boot", opener: "open"}
     fields = "Id,LoadState,ActiveState,Result,ExecMainStartTimestampMonotonic"
     response = probe(host, ["systemctl", "show", *names, "--all", "--no-pager", "--property=" + fields],
                      deadline, [], None, check=False)

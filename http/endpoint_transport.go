@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	stdhttp "net/http"
 
 	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
@@ -9,6 +10,7 @@ import (
 type endpointTransport struct {
 	responseKind        payloadKind
 	responseStatus      int
+	strict              bool
 	credentials         bool
 	clearsRefreshCookie bool
 	readsRefreshCookie  bool
@@ -17,7 +19,7 @@ type endpointTransport struct {
 	browserResponse     bool
 }
 
-func (t endpointTransport) preflight(w stdhttp.ResponseWriter, r *stdhttp.Request) (stdhttp.ResponseWriter, *stdhttp.Request, bool) {
+func (t endpointTransport) preflight(w stdhttp.ResponseWriter, r *stdhttp.Request, strict *strictResponse) (stdhttp.ResponseWriter, *stdhttp.Request, bool) {
 	if t.responseKind == payloadEvents {
 		r = withLastEventID(r)
 	}
@@ -39,7 +41,13 @@ func (t endpointTransport) preflight(w stdhttp.ResponseWriter, r *stdhttp.Reques
 				writeRoutingError(w, r, InternalError.WithCause(err))
 				return w, r, false
 			}
-			w = &refreshClearingWriter{ResponseWriter: w, clear: clear}
+			if strict != nil {
+				cookies := &strict.credentials
+				cookies.request = r
+				cookies.clearOnUnauthorized = clear
+			} else {
+				w = &refreshClearingWriter{ResponseWriter: w, clear: clear}
+			}
 		}
 	}
 	if err := bindBrowserResponse(ctx, t.browserResponse); err != nil {
@@ -55,7 +63,7 @@ func (t endpointTransport) preflight(w stdhttp.ResponseWriter, r *stdhttp.Reques
 	return w, r, true
 }
 
-func (t endpointTransport) publish(w stdhttp.ResponseWriter, r *stdhttp.Request, data preparedResponse, returned, callbackErr error) {
+func (t endpointTransport) publish(w stdhttp.ResponseWriter, r *stdhttp.Request, data preparedResponse, returned, callbackErr error, strict *strictResponse) {
 	ctx := r.Context()
 	if data.operational != nil {
 		logRouteFailure(r, "HTTP idempotent outcome committed with operational failure", data.operational)
@@ -77,9 +85,29 @@ func (t endpointTransport) publish(w stdhttp.ResponseWriter, r *stdhttp.Request,
 	// browser-session credential is never published after the request ended.
 	// Wrappers outside the router now deliver it unless the client left.
 	completeRoute(ctx)
-	if err := publishBrowserSession(ctx, w, data.statusOr(t.responseStatus)); err != nil {
-		writeRoutingError(w, r, authenticationError(err))
+	if strict != nil {
+		cookies := &strict.credentials
+		cookies.request = r
+		if err := cookies.stage(ctx, t.clearsRefreshCookie); err != nil {
+			writeRoutingError(w, r, err)
+			return
+		}
+	} else if err := t.publishCookies(ctx, w, data); err != nil {
+		writeRoutingError(w, r, err)
 		return
+	}
+	if err := writePreparedResponse(w, r, data, t.responseKind, t.responseStatus, strict); err != nil {
+		// The response is committed, so no error document can replace it. The
+		// failure still reaches the request observation as a redacted diagnostic.
+		recordRequestDiagnostic(r.Context(), errordiag.Describe(err))
+		logRouteFailure(r, "HTTP endpoint response failed", err)
+		panic(stdhttp.ErrAbortHandler)
+	}
+}
+
+func (t endpointTransport) publishCookies(ctx context.Context, w stdhttp.ResponseWriter, data preparedResponse) error {
+	if err := publishBrowserSession(ctx, w, data.statusOr(t.responseStatus)); err != nil {
+		return authenticationError(err)
 	}
 	if data.setCookie != "" {
 		w.Header().Add("Set-Cookie", data.setCookie)
@@ -87,16 +115,9 @@ func (t endpointTransport) publish(w stdhttp.ResponseWriter, r *stdhttp.Request,
 	if t.clearsRefreshCookie {
 		clear, err := t.cookie.clear()
 		if err != nil {
-			writeRoutingError(w, r, InternalError.WithCause(err))
-			return
+			return InternalError.WithCause(err)
 		}
 		w.Header().Add("Set-Cookie", clear)
 	}
-	if err := writePreparedResponse(w, r, data, t.responseKind, t.responseStatus); err != nil {
-		// The response is committed, so no error document can replace it. The
-		// failure still reaches the request observation as a redacted diagnostic.
-		recordRequestDiagnostic(r.Context(), errordiag.Describe(err))
-		logRouteFailure(r, "HTTP endpoint response failed", err)
-		panic(stdhttp.ErrAbortHandler)
-	}
+	return nil
 }

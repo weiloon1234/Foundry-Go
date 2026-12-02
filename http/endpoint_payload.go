@@ -113,7 +113,7 @@ func ValidateBodyDescriptor[B any](body Body[B]) error {
 type Response[R any] struct {
 	schema       func() (contract.Schema, error)
 	describe     func() *PayloadInfo
-	prepare      func(Response[R], context.Context, R, EndpointLimits) (preparedResponse, error)
+	prepare      func(Response[R], context.Context, R, EndpointLimits, *strictResponse) (preparedResponse, error)
 	kind         payloadKind
 	status       int
 	validateJSON func() error
@@ -132,12 +132,12 @@ type Response[R any] struct {
 	validateEvents func() error
 	prepareEvents  func(R, contract.JSONLimits) (func(stdhttp.ResponseWriter, *stdhttp.Request) error, error)
 	// refreshCookie is set by TokenCookieResponse (sets) or ClearRefreshCookie
-	// (clears); setRefreshCookie formats the cookie for a prepared result.
+	// (clears). A strict response rechecks expiry when it publishes the cookie.
 	refreshCookie       *RefreshCookie
 	refreshCookieSets   bool
 	refreshCookieClears bool
 	refreshCookieErr    error
-	setRefreshCookie    func(context.Context, R) (string, error)
+	refreshDelivery     func(R) (refreshCookieDelivery, error)
 }
 
 // JSONResponse declares a success status with a schema-checked JSON payload.

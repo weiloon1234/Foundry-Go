@@ -259,17 +259,44 @@ func normalizeHTTP(d *Document, types typeIndex) error {
 			if !slices.Contains([]foundryhttp.Method{foundryhttp.POST, foundryhttp.PUT, foundryhttp.PATCH, foundryhttp.DELETE}, op.Route.Method) || op.Body != nil && op.Body.MediaType != "application/json" && op.Body.MediaType != "application/x-www-form-urlencoded" || op.Response != nil && (op.Response.File != nil || op.Response.MediaType != "application/json") {
 				return invalid("idempotency has an incompatible transport")
 			}
-			for _, declaration := range []foundryhttp.ErrorDeclaration{foundryhttp.IdempotencyBadKey, foundryhttp.IdempotencyMismatch, foundryhttp.IdempotencyInProgress, foundryhttp.IdempotencyCapacity, foundryhttp.IdempotencyUnavailable} {
-				expected, _ := declaration.Description()
-				if !codes[expected.Code] {
-					return invalid("idempotency omits a declared outcome")
-				}
-				for _, actual := range d.Errors {
-					if actual.Code == expected.Code && actual != expected {
-						return invalid("idempotency outcome changed")
+			if op.ErrorPresentation == nil {
+				for _, declaration := range []foundryhttp.ErrorDeclaration{foundryhttp.IdempotencyBadKey, foundryhttp.IdempotencyMismatch, foundryhttp.IdempotencyInProgress, foundryhttp.IdempotencyCapacity, foundryhttp.IdempotencyUnavailable} {
+					expected, _ := declaration.Description()
+					if !codes[expected.Code] {
+						return invalid("idempotency omits a declared outcome")
+					}
+					for _, actual := range d.Errors {
+						if actual.Code == expected.Code && actual != expected {
+							return invalid("idempotency outcome changed")
+						}
 					}
 				}
 			}
+		}
+		if presentation := op.ErrorPresentation; presentation != nil {
+			for source := range presentation.Map {
+				if !codes[source] {
+					return invalid("strict operation omits a mapped source from errors")
+				}
+			}
+			var direct []foundryhttp.ErrorDefinition
+			for _, code := range op.Errors {
+				if _, source := presentation.Map[code]; !source {
+					direct = append(direct, errors[code])
+				}
+			}
+			// The normalizer requires a one-field object and its scalar.
+			// Supply those nodes from the already validated document graph.
+			root := types[presentation.Shape]
+			shape := contract.Schema{Root: presentation.Shape, Types: []contract.Type{root}}
+			if len(root.Properties) == 1 {
+				shape.Types = append(shape.Types, types[root.Properties[0].Type])
+			}
+			normalized, err := foundryhttp.NormalizeErrorPresentation(shape, presentation.Map, direct, errors, op.Idempotency != nil, op.Limits.Response, presentation.NoStore)
+			if err != nil {
+				return err
+			}
+			op.ErrorVariants = &normalized
 		}
 		slices.Sort(op.Errors)
 	}

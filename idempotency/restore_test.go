@@ -26,12 +26,21 @@ func storedTestOutcome(t testing.TB) (Operation[testInput, testOutput], idempote
 	body := []byte(`{"text":"private stored body"}`)
 	return op, idempotencystore.Record{Fingerprint: "fingerprint", ResultSchema: out.identity, Representation: body, ResultHash: digest("foundry.idempotency.result.v1", string(body)), CompletedAt: value.Of(now), ExpiresAt: value.Of(expires)}
 }
+func requireFailureSource[R any](t *testing.T, result Result[R], want Code) {
+	t.Helper()
+	if got, ok := result.FailureSource(); got != want || ok != (want != "") {
+		t.Fatalf("failure source = (%q, %t), want %q", got, ok, want)
+	}
+}
+
 func TestPersistedOutcomeCorruptionAndSchemaMismatch(t *testing.T) {
 	op, row := storedTestOutcome(t)
 	if result, err := op.restore(t.Context(), row, "fingerprint"); err != nil || !result.Replayed() {
 		t.Fatal(err)
 	}
-	if _, err := op.restore(t.Context(), row, "different"); !errors.Is(err, Mismatch) {
+	result, err := op.restore(t.Context(), row, "different")
+	requireFailureSource(t, result, Mismatch)
+	if !errors.Is(err, Mismatch) {
 		t.Fatal("different payload was restored", err)
 	}
 	// A changed result contract replays when the current codec still accepts
@@ -53,7 +62,9 @@ func TestPersistedOutcomeCorruptionAndSchemaMismatch(t *testing.T) {
 	}} {
 		changed := row
 		change(&changed)
-		if _, err := op.restore(t.Context(), changed, "fingerprint"); !errors.Is(err, Unavailable) {
+		result, err := op.restore(t.Context(), changed, "fingerprint")
+		requireFailureSource(t, result, Unavailable)
+		if !errors.Is(err, Unavailable) {
 			t.Fatal("invalid stored outcome replayed", err)
 		}
 	}

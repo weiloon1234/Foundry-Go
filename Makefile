@@ -54,7 +54,7 @@ for task_generate_dir in $(GENERATION_DIRS); do \
 done
 endef
 
-.PHONY: toolchain-check fmt fmt-check vet test race fixture-check generate generate-check gopls-install agent-smoke typescript-tools-check typescript-check datatable-contracts test-postgres test-redis benchmark-orm benchmark-typescript docs-check routes-check models-check release-tools-check deploy-tools-check security-check security-tools-check verify publish-client-contracts
+.PHONY: toolchain-check fmt fmt-check vet test race fixture-check generate generate-check gopls-install gopls-tools-check agent-smoke typescript-tools-check typescript-check datatable-contracts test-postgres test-redis benchmark-orm benchmark-typescript docs-check routes-check models-check release-tools-check deploy-tools-check security-check security-tools-check verify publish-client-contracts
 
 toolchain-check:
 	$(GO) version
@@ -105,8 +105,10 @@ gopls-install:
 	@mkdir -p bin
 	GOBIN="$(CURDIR)/bin" $(GO) install golang.org/x/tools/gopls@$$(cat tools/gopls.version)
 
-agent-smoke: generate-check
+gopls-tools-check:
 	@test -n "$$FOUNDRY_TEST_GOPLS" || { printf 'Set FOUNDRY_TEST_GOPLS to an existing approved gopls executable.\n'; exit 1; }
+
+agent-smoke: gopls-tools-check generate-check
 	$(GO) test -timeout=$(TEST_TIMEOUT) -count=1 -v ./internal/agent -run '^(TestRealGoplsConsumer|TestRealGoplsFieldBehaviorDocumentation|TestRealGoplsStoredFieldCapabilities)$$'
 
 test-redis:
@@ -168,7 +170,7 @@ benchmark-typescript:
 	$(GO) test -timeout=$(TEST_TIMEOUT) -run '^TestRenderPerformanceFixtures$$' -bench '^(BenchmarkRender|BenchmarkRenderModules|BenchmarkReceivedNaming|BenchmarkGenerateCheck)$$' -benchmem -benchtime=$(TYPESCRIPT_BENCH_TIME) -count=$(TYPESCRIPT_BENCH_COUNT) ./typescript
 
 verify: export FOUNDRY_TEST_TYPESCRIPT_REQUIRED := 1
-verify: toolchain-check typescript-tools-check fmt-check vet test fixture-check generate-check routes-check models-check docs-check release-tools-check deploy-tools-check
+verify: gopls-tools-check toolchain-check typescript-tools-check fmt-check vet test fixture-check generate-check routes-check models-check docs-check release-tools-check deploy-tools-check
 
 # Scans reuse installed tools and warm caches; no cold package measurement.
 SECURITY_OUTPUT ?= .cache/security-check

@@ -11,6 +11,13 @@ Each phase keeps its last runtime refusal across successes and reboots. Compare 
 `boot_id` and `failed_at` with the incident. A null `last_failure` means no readable
 runtime refusal is available. A dependency can prevent the opener from executing.
 
+A live invocation can refuse with `network_backend_alive` while an earlier closure
+is still current. The coordinator checks for live workloads before withdrawing ingress.
+`boot_nginx_unavailable` means it could not establish that nginx was loaded and active.
+`boot_observation_unavailable` means a required coordinator observation could not be made.
+On a quiescent boot the old closure is invalidated before withdrawal. The new closure
+becomes visible after path preparation and the final job check.
+
 Closure `current` means the recorded evidence covers the selected copies on this boot.
 `stale` means a scope or boot check failed, `missing` means the record is absent,
 `invalid` means the evidence is malformed or unsafe, and `unknown` means the check

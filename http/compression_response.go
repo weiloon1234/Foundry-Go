@@ -22,6 +22,7 @@ const (
 )
 
 type compressionResponse struct {
+	strict         *strictResponse
 	underlying     stdhttp.ResponseWriter
 	request        *stdhttp.Request
 	header         stdhttp.Header
@@ -32,22 +33,29 @@ type compressionResponse struct {
 	preferences    compressionPreferences
 	permits        *admission.Semaphore
 	pools          *compressionPools
-	acquired       bool
 	buffer         []byte
 	stream         compressionStream
 	releaseStream  func()
 	err            error
 	written        int64
 	declaredLength int64
+	acquired       bool
 	hijacked       bool
 	passthrough    bool
 }
+
+func (w *compressionResponse) responsePresentation() *strictResponse { return w.strict }
 
 // Header returns the wrapper's mutable response headers.
 func (w *compressionResponse) Header() stdhttp.Header { return w.header }
 
 // Unwrap exposes the wrapper's supported response-control operations.
-func (w *compressionResponse) Unwrap() stdhttp.ResponseWriter { return responseController{w} }
+func (w *compressionResponse) Unwrap() stdhttp.ResponseWriter {
+	if w.strict != nil {
+		return strictResponseController{responseController{w}, w.strict}
+	}
+	return responseController{w}
+}
 
 // WriteHeader records the first final status and header snapshot, forwarding
 // informational statuses and bypassing compression for bodyless responses.
@@ -68,6 +76,24 @@ func (w *compressionResponse) WriteHeader(status int) {
 	if text := w.final.Get("Content-Length"); text != "" {
 		if n, err := strconv.ParseInt(text, 10, 64); err == nil && n >= 0 {
 			w.declaredLength = n
+		}
+	}
+	if w.strict != nil {
+		if w.strict.noStore {
+			w.final.Set("Cache-Control", w.strict.cache)
+		}
+		if w.strict.failure {
+			// This is already the selected failure. Its JSON never negotiates.
+			w.mode = compressionIdentity
+			copyResponseHeaders(w.underlying.Header(), w.final)
+			w.underlying.WriteHeader(status)
+			return
+		}
+		if w.strict.credentials.pending() {
+			// Resolve identity (or a negotiation rejection) while the credential
+			// owner's context is live, before adding the secret to any header.
+			w.commit(false)
+			return
 		}
 	}
 	if bodylessCompressionStatus(status) || status == 101 {
@@ -186,7 +212,7 @@ func (w *compressionResponse) commit(compress bool) {
 	if w.status == 0 {
 		w.WriteHeader(200)
 	}
-	if w.status == stdhttp.StatusNotModified {
+	if w.status == stdhttp.StatusNotModified && (w.strict == nil || !w.strict.noStore) {
 		w.adjustUnwrittenRepresentation(stdhttp.StatusOK)
 	}
 	appendVary(w.final, "Accept-Encoding")

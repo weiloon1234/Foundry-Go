@@ -105,40 +105,43 @@ func (s *browserSessionState) operation(ctx context.Context, fn func(context.Con
 	return nil
 }
 
-// Called only after a typed handler and response preparation both succeed. No
-// native writer is wrapped or retained, and failed responses never see the secret.
-func publishBrowserSession(ctx context.Context, w stdhttp.ResponseWriter, status int) error {
-	s := browserState(ctx)
+// takeCookie seals session mutation at endpoint completion. A strict response
+// owns the returned value until representation negotiation chooses a final status.
+type sessionCookieDelivery struct {
+	owner    *browserSessionAdapter
+	header   string
+	deadline time.Time
+}
+
+func (s *browserSessionState) takeCookie() (sessionCookieDelivery, error) {
 	if s == nil {
-		return nil
+		return sessionCookieDelivery{}, nil
 	}
 	s.mu.Lock()
 	if s.sealed || s.busy {
 		s.sealed = true
 		s.cancel()
 		s.mu.Unlock()
-		return safeerror.NewFault(fault.Conflict, "session mutation did not finish before response")
+		return sessionCookieDelivery{}, safeerror.NewFault(fault.Conflict, "session mutation did not finish before response")
 	}
 	s.sealed = true
-	cookie, deadline := s.cookie, s.deadline
+	cookie := sessionCookieDelivery{owner: s.owner, header: s.cookie, deadline: s.deadline}
 	s.cookie = ""
 	s.mu.Unlock()
-	// Only a credential-bearing publication (a staged session cookie, rotation
-	// or clear) is withheld once the request context ended; an ordinary
-	// completed response is still delivered.
-	if cookie == "" || status < 200 || status >= 400 {
-		return nil
-	}
+	return cookie, nil
+}
+
+func (c sessionCookieDelivery) validate(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !deadline.IsZero() {
+	if !c.deadline.IsZero() {
 		err := callback.Isolated("HTTP session expiry", func() error {
-			now, err := s.owner.now()
+			now, err := c.owner.now()
 			if err != nil {
 				return err
 			}
-			if !now.Before(deadline) {
+			if !now.Before(c.deadline) {
 				return Unauthenticated.WithCause(nil)
 			}
 			return nil
@@ -147,9 +150,18 @@ func publishBrowserSession(ctx context.Context, w stdhttp.ResponseWriter, status
 			return err
 		}
 	}
-	if err := ctx.Err(); err != nil {
+	return ctx.Err()
+}
+
+// Ordinary endpoints publish immediately after preparation.
+func publishBrowserSession(ctx context.Context, w stdhttp.ResponseWriter, status int) error {
+	cookie, err := browserState(ctx).takeCookie()
+	if err != nil || cookie.header == "" || status < 200 || status >= 400 {
 		return err
 	}
-	w.Header().Add("Set-Cookie", cookie)
+	if err := cookie.validate(ctx); err != nil {
+		return err
+	}
+	w.Header().Add("Set-Cookie", cookie.header)
 	return nil
 }

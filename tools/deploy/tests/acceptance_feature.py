@@ -6,7 +6,7 @@ of that fixture's Linux artisan binary; no artifact network download is needed.
 The archive verification and publication remain production code paths.
 """
 from contextlib import ExitStack, closing, contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import argparse
 import copy
 import hashlib
@@ -28,10 +28,10 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from contracts import unit_selection_names
 import artifacts
-from contracts import DeployError, ReleaseDeclaration, digest, read_json
+from contracts import HOST_PATHS, DeployError, ReleaseDeclaration, digest, read_json, valid_timestamp
 from host import Host
 from topology import parse_topology, parse_profile
-from acceptance_support import LAUNCHER, action, guard, request, run
+from acceptance_support import LAUNCHER, action, guard, request, run, wait_for
 import acceptance_host as shared
 import acceptance_network as network
 import edge
@@ -301,6 +301,302 @@ def public_observation(host, topology, profile, *, inventory=None, opened=False)
         assert not listeners.ownership_findings(claims, observed,
             {"nginx": listeners.process_members(host, "nginx.service")}, edge_verified=True), "Public sockets must belong to nginx"
     peer_reachable(host, opened=opened)
+
+
+def manager_fields(unit, *names):
+    text = run(["systemctl", "show", "--all", "--no-pager", "--property=" + ",".join(names), unit]).stdout
+    fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+    assert set(names) <= fields.keys(), f"Manager omitted requested properties of {unit}"
+    return fields
+
+
+def assert_serving(host, entry, inventory):
+    domain = entry["profile"]["domain"]
+    import http.client
+    import socket
+    import ssl
+    with socket.create_connection(("127.0.0.1", 443), timeout=8) as raw:
+        with ssl.create_default_context().wrap_socket(raw, server_hostname=domain) as tls:
+            tls.sendall(f"GET /health/ready HTTP/1.1\r\nHost: {domain}\r\nConnection: close\r\n\r\n".encode("ascii"))
+            with http.client.HTTPResponse(tls) as response:
+                response.begin()
+                assert response.status == 200 and json.loads(response.read(1024)) == {"ready": True}, \
+                    "Domain-routed HTTPS readiness failed"
+    public_observation(host, inventory.topology, entry["profile"], inventory=inventory, opened=True)
+    claims = listeners.private_claims(inventory.profile.instance_id, inventory.resolution, inventory.topology)
+    sockets = listeners.observe_sockets(host)
+    for claim in claims:
+        if claim.role in ("http", "relay"):
+            owned = listeners.process_members(host, inventory.units[claim.identity])
+            assert any(listeners.matches(claim, sock.socket) and owned.intersection(sock.pids) for sock in sockets), \
+                "Selected backend socket lost its workload owner"
+
+
+def serving_snapshot(host, entry, inventory):
+    import admission
+    instance = inventory.profile.instance_id
+    store = admission.AdmissionStore(host, instance)
+    network_dir = host.paths.state / "network"
+    routes = host.paths.p(edge.RUNTIME) / instance
+    files = (store.durable / "selection.json", store.runtime / "boot.json", listeners.feature_site(host, entry),
+             network_dir / instance / "withdrawal.json", network_dir / instance / "references.json",
+             network_dir / "nginx-references.json", *routes.iterdir())
+    assert (routes / "http-open.conf") in files and any(path.name.startswith("stream-") for path in files)
+    state = {str(path): path.read_bytes() for path in files}
+    for binary in ("iptables", "ip6tables"):
+        state[binary] = run([binary, "-w", "5", "-S", firewall.chain_name(instance)]).stdout
+    for unit in inventory.units.values():
+        values = manager_fields(unit, "MainPID", "InvocationID")
+        assert int(values["MainPID"]) > 0 and len(values["InvocationID"]) == 32
+        state[unit] = values
+    return state
+
+
+def phase_identity(unit):
+    return manager_fields(unit, "InvocationID", "ExecMainStartTimestampMonotonic", "ExecMainExitTimestampMonotonic")
+
+
+def boot_refusal(invocation):
+    import re
+    assert re.fullmatch(r"[a-f0-9]{32}", invocation)
+    run(["journalctl", "--sync"])
+    lines = run(["journalctl", "--no-pager", "-o", "cat", "_SYSTEMD_INVOCATION_ID=" + invocation]).stdout.splitlines()
+    return next((line for line in lines if re.fullmatch(r"feature_runtime_refused: boot: [a-z0-9_]+", line)), None)
+
+
+def nginx_restart_while_serving(host, entry, inventory, *, coordinator_active):
+    import feature_network
+    boot, opener = services.admission_units(inventory.profile.instance_id)
+    shared_unit = feature_network.BOOT_UNIT
+    disk, loaded = services.unit_generations(host, entry)
+    for unit in (boot, opener):
+        graph = manager_fields(unit, "Wants", "Requires", "After", "PartOf", "UnitFileState")
+        assert graph["UnitFileState"] == "enabled" and disk[unit] == loaded[unit]
+        assert "nginx.service" not in (graph["Requires"] + " " + graph["PartOf"]).split()
+        if unit == boot:
+            assert all("nginx.service" in graph[key].split() for key in ("Wants", "After"))
+        else:
+            assert boot in graph["Requires"].split() and {boot, *inventory.units.values()} <= set(graph["After"].split())
+    if not coordinator_active:
+        # Model installing the nginx drop-in on an already serving host. Only this fixture setup
+        # suppresses stop propagation. Both measured restarts use the normal manager transaction.
+        run(["systemctl", "--job-mode=ignore-dependencies", "stop", shared_unit])
+    expected = ("active", "exited") if coordinator_active else ("inactive", "dead")
+    for unit in (shared_unit, boot):
+        fields = manager_fields(unit, "ActiveState", "SubState")
+        assert (fields["ActiveState"], fields["SubState"]) == expected, (unit, fields)
+    assert_serving(host, entry, inventory)
+    before = serving_snapshot(host, entry, inventory)
+    phases = [phase_identity(unit) for unit in (boot, opener)]
+    master = manager_fields("nginx.service", "MainPID", "InvocationID")
+    run(["systemctl", "restart", "nginx.service"])
+    assert manager_fields("nginx.service", "MainPID", "InvocationID") != master
+    assert manager_fields(shared_unit, "SubState")["SubState"] == "exited"
+    assert_serving(host, entry, inventory)
+    assert before == serving_snapshot(host, entry, inventory), "nginx restart changed serving state"
+    assert phases == [phase_identity(unit) for unit in (boot, opener)], "nginx restart invoked instance admission"
+    if coordinator_active:
+        workers = edge._worker_identities(host)
+        assert run(["systemctl", "restart", boot], check=False).returncode != 0, "A live boot must refuse"
+        attempted = phase_identity(boot)
+        assert attempted["ExecMainStartTimestampMonotonic"] != phases[0]["ExecMainStartTimestampMonotonic"]
+        assert attempted["InvocationID"] != phases[0]["InvocationID"]
+        assert boot_refusal(attempted["InvocationID"]) == "feature_runtime_refused: boot: network_backend_alive"
+        assert phase_identity(opener) == phases[1], "Direct boot restart invoked the opener"
+        assert_serving(host, entry, inventory)
+        assert before == serving_snapshot(host, entry, inventory), "Refused coordinator changed serving state"
+        assert workers == edge._worker_identities(host), "Refused coordinator reloaded nginx"
+    print("PASS nginx restart preserved feature traffic and state; coordinator initially " + expected[0], flush=True)
+
+
+def cold_job_controls(host, entry, inventory, store, boot):
+    """Real runnable and independently blocked start jobs must preserve the old closure."""
+    unit = inventory.units[inventory.identity("relay")]
+    fragment = Path(manager_fields(unit, "FragmentPath")["FragmentPath"])
+    original = fragment.read_bytes()
+    blocker = "foundry-acceptance-delay-" + uuid.uuid4().hex + ".service"
+    barrier = Path("/run/systemd/system", blocker)
+    service = "[Service]\nType=oneshot\nExecStart=/usr/bin/sleep 90\nSuccessExitStatus=SIGTERM\n"
+    network_dir = host.paths.state / "network"
+    files = (store.runtime / "boot.json", store.durable / "selection.json", listeners.feature_site(host, entry),
+             network_dir / store.instance_id / "withdrawal.json", edge._reference_path(host, store.instance_id),
+             network_dir / "nginx-references.json")
+    def snapshot():
+        return ({p: p.read_bytes() for p in files},
+                {p: p.read_bytes() for p in (host.paths.p(edge.RUNTIME) / store.instance_id).iterdir()},
+                [run([tool, "-w", "5", "-S", firewall.chain_name(store.instance_id)]).stdout
+                 for tool in ("iptables", "ip6tables")], edge._worker_identities(host))
+    run(["systemctl", "stop", boot])
+    with barrier.open("x") as stream:
+        stream.write(service)
+    try:
+        for state in ("running", "waiting"):
+            ordering = "[Unit]\nRequires=" + blocker + "\nAfter=" + blocker + "\n" if state == "waiting" else ""
+            fragment.write_text(ordering + service)
+            run(["systemctl", "daemon-reload"])
+            run(["systemctl", "reset-failed", unit])
+            prior = manager_fields(unit, "ActiveState", "SubState", "After", "Job")
+            assert prior["ActiveState"] == "inactive" and prior["Job"] in ("", "0"), prior
+            if state == "waiting":
+                assert blocker in prior["After"].split(), prior
+            run(["systemctl", "start", "--no-block", unit])
+            def observed():
+                fields = manager_fields(unit, "Job", "After", "ActiveState", "MainPID", "ControlPID")
+                rows = run(["systemctl", "list-jobs", "--full", "--no-pager", "--no-legend", unit]).stdout.splitlines()
+                return fields if [fields["Job"], unit, "start", state] in [r.split() for r in rows] else None
+            fields = wait_for(observed, "Missing negative-control " + state + " start", timeout=15)
+            assert boot not in fields["After"].split(), fields
+            if state == "waiting":
+                assert blocker in fields["After"].split() and fields["ActiveState"] == "inactive", fields
+                assert fields["MainPID"] == fields["ControlPID"] == "0", fields
+            before = snapshot()
+            prior_phase = phase_identity(boot)
+            assert run(["systemctl", "start", boot], check=False).returncode != 0
+            attempted = phase_identity(boot)
+            assert attempted["ExecMainStartTimestampMonotonic"] != prior_phase["ExecMainStartTimestampMonotonic"]
+            assert attempted["InvocationID"] != prior_phase["InvocationID"]
+            assert manager_fields(unit, "Job")["Job"] == fields["Job"], "Negative control job disappeared"
+            assert boot_refusal(attempted["InvocationID"]) == "feature_runtime_refused: boot: network_backend_alive"
+            assert snapshot() == before, "Cold negative control changed protected state"
+            print("PASS cold negative control", unit, fields["Job"], "start", state, flush=True)
+            run(["systemctl", "stop", unit, blocker])
+    finally:
+        run(["systemctl", "stop", unit, blocker], check=False)
+        fragment.write_bytes(original)
+        run(["systemctl", "reset-failed", boot], check=False)
+        barrier.unlink()
+        run(["systemctl", "daemon-reload"])
+
+
+def cold_transaction(host, entry, inventory, *, held=None):
+    import admission
+    import feature_lifecycle
+    import feature_network
+    import shared_directories
+    from contracts import ClosureEvidence, ClosureStage, atomic_json
+    instance = inventory.profile.instance_id
+    store = admission.AdmissionStore(host, instance)
+    boot, opener = services.admission_units(instance)
+    enabled = [inventory.units[name] for name in services.enabled_units(host, inventory.units)]
+    assert set(enabled) == set(inventory.units.values())
+    feature_lifecycle.stop_units(host, inventory)
+    run(["systemctl", "restart", boot])
+    if held:
+        from feature_maintenance import marker_path
+        marker = host.paths.p(marker_path(held))
+        marker_bytes = marker.read_bytes()
+    prior_closure = admission.read_owned(host, store.runtime / "boot.json", ClosureEvidence.parse)
+    run(["systemctl", "stop", opener, boot, feature_network.BOOT_UNIT])
+    public_chains = listeners.public_claims(inventory.profile)
+    assert firewall.observe(host, instance, public_chains, bindings=inventory.profile.listeners).closed
+    shared_directories.discard(host, inventory.topology, instance, entry["allocations"]["uid"], entry["allocations"]["gid"])
+    # Only this instance is registered on the disposable host. Retire its /run trees after unmounting.
+    # Reset boot-scoped network evidence while keeping the durable selection, journals and unit files.
+    assert set(host.read_registry()["instances"]) == {instance}
+    import tempfile
+    previous = Path(tempfile.mkdtemp(prefix="foundry-acceptance-cold-", dir="/run"))
+    for index, path in enumerate((store.runtime, host.paths.p(admission.RUNTIME_PINS) / instance,
+                 host.paths.p("/run/foundry/services") / instance, host.paths.p(edge.RUNTIME) / instance)):
+        if path.exists():
+            path.rename(previous / str(index))
+    previous_boot = str(uuid.uuid4())
+    for path in (host.paths.state / "network" / instance / "withdrawal.json", edge._reference_path(host, instance),
+                 host.paths.state / "network/nginx-references.json"):
+        atomic_json(path, {**read_json(path), "boot_id": previous_boot}, mode=0o600)
+    assert not (store.runtime / "boot.json").exists()
+    target = "foundry-acceptance-" + uuid.uuid4().hex + ".target"
+    path = Path("/run/systemd/system", target)
+    with path.open("x") as stream:
+        stream.write("[Unit]\nDescription=Feature cold boot acceptance\nRequires=" + " ".join((boot, *enabled, opener)) + "\n")
+    try:
+        run(["systemctl", "daemon-reload"])
+        prior_open = phase_identity(opener)["ExecMainStartTimestampMonotonic"]
+        print("COLD manager:", run(["systemctl", "--version"]).stdout.splitlines()[0], flush=True)
+        with host.lock("host"):
+            run(["systemctl", "start", "--no-block", target])
+            def boot_started():
+                fields = manager_fields(boot, "ActiveState", "MainPID", "ControlPID", "InvocationID", "Job", "Before")
+                return fields if fields["ActiveState"] == "activating" and max(int(fields[p]) for p in ("MainPID", "ControlPID")) else None
+            phase = wait_for(boot_started, "Coordinator never started in the cold transaction", timeout=45)
+            jobs = run(["systemctl", "list-jobs", "--full", "--no-pager", "--no-legend"]).stdout.splitlines()
+            typed = [row for row in services._manager_jobs(host) if row[1] in {boot, *enabled}]
+            print("COLD manager ListJobs:", json.dumps(typed), flush=True)
+            observations = {}
+            for unit in enabled:
+                fields = manager_fields(unit, "Job", "ActiveState", "After", "ControlGroup", "MainPID", "ControlPID")
+                fields["after_coordinator"] = boot in fields.pop("After").split()
+                fields["job_rows"] = [line.split() for line in jobs if line.split()[1:2] == [unit]]
+                group = fields["ControlGroup"]
+                fields["cgroup_pids"] = sorted({pid for proc in (Path("/sys/fs/cgroup" + group).rglob("cgroup.procs") if group else ())
+                                               for pid in proc.read_text().split()})
+                observations[unit] = fields
+            print("COLD coordinator while held:", phase, flush=True)
+            print("COLD workload jobs while coordinator held:", json.dumps(observations, sort_keys=True), flush=True)
+        wait_for(lambda: manager_fields(target, "Job")["Job"] in ("", "0"), "Cold transaction did not settle", timeout=180)
+        result = manager_fields(boot, "Result", "ActiveState", "SubState")
+        refusal = boot_refusal(phase["InvocationID"])
+        closure_path = store.runtime / "boot.json"
+        outcomes = {unit: manager_fields(unit, "ActiveState", "InvocationID") for unit in enabled}
+        print("COLD transaction outcome:", json.dumps({"coordinator": result, "refusal": refusal,
+              "closure": closure_path.is_file(), "workloads": outcomes, "opener": manager_fields(opener, "Result")}),
+              flush=True)
+        assert all(row["Job"].isdecimal() and int(row["Job"]) > 0 and
+                   row["job_rows"] == [[row["Job"], unit, "start", "waiting"]] and row["after_coordinator"]
+                   and unit in phase["Before"].split() and row["ActiveState"] == "inactive" and row["MainPID"] == row["ControlPID"] == "0"
+                   and not row["cgroup_pids"] for unit, row in observations.items()), "Incomplete cold start job evidence"
+        assert result["SubState"] == "exited" and result["Result"] == "success" and not refusal, "Cold coordinator failed"
+        assert manager_fields(target, "ActiveState")["ActiveState"] == "active"
+        assert manager_fields(opener, "Result")["Result"] == "success"
+        assert int(phase_identity(opener)["ExecMainStartTimestampMonotonic"]) > int(prior_open or "0")
+        closure = admission.read_owned(host, closure_path, ClosureEvidence.parse)
+        assert closure.id != prior_closure.id and closure.operation_id == prior_closure.operation_id
+        assert closure.stage is ClosureStage.APPLICATION_CLOSED and closure.boot_id == admission.boot_id(host)
+        assert closure.candidate_resolution_id == inventory.resolution.id and set(closure.units) == set(inventory.units)
+        for identity, unit in inventory.units.items():
+            if identity == held:
+                condition = manager_fields(unit, "ConditionResult", "ActiveState", "MainPID")
+                assert condition == {"ConditionResult": "no", "ActiveState": "inactive", "MainPID": "0"}, condition
+                assert not list((store.runtime / "admitted" / identity.record_key).glob("*.json"))
+                assert marker.read_bytes() == marker_bytes
+                continue
+            assert outcomes[unit]["ActiveState"] == "active", outcomes[unit]
+            receipt = store.runtime / "admitted" / identity.record_key / (outcomes[unit]["InvocationID"] + ".json")
+            assert admission.read_owned(host, receipt, lambda value: value)["unit"] == asdict(identity)
+        assert_serving(host, entry, inventory)
+        if held:
+            print("PASS mixed-maintenance cold transaction preserved hold", held.record_key,
+                  "and admitted the continuing copies with public ingress", flush=True)
+        else:
+            print("PASS cold transaction published closure, admitted every enabled copy and opened public ingress", flush=True)
+    finally:
+        path.unlink()
+        run(["systemctl", "daemon-reload"])
+
+
+@contextmanager
+def single_copy_hold(host, entry, inventory, held):
+    """Seed the persistent single-copy hold on this disposable fixture without pausing the application."""
+    import admission
+    import feature_maintenance
+    from contracts import record_document
+    store = admission.AdmissionStore(host, held.instance_id)
+    marker = host.paths.p(feature_maintenance.marker_path(held))
+    def publish(selection):
+        store._write(store.durable / "selection.json", selection)
+        registry = host.read_registry()
+        entry["deployment_selection"] = record_document(selection)
+        host.journal(registry, entry)
+    with host.lock("host"), host.lock(held.instance_id), store._lock():
+        original, _ = store._selection()
+        assert not original.maintenance_holds and not marker.exists()
+        feature_maintenance.publish_markers(host, inventory, {held})
+        publish(replace(original, maintenance_holds=(held.record_key,)))
+    try:
+        yield
+    finally:
+        with host.lock("host"), host.lock(held.instance_id), store._lock():
+            publish(original)
+            marker.unlink()
 
 
 def assert_listener_report(result, entry):
@@ -938,6 +1234,7 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
             assert Path(old["state"], "identity.json").read_bytes() == old["marker"], "Shrink deleted persistent copy data"
         private_paths = check_copy_consumers(host, entry, inventory, previous_paths=private_paths)
         previous = current
+        return result
 
     for count in (4, 2):
         if count == 2:
@@ -976,7 +1273,7 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
     # original archive profile to the following recovery phase.
     resize(2)
     retained_enablement = removed_enablement(host, entry)
-    resize(original_count)
+    last_deploy = resize(original_count)
     assert profile == original_profile, "Copies scenario did not restore the original archive profile"
     assert set(inventory.copies(COPIES_ROLE)) <= set(services.enabled_units(host, inventory.units))
     assert removed_enablement(host, entry) == retained_enablement, "Regrowth consumed removed-copy enablement history"
@@ -985,7 +1282,47 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
             "Regrowth replaced retained copy state"
     assert all(Path(private_paths[name]).read_bytes() == value for name, value in original_secrets.items()), \
         "Regrowth replaced a retained copy secret"
-    return profile, inventory, entry
+    return profile, inventory, entry, last_deploy
+
+
+def boot_report_instance(document, instance):
+    return next(item["boot_admission"] for project in document["projects"] for item in project["instances"]
+                if item["instance_id"] == instance)
+
+
+def assert_refusal_reports(host, project, profile, root_report):
+    import admission
+    instance = profile["instance_id"]
+    status = json.loads(run([LAUNCHER, "status"], input=json.dumps(request(project, profile))).stdout)
+    public = json.loads(run(["runuser", "-u", "nobody", "--", HOST_PATHS["report"]]).stdout)
+    failure = status["boot_admission"]["boot"]["last_failure"]
+    assert failure.keys() == {"error_code", "failed_at", "boot_id"}
+    assert failure["error_code"] == "network_backend_alive" and failure["boot_id"] == admission.boot_id(host)
+    assert valid_timestamp(failure["failed_at"])
+    finding = {"code": "boot_coordinator_failed", "instance_id": instance}
+    for document, observation in ((status, status["boot_admission"]), (root_report, boot_report_instance(root_report, instance)),
+                                  (public, boot_report_instance(public, instance))):
+        assert observation["boot"] == {"active_state": "failed", "result": "exit-code", "last_failure": failure}
+        assert finding in document["problems"]
+    print("PASS live boot refusal attributed by status, root report and unprivileged report", flush=True)
+    return failure
+
+
+def assert_degraded_deploy(result, instance):
+    assert result["ok"] is True and result["status"] == "degraded"
+    assert {"code": "boot_coordinator_failed", "instance_id": instance} in result["problems"]
+    print("PASS reviewed deploy committed over a failed coordinator with degraded health", flush=True)
+
+
+def assert_cold_admission_reports(project, profile, failure):
+    instance = profile["instance_id"]
+    status = json.loads(run([LAUNCHER, "status"], input=json.dumps(request(project, profile))).stdout)
+    reported = json.loads(run([HOST_PATHS["report"]]).stdout)
+    for document, observation in ((status, status["boot_admission"]), (reported, boot_report_instance(reported, instance))):
+        assert observation["boot"] == {"active_state": "active", "result": "success", "last_failure": failure}
+        assert observation["closure"]["state"] == "current"
+        assert {"code": "boot_coordinator_failed", "instance_id": instance} not in document.get("problems", [])
+    print("PASS cold transaction cleared the active boot problem and retained the last refusal", flush=True)
 
 
 def main():
@@ -1045,6 +1382,7 @@ def main():
         reported = json.loads(run([LAUNCHER, "report"], input=json.dumps(request(project, profile))).stdout)
         assert_listener_report(reported, entry)
         assert_shared_files(host, inventory, entry, reported)
+        nginx_restart_while_serving(host, entry, inventory, coordinator_active=False)
         first = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
         import admission
         real_before = len(list((admission.AdmissionStore(host, profile["instance_id"]).durable / "operations").iterdir()))
@@ -1064,6 +1402,7 @@ def main():
         assert_unix_binding(host, inventory, entry)
         reported = json.loads(run([LAUNCHER, "report"], input=json.dumps(request(project, profile))).stdout)
         assert_shared_files(host, inventory, entry, reported)
+        assert boot_report_instance(reported, profile["instance_id"])["boot"]["last_failure"] is None
         assert Path(endpoint.path).stat().st_ino != old_inode, "Restart did not replace the stale provider socket"
         public_observation(host, topology, profile, inventory=inventory, opened=True)
         assert_bounded_start_records(host, project, profile, inventory)
@@ -1077,13 +1416,16 @@ def main():
         cache = Path(inventory.specs[inventory.identity("http")].bindings.shared_directories[0].path)
         cache.parent.rmdir()
         feature_network.prepare_boot(host)
-        feature_lifecycle.boot(host, entry, inventory)
+        boot, opener = services.admission_units(inventory.profile.instance_id)
+        run(["systemctl", "start", boot])
         assert cache.is_mount(), "Boot did not prepare the cache before unit startup"
         for name in inventory.start_order(services.enabled_units(host, inventory.units)):
             host.run(["systemctl", "start", inventory.units[name]])
-        feature_lifecycle.open_boot(host, entry, inventory)
+        run(["systemctl", "start", opener])
+        nginx_restart_while_serving(host, entry, inventory, coordinator_active=True)
         reported = json.loads(run([LAUNCHER, "report"], input=json.dumps(request(project, profile))).stdout)
         assert_shared_files(host, inventory, entry, reported)
+        failure = assert_refusal_reports(host, project, profile, reported)
         public_observation(host, topology, profile, inventory=inventory, opened=True)
         second = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
         for operation in ("down", "up"):
@@ -1094,7 +1436,8 @@ def main():
                 assert active == ("inactive" if operation == "down" and identity.role == COPIES_ROLE else "active")
             assert run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout == second
         public_observation(host, topology, profile, inventory=inventory, opened=True)
-        profile, inventory, entry = numbered_count_changes(host, project, profile, inventory, entry, args.archive)
+        profile, inventory, entry, last_deploy = numbered_count_changes(host, project, profile, inventory, entry, args.archive)
+        assert_degraded_deploy(last_deploy, profile["instance_id"])
         launches, intents, unfinished, generation = runtime_seed[:4]
         store = admission.AdmissionStore(host, profile["instance_id"])
         remaining = store.runtime_resolutions(entry).launches
@@ -1125,6 +1468,15 @@ def main():
             held = [path.name for path in admitted.iterdir() if re.fullmatch(r"[a-f0-9]{32}\.json", path.name)]
             assert len(held) <= 2, (identity.record_key, held)
         public_observation(host, topology, profile, inventory=inventory, opened=True)
+        cold_transaction(host, entry, inventory)
+        assert_cold_admission_reports(project, profile, failure)
+        held = inventory.identity(COPIES_ROLE, 1)
+        feature_lifecycle.stop_units(host, inventory, {held})
+        with single_copy_hold(host, entry, inventory, held):
+            cold_transaction(host, entry, inventory, held=held)
+        feature_lifecycle.stop_units(host, inventory)
+        run(["systemctl", "restart", boot])
+        cold_job_controls(host, entry, inventory, store, boot)
         assert action("stop", request(project, profile, operation_id=str(uuid.uuid4())))["status"] == "stopped"
         assert not services.enabled_units(host, inventory.units)
         public_observation(host, topology, profile)

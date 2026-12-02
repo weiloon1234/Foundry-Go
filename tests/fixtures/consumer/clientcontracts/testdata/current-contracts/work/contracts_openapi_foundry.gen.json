@@ -1,0 +1,6221 @@
+{
+  "components": {
+    "schemas": {
+      "Bool": {
+        "title": "bool",
+        "type": "boolean",
+        "x-foundry-type-id": "bool"
+      },
+      "ErrorCode": {
+        "title": "github.com/weiloon1234/Foundry-Go/http.ErrorCode",
+        "type": "string",
+        "x-foundry-type-id": "github.com/weiloon1234/Foundry-Go/http.ErrorCode"
+      },
+      "ErrorResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "error_code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          },
+          "issues": {
+            "$ref": "#/components/schemas/List_Issue"
+          },
+          "issues_truncated": {
+            "$ref": "#/components/schemas/Bool"
+          },
+          "message": {
+            "$ref": "#/components/schemas/String"
+          },
+          "request_id": {
+            "$ref": "#/components/schemas/RequestID"
+          },
+          "status": {
+            "$ref": "#/components/schemas/Int"
+          }
+        },
+        "required": [
+          "error_code",
+          "message",
+          "status"
+        ],
+        "title": "github.com/weiloon1234/Foundry-Go/http.ErrorResponse",
+        "type": "object",
+        "x-foundry-type-id": "github.com/weiloon1234/Foundry-Go/http.ErrorResponse"
+      },
+      "Int": {
+        "format": "int64",
+        "maximum": 9223372036854775807,
+        "minimum": -9223372036854775808,
+        "title": "int",
+        "type": "integer",
+        "x-foundry-integer-bits": 64,
+        "x-foundry-integer-signed": true,
+        "x-foundry-type-id": "int"
+      },
+      "Issue": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/IssueCode"
+          },
+          "label": {
+            "$ref": "#/components/schemas/String"
+          },
+          "label_key": {
+            "$ref": "#/components/schemas/MessageKey"
+          },
+          "message": {
+            "$ref": "#/components/schemas/String"
+          },
+          "path": {
+            "$ref": "#/components/schemas/String"
+          }
+        },
+        "required": [
+          "code",
+          "path"
+        ],
+        "title": "github.com/weiloon1234/Foundry-Go/contract.Issue",
+        "type": "object",
+        "x-foundry-type-id": "github.com/weiloon1234/Foundry-Go/contract.Issue"
+      },
+      "IssueCode": {
+        "title": "github.com/weiloon1234/Foundry-Go/contract.IssueCode",
+        "type": "string",
+        "x-foundry-type-id": "github.com/weiloon1234/Foundry-Go/contract.IssueCode"
+      },
+      "List_Issue": {
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "[]contract.Issue",
+        "x-foundry-type-id": "[]contract.Issue"
+      },
+      "MessageKey": {
+        "title": "github.com/weiloon1234/Foundry-Go/i18n.MessageKey",
+        "type": "string",
+        "x-foundry-type-id": "github.com/weiloon1234/Foundry-Go/i18n.MessageKey"
+      },
+      "QueueFailure": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/ErrorCode"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "foundry.test/consumer/clientcontracts.QueueFailure",
+        "type": "object",
+        "x-foundry-type-id": "foundry.test/consumer/clientcontracts.QueueFailure"
+      },
+      "QueueStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "ready": {
+            "$ref": "#/components/schemas/Bool"
+          }
+        },
+        "required": [
+          "ready"
+        ],
+        "title": "foundry.test/consumer/clientcontracts.QueueStatus",
+        "type": "object",
+        "x-foundry-type-id": "foundry.test/consumer/clientcontracts.QueueStatus"
+      },
+      "RequestID": {
+        "title": "github.com/weiloon1234/Foundry-Go/attribution.RequestID",
+        "type": "string",
+        "x-foundry-type-id": "github.com/weiloon1234/Foundry-Go/attribution.RequestID"
+      },
+      "ServiceFailure": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "foundry.test/consumer/clientcontracts.ServiceFailure",
+        "type": "object",
+        "x-foundry-type-id": "foundry.test/consumer/clientcontracts.ServiceFailure"
+      },
+      "String": {
+        "title": "string",
+        "type": "string",
+        "x-foundry-type-id": "string"
+      }
+    }
+  },
+  "info": {
+    "title": "Consumer",
+    "version": "1"
+  },
+  "openapi": "3.1.1",
+  "paths": {
+    "/api/work/v1/applications": {
+      "post": {
+        "operationId": "work.applications.submit",
+        "parameters": [
+          {
+            "description": "One ASCII field value, with interior HTAB allowed and no outer whitespace. Duplicate field lines are rejected. Declared name and value bytes count toward the operation's header limits.",
+            "explode": false,
+            "in": "header",
+            "name": "X-Work-Invitation",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/String"
+            },
+            "style": "simple",
+            "x-foundry-url-syntax": "text"
+          },
+          {
+            "description": "One ASCII field value, with interior HTAB allowed and no outer whitespace. Duplicate field lines are rejected. Declared name and value bytes count toward the operation's header limits.",
+            "explode": false,
+            "in": "header",
+            "name": "X-Work-Purpose",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/String"
+            },
+            "style": "simple",
+            "x-foundry-url-syntax": "text"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/String"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueStatus"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "bad_request"
+                          ]
+                        },
+                        "status": {
+                          "const": 400
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "bad_request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "invitation_invalid",
+                            "invitation_required",
+                            "unauthenticated"
+                          ]
+                        },
+                        "status": {
+                          "const": 401
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "invitation_invalid, invitation_required, unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "forbidden",
+                            "mfa_required",
+                            "purpose_unavailable"
+                          ]
+                        },
+                        "status": {
+                          "const": 403
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "forbidden, mfa_required, purpose_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "not_found"
+                          ]
+                        },
+                        "status": {
+                          "const": 404
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "method_not_allowed"
+                          ]
+                        },
+                        "status": {
+                          "const": 405
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "method_not_allowed"
+          },
+          "406": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "not_acceptable"
+                          ]
+                        },
+                        "status": {
+                          "const": 406
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "not_acceptable"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "request_timeout"
+                          ]
+                        },
+                        "status": {
+                          "const": 408
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "request_timeout"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "application_exists",
+                            "conflict",
+                            "reservation_unknown"
+                          ]
+                        },
+                        "status": {
+                          "const": 409
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "application_exists, conflict, reservation_unknown"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "precondition_failed"
+                          ]
+                        },
+                        "status": {
+                          "const": 412
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "precondition_failed"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "payload_too_large"
+                          ]
+                        },
+                        "status": {
+                          "const": 413
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "unsupported_media_type"
+                          ]
+                        },
+                        "status": {
+                          "const": 415
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "unsupported_media_type"
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "range_not_satisfiable"
+                          ]
+                        },
+                        "status": {
+                          "const": 416
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "range_not_satisfiable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "name_invalid",
+                            "name_too_long",
+                            "validation_failed"
+                          ]
+                        },
+                        "status": {
+                          "const": 422
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "name_invalid, name_too_long, validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "rate_limited"
+                          ]
+                        },
+                        "status": {
+                          "const": 429
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "rate_limited"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "internal_error"
+                          ]
+                        },
+                        "status": {
+                          "const": 500
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "unavailable"
+                          ]
+                        },
+                        "status": {
+                          "const": 503
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "unavailable"
+          }
+        },
+        "x-foundry-access": "public",
+        "x-foundry-client-name": "workApplicationsSubmit",
+        "x-foundry-limits": {
+          "Multipart": {
+            "Bytes": 2097152,
+            "FileBytes": 2097152,
+            "Parts": 128,
+            "Files": 16,
+            "Readers": 16,
+            "HeaderBytes": 32768,
+            "FieldBytes": 65536,
+            "FieldsBytes": 262144,
+            "Issues": 16
+          },
+          "Files": {
+            "Bytes": 1073741824,
+            "Ranges": 16,
+            "RangeBytes": 4096
+          },
+          "Query": {
+            "Bytes": 16384,
+            "Pairs": 128,
+            "Issues": 16
+          },
+          "Headers": {
+            "FieldBytes": 8192,
+            "Bytes": 16384,
+            "Fields": 32,
+            "Values": 64,
+            "Issues": 16
+          },
+          "Form": {
+            "Bytes": 2097152,
+            "Pairs": 1024,
+            "Issues": 16
+          },
+          "Body": {
+            "Bytes": 2097152,
+            "Depth": 32,
+            "Nodes": 65536,
+            "Steps": 262144,
+            "Issues": 16
+          },
+          "Response": {
+            "Bytes": 33554432,
+            "Depth": 32,
+            "Nodes": 1048576,
+            "Steps": 4194304,
+            "Issues": 16
+          },
+          "Validation": {
+            "Checks": 65536,
+            "Issues": 32,
+            "Depth": 32,
+            "ValueBytes": 1048576
+          },
+          "Raw": {
+            "Bytes": 2097152
+          }
+        },
+        "x-foundry-validation": {
+          "kind": "all",
+          "children": [
+            {
+              "kind": "field",
+              "field": "body",
+              "children": [
+                {
+                  "kind": "all",
+                  "children": [
+                    {
+                      "kind": "rule",
+                      "spec": {
+                        "id": "foundry.non_blank",
+                        "message": "This field must not be blank.",
+                        "translation": {
+                          "definition": {
+                            "key": "validation.non_blank",
+                            "parameters": [
+                              {
+                                "name": "attribute",
+                                "kind": "text"
+                              }
+                            ]
+                          },
+                          "arguments": [
+                            {
+                              "name": "attribute",
+                              "kind": "text",
+                              "value": "This field"
+                            }
+                          ],
+                          "fallback": {
+                            "other": "{{attribute}} must not be blank."
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "/api/work/v1/applications/start": {
+      "post": {
+        "operationId": "work.applications.start",
+        "parameters": [
+          {
+            "description": "One ASCII field value, with interior HTAB allowed and no outer whitespace. Duplicate field lines are rejected. Declared name and value bytes count toward the operation's header limits.",
+            "explode": false,
+            "in": "header",
+            "name": "X-Work-Invitation",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/String"
+            },
+            "style": "simple",
+            "x-foundry-url-syntax": "text"
+          },
+          {
+            "description": "One ASCII field value, with interior HTAB allowed and no outer whitespace. Duplicate field lines are rejected. Declared name and value bytes count toward the operation's header limits.",
+            "explode": false,
+            "in": "header",
+            "name": "X-Work-Purpose",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/String"
+            },
+            "style": "simple",
+            "x-foundry-url-syntax": "text"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/String"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueStatus"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "bad_request"
+                          ]
+                        },
+                        "status": {
+                          "const": 400
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "bad_request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "invitation_invalid",
+                            "invitation_required",
+                            "unauthenticated"
+                          ]
+                        },
+                        "status": {
+                          "const": 401
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "invitation_invalid, invitation_required, unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "forbidden",
+                            "mfa_required",
+                            "purpose_unavailable"
+                          ]
+                        },
+                        "status": {
+                          "const": 403
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "forbidden, mfa_required, purpose_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "not_found"
+                          ]
+                        },
+                        "status": {
+                          "const": 404
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "method_not_allowed"
+                          ]
+                        },
+                        "status": {
+                          "const": 405
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "method_not_allowed"
+          },
+          "406": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "not_acceptable"
+                          ]
+                        },
+                        "status": {
+                          "const": 406
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "not_acceptable"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "request_timeout"
+                          ]
+                        },
+                        "status": {
+                          "const": 408
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "request_timeout"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "application_exists",
+                            "conflict"
+                          ]
+                        },
+                        "status": {
+                          "const": 409
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "application_exists, conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "precondition_failed"
+                          ]
+                        },
+                        "status": {
+                          "const": 412
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "precondition_failed"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "payload_too_large"
+                          ]
+                        },
+                        "status": {
+                          "const": 413
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "unsupported_media_type"
+                          ]
+                        },
+                        "status": {
+                          "const": 415
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "unsupported_media_type"
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "range_not_satisfiable"
+                          ]
+                        },
+                        "status": {
+                          "const": 416
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "range_not_satisfiable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "name_invalid",
+                            "name_too_long",
+                            "validation_failed"
+                          ]
+                        },
+                        "status": {
+                          "const": 422
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "name_invalid, name_too_long, validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "rate_limited"
+                          ]
+                        },
+                        "status": {
+                          "const": 429
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "rate_limited"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "internal_error"
+                          ]
+                        },
+                        "status": {
+                          "const": 500
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "unavailable"
+                          ]
+                        },
+                        "status": {
+                          "const": 503
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "unavailable"
+          }
+        },
+        "x-foundry-access": "public",
+        "x-foundry-client-name": "workApplicationsStart",
+        "x-foundry-limits": {
+          "Multipart": {
+            "Bytes": 2097152,
+            "FileBytes": 2097152,
+            "Parts": 128,
+            "Files": 16,
+            "Readers": 16,
+            "HeaderBytes": 32768,
+            "FieldBytes": 65536,
+            "FieldsBytes": 262144,
+            "Issues": 16
+          },
+          "Files": {
+            "Bytes": 1073741824,
+            "Ranges": 16,
+            "RangeBytes": 4096
+          },
+          "Query": {
+            "Bytes": 16384,
+            "Pairs": 128,
+            "Issues": 16
+          },
+          "Headers": {
+            "FieldBytes": 8192,
+            "Bytes": 16384,
+            "Fields": 32,
+            "Values": 64,
+            "Issues": 16
+          },
+          "Form": {
+            "Bytes": 2097152,
+            "Pairs": 1024,
+            "Issues": 16
+          },
+          "Body": {
+            "Bytes": 2097152,
+            "Depth": 32,
+            "Nodes": 65536,
+            "Steps": 262144,
+            "Issues": 16
+          },
+          "Response": {
+            "Bytes": 33554432,
+            "Depth": 32,
+            "Nodes": 1048576,
+            "Steps": 4194304,
+            "Issues": 16
+          },
+          "Validation": {
+            "Checks": 65536,
+            "Issues": 32,
+            "Depth": 32,
+            "ValueBytes": 1048576
+          },
+          "Raw": {
+            "Bytes": 2097152
+          }
+        },
+        "x-foundry-validation": {
+          "kind": "all",
+          "children": [
+            {
+              "kind": "field",
+              "field": "body",
+              "children": [
+                {
+                  "kind": "all",
+                  "children": [
+                    {
+                      "kind": "rule",
+                      "spec": {
+                        "id": "foundry.non_blank",
+                        "message": "This field must not be blank.",
+                        "translation": {
+                          "definition": {
+                            "key": "validation.non_blank",
+                            "parameters": [
+                              {
+                                "name": "attribute",
+                                "kind": "text"
+                              }
+                            ]
+                          },
+                          "arguments": [
+                            {
+                              "name": "attribute",
+                              "kind": "text",
+                              "value": "This field"
+                            }
+                          ],
+                          "fallback": {
+                            "other": "{{attribute}} must not be blank."
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "/api/work/v1/applications/status": {
+      "post": {
+        "operationId": "work.applications.status",
+        "parameters": [
+          {
+            "description": "One ASCII field value, with interior HTAB allowed and no outer whitespace. Duplicate field lines are rejected. Declared name and value bytes count toward the operation's header limits.",
+            "explode": false,
+            "in": "header",
+            "name": "X-Work-Invitation",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/String"
+            },
+            "style": "simple",
+            "x-foundry-url-syntax": "text"
+          },
+          {
+            "description": "One ASCII field value, with interior HTAB allowed and no outer whitespace. Duplicate field lines are rejected. Declared name and value bytes count toward the operation's header limits.",
+            "explode": false,
+            "in": "header",
+            "name": "X-Work-Purpose",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/String"
+            },
+            "style": "simple",
+            "x-foundry-url-syntax": "text"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/String"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueStatus"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "bad_request"
+                          ]
+                        },
+                        "status": {
+                          "const": 400
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "bad_request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "invitation_invalid",
+                            "invitation_required",
+                            "unauthenticated"
+                          ]
+                        },
+                        "status": {
+                          "const": 401
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "invitation_invalid, invitation_required, unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "forbidden",
+                            "mfa_required",
+                            "purpose_unavailable"
+                          ]
+                        },
+                        "status": {
+                          "const": 403
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "forbidden, mfa_required, purpose_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "not_found"
+                          ]
+                        },
+                        "status": {
+                          "const": 404
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "method_not_allowed"
+                          ]
+                        },
+                        "status": {
+                          "const": 405
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "method_not_allowed"
+          },
+          "406": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "not_acceptable"
+                          ]
+                        },
+                        "status": {
+                          "const": 406
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "not_acceptable"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "request_timeout"
+                          ]
+                        },
+                        "status": {
+                          "const": 408
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "request_timeout"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "conflict",
+                            "reservation_unknown"
+                          ]
+                        },
+                        "status": {
+                          "const": 409
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "conflict, reservation_unknown"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "precondition_failed"
+                          ]
+                        },
+                        "status": {
+                          "const": 412
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "precondition_failed"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "payload_too_large"
+                          ]
+                        },
+                        "status": {
+                          "const": 413
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "unsupported_media_type"
+                          ]
+                        },
+                        "status": {
+                          "const": 415
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "unsupported_media_type"
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "range_not_satisfiable"
+                          ]
+                        },
+                        "status": {
+                          "const": 416
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "range_not_satisfiable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "name_invalid",
+                            "name_too_long",
+                            "validation_failed"
+                          ]
+                        },
+                        "status": {
+                          "const": 422
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "name_invalid, name_too_long, validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "rate_limited"
+                          ]
+                        },
+                        "status": {
+                          "const": 429
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "rate_limited"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "internal_error"
+                          ]
+                        },
+                        "status": {
+                          "const": 500
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "properties": {
+                        "error_code": {
+                          "enum": [
+                            "unavailable"
+                          ]
+                        },
+                        "status": {
+                          "const": 503
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "unavailable"
+          }
+        },
+        "x-foundry-access": "public",
+        "x-foundry-client-name": "workApplicationsStatus",
+        "x-foundry-limits": {
+          "Multipart": {
+            "Bytes": 2097152,
+            "FileBytes": 2097152,
+            "Parts": 128,
+            "Files": 16,
+            "Readers": 16,
+            "HeaderBytes": 32768,
+            "FieldBytes": 65536,
+            "FieldsBytes": 262144,
+            "Issues": 16
+          },
+          "Files": {
+            "Bytes": 1073741824,
+            "Ranges": 16,
+            "RangeBytes": 4096
+          },
+          "Query": {
+            "Bytes": 16384,
+            "Pairs": 128,
+            "Issues": 16
+          },
+          "Headers": {
+            "FieldBytes": 8192,
+            "Bytes": 16384,
+            "Fields": 32,
+            "Values": 64,
+            "Issues": 16
+          },
+          "Form": {
+            "Bytes": 2097152,
+            "Pairs": 1024,
+            "Issues": 16
+          },
+          "Body": {
+            "Bytes": 2097152,
+            "Depth": 32,
+            "Nodes": 65536,
+            "Steps": 262144,
+            "Issues": 16
+          },
+          "Response": {
+            "Bytes": 33554432,
+            "Depth": 32,
+            "Nodes": 1048576,
+            "Steps": 4194304,
+            "Issues": 16
+          },
+          "Validation": {
+            "Checks": 65536,
+            "Issues": 32,
+            "Depth": 32,
+            "ValueBytes": 1048576
+          },
+          "Raw": {
+            "Bytes": 2097152
+          }
+        },
+        "x-foundry-validation": {
+          "kind": "all",
+          "children": [
+            {
+              "kind": "field",
+              "field": "body",
+              "children": [
+                {
+                  "kind": "all",
+                  "children": [
+                    {
+                      "kind": "rule",
+                      "spec": {
+                        "id": "foundry.non_blank",
+                        "message": "This field must not be blank.",
+                        "translation": {
+                          "definition": {
+                            "key": "validation.non_blank",
+                            "parameters": [
+                              {
+                                "name": "attribute",
+                                "kind": "text"
+                              }
+                            ]
+                          },
+                          "arguments": [
+                            {
+                              "name": "attribute",
+                              "kind": "text",
+                              "value": "This field"
+                            }
+                          ],
+                          "fallback": {
+                            "other": "{{attribute}} must not be blank."
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "/api/work/v1/queues/probe": {
+      "get": {
+        "operationId": "work.queues.probe",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueStatus"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Allow": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "406": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "invalid_request",
+                        "queue_busy"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request, queue_busy",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "rate_limited"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "rate_limited",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueFailure",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "maximum": 86400,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "x-foundry-access": "public",
+        "x-foundry-client-name": "workQueuesProbe",
+        "x-foundry-limits": {
+          "Multipart": {
+            "Bytes": 2097152,
+            "FileBytes": 2097152,
+            "Parts": 128,
+            "Files": 16,
+            "Readers": 16,
+            "HeaderBytes": 32768,
+            "FieldBytes": 65536,
+            "FieldsBytes": 262144,
+            "Issues": 16
+          },
+          "Files": {
+            "Bytes": 1073741824,
+            "Ranges": 16,
+            "RangeBytes": 4096
+          },
+          "Query": {
+            "Bytes": 16384,
+            "Pairs": 128,
+            "Issues": 16
+          },
+          "Headers": {
+            "FieldBytes": 8192,
+            "Bytes": 16384,
+            "Fields": 32,
+            "Values": 64,
+            "Issues": 16
+          },
+          "Form": {
+            "Bytes": 2097152,
+            "Pairs": 1024,
+            "Issues": 16
+          },
+          "Body": {
+            "Bytes": 2097152,
+            "Depth": 32,
+            "Nodes": 65536,
+            "Steps": 262144,
+            "Issues": 16
+          },
+          "Response": {
+            "Bytes": 33554432,
+            "Depth": 32,
+            "Nodes": 1048576,
+            "Steps": 4194304,
+            "Issues": 16
+          },
+          "Validation": {
+            "Checks": 65536,
+            "Issues": 32,
+            "Depth": 32,
+            "ValueBytes": 1048576
+          },
+          "Raw": {
+            "Bytes": 2097152
+          }
+        }
+      }
+    },
+    "/api/work/v1/service/approvals": {
+      "post": {
+        "operationId": "work.service.approve",
+        "parameters": [
+          {
+            "description": "One ASCII field value, with interior HTAB allowed and no outer whitespace. Duplicate field lines are rejected. Declared name and value bytes count toward the operation's header limits.",
+            "explode": false,
+            "in": "header",
+            "name": "X-Work-Purpose",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/String"
+            },
+            "style": "simple",
+            "x-foundry-url-syntax": "text"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/String"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueStatus"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "not_authorized"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "not_authorized",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "approval_denied",
+                        "not_authorized"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "approval_denied, not_authorized",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Allow": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "406": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "already_approved",
+                        "reservation_conflict",
+                        "reservation_unknown"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "already_approved, reservation_conflict, reservation_unknown",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "too_large"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "too_large",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "content_type"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "content_type",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "temporarily_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "temporarily_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "temporarily_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "temporarily_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "temporarily_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "temporarily_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "maximum": 86400,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "x-foundry-access": "public",
+        "x-foundry-client-name": "workServiceApprove",
+        "x-foundry-limits": {
+          "Multipart": {
+            "Bytes": 2097152,
+            "FileBytes": 2097152,
+            "Parts": 128,
+            "Files": 16,
+            "Readers": 16,
+            "HeaderBytes": 32768,
+            "FieldBytes": 65536,
+            "FieldsBytes": 262144,
+            "Issues": 16
+          },
+          "Files": {
+            "Bytes": 1073741824,
+            "Ranges": 16,
+            "RangeBytes": 4096
+          },
+          "Query": {
+            "Bytes": 16384,
+            "Pairs": 128,
+            "Issues": 16
+          },
+          "Headers": {
+            "FieldBytes": 8192,
+            "Bytes": 16384,
+            "Fields": 32,
+            "Values": 64,
+            "Issues": 16
+          },
+          "Form": {
+            "Bytes": 2097152,
+            "Pairs": 1024,
+            "Issues": 16
+          },
+          "Body": {
+            "Bytes": 2097152,
+            "Depth": 32,
+            "Nodes": 65536,
+            "Steps": 262144,
+            "Issues": 16
+          },
+          "Response": {
+            "Bytes": 16384,
+            "Depth": 31,
+            "Nodes": 1048576,
+            "Steps": 4194304,
+            "Issues": 16
+          },
+          "Validation": {
+            "Checks": 65536,
+            "Issues": 32,
+            "Depth": 32,
+            "ValueBytes": 1048576
+          },
+          "Raw": {
+            "Bytes": 2097152
+          }
+        },
+        "x-foundry-validation": {
+          "kind": "all",
+          "children": [
+            {
+              "kind": "field",
+              "field": "body",
+              "children": [
+                {
+                  "kind": "all",
+                  "children": [
+                    {
+                      "kind": "rule",
+                      "spec": {
+                        "id": "foundry.non_blank",
+                        "message": "This field must not be blank.",
+                        "translation": {
+                          "definition": {
+                            "key": "validation.non_blank",
+                            "parameters": [
+                              {
+                                "name": "attribute",
+                                "kind": "text"
+                              }
+                            ]
+                          },
+                          "arguments": [
+                            {
+                              "name": "attribute",
+                              "kind": "text",
+                              "value": "This field"
+                            }
+                          ],
+                          "fallback": {
+                            "other": "{{attribute}} must not be blank."
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "/api/work/v1/service/releases": {
+      "post": {
+        "operationId": "work.service.release",
+        "parameters": [
+          {
+            "description": "One ASCII field value, with interior HTAB allowed and no outer whitespace. Duplicate field lines are rejected. Declared name and value bytes count toward the operation's header limits.",
+            "explode": false,
+            "in": "header",
+            "name": "X-Work-Purpose",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/String"
+            },
+            "style": "simple",
+            "x-foundry-url-syntax": "text"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/String"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueStatus"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "not_authorized"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "not_authorized",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "not_authorized"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "not_authorized",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Allow": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "406": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "approval_required",
+                        "reservation_conflict",
+                        "reservation_unknown"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "approval_required, reservation_conflict, reservation_unknown",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "too_large"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "too_large",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "content_type"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "content_type",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "temporarily_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "temporarily_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "temporarily_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "temporarily_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "temporarily_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "temporarily_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "maximum": 86400,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "x-foundry-access": "public",
+        "x-foundry-client-name": "workServiceRelease",
+        "x-foundry-limits": {
+          "Multipart": {
+            "Bytes": 2097152,
+            "FileBytes": 2097152,
+            "Parts": 128,
+            "Files": 16,
+            "Readers": 16,
+            "HeaderBytes": 32768,
+            "FieldBytes": 65536,
+            "FieldsBytes": 262144,
+            "Issues": 16
+          },
+          "Files": {
+            "Bytes": 1073741824,
+            "Ranges": 16,
+            "RangeBytes": 4096
+          },
+          "Query": {
+            "Bytes": 16384,
+            "Pairs": 128,
+            "Issues": 16
+          },
+          "Headers": {
+            "FieldBytes": 8192,
+            "Bytes": 16384,
+            "Fields": 32,
+            "Values": 64,
+            "Issues": 16
+          },
+          "Form": {
+            "Bytes": 2097152,
+            "Pairs": 1024,
+            "Issues": 16
+          },
+          "Body": {
+            "Bytes": 2097152,
+            "Depth": 32,
+            "Nodes": 65536,
+            "Steps": 262144,
+            "Issues": 16
+          },
+          "Response": {
+            "Bytes": 16384,
+            "Depth": 31,
+            "Nodes": 1048576,
+            "Steps": 4194304,
+            "Issues": 16
+          },
+          "Validation": {
+            "Checks": 65536,
+            "Issues": 32,
+            "Depth": 32,
+            "ValueBytes": 1048576
+          },
+          "Raw": {
+            "Bytes": 2097152
+          }
+        },
+        "x-foundry-validation": {
+          "kind": "all",
+          "children": [
+            {
+              "kind": "field",
+              "field": "body",
+              "children": [
+                {
+                  "kind": "all",
+                  "children": [
+                    {
+                      "kind": "rule",
+                      "spec": {
+                        "id": "foundry.non_blank",
+                        "message": "This field must not be blank.",
+                        "translation": {
+                          "definition": {
+                            "key": "validation.non_blank",
+                            "parameters": [
+                              {
+                                "name": "attribute",
+                                "kind": "text"
+                              }
+                            ]
+                          },
+                          "arguments": [
+                            {
+                              "name": "attribute",
+                              "kind": "text",
+                              "value": "This field"
+                            }
+                          ],
+                          "fallback": {
+                            "other": "{{attribute}} must not be blank."
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "/api/work/v1/service/reports": {
+      "post": {
+        "operationId": "work.service.inspect",
+        "parameters": [
+          {
+            "description": "One ASCII field value, with interior HTAB allowed and no outer whitespace. Duplicate field lines are rejected. Declared name and value bytes count toward the operation's header limits.",
+            "explode": false,
+            "in": "header",
+            "name": "X-Work-Purpose",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/String"
+            },
+            "style": "simple",
+            "x-foundry-url-syntax": "text"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/String"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueStatus"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "not_authorized"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "not_authorized",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "not_authorized"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "not_authorized",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Allow": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "406": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "reservation_conflict",
+                        "reservation_unknown"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "reservation_conflict, reservation_unknown",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "too_large"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "too_large",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "content_type"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "content_type",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "temporarily_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "temporarily_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "temporarily_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "temporarily_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "temporarily_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "temporarily_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "maximum": 86400,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "x-foundry-access": "public",
+        "x-foundry-client-name": "workServiceInspect",
+        "x-foundry-limits": {
+          "Multipart": {
+            "Bytes": 2097152,
+            "FileBytes": 2097152,
+            "Parts": 128,
+            "Files": 16,
+            "Readers": 16,
+            "HeaderBytes": 32768,
+            "FieldBytes": 65536,
+            "FieldsBytes": 262144,
+            "Issues": 16
+          },
+          "Files": {
+            "Bytes": 1073741824,
+            "Ranges": 16,
+            "RangeBytes": 4096
+          },
+          "Query": {
+            "Bytes": 16384,
+            "Pairs": 128,
+            "Issues": 16
+          },
+          "Headers": {
+            "FieldBytes": 8192,
+            "Bytes": 16384,
+            "Fields": 32,
+            "Values": 64,
+            "Issues": 16
+          },
+          "Form": {
+            "Bytes": 2097152,
+            "Pairs": 1024,
+            "Issues": 16
+          },
+          "Body": {
+            "Bytes": 2097152,
+            "Depth": 32,
+            "Nodes": 65536,
+            "Steps": 262144,
+            "Issues": 16
+          },
+          "Response": {
+            "Bytes": 16384,
+            "Depth": 31,
+            "Nodes": 1048576,
+            "Steps": 4194304,
+            "Issues": 16
+          },
+          "Validation": {
+            "Checks": 65536,
+            "Issues": 32,
+            "Depth": 32,
+            "ValueBytes": 1048576
+          },
+          "Raw": {
+            "Bytes": 2097152
+          }
+        },
+        "x-foundry-validation": {
+          "kind": "all",
+          "children": [
+            {
+              "kind": "field",
+              "field": "body",
+              "children": [
+                {
+                  "kind": "all",
+                  "children": [
+                    {
+                      "kind": "rule",
+                      "spec": {
+                        "id": "foundry.non_blank",
+                        "message": "This field must not be blank.",
+                        "translation": {
+                          "definition": {
+                            "key": "validation.non_blank",
+                            "parameters": [
+                              {
+                                "name": "attribute",
+                                "kind": "text"
+                              }
+                            ]
+                          },
+                          "arguments": [
+                            {
+                              "name": "attribute",
+                              "kind": "text",
+                              "value": "This field"
+                            }
+                          ],
+                          "fallback": {
+                            "other": "{{attribute}} must not be blank."
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "/api/work/v1/service/reservations": {
+      "post": {
+        "operationId": "work.service.reserve",
+        "parameters": [
+          {
+            "description": "One ASCII field value, with interior HTAB allowed and no outer whitespace. Duplicate field lines are rejected. Declared name and value bytes count toward the operation's header limits.",
+            "explode": false,
+            "in": "header",
+            "name": "X-Work-Purpose",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/String"
+            },
+            "style": "simple",
+            "x-foundry-url-syntax": "text"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/String"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueStatus"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "not_authorized"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "not_authorized",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "not_authorized"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "not_authorized",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Allow": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "406": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "purpose_mismatch",
+                        "reservation_conflict"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "purpose_mismatch, reservation_conflict",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "too_large"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "too_large",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "content_type"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "content_type",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "invalid_request",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "temporarily_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "temporarily_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "temporarily_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "temporarily_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "temporarily_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "description": "temporarily_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "maximum": 86400,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "x-foundry-access": "public",
+        "x-foundry-client-name": "workServiceReserve",
+        "x-foundry-limits": {
+          "Multipart": {
+            "Bytes": 2097152,
+            "FileBytes": 2097152,
+            "Parts": 128,
+            "Files": 16,
+            "Readers": 16,
+            "HeaderBytes": 32768,
+            "FieldBytes": 65536,
+            "FieldsBytes": 262144,
+            "Issues": 16
+          },
+          "Files": {
+            "Bytes": 1073741824,
+            "Ranges": 16,
+            "RangeBytes": 4096
+          },
+          "Query": {
+            "Bytes": 16384,
+            "Pairs": 128,
+            "Issues": 16
+          },
+          "Headers": {
+            "FieldBytes": 8192,
+            "Bytes": 16384,
+            "Fields": 32,
+            "Values": 64,
+            "Issues": 16
+          },
+          "Form": {
+            "Bytes": 2097152,
+            "Pairs": 1024,
+            "Issues": 16
+          },
+          "Body": {
+            "Bytes": 2097152,
+            "Depth": 32,
+            "Nodes": 65536,
+            "Steps": 262144,
+            "Issues": 16
+          },
+          "Response": {
+            "Bytes": 16384,
+            "Depth": 31,
+            "Nodes": 1048576,
+            "Steps": 4194304,
+            "Issues": 16
+          },
+          "Validation": {
+            "Checks": 65536,
+            "Issues": 32,
+            "Depth": 32,
+            "ValueBytes": 1048576
+          },
+          "Raw": {
+            "Bytes": 2097152
+          }
+        },
+        "x-foundry-validation": {
+          "kind": "all",
+          "children": [
+            {
+              "kind": "field",
+              "field": "body",
+              "children": [
+                {
+                  "kind": "all",
+                  "children": [
+                    {
+                      "kind": "rule",
+                      "spec": {
+                        "id": "foundry.non_blank",
+                        "message": "This field must not be blank.",
+                        "translation": {
+                          "definition": {
+                            "key": "validation.non_blank",
+                            "parameters": [
+                              {
+                                "name": "attribute",
+                                "kind": "text"
+                              }
+                            ]
+                          },
+                          "arguments": [
+                            {
+                              "name": "attribute",
+                              "kind": "text",
+                              "value": "This field"
+                            }
+                          ],
+                          "fallback": {
+                            "other": "{{attribute}} must not be blank."
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "x-foundry-manifest-version": 14
+}
