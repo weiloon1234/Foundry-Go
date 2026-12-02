@@ -265,15 +265,19 @@ func (p *Peer) seal(class closeClass, code ws.StatusCode, reason string, flush b
 	}
 	p.input = nil
 	if !flush {
-		for _, data := range p.output {
-			p.outCount--
-			p.releaseData(data)
-		}
-		p.output = nil
+		p.discardOutput()
 	}
 	p.expiryFinal = nil
 	notify(p.writable)
 	return true
+}
+
+func (p *Peer) discardOutput() {
+	for _, data := range p.output {
+		p.outCount--
+		p.releaseData(data)
+	}
+	p.output = nil
 }
 
 func (p *Peer) checkDeadline() {

@@ -99,10 +99,9 @@ func (o *handlerLifetime) wrap(handler stdhttp.Handler, logger *slog.Logger, con
 			observation = &requestObservation{returned: true}
 		}
 		var capture *observedResponse
+		var eligible bool
 		if o.plain != nil && r.URL != nil && r.Method == stdhttp.MethodGet {
-			if _, ok := o.plain.paths[r.URL.EscapedPath()]; ok {
-				scope.plain = o.plain
-			}
+			_, eligible = o.plain.paths[r.URL.EscapedPath()]
 		}
 		if observation != nil {
 			observation.started = time.Now()
@@ -119,12 +118,14 @@ func (o *handlerLifetime) wrap(handler stdhttp.Handler, logger *slog.Logger, con
 			}
 			scope.observation = observation
 		}
-		if observation != nil || scope.plain != nil {
+		if observation != nil || eligible {
 			capture = &observedResponse{native: w}
 			if captured != nil {
 				capture.head = captured.head
 			}
-			scope.finalWriter = capture
+			if eligible {
+				ctx = context.WithValue(ctx, plainWriterKey{}, capture)
+			}
 			w = responseCapabilities(capture)
 		}
 		// One request copy carries the logger, observation and budget.

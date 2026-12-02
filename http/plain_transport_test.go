@@ -2,16 +2,16 @@ package http
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	stdhttp "net/http"
-	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,7 +20,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/weiloon1234/Foundry-Go/attribution"
 	"github.com/weiloon1234/Foundry-Go/internal/httplisten"
 	"github.com/weiloon1234/Foundry-Go/maintenance"
 	"github.com/weiloon1234/Foundry-Go/websocket/plain"
@@ -35,7 +34,12 @@ func socketRoute(limits plain.Limits, handle func(context.Context, plainTestSock
 }
 func runPipeServer(t *testing.T, ctx context.Context, handler stdhttp.Handler, options ...ServerOption) (*httplisten.Pipe, context.CancelFunc) {
 	t.Helper()
-	s, err := Prepare(handler, DefaultServerConfig(), slog.New(slog.DiscardHandler), options...)
+	return runConfiguredPipeServer(t, ctx, handler, DefaultServerConfig(), slog.New(slog.DiscardHandler), options...)
+}
+
+func runConfiguredPipeServer(t *testing.T, ctx context.Context, handler stdhttp.Handler, cfg ServerConfig, logger *slog.Logger, options ...ServerOption) (*httplisten.Pipe, context.CancelFunc) {
+	t.Helper()
+	s, err := Prepare(handler, cfg, logger, options...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,6 +303,10 @@ func TestPlainHandshakeDecisionAndReuse(t *testing.T) {
 			}
 			pipe, _ := runPipeServer(t, maintenance.WithContext(t.Context(), gate), router)
 			p := openWire(t, pipe)
+			var raw bytes.Buffer
+			if mode == "refuse" {
+				p.Reader = bufio.NewReader(io.TeeReader(p.Reader, &raw))
+			}
 			res := p.request(t, "GET", "/workers/connect", upgradeHeaders)
 			if res.Header.Get("Sec-WebSocket-Protocol") != "" || res.Header.Get("Sec-WebSocket-Extensions") != "" {
 				t.Fatal("negotiation metadata escaped", res.Header)
@@ -312,28 +320,18 @@ func TestPlainHandshakeDecisionAndReuse(t *testing.T) {
 				if res.StatusCode != 503 || res.Header.Get("Upgrade") != "" || res.Header.Get("Connection") != "" || res.Header.Get("Sec-WebSocket-Accept") != "" || hijacked.Load() != 0 {
 					t.Fatal("refusal leaked handshake", res.Status)
 				}
-				want, err := expectedRefusal(res.Header.Get(RequestIDHeader))
-				if err != nil || string(body) != want {
-					t.Fatalf("complete refusal body %q, expected %q", body, want)
+				id, date := res.Header.Get("X-Request-ID"), res.Header.Get("Date")
+				if _, err := stdhttp.ParseTime(date); err != nil || id == "" {
+					t.Fatal("missing response date or request ID")
 				}
-				if _, err := stdhttp.ParseTime(res.Header.Get("Date")); err != nil {
-					t.Fatal("missing native HTTP Date", err)
-				}
-				defaults, err := compileSecurityHeaders(DefaultSecurityHeadersConfig())
-				if err != nil {
-					t.Fatal(err)
-				}
-				headers := make(stdhttp.Header)
-				for _, header := range defaults.headers {
-					headers.Set(string(header.Name), string(header.Value))
-				}
-				headers.Set("Content-Type", "application/json")
-				headers.Set("Cache-Control", "no-store")
-				headers.Set("Content-Length", strconv.Itoa(len(want)))
-				headers.Set("Date", res.Header.Get("Date"))
-				headers.Set(RequestIDHeader, res.Header.Get(RequestIDHeader))
-				if res.Header.Get(RequestIDHeader) == "" || !reflect.DeepEqual(res.Header, headers) || res.Close || len(res.TransferEncoding) != 0 {
-					t.Fatalf("refusal headers %v, want %v", res.Header, headers)
+				wantBody := `{"status":503,"error_code":"unavailable","message":"Service unavailable","request_id":"` + id + `"}` + "\n"
+				want := "HTTP/1.1 503 Service Unavailable\r\n" +
+					"Cache-Control: no-store\r\nContent-Type: application/json\r\n" +
+					"Referrer-Policy: strict-origin-when-cross-origin\r\nX-Content-Type-Options: nosniff\r\n" +
+					"X-Frame-Options: DENY\r\nX-Request-Id: " + id + "\r\nX-Xss-Protection: 0\r\n" +
+					"Date: " + date + "\r\nContent-Length: " + strconv.Itoa(len(wantBody)) + "\r\n\r\n" + wantBody
+				if string(body) != wantBody || raw.String() != want {
+					t.Fatalf("refusal bytes %q, want %q", raw.Bytes(), want)
 				}
 				_ = gate.Set(false)
 				if p.request(t, "GET", "/ready", "").StatusCode != 204 {
@@ -353,12 +351,6 @@ func TestPlainHandshakeDecisionAndReuse(t *testing.T) {
 			}
 		})
 	}
-}
-
-func expectedRefusal(id string) (string, error) {
-	def, _ := Unavailable.definition()
-	data, err := json.Marshal(ErrorResponse{Status: def.Status, Code: def.Code, Message: def.Message, RequestID: attribution.RequestID(id)})
-	return string(data) + "\n", err
 }
 
 // This writer delays the handoff on either side of 101. The request still owns
@@ -454,5 +446,43 @@ func TestPlainPendingHandoff(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+func TestPlainHijackAbnormalExitReleasesPhysicalPermit(t *testing.T) {
+	for _, mode := range []string{"panic", "goexit"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				mw := DefineMiddleware("workers.interrupt", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+					return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+						next.ServeHTTP(pausedHandoff{w, func() {}, func() {
+							if mode == "panic" {
+								panic("interrupted hijack")
+							}
+							runtime.Goexit()
+						}}, r)
+					}), nil
+				})
+				var calls atomic.Int32
+				router, err := NewRouter(socketRoute(plain.DefaultLimits(), func(context.Context, plainTestSocket) error { calls.Add(1); return nil }, Use(mw)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg := DefaultServerConfig()
+				cfg.MaxConnections = 1
+				pipe, _ := runConfiguredPipeServer(t, t.Context(), router, cfg, slog.New(slog.DiscardHandler))
+				p := openWire(t, pipe)
+				if res := p.request(t, "GET", "/workers/connect", upgradeHeaders); res.StatusCode != 101 {
+					t.Fatal(res.Status)
+				}
+				p.Conn.SetReadDeadline(time.Now().Add(time.Second))
+				if _, err := p.Reader.ReadByte(); !errors.Is(err, io.EOF) {
+					t.Fatal("interrupted hijack left its physical connection open", err)
+				}
+				if calls.Load() != 0 || openWire(t, pipe).request(t, "GET", "/workers/connect?", "").StatusCode != 400 {
+					t.Fatal("failed handoff did not release the single TCP permit")
+				}
+			})
+		})
 	}
 }

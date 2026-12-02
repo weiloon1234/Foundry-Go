@@ -105,7 +105,7 @@ func (f *workerTest) login() (*hostkit.Peer, wire.Challenge) {
 	}
 	// A business reply witnesses publication even when the peer received
 	// the acceptance frame before the application reacquired its lock.
-	frame, err := wire.WorkerFrameFromResult(wire.SignedBody{Signature: f.sign(nil)})
+	frame, err := wire.WorkerFrameFromResult(wire.SignedBody{Signature: f.sign([]byte("worker/result\n" + c.Connection + "\n"))})
 	f.send(p, frame, err)
 	if _, ok := f.frame(p).Result(); !ok {
 		f.t.Fatal("session was not published")
@@ -151,7 +151,6 @@ func TestRejectionsDeliverDeclaredFinal(t *testing.T) {
 		{"bad-proof", `{"type":"worker.proof","credential":"worker","signature":""}`, wire.AuthFailed, 1008, false},
 		{"wrong-phase", `{"type":"worker.result","body":"","signature":""}`, wire.InvalidMessage, 1008, false},
 		{"bad-report", `{"type":"worker.report","body":"?","signature":""}`, wire.InvalidReport, 1008, true},
-		{"report-without-request", `{"type":"worker.report","body":"","signature":"` + f.sign(nil) + `"}`, wire.ChallengeConflict, 1008, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			sub := *f
@@ -179,7 +178,7 @@ func TestReplacementAndReceiptDeduplication(t *testing.T) {
 	f.w.mu.Unlock()
 	wait, release := make(chan struct{}), make(chan struct{})
 	got := make(chan error, 1)
-	frame, err := wire.WorkerFrameFromResult(wire.SignedBody{Signature: f.sign(nil)})
+	frame, err := wire.WorkerFrameFromResult(wire.SignedBody{Signature: f.sign([]byte("worker/result\n" + c1.Connection + "\n"))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,4 +301,40 @@ func TestSessionExpiresAtGrantCutoff(t *testing.T) {
 		time.Sleep(time.Second)
 		f.denial(p, wire.SessionExpired, 1008)
 	})
+}
+
+func TestReportRequiresSignatureForCurrentRequest(t *testing.T) {
+	for _, mode := range []string{"no request", "wrong session", "wrong challenge", "result signature"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newWorkerTest(t, time.Now().Add(time.Hour), nil)
+				peer, ch := f.login()
+				challenge := ""
+				want := wire.ChallengeConflict
+				if mode != "no request" {
+					if err := f.w.RequestSample(t.Context(), "worker"); err != nil {
+						t.Fatal(err)
+					}
+					req, ok := f.frame(peer).Request()
+					if !ok {
+						t.Fatal("missing sample request")
+					}
+					challenge = req.Challenge
+					want = wire.InvalidReport
+				}
+				input := "worker/report\n" + ch.Connection + "\n" + challenge + "\n"
+				switch mode {
+				case "wrong session":
+					input = "worker/report\nold\n" + challenge + "\n"
+				case "wrong challenge":
+					input = "worker/report\n" + ch.Connection + "\nold\n"
+				case "result signature":
+					input = "worker/result\n" + ch.Connection + "\n"
+				}
+				frame, err := wire.WorkerFrameFromReport(wire.SignedBody{Challenge: challenge, Signature: f.sign([]byte(input))})
+				f.send(peer, frame, err)
+				f.denial(peer, want, 1008)
+			})
+		})
+	}
 }

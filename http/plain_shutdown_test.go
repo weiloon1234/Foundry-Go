@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"log/slog"
 	"net"
@@ -32,7 +33,7 @@ func (l *failedListener) Accept() (net.Conn, error) {
 }
 
 func TestManagedListenerFailureOwnership(t *testing.T) {
-	for _, mode := range []string{"during stop delay", "late callback", "healthy shutdown", "no plain routes"} {
+	for _, mode := range []string{"during stop delay", "late callback", "healthy shutdown", "unresponsive peer", "no plain routes"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				l := &failedListener{Pipe: httplisten.NewPipe(), cause: errors.New("listener failure sentinel")}
@@ -77,14 +78,16 @@ func TestManagedListenerFailureOwnership(t *testing.T) {
 				if _, err := s.Ready(t.Context()); err != nil {
 					t.Fatal(err)
 				}
+				var peer *wirePeer
 				if mode != "no plain routes" {
 					p := openWire(t, l.Pipe)
 					if res := p.request(t, "GET", "/workers/connect", upgradeHeaders); res.StatusCode != 101 {
 						t.Fatal(res.Status)
 					}
+					peer = p
 					<-entered
 				}
-				if mode == "during stop delay" || mode == "healthy shutdown" {
+				if mode == "during stop delay" || mode == "healthy shutdown" || mode == "unresponsive peer" {
 					stop()
 					synctest.Wait()
 					select {
@@ -93,7 +96,13 @@ func TestManagedListenerFailureOwnership(t *testing.T) {
 					default:
 					}
 				}
-				if mode != "healthy shutdown" {
+				if mode == "healthy shutdown" {
+					op, body := peer.next(t)
+					if op != 8 || len(body) != 2 || binary.BigEndian.Uint16(body) != 1001 {
+						t.Fatal("expected a going-away close", op, body)
+					}
+					peer.frame(t, 8, true, body)
+				} else if mode != "unresponsive peer" {
 					l.failed.Store(true)
 					_ = l.Close()
 				}
@@ -121,8 +130,12 @@ func TestManagedListenerFailureOwnership(t *testing.T) {
 				final := app.Shutdown(t.Context())
 				switch mode {
 				case "healthy shutdown":
-					if errors.Is(final, l.cause) {
-						t.Fatal("false listener failure")
+					if runErr != nil || final != nil {
+						t.Fatal("cooperative shutdown failed", runErr, final)
+					}
+				case "unresponsive peer":
+					if !errors.Is(runErr, fault.Timeout) || !errors.Is(final, fault.Timeout) {
+						t.Fatal("unresponsive peer did not report timeout", runErr, final)
 					}
 				case "no plain routes":
 					if countCause(runErr, l.cause) != 1 || countCause(final, l.cause) != 0 {

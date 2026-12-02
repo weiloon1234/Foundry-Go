@@ -27,6 +27,9 @@ type plainDeclaration struct {
 	limits plain.Limits
 }
 
+type plainBindingsKey struct{}
+type plainWriterKey struct{}
+
 type plainBindings struct {
 	listener  *plainsocket.Listener
 	endpoints map[*plainDeclaration]*plainsocket.Endpoint
@@ -94,14 +97,14 @@ func HandlePlainWebSocket[In, Out any](route Route[NoPath], limits plain.Limits,
 
 func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request, serve func(*plainsocket.Peer)) {
 	ctx := r.Context()
-	scope := requestScopeFrom(ctx)
+	bindings, _ := ctx.Value(plainBindingsKey{}).(*plainBindings)
 	var endpoint *plainsocket.Endpoint
-	if scope != nil && scope.plain != nil {
-		endpoint = scope.plain.endpoints[d]
+	if bindings != nil {
+		endpoint = bindings.endpoints[d]
 	}
 	refuse := func(reason plainsocket.Refusal, status ErrorCode) {
 		if endpoint != nil {
-			scope.plain.listener.Refused(reason)
+			bindings.listener.Refused(reason)
 		}
 		writeRoutingError(w, r, status)
 	}
@@ -122,7 +125,8 @@ func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request,
 		refuse(plainsocket.InvalidRequest, BadRequest)
 		return
 	}
-	if endpoint == nil || scope.finalWriter == nil {
+	final, _ := ctx.Value(plainWriterKey{}).(*observedResponse)
+	if endpoint == nil || final == nil {
 		refuse(plainsocket.Unavailable, Unavailable)
 		return
 	}
@@ -157,6 +161,12 @@ func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request,
 		return
 	}
 	defer p.Release()
+	abort := true
+	defer func() {
+		if abort {
+			_ = physical.Close()
+		}
+	}()
 	done := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() { defer close(done); _ = physical.Close() })
 	joinWatchdog := sync.OnceFunc(func() {
@@ -165,7 +175,7 @@ func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request,
 		}
 	})
 	defer joinWatchdog()
-	h := &plainHandshake{ResponseWriter: w, request: r, final: scope.finalWriter, decide: func() bool { return p.Commit(ctx, func() bool { return gate.Admit() == nil }) }}
+	h := &plainHandshake{ResponseWriter: w, request: r, final: final, decide: func() bool { return p.Commit(ctx, func() bool { return gate.Admit() == nil }) }}
 	var handshake stdhttp.ResponseWriter = h
 	if plainHijackAvailable(w) {
 		handshake = plainHijacker{h}
@@ -173,25 +183,26 @@ func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request,
 	wire, err := ws.Accept(handshake, r, nil)
 	joinWatchdog()
 	if err != nil {
-		if h.accepted {
-			_ = physical.Close()
+		// A committed HTTP refusal leaves keep-alive ownership with net/http.
+		if !h.accepted && !final.hijacked && final.status >= stdhttp.StatusBadRequest && final.err == nil {
+			abort = false
 		}
 		reason := plainsocket.Transport
 		if h.decided {
 			reason = plainsocket.Handoff
 		}
-		scope.plain.listener.Refused(reason)
+		bindings.listener.Refused(reason)
 		return
 	}
 	wire.SetReadLimit(int64(d.limits.MaxMessageBytes))
 	base, span, _ := recorder.Start(base, observability.Operation{Kind: observability.Socket, Name: "connection"})
 	if !p.Start(ctx, base, wire) {
-		scope.plain.listener.Refused(plainsocket.Handoff)
-		_ = physical.Close()
+		bindings.listener.Refused(plainsocket.Handoff)
 		_ = wire.CloseNow()
 		span.End(observability.Result{Outcome: observability.Rejected})
 		return
 	}
+	abort = false
 	// The span outlives every admitted codec, including reads from goroutines
 	// which have escaped the application handler.
 	serve(p)
@@ -228,8 +239,15 @@ func (h *plainHandshake) WriteHeader(code int) {
 			pins[key] = nil
 		}
 	}
-	h.final.protectedHeaders = pins
-	h.final.plainHandshake = true
+	h.final.pinHeaders = func(w stdhttp.ResponseWriter) {
+		headers := w.Header()
+		for name := range headers {
+			if strings.HasPrefix(strings.ToLower(name), "sec-websocket-") || strings.EqualFold(name, "Connection") || strings.EqualFold(name, "Upgrade") {
+				delete(headers, name)
+			}
+		}
+		pinResponseHeaders(w, pins)
+	}
 	if !h.accepted {
 		writeRoutingError(h.ResponseWriter, h.request, Unavailable)
 		return

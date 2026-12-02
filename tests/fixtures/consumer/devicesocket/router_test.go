@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"foundry.test/consumer/devicesocket"
@@ -20,6 +21,10 @@ import (
 )
 
 func TestSignedWorkerExchange(t *testing.T) {
+	synctest.Test(t, signedWorkerExchange)
+}
+
+func signedWorkerExchange(t *testing.T) {
 	public, worker, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -61,6 +66,7 @@ func TestSignedWorkerExchange(t *testing.T) {
 	if !ok {
 		t.Fatal("missing challenge")
 	}
+	time.Sleep(9 * time.Second) // Inside the ten-second proof window on the test clock.
 	proofBytes := bytes.Join([][]byte{[]byte("worker/proof"), []byte(challenge.Connection), []byte(challenge.Challenge), []byte(credential), []byte(challenge.Nonce)}, []byte{'\n'})
 	sign := func(data []byte) string { return base64.RawURLEncoding.EncodeToString(ed25519.Sign(worker, data)) }
 	escaped := func(text string) string { return strconv.QuoteToASCII(text) }
@@ -72,15 +78,15 @@ func TestSignedWorkerExchange(t *testing.T) {
 	if !ok || accepted.Connection != challenge.Connection {
 		t.Fatal("signed proof was rejected")
 	}
-	barrier, err := wire.WorkerFrameFromResult(wire.SignedBody{Signature: sign(nil)})
+	barrier, err := wire.WorkerFrameFromResult(wire.SignedBody{Signature: sign([]byte("worker/result\n" + challenge.Connection + "\n"))})
 	if err != nil {
 		t.Fatal(err)
 	}
-	bytes, err := barrier.MarshalJSON()
+	barrierJSON, err := barrier.MarshalJSON()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = peer.SendText(t.Context(), bytes); err != nil {
+	if err = peer.SendText(t.Context(), barrierJSON); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := receive().Result(); !ok {
@@ -94,16 +100,21 @@ func TestSignedWorkerExchange(t *testing.T) {
 		t.Fatal("expected sample request")
 	}
 	for _, msg := range []struct {
-		tag  string
-		data []byte
+		tag, domain, replyDomain, identity string
+		data                               []byte
 	}{
-		{"worker.report", []byte{0xfb, 0xff, 0, 10, 0x80}},
-		{"worker.result", []byte(" {\n \"text\" : \"e\\u0301\" }\n")},
+		{"worker.report", "worker/report", "coordinator/report-ack", challenge.Connection + "\n" + request.Challenge, []byte{0xfb, 0xff, 0, 10, 0x80}},
+		{"worker.result", "worker/result", "coordinator/result-ack", challenge.Connection, []byte(" {\n \"text\" : \"e\\u0301\" }\n")},
 	} {
 		body := base64.RawURLEncoding.EncodeToString(msg.data)
 		// Escape the first base64url character in the outer JSON.
 		body = strings.Replace(body, body[:1], `\u00`+strconv.FormatInt(int64(body[0]), 16), 1)
-		raw := `{"type":"` + msg.tag + `","challenge":"` + request.Challenge + `","body":"` + body + `","signature":"` + sign(msg.data) + `"}`
+		challengeField := ""
+		if msg.tag == "worker.report" {
+			challengeField = `,"challenge":"` + request.Challenge + `"`
+		}
+		signed := bytes.Join([][]byte{[]byte(msg.domain), []byte(msg.identity), msg.data}, []byte{'\n'})
+		raw := `{"type":"` + msg.tag + `"` + challengeField + `,"body":"` + body + `","signature":"` + sign(signed) + `"}`
 		if err := peer.SendText(t.Context(), []byte(raw)); err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +124,8 @@ func TestSignedWorkerExchange(t *testing.T) {
 			ack, ok = reply.Result()
 		}
 		sig, err := base64.RawURLEncoding.Strict().DecodeString(ack.Signature)
-		if !ok || err != nil || !ed25519.Verify(server, msg.data, sig) {
+		ackBytes := bytes.Join([][]byte{[]byte(msg.replyDomain), []byte(msg.identity), msg.data}, []byte{'\n'})
+		if !ok || err != nil || !ed25519.Verify(server, ackBytes, sig) {
 			t.Fatal("reply did not authenticate the original bytes")
 		}
 	}

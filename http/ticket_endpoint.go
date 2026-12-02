@@ -160,9 +160,8 @@ func ticketQueryValues(query string) iter.Seq[string] {
 }
 
 func ticketPrivacyResponse(w stdhttp.ResponseWriter) stdhttp.ResponseWriter {
-	protected := &observedResponse{native: w, protectedHeaders: stdhttp.Header{
-		"Cache-Control": {"no-store"}, "Referrer-Policy": {"no-referrer"}, "WWW-Authenticate": nil,
-	}}
+	pins := stdhttp.Header{"Cache-Control": {"no-store"}, "Referrer-Policy": {"no-referrer"}, "WWW-Authenticate": nil}
+	protected := &observedResponse{native: w, pinHeaders: func(w stdhttp.ResponseWriter) { pinResponseHeaders(w, pins) }}
 	protected.protectHeaders()
 	return responseCapabilities(protected)
 }

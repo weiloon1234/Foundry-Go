@@ -74,13 +74,21 @@ func expectFrames(t *testing.T, p *hostkit.Peer, code int, want ...string) {
 	}
 }
 func TestTerminalQueueOrder(t *testing.T) {
-	for _, event := range []string{"final", "discard", "provisional return", "authenticated return", "expiry", "drain"} {
+	for _, event := range []string{"final", "failed final", "discard", "provisional return", "authenticated return", "error", "panic", "Goexit", "expiry", "drain"} {
 		t.Run(event, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				end := make(chan struct{})
 				host, p, c := terminalHost(t, func(ctx context.Context, c terminalSocket) error {
 					select {
 					case <-end:
+						switch event {
+						case "error":
+							return errors.New("handler failure")
+						case "panic":
+							panic("handler panic")
+						case "Goexit":
+							runtime.Goexit()
+						}
 					case <-ctx.Done():
 					}
 					return nil
@@ -112,6 +120,15 @@ func TestTerminalQueueOrder(t *testing.T) {
 						t.Fatal(err)
 					}
 					expectFrames(t, p, 1008, "first", "second", "last")
+				case "failed final":
+					if err := c.CloseWith(HeldDTO{"panic"}, plain.NormalClosure); err == nil {
+						t.Fatal("failed terminal encoder reported success")
+					}
+					_, _, credit := plainsocket.Ownership(c)
+					if want := 512 + len(`{"label":"first"}`); credit != want {
+						t.Fatalf("failed final retained %d bytes, want %d", credit, want)
+					}
+					expectFrames(t, p, 1011, "first")
 				case "discard":
 					if err := c.Close(plain.NormalClosure, ""); err != nil {
 						t.Fatal(err)
@@ -123,6 +140,10 @@ func TestTerminalQueueOrder(t *testing.T) {
 					}
 					time.Sleep(time.Second)
 					expectFrames(t, p, 1008, "first", "second", "expiry")
+				case "error", "panic", "Goexit":
+					close(end)
+					synctest.Wait()
+					expectFrames(t, p, 1011, "first")
 				case "authenticated return":
 					close(end)
 					expectFrames(t, p, 1000, "first", "second")
@@ -234,4 +255,40 @@ func TestSendIsolatesInternalCodecFailure(t *testing.T) {
 			expectFrames(t, p, 1011)
 		})
 	}
+}
+
+func TestCompetingReadAndPostSealCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, p, c := terminalHost(t, func(ctx context.Context, _ terminalSocket) error { <-ctx.Done(); return nil })
+		first := make(chan error, 1)
+		go func() {
+			v, err := c.Read()
+			if err == nil && v.Label != "one" {
+				err = errors.New("first reader lost the frame")
+			}
+			first <- err
+		}()
+		synctest.Wait()
+		if _, err := c.Read(); !errors.Is(err, fault.Overloaded) {
+			t.Fatal("competing reader acquired the slot", err)
+		}
+		if err := p.SendText(t.Context(), []byte(`{"label":"one"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-first; err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := c.Send(ctx, HeldDTO{}); !errors.Is(err, context.Canceled) {
+			t.Fatal("open socket lost caller cancellation", err)
+		}
+		if err := c.Close(plain.NormalClosure, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Send(ctx, HeldDTO{}); !errors.Is(err, fault.Closed) {
+			t.Fatal("cancellation masked sealed state", err)
+		}
+		expectFrames(t, p, 1000)
+	})
 }

@@ -122,7 +122,19 @@ func (w *Workers) handle(ctx context.Context, key SessionKey, in wire.WorkerFram
 			body, _ = in.Result()
 		}
 		data, err := decodeSignedBytes(body.Body)
-		if err != nil || !verify(public, data, body.Signature) {
+		if err != nil {
+			return wire.InvalidReport, nil
+		}
+		workerDomain, ackDomain := "worker/result", "coordinator/result-ack"
+		identity := key.Connection + "\n"
+		if report {
+			workerDomain, ackDomain = "worker/report", "coordinator/report-ack"
+			identity += body.Challenge + "\n"
+		}
+		signed := func(domain string) []byte {
+			return append([]byte(domain+"\n"+identity), data...)
+		}
+		if !verify(public, signed(workerDomain), body.Signature) {
 			return wire.InvalidReport, nil
 		}
 		w.mu.Lock()
@@ -138,7 +150,7 @@ func (w *Workers) handle(ctx context.Context, key SessionKey, in wire.WorkerFram
 			p.request = wire.SampleRequest{}
 		}
 		w.mu.Unlock()
-		ack := wire.Ack{Signature: w.sign(data)}
+		ack := wire.Ack{Signature: w.sign(signed(ackDomain))}
 		var frame wire.CoordinatorFrame
 		if report {
 			frame, err = wire.CoordinatorFrameFromAck(ack)

@@ -6,9 +6,14 @@ import (
 	"log/slog"
 	stdhttp "net/http"
 	"net/netip"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
+	"github.com/weiloon1234/Foundry-Go/keyspace"
+	"github.com/weiloon1234/Foundry-Go/ratelimit"
 	"github.com/weiloon1234/Foundry-Go/websocket/plain"
 )
 
@@ -173,6 +178,44 @@ func TestPlainPublicHostAndIPCapacity(t *testing.T) {
 		}
 		if res.StatusCode == 101 && <-addresses != netip.MustParseAddr(tc.ip) {
 			t.Fatal("socket lost trusted client attribution")
+		}
+	}
+}
+
+func TestPlainRateLimitBeforeUpgrade(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		limiter, err := ratelimit.Define("workers", keyspace.TextKeys[netip.Addr](), ratelimit.PerSecond(1)).Bind(rateStore(t, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		router, err := NewRouter(socketRoute(plain.DefaultLimits(), func(ctx context.Context, _ plainTestSocket) error { calls.Add(1); <-ctx.Done(); return nil }, Use(RateLimitByIP(limiter))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pipe, _ := runPipeServer(t, t.Context(), router)
+		if openWire(t, pipe).request(t, "GET", "/workers/connect", upgradeHeaders).StatusCode != 101 {
+			t.Fatal("first upgrade refused")
+		}
+		res := openWire(t, pipe).request(t, "GET", "/workers/connect", upgradeHeaders)
+		synctest.Wait()
+		if res.StatusCode != 429 || res.Header.Get("Retry-After") != "1" || calls.Load() != 1 {
+			t.Fatal("second request bypassed the rate limit", res.Status)
+		}
+	})
+}
+
+func TestPlainPreservesNonAdopterObjectSizes(t *testing.T) {
+	if reflect.TypeFor[uintptr]().Size() != 8 {
+		t.Skip("the pre-socket size baseline is for 64-bit targets")
+	}
+	for typ, limit := range map[reflect.Type]uintptr{
+		reflect.TypeFor[requestScope]():     160,
+		reflect.TypeFor[observedResponse](): 72,
+		reflect.TypeFor[RouteInfo]():        192,
+	} {
+		if size := typ.Size(); size > limit {
+			t.Errorf("%s occupies %d bytes; non-adopter baseline is %d", typ, size, limit)
 		}
 	}
 }

@@ -135,14 +135,6 @@ func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool, shu
 		s.completeStart("", err)
 		return err
 	}
-	if s.plain != nil {
-		if recorder := observability.FromContext(ctx); recorder != nil {
-			if err := s.plain.listener.RegisterCollector(recorder); err != nil {
-				s.completeStart("", err)
-				return err
-			}
-		}
-	}
 	for _, pool := range uploadPools(s.handler) {
 		if err := pool.pool.ClaimExclusive(); err != nil {
 			s.completeStart("", err)
@@ -160,6 +152,15 @@ func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool, shu
 		}
 		return err
 	}
+	if s.plain != nil {
+		if recorder := observability.FromContext(ctx); recorder != nil {
+			if err := s.plain.listener.RegisterCollector(recorder); err != nil {
+				_ = listener.Close()
+				s.completeStart("", err)
+				return err
+			}
+		}
+	}
 	connectionLimit := s.config.MaxConnections
 	if connectionLimit == 0 {
 		connectionLimit = DefaultServerConfig().MaxConnections
@@ -171,6 +172,9 @@ func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool, shu
 	// expires. Cancelling the kernel should first let active work finish normally.
 	requests, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
+	if s.plain != nil {
+		requests = context.WithValue(requests, plainBindingsKey{}, s.plain)
+	}
 	owners := newHandlerLifetime()
 	owners.plain = s.plain
 	owners.proxy = s.proxy

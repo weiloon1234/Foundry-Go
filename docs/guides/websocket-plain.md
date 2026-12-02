@@ -58,7 +58,7 @@ The binder encodes the rejection frame at registration. The handler receives a c
 <a id="recipe-authenticate-and-replace-device"></a>
 ## Verify the application proof
 
-Issue a fresh challenge. Reconstruct the signed fields using the challenge retained for this connection and the known credential. Interpret JSON escapes before verification. For opaque signed bytes, decode the unpadded base64url value and verify those bytes directly.
+Issue a fresh challenge. Reconstruct the signed fields using the challenge retained for this connection and the known credential. Interpret JSON escapes before verification. For opaque signed bytes, decode the unpadded base64url value and sign the exact decoded bytes together with an operation-specific prefix and the connection identity. A report and its acknowledgement also bind the outstanding request challenge.
 
 <!-- compiled-source: tests/fixtures/consumer/devicesocket/workers.go#plain-proof -->
 ```go
@@ -99,7 +99,7 @@ func (w *Workers) publish(ctx context.Context, g grant, p *session) (*session, b
 
 Give business handlers the published generation and the originating connection’s reply function. Check the generation under the lock that commits each effect. Revocation advances the revision and detaches both pending and published sessions before signing their individual notifications.
 
-A successful mark releases provisional capacity. Send commits to the local queue. Handler return flushes committed output and attempts a normal close after authentication or a policy close while provisional. Use a reply from the peer to confirm delivery.
+A successful mark releases provisional capacity. Send commits to the local queue. When the handler returns nil, the socket flushes committed output and attempts a normal close after authentication or a policy close while provisional. If the handler returns an error, panics, or calls `runtime.Goexit` while the socket is open, the socket discards queued output and attempts a 1011 close. Use a reply from the peer to confirm delivery.
 
 ## Operate the listener
 

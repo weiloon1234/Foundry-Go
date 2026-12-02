@@ -46,7 +46,7 @@ func (p *Peer) write(ctx context.Context) {
 	for {
 		p.listener.mu.Lock()
 		p.checkDeadline()
-		if len(p.output) > 0 {
+		if len(p.output) > 0 && !p.preparingFinal {
 			data := pop(&p.output)
 			p.listener.mu.Unlock()
 			writeCtx, cancel := context.WithTimeout(ctx, p.limits.WriteTimeout)
@@ -85,15 +85,19 @@ func (p *Peer) write(ctx context.Context) {
 }
 
 func (p *Peer) receive(ctx context.Context) {
-	class := transportLost
-	defer func() { p.lost(class) }()
+	err := p.readMessages(ctx)
+	if ws.CloseStatus(err) != -1 {
+		p.lost(peerClose)
+	} else {
+		p.lost(transportLost)
+	}
+}
+
+func (p *Peer) readMessages(ctx context.Context) error {
 	for {
 		kind, r, err := p.wire.Reader(ctx)
 		if err != nil {
-			if ws.CloseStatus(err) != -1 {
-				class = peerClose
-			}
-			return
+			return err
 		}
 		headerAt := time.Now()
 		p.listener.mu.Lock()
@@ -114,20 +118,20 @@ func (p *Peer) receive(ctx context.Context) {
 		if p.sealed {
 			p.listener.mu.Unlock()
 			if _, err := io.Copy(io.Discard, r); err != nil {
-				return
+				return err
 			}
 			continue
 		}
 		p.inCount++
 		p.beginAssembly(headerAt.Add(p.limits.AssemblyTimeout))
 		p.listener.mu.Unlock()
-		if !p.assemble(r) {
-			return
+		if err := p.assemble(r); err != nil {
+			return err
 		}
 	}
 }
 
-func (p *Peer) assemble(r io.Reader) bool {
+func (p *Peer) assemble(r io.Reader) error {
 	var scratch [4096]byte
 	var data []byte
 	l := p.listener
@@ -138,19 +142,22 @@ func (p *Peer) assemble(r io.Reader) bool {
 			p.inCount--
 			l.mu.Unlock()
 			_, err := io.Copy(io.Discard, r)
-			return err == nil
+			return err
 		}
 		credit := min(len(scratch), p.available(), p.limits.MaxMessageBytes-len(data))
+		if credit == 0 && len(data) < p.limits.MaxMessageBytes {
+			p.seal(capacityExceeded, ws.StatusTryAgainLater, "", false)
+			p.releaseData(data)
+			p.inCount--
+			l.mu.Unlock()
+			return busy()
+		}
 		p.take(credit)
 		l.mu.Unlock()
 		n, err := r.Read(scratch[:max(1, credit)])
 		l.mu.Lock()
 		if credit == 0 && n > 0 {
-			code, class := ws.StatusTryAgainLater, capacityExceeded
-			if len(data) == p.limits.MaxMessageBytes {
-				code, class = ws.StatusMessageTooBig, oversized
-			}
-			p.seal(class, code, "", false)
+			p.seal(oversized, ws.StatusMessageTooBig, "", false)
 		} else {
 			p.refund(credit - n)
 			data = append(data, scratch[:n]...)
@@ -166,7 +173,7 @@ func (p *Peer) assemble(r io.Reader) bool {
 			p.input = append(p.input, data)
 			notify(p.readable)
 			l.mu.Unlock()
-			return true
+			return nil
 		}
 		if err != nil {
 			if err == io.EOF {
@@ -175,7 +182,10 @@ func (p *Peer) assemble(r io.Reader) bool {
 			p.releaseData(data)
 			p.inCount--
 			l.mu.Unlock()
-			return err == io.EOF
+			if err == io.EOF {
+				return nil
+			}
+			return err
 		}
 		l.mu.Unlock()
 	}

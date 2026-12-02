@@ -220,6 +220,7 @@ func (c *connection[In, Out]) CloseWith(final Out, code plain.CloseCode) error {
 		err = ctx.Err()
 	}
 	if err != nil {
+		p.discardOutput()
 		p.class, p.closeCode = internalFailure, ws.StatusInternalError
 	} else {
 		p.terminal = data

@@ -5,7 +5,6 @@ import (
 	"io"
 	"net"
 	stdhttp "net/http"
-	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/internal/httpcapture"
 )
@@ -14,14 +13,13 @@ import (
 // head. Native controls retain the same ownership/capability adapter
 // used by compression and conditional responses.
 type observedResponse struct {
-	native           stdhttp.ResponseWriter
-	protectedHeaders stdhttp.Header
-	plainHandshake   bool
-	status           int
-	bytes            int64
-	hijacked         bool
-	err              error
-	head             *captureResponse
+	native     stdhttp.ResponseWriter
+	pinHeaders func(stdhttp.ResponseWriter)
+	status     int
+	bytes      int64
+	hijacked   bool
+	err        error
+	head       *captureResponse
 }
 
 // Header returns the native writer's mutable response headers.
@@ -136,17 +134,13 @@ func (w *observedResponse) enableFullDuplexResponse() error {
 // protectHeaders pins framework-owned transport policy before the first commit.
 // An empty slice removes a header, including an inapplicable credential challenge.
 func (w *observedResponse) protectHeaders() {
-	if w.status != 0 {
-		return
+	if w.status == 0 && w.pinHeaders != nil {
+		w.pinHeaders(w.native)
 	}
-	if w.plainHandshake {
-		for name := range w.Header() {
-			if strings.HasPrefix(strings.ToLower(name), "sec-websocket-") || strings.EqualFold(name, "Connection") || strings.EqualFold(name, "Upgrade") {
-				delete(w.Header(), name)
-			}
-		}
-	}
-	for name, values := range w.protectedHeaders {
+}
+
+func pinResponseHeaders(w stdhttp.ResponseWriter, pins stdhttp.Header) {
+	for name, values := range pins {
 		w.Header().Del(name)
 		for _, value := range values {
 			w.Header().Add(name, value)
