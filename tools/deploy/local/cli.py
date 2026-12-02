@@ -482,15 +482,8 @@ class SSH:
         return value, result.returncode
 
     @contextmanager
-    def temporary(self, *, rollback_upload=False):
-        create = f"mktemp -d /tmp/{PREFIX}.XXXXXXXXXX"
-        if rollback_upload:
-            create = f'd=$( {create} ) && stat -c "%n %d:%i" -- "$d"'
-        remote = self.command("umask 077; " + create).strip()
-        if rollback_upload:
-            remote, _, identity = remote.rpartition(" ")
-            if not re.fullmatch(r"[0-9]+:[0-9]+", identity):
-                raise LocalError("unexpected remote staging identity")
+    def temporary(self):
+        remote = self.command(f"umask 077; mktemp -d /tmp/{PREFIX}.XXXXXXXXXX").strip()
         if not re.fullmatch(rf"/tmp/{PREFIX}\.[A-Za-z0-9]{{10}}", remote):
             raise LocalError("unexpected remote staging path")
         try:
@@ -498,12 +491,30 @@ class SSH:
         finally:
             try:
                 # Only remove this call's exact random directory, without sudo.
-                if rollback_upload:
-                    directory = shlex.quote(remote)
-                    self.command(f'cd -- {directory} && test "$(stat -c %d:%i .)" = {identity} && '
-                                 f'rm -f -- app.tar.gz && rmdir -- {directory}')
-                else:
-                    self.command("rm -rf -- " + shlex.quote(remote))
+                self.command("rm -rf -- " + shlex.quote(remote))
+            except LocalError:
+                say("Remote staging cleanup failed; the operator should remove the reported temporary directory after reconciliation.")
+
+    @contextmanager
+    def rollback_upload(self, archive):
+        program = Path(__file__).with_name("rollback_upload.py").read_text(encoding="utf-8")
+        python = ["/usr/bin/python3", "-I", "-c", program]
+        reserved = self.command(shlex.join([*python, "reserve", PREFIX])).strip()
+        match = re.fullmatch(rf"(/tmp/{PREFIX}\.[a-zA-Z0-9_]+) ([0-9]+:[0-9]+:[0-9]+)", reserved)
+        if not match:
+            raise LocalError("unexpected remote staging identity")
+        directory, identity = match.groups()
+        args = [*python, directory, identity]
+        receipt = ""
+        try:
+            output = self._stream_archive(archive, shlex.join([*args, "upload"]))
+            if not re.fullmatch(rb"[0-9]+:[0-9]+:[0-9]+\n", output):
+                raise LocalError("unexpected remote upload identity")
+            receipt = output.decode("ascii").strip()
+            yield directory + "/app.tar.gz"
+        finally:
+            try:
+                self.command(shlex.join([*args, "cleanup", receipt]))
             except LocalError:
                 say("Remote staging cleanup failed; the operator should remove the reported temporary directory after reconciliation.")
 
@@ -520,8 +531,10 @@ class SSH:
 
     def upload(self, archive, remote):
         # Stream the completed archive over SSH; no shell expansion or scp alias ambiguity.
+        self._stream_archive(archive, "umask 077; cat > " + shlex.quote(remote))
+
+    def _stream_archive(self, archive, command):
         with archive.open("rb") as source:
-            command = "umask 077; cat > " + shlex.quote(remote)
             try:
                 result = subprocess.run(self.base + [command], stdin=source, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, timeout=3600)
@@ -530,6 +543,7 @@ class SSH:
         check_ssh_exit(result.returncode, result.stderr)
         if result.returncode:
             raise LocalError("release upload failed before activation")
+        return result.stdout
 
 
 def display(value):
@@ -1281,9 +1295,7 @@ def rollback_review(ssh, request):
         if error.code != "rollback_payload_absent":
             raise
     archive, checksum = exact_archive(request["project"], request["profile"], request["target"], historical=True)
-    with ssh.temporary(rollback_upload=True) as temporary:
-        destination = temporary + "/app.tar.gz"
-        ssh.upload(archive, destination)
+    with ssh.rollback_upload(archive) as destination:
         return ssh.request("release-plan", {**request, "archive": destination, "archive_sha256": checksum})
 
 

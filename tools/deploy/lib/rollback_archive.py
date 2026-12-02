@@ -7,6 +7,7 @@ import sys
 import uuid
 
 import admission
+import artifacts
 import operations
 import release
 import release_publication
@@ -57,9 +58,12 @@ def private_record(host, path, parser):
     return admission.read_owned(host, path, parser)
 
 
-def binding_at(host, trail):
+def binding_at(host, trail, *, retiring=False):
     path = admission.protected_path(host, trail / RECORD, "file")
     if admission._mode(path) is None:
+        if retiring:
+            # A mount over the UUID directory can hide a still-live binding.
+            checked_mount_path(host, host.paths.state, trail)
         return None
     mount = checked_mount_path(host, host.paths.state, path, "file")
     _check_contents(trail, mount)
@@ -69,12 +73,15 @@ def binding_at(host, trail):
 def guard(host, entry, operation, action, *, registry, target=None, expected_current=None, checksum=None):
     """Called with the host lock by every claimant, before any operation-local writes."""
     trail = operations.directory(host, operation)
-    from host import retiring_operation_trails
-    retiring = admission.protected_path(host, retiring_operation_trails(host), "directory")
-    if admission._mode(retiring) is not None:
-        for instance_id in registry["instances"]:
-            store = admission.AdmissionStore(host, instance_id)
-            identity(binding_at(host, store.retiring_trails / operation) is None)
+    for instance_id in registry["instances"]:
+        pending = admission.AdmissionStore(host, instance_id).retiring_trails / operation
+        if os.path.lexists(pending / RECORD):
+            identity(binding_at(host, pending) is None)
+        elif pending.is_dir():
+            # This exact UUID exists. A foreign mount could conceal a binding,
+            # but an unbound trail on the state mount belongs to ordinary compaction.
+            state = host.paths.state
+            identity(_mount(pending, pending.lstat()) == _mount(state, state.lstat()))
     binding = binding_at(host, trail)
     if binding is not None:
         identity((binding.host_id, binding.project_id, binding.instance_id, binding.operation_id,
@@ -310,6 +317,27 @@ def scratch(host, entry, binding, *, trail=None, dispose=False):
         return root
 
 
+def leaf_progress(host, trail):
+    path = trail / "rollback-leaves.json"
+    return private_record(host, path, lambda v: v) if admission._mode(path) is not None else {}
+
+
+def published_peer(host, entry, ref, payload, progress):
+    target = artifacts.published_path(host, entry["name"], ref)
+    admission.protected_path(host, target, "directory")
+    artifacts.publication_ancestors(host, host.paths.opt(entry["name"]) / "artifacts", target, create=False)
+    mode = admission._mode(target)
+    if mode is not None:
+        mode = stat.S_IMODE(mode)
+        if mode == 0o755:
+            require(progress.get(ref.relative_path()) == _inode(target), "artifact_ownership",
+                    "Writable artifact does not match this operation's interrupted publication.")
+        else:
+            require(mode == 0o555, "artifact_ownership", "Published artifact root has unsafe modes.")
+        artifacts.verify_tree(target, payload.members, uid=artifacts.publication_uid(host), root_mode=mode)
+    return target, mode
+
+
 def lookup(host, registry, entry, project, operation, target, expected_current, binding, *, upload):
     """An intact executed pair precedes live current and archive observations."""
     import feature_lifecycle
@@ -364,13 +392,14 @@ def lookup(host, registry, entry, project, operation, target, expected_current, 
                 "Review rollback against the current release.")
         live = admission.protected_path(host, release.release_path(host, entry, target), "directory")
         if admission._mode(live) is not None:
-            import artifacts
+            from feature_plan import retained_artifacts
             from contracts import ReleaseDeclaration
             manifest = admission.read_owned(host, live / "manifest.json", lambda v: v)
             identity(canonical_digest(manifest) == binding.manifest_sha256 and manifest["version"] == target)
             release.verify_rollback_access(host, entry, live, manifest)
-            artifacts.verify_release_members(ReleaseDeclaration.parse(manifest["deployment"]), live,
-                                             exact=True, uid=artifacts.publication_uid(host))
+            declaration = ReleaseDeclaration.parse(manifest["deployment"])
+            artifacts.verify_release_members(declaration, live, exact=True, uid=artifacts.publication_uid(host))
+            retained_artifacts(host, entry, declaration, leaf_progress(host, trail))
         raise DeployError("rollback_payload_absent", "Resume this rollback preparation with the same release archive.")
     return None
 

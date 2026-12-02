@@ -945,7 +945,7 @@ class AdmissionStore:
         from operations import staging
         import rollback_archive
         pin = self.runtime / "operation-pins-removing" / pending.name
-        binding = rollback_archive.binding_at(self.host, pending)
+        binding = rollback_archive.binding_at(self.host, pending, retiring=True)
         if binding is not None:
             self._dispose_bound_trail(entry, pending, pin, binding, item)
         self._remove_tree(pin)

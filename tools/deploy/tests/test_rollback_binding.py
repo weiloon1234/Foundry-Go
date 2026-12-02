@@ -72,6 +72,33 @@ class RollbackBindingTests(wiring.FeatureWiringFixture):
         self.assertEqual((trail / "prepared-release.json").read_bytes(), prepared)
         self.assertFalse((trail / archive.RECORD).exists())
 
+    def test_ordinary_review_ignores_another_instances_unrelated_retirement_directory(self):
+        def bootstrap():
+            plan = self.request("bootstrap-plan", topology=self.topology.projection())
+            self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+
+        project, profile = self.project, self.profile
+        bootstrap()
+        self.assertTrue(self.request("release-plan", operation_id=str(uuid.uuid4()), archive=str(self.archive),
+                                     archive_sha256=c.digest(self.archive))["ok"])
+        self.project, self.profile, _ = wiring.fixture(project_slug="second", host_id=profile["host"]["host_id"])
+        self.build_archive()
+        self.host.account = None
+        bootstrap()
+        unrelated = admission.AdmissionStore(self.host, self.profile["instance_id"]).retiring_trails
+        admission.protected_directory(self.host, unrelated, 0o700)
+        unrelated.chmod(0o770)
+        self.project, self.profile = project, profile
+        self.build_archive(version="20261115T000000Z-abcdef12")
+        self.assertTrue(self.request("release-plan", operation_id=str(uuid.uuid4()), archive=str(self.archive),
+                                     archive_sha256=c.digest(self.archive))["ok"])
+        self.assertEqual(unrelated.stat().st_mode & 0o777, 0o770)
+        ordinary = str(uuid.uuid4())
+        (unrelated / ordinary).mkdir(mode=0o700)
+        self.assertTrue(self.request("release-plan", operation_id=ordinary, archive=str(self.archive),
+                                     archive_sha256=c.digest(self.archive))["ok"])
+        self.assertTrue((unrelated / ordinary).is_dir())
+
     def test_owner_without_request_is_never_adopted(self):
         self.setup_target()
         with self.locked():
@@ -337,6 +364,14 @@ class RollbackBindingTests(wiring.FeatureWiringFixture):
                 store._finish_trail(self.entry, pending)
             self.assertEqual((pending / "nested/member").read_bytes(), b"keep")
             self.assertEqual((pin / "nested/member").read_bytes(), b"keep")
+            mode = admission._mode
+            with patch.object(admission, "_mode", side_effect=lambda p: None if p == pending / archive.RECORD else mode(p)), \
+                    patch.object(archive, "_mount", side_effect=lambda p, i: -1 if p == pending else mount(p, i)), \
+                    patch.object(store, "_remove_tree") as generic, self.assertRaises(c.DeployError) as hidden:
+                store._finish_trail(self.entry, pending)
+            self.assertEqual(hidden.exception.code, "operation_identity")
+            generic.assert_not_called()
+            self.assertEqual(archive.binding_at(self.host, pending), binding)
             unlink = store._unlink_record
             def interrupt(path):
                 if path.name == archive.RECORD:

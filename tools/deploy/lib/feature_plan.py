@@ -42,6 +42,25 @@ def observations(host, registry, entry, topology, profile, operation_id):
 
 
 
+def retained_artifacts(host, entry, declaration, progress):
+    roots = {}
+    missing = False
+    for reference, payload in zip(artifacts.references(declaration), declaration.artifacts):
+        try:
+            tree, mode = rollback_archive.published_peer(host, entry, reference, payload, progress)
+            if mode is None:
+                missing = True
+                continue
+        except OSError:
+            raise DeployError("rollback_artifacts_required",
+                "Target artifact tree cannot be inspected. Have the administrator check access before retrying.") from None
+        except DeployError:
+            raise DeployError("rollback_artifacts_required", "The existing target artifact tree failed verification. "
+                "Have the administrator restore the verified published tree before retrying.") from None
+        roots[reference.artifact] = [lifecycle.absolute(host, tree), reference.sha256]
+    return roots, missing
+
+
 def retained_release(host, entry, target):
     import release
     path = admission.protected_path(host, release.release_path(host, entry, target), "directory")
@@ -65,24 +84,7 @@ def retained_release(host, entry, target):
     release.verified_release(host, entry, manifest, reviewed=True, protected=True)
     release.verify_rollback_access(host, entry, path, manifest)
     declaration = ReleaseDeclaration.parse(manifest["deployment"])
-    roots = {}
-    missing = False
-    for reference, payload in zip(artifacts.references(declaration), declaration.artifacts):
-        tree = artifacts.published_path(host, entry["name"], reference)
-        try:
-            admission.protected_path(host, tree, "directory")
-            artifacts.publication_ancestors(host, host.paths.opt(entry["name"]) / "artifacts", tree, create=False)
-            if admission._mode(tree) is None:
-                missing = True
-                continue
-            artifacts.verify_tree(tree, payload.members, uid=artifacts.publication_uid(host))
-        except OSError:
-            raise DeployError("rollback_artifacts_required",
-                "Target artifact tree cannot be inspected. Have the administrator check access before retrying.") from None
-        except DeployError:
-            raise DeployError("rollback_artifacts_required", "The existing target artifact tree failed verification. "
-                "Have the administrator restore the verified published tree before retrying.") from None
-        roots[reference.artifact] = [lifecycle.absolute(host, tree), reference.sha256]
+    roots, missing = retained_artifacts(host, entry, declaration, {})
     if missing or not proof:
         artifacts.verify_release_members(declaration, path, exact=True, uid=artifacts.publication_uid(host))
     admission._fsync_directory(path.parent)

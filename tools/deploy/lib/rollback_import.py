@@ -1,7 +1,6 @@
 """Verify every peer before publishing a historical release under the two deployment locks."""
 from dataclasses import dataclass
 import os
-import stat
 from pathlib import Path
 
 import admission
@@ -35,10 +34,7 @@ def _peers(host, entry, declaration, prepared, progress):
     peers = []
     for item, ref in zip(prepared, refs, strict=True):
         uid = artifacts.publication_uid(host)
-        target = artifacts.published_path(host, entry["name"], ref)
-        base = host.paths.opt(entry["name"]) / "artifacts"
-        admission.protected_path(host, target, "directory")
-        artifacts.publication_ancestors(host, base, target, create=False)
+        target, mode = rollback_archive.published_peer(host, entry, ref, item.payload, progress)
         parent = target.parent
         while admission._mode(parent) is None:
             parent = parent.parent
@@ -46,15 +42,6 @@ def _peers(host, entry, declaration, prepared, progress):
                 "artifact_filesystem", "Artifact staging and publication must share a mount.")
         abi = lifecycle.artifact_abi(host, topology, item)
         artifacts.validate_abi(item.artifact, abi)
-        mode = admission._mode(target)
-        if mode is not None:
-            mode = stat.S_IMODE(mode)
-            if mode == 0o755:
-                require(progress.get(ref.relative_path()) == rollback_archive._inode(target), "artifact_ownership",
-                        "Writable artifact does not match this operation's interrupted publication.")
-            else:
-                require(mode == 0o555, "artifact_ownership", "Published artifact root has unsafe modes.")
-            artifacts.verify_tree(target, item.payload.members, uid=uid, root_mode=mode)
         artifacts.verify_tree(item.tree, item.payload.members, uid=uid)
         for bundle, _ in item.artifact.bundles:
             artifacts.export_directory(ref, item.artifact, target if mode is not None else item.tree, bundle)
@@ -99,18 +86,24 @@ def restore(host, registry, entry, operation, target, expected_current, archive,
         artifacts.verify_release_members(declaration, live, exact=True, uid=artifacts.publication_uid(host))
         release.verify_rollback_access(host, entry, live, manifest)
     progress_path = trail / "rollback-leaves.json"
-    progress = (rollback_archive.private_record(host, progress_path, lambda v: v)
-                if admission._mode(progress_path) is not None else {})
+    progress = rollback_archive.leaf_progress(host, trail)
     peers = _peers(host, entry, declaration, prepared, progress)
     require(canonical_digest(read_json(staging / "manifest.json")) == binding.manifest_sha256,
             "release_identity", "Staged manifest differs from the published rollback target.")
     if not present:
-        release.verify_rollback_access(host, entry, staging, manifest, staged=True)
+        release.verify_rollback_access(host, entry, staging, manifest, destination_parent=live.parent)
         _sync_release(staging)
     base = host.paths.opt(entry["name"]) / "artifacts"
     for peer in peers:
         if peer.mode is None:
             artifacts.publication_ancestors(host, base, peer.target, create=True)
+            members = peer.prepared.payload.members
+            directories = {p.as_posix() for member in members for p in Path(member.path).parents}
+            access = [(name, os.R_OK | os.X_OK) for name in directories]
+            access.extend((member.path, os.R_OK | (os.X_OK if member.kind == "application" else 0)) for member in members)
+            release.check_rollback_access(host, entry, peer.prepared.tree, access, destination_parent=peer.target.parent)
+    for peer in peers:
+        if peer.mode is None:
             progress[peer.reference.relative_path()] = rollback_archive._inode(peer.prepared.tree)
             atomic_json(progress_path, progress, mode=0o600)
             peer.prepared.tree.chmod(0o755)

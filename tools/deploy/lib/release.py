@@ -260,8 +260,8 @@ sys.exit(not all(os.access(os.path.join(root, name), mask) for name, mask in jso
 """
 
 
-def verify_rollback_access(host, entry, root, manifest, *, staged=False):
-    """Verify publisher modes and effective service access, including path traversal and ACLs."""
+def verify_release_modes(host, root, manifest):
+    """Check publisher ownership and modes. Return the paths the instance must access."""
     from artifacts import publication_uid
     uid = publication_uid(host)
     files = {"manifest.json", *manifest["files"]}
@@ -281,13 +281,26 @@ def verify_rollback_access(host, entry, root, manifest, *, staged=False):
             # maps from a prior selection must also be accessible to this instance.
             if not private or stat.S_IMODE(info.st_mode) != mode:
                 access.append((name, os.R_OK | (os.X_OK if mode & 0o100 else 0)))
-    if not staged:
-        # Probe only declared paths. Absolute lookup includes the protected ancestry
-        # and asks the kernel to apply the service's groups and any POSIX ACLs.
-        result = host.run(["runuser", "-u", entry["name"], "--", "/usr/bin/python3", "-I", "-c",
-                           ROLLBACK_ACCESS_PROBE, str(root)], input=json.dumps(access), check=False)
-        require(result.returncode == 0, "release_conflict",
-                "The instance account cannot read or traverse the rollback target or execute its binaries.")
+    return access
+
+
+def check_rollback_access(host, entry, root, access, *, destination_parent=None):
+    # For staging, enter the opened tree as the manager, then test relative names
+    # as the instance. Its private scratch ancestors must remain inaccessible.
+    cwd = None
+    if destination_parent is not None:
+        cwd = root
+        root = "."
+        access = [*access, (str(destination_parent), os.X_OK)]
+    result = host.run(["runuser", "-u", entry["name"], "--", "/usr/bin/python3", "-I", "-c",
+                       ROLLBACK_ACCESS_PROBE, str(root)], cwd=cwd, input=json.dumps(access), check=False)
+    require(result.returncode == 0, "release_conflict",
+            "The instance account cannot read or traverse the rollback target or execute its binaries.")
+
+
+def verify_rollback_access(host, entry, root, manifest, *, destination_parent=None):
+    access = verify_release_modes(host, root, manifest)
+    check_rollback_access(host, entry, root, access, destination_parent=destination_parent)
 
 
 def unpack_archive(host, archive, destination, entry, checksum, *, expansion_budget=None, manifest_check=None, reviewed=False, historical=None, snapshot=None):

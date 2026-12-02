@@ -12,6 +12,7 @@ import test_rollback_import as imported
 from test_local import cli
 import contracts as c
 import operations
+import rollback_archive
 
 
 class OperatorRollbackTests(wiring.FeatureWiringFixture):
@@ -35,14 +36,12 @@ class OperatorRollbackTests(wiring.FeatureWiringFixture):
                 pass
 
             @contextmanager
-            def temporary(self, *, rollback_upload):
-                fixture.assertTrue(rollback_upload)
+            def rollback_upload(self, source):
                 with tempfile.TemporaryDirectory(dir=fixture.host.paths.root) as directory:
-                    yield directory
-
-            def upload(self, source, destination):
-                fixture.uploads.append((source, Path(destination)))
-                shutil.copyfile(source, destination)
+                    destination = Path(directory) / "app.tar.gz"
+                    fixture.uploads.append((source, destination))
+                    shutil.copyfile(source, destination)
+                    yield str(destination)
 
             def request(self, action, request):
                 fixture.calls.append((action, copy.deepcopy(request)))
@@ -100,6 +99,40 @@ class OperatorRollbackTests(wiring.FeatureWiringFixture):
         self.say.assert_any_call("Observed previous release: " + self.target)
         self.assertEqual((self.calls[2][1]["target"], self.calls[2][1]["expected_current"]), (self.target, self.current))
         self.assertEqual(self.actions().count("status"), 1)
+
+    def test_binding_only_retry_refuses_damaged_peer_and_accepts_its_own_unsealed_leaf(self):
+        self.pair(two=True)
+        self.local_archive()
+        first, second = self.peers
+        imported.RollbackImportTests.hide(self, first)
+        before = dict(self.host.running)
+        with patch.object(rollback_archive, "scratch", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.operate()
+        self.assertEqual(len(self.uploads), 1)
+        second.chmod(0o700)
+        self.calls.clear()
+        with self.assertRaises(cli.RemoteError) as error:
+            self.operate()
+        self.assertEqual(error.exception.code, "rollback_artifacts_required")
+        self.assertEqual(self.actions(), ["hello", "sync", "release-plan"])
+        self.assertEqual(len(self.uploads), 1)
+        self.assertFalse(first.exists())
+        self.assertEqual(second.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.host.running, before)
+
+        second.chmod(0o555)
+        rename = os.rename
+        def interrupt(source, destination):
+            rename(source, destination)
+            if destination == first:
+                raise KeyboardInterrupt
+        with patch.object(os, "rename", side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
+            self.operate()
+        inode = first.stat().st_ino
+        self.assertEqual(first.stat().st_mode & 0o777, 0o755)
+        self.operate()
+        self.assertEqual(first.stat().st_ino, inode)
+        self.assertEqual(first.stat().st_mode & 0o777, 0o555)
 
     def test_standard_cli_uses_direct_rollback(self):
         self.pair()

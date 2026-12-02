@@ -375,6 +375,29 @@ class RollbackImportTests(wiring.FeatureWiringFixture):
         self.assertEqual(self.host.running, before)
         self.assertEqual(release.current_version(self.host, self.entry), self.current)
 
+    def test_staged_access_and_destination_traversal_precede_every_publication(self):
+        self.pair(two=True)
+        self.hide(self.tree)
+        for peer in self.peers:
+            self.hide(peer)
+        before = dict(self.host.running)
+        run = self.host.run
+        for tree, denied in (("release", "artisan"), ("release", str(self.tree.parent)),
+                             ("second", "relay"), ("second", str(self.peers[1].parent))):
+            def refuse(args, **kwargs):
+                result = run(args, **kwargs)
+                if release.ROLLBACK_ACCESS_PROBE in args and kwargs["cwd"] and kwargs["cwd"].name == tree:
+                    self.assertEqual(args[-1], ".")
+                    if denied in dict(json.loads(kwargs["input"])):
+                        self.assertFalse(any(p.exists() for p in (self.tree, *self.peers)))
+                        result.returncode = 1
+                return result
+            with self.subTest(denied=denied), patch.object(self.host, "run", side_effect=refuse), self.assertRaises(c.DeployError) as error:
+                self.plan()
+            self.assertEqual(error.exception.code, "release_conflict")
+            self.assertFalse(any(p.exists() for p in (self.tree, *self.peers)))
+            self.assertEqual(self.host.running, before)
+
     def test_historical_tree_fsync_precedes_release_rename_and_parent_sync(self):
         self.pair()
         self.hide(self.tree)

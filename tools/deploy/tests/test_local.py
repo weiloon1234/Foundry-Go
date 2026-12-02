@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import shlex
 import signal
 import subprocess
 import sys
@@ -71,13 +72,11 @@ class BootstrapRemote:
         raise AssertionError(f"unexpected action {action}")
 
 
-class UploadRemote:
+class UploadRemote(cli.SSH):
     def close(self):
         pass
 
     """Real upload/staging boundaries with only SSH execution substituted."""
-    upload = cli.SSH.upload
-    temporary = cli.SSH.temporary
 
     def __init__(self, profile):
         self.base = ["ssh", "fixture-host"]
@@ -104,36 +103,71 @@ class LocalDeploymentTests(unittest.TestCase):
 
     def test_rollback_upload_cleanup_preserves_unexpected_contents_and_replacements(self):
         remote = UploadRemote(fixture()[1])
-        with tempfile.TemporaryDirectory() as temporary:
-            stage = Path(temporary) / "upload"
-            def command(shell):
-                if "mktemp" in shell:
-                    stage.mkdir()
-                    return f"{remote.directory} {stage.stat().st_dev}:{stage.stat().st_ino}"
-                # Run the production cleanup command on a fixture-owned directory.
-                shell = shell.replace(remote.directory, str(stage))
-                if sys.platform == "darwin":
-                    shell = shell.replace("stat -c %d:%i .", "stat -f %d:%i .")
-                outcome = subprocess.run(["sh", "-c", shell], capture_output=True)
-                if outcome.returncode:
-                    raise cli.LocalError("fixture cleanup refused")
-                return ""
-            with patch.object(remote, "command", side_effect=command), patch.object(cli, "say") as warning:
-                with remote.temporary(rollback_upload=True):
-                    (stage / "app.tar.gz").write_bytes(b"upload")
-                self.assertFalse(stage.exists())
-                with remote.temporary(rollback_upload=True):
-                    (stage / "app.tar.gz").write_bytes(b"upload")
-                    (stage / "unexpected").write_bytes(b"operator")
-                self.assertFalse((stage / "app.tar.gz").exists())
-                self.assertEqual((stage / "unexpected").read_bytes(), b"operator")
-                stage.rename(stage.with_name("preserved"))
-                with remote.temporary(rollback_upload=True):
+        for fault in (None, "unexpected sibling", "directory before upload", "file before upload",
+                      "directory before cleanup", "file before cleanup"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temporary:
+                stage = member = None
+                source = Path(temporary) / "source"
+                source.write_bytes(b"upload")
+                def replace_directory():
                     stage.rename(stage.with_name("original"))
-                    stage.mkdir()
-                    (stage / "app.tar.gz").write_bytes(b"replacement")
-                self.assertEqual((stage / "app.tar.gz").read_bytes(), b"replacement")
-                self.assertEqual(warning.call_count, 2)
+                    stage.mkdir(mode=0o700)
+                    member.write_bytes(b"replacement")
+
+                def run(shell, stdin=None):
+                    shell = shell.replace(remote.directory, str(stage)).replace("/usr/bin/python3", sys.executable)
+                    outcome = subprocess.run(["sh", "-c", shell], stdin=stdin, capture_output=True)
+                    if outcome.returncode:
+                        raise cli.LocalError("transfer refused")
+                    return outcome.stdout
+
+                def command(shell):
+                    nonlocal stage, member
+                    args = shlex.split(shell)
+                    if args[-2:] == ["reserve", cli.PREFIX]:
+                        args[0] = sys.executable
+                        args[3] = args[3].replace('dir="/tmp"', "dir=" + json.dumps(temporary))
+                        reserved = subprocess.check_output(args, text=True).strip()
+                        directory, identity = reserved.split()
+                        stage = Path(directory)
+                        member = stage / "app.tar.gz"
+                        if fault == "directory before upload":
+                            replace_directory()
+                        elif fault == "file before upload":
+                            member.write_bytes(b"replacement")
+                        return f"{remote.directory} {identity}"
+                    return run(shell).decode()
+
+                def stream(archive, shell):
+                    with archive.open("rb") as content:
+                        return run(shell, content)
+
+                with patch.object(remote, "command", side_effect=command), patch.object(remote, "_stream_archive", side_effect=stream), \
+                        patch.object(cli, "say") as warning:
+                    if fault in ("directory before upload", "file before upload"):
+                        with self.assertRaises(cli.LocalError), remote.rollback_upload(source):
+                            self.fail("Ambiguous destination accepted an upload")
+                    else:
+                        with remote.rollback_upload(source) as path:
+                            self.assertEqual(path, remote.directory + "/app.tar.gz")
+                            self.assertEqual(member.read_bytes(), b"upload")
+                            if fault == "unexpected sibling":
+                                (stage / "unexpected").write_bytes(b"operator")
+                            elif fault == "directory before cleanup":
+                                replace_directory()
+                            elif fault == "file before cleanup":
+                                member.rename(stage.with_name("original-file"))
+                                member.write_bytes(b"replacement")
+                    if fault is None:
+                        self.assertFalse(stage.exists())
+                        warning.assert_not_called()
+                    elif fault == "unexpected sibling":
+                        self.assertFalse(member.exists())
+                        self.assertEqual((stage / "unexpected").read_bytes(), b"operator")
+                        warning.assert_called_once()
+                    else:
+                        self.assertEqual(member.read_bytes(), b"replacement")
+                        warning.assert_called_once()
 
     def test_tool_actions_refuse_old_installed_generation_before_staging(self):
         project, profile = fixture()

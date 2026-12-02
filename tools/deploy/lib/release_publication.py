@@ -61,7 +61,7 @@ def record(host, entry, manifest, *, best_effort=False, reused_at=None):
             if reused_at is not None:
                 # Ordinary reuse has already passed its original declared-file checks.
                 try:
-                    release.verify_rollback_access(host, entry, reused_at, manifest)
+                    release.verify_release_modes(host, reused_at, manifest)
                     artifacts.verify_release_members(ReleaseDeclaration.parse(manifest["deployment"]), reused_at,
                                                      exact=True, uid=artifacts.publication_uid(host))
                 except DeployError:

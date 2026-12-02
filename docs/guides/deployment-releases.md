@@ -154,6 +154,9 @@ For a surviving schema-2 release, review checks the published permissions and th
 instance account's access to the release. This also applies to retained rollback.
 A non-executable `artisan` or an inaccessible version directory refuses review
 before an upload or unit withdrawal. Restore the published permissions and review again.
+When importing missing payloads, the host checks that the instance account can
+access the staged contents and traverse their destination directories before
+publishing the first payload.
 
 #### Rollback refusals
 
@@ -189,7 +192,8 @@ replacement's identity and saved effective placement. If the host cannot read, w
 or sync the evidence after verifying publication, the command succeeds and the host
 emits a redacted warning. A generation-20 workstation filters out that warning.
 Conflicting or unsafely owned evidence refuses review. A verified review can backfill
-the record. On reuse, a live tree that fails exact verification produces the same warning.
+the record. On reuse, the publisher checks the exact live inventory and its Unix
+permissions. A failed check produces the same warning.
 Ordinary deploy can still succeed without certifying that tree for archive fallback. Forward deploy still runs its usual migrations and seeds, and
 reactivation of a previously selected release keeps its existing behavior.
 Recovery still needs its matching release archive and the same backup contents.
