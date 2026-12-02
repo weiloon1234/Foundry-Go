@@ -1095,7 +1095,7 @@ def main():
             assert run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout == second
         public_observation(host, topology, profile, inventory=inventory, opened=True)
         profile, inventory, entry = numbered_count_changes(host, project, profile, inventory, entry, args.archive)
-        launches, intents, unfinished, generation = runtime_seed
+        launches, intents, unfinished, generation = runtime_seed[:4]
         store = admission.AdmissionStore(host, profile["instance_id"])
         remaining = store.runtime_resolutions(entry).launches
         assert_installed_resolutions(host, entry, inventory, remaining)

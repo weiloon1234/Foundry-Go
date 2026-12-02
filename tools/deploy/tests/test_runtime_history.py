@@ -38,6 +38,9 @@ class RuntimeHistoryTests(FeatureWiringFixture):
     def test_rollback_derives_executable_roots_and_refuses_a_missing_tree(self):
         entry, roots = self.reviewed_roots("executable")
         tree = self.host.paths.p(roots["relay"][0])
+        # A published tree is sealed read-only; some platforms refuse to rename a directory that is not writable.
+        os.chmod(tree.parent, 0o755)
+        os.chmod(tree, 0o755)
         tree.rename(tree.with_name("missing-tree"))
         with self.assertRaises(c.DeployError) as error:
             feature_plan.retained_release(self.host, entry, self.version)
