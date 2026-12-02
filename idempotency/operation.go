@@ -64,6 +64,8 @@ func (Operation[I, R]) Format(s fmt.State, _ rune) {
 type Result[R any] struct {
 	value               R
 	encoded             []byte
+	failure             failureSource
+	applicationPhase    bool
 	replayed, committed bool
 }
 
@@ -78,6 +80,36 @@ func (r Result[R]) Replayed() bool { return r.replayed }
 
 // Committed reports whether the result records a confirmed commit.
 func (r Result[R]) Committed() bool { return r.committed }
+
+type failureSource uint8
+
+const (
+	noFailure failureSource = iota
+	badKeyFailure
+	mismatchFailure
+	inProgressFailure
+	capacityFailure
+	unavailableFailure
+)
+
+func (s failureSource) code() Code {
+	return [...]Code{
+		noFailure:          "",
+		badKeyFailure:      BadKey,
+		mismatchFailure:    Mismatch,
+		inProgressFailure:  InProgress,
+		capacityFailure:    Capacity,
+		unavailableFailure: Unavailable,
+	}[s]
+}
+
+// FailureSource reports a rejection decided by the idempotency operation.
+// A transaction handler's error has no idempotency source.
+func (r Result[R]) FailureSource() (Code, bool) { return r.failure.code(), r.failure != noFailure }
+
+func failedResult[R any](source failureSource, cause error) (Result[R], error) {
+	return Result[R]{failure: source}, failure(source.code(), cause)
+}
 
 // Format writes a result label without exposing its value.
 func (Result[R]) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("idempotent operation result")) }
@@ -94,13 +126,13 @@ func (o Operation[I, R]) Run(ctx context.Context, scope Scope, key Key, input I,
 		return Result[R]{}, invalid("operation requires context, trusted scope and handler")
 	}
 	if _, err := ParseKey(key.text); err != nil || len(key.text) > o.store.config.MaxKeyBytes {
-		return Result[R]{}, failure(BadKey, nil)
+		return failedResult[R](badKeyFailure, nil)
 	}
 	lease, err := o.store.calls.Begin(ctx)
 	if err != nil {
 		// The operation never started; the same key can be retried shortly.
 		if errors.Is(err, fault.Overloaded) {
-			return Result[R]{}, failure(Unavailable, err)
+			return failedResult[R](unavailableFailure, err)
 		}
 		return Result[R]{}, err
 	}
@@ -139,7 +171,8 @@ func (o Operation[I, R]) run(ctx context.Context, scope Scope, key Key, input I,
 			// uncommitted winner of this exact address. Other lock timeouts
 			// never report an in-progress duplicate.
 			if lockTimeout(err) {
-				return failure(InProgress, err)
+				result, err = failedResult[R](inProgressFailure, err)
+				return err
 			}
 			return err
 		}
@@ -152,17 +185,24 @@ func (o Operation[I, R]) run(ctx context.Context, scope Scope, key Key, input I,
 			}
 			row, exists := stored.Get()
 			if !exists {
-				return failure(Unavailable, nil)
+				result, err = failedResult[R](unavailableFailure, nil)
+				return err
 			}
 			result, err = o.restore(ctx, row, fingerprint)
 			return err
 		}
-		if err := o.admit(ctx, tx, address); err != nil {
+		atCapacity, err := o.atCapacity(ctx, tx, address)
+		if err != nil {
+			return err
+		}
+		if atCapacity {
+			result, err = failedResult[R](capacityFailure, nil)
 			return err
 		}
 		if err := o.store.leave(ctx, tx, previous); err != nil {
 			return err
 		}
+		result.applicationPhase = true
 		value, err := handler(ctx, tx, input)
 		if err != nil {
 			return err
@@ -187,6 +227,7 @@ func (o Operation[I, R]) run(ctx context.Context, scope Scope, key Key, input I,
 		if err != nil {
 			return err
 		}
+		result.applicationPhase = false
 		// Completion is the transaction's last statement, so the schema scope
 		// ends at commit without a separate restoration round trip.
 		if err := o.store.selectSchema(ctx, tx); err != nil {
@@ -202,7 +243,8 @@ func (o Operation[I, R]) run(ctx context.Context, scope Scope, key Key, input I,
 		result.committed = true
 		return result, nil
 	}
-	// Failure classification inspects arbitrary handler errors; isolate it.
+	// Complete the isolated traversal before acting on the database outcome.
+	// Even a post-commit cause can fail inspection and make this call unavailable.
 	var outcome database.Outcome
 	var inProgress, locked bool
 	if failed := callback.Isolated("classify idempotent operation failure", func() error {
@@ -213,7 +255,11 @@ func (o Operation[I, R]) run(ctx context.Context, scope Scope, key Key, input I,
 		locked = lockTimeout(err)
 		return nil
 	}); failed != nil {
-		return Result[R]{}, failure(Unavailable, safeerror.Join("operation failed", err, failed))
+		cause := safeerror.Join("operation failed", err, failed)
+		if result.applicationPhase {
+			return Result[R]{}, failure(Unavailable, cause)
+		}
+		return failedResult[R](unavailableFailure, cause)
 	}
 	switch {
 	case outcome == database.Committed:
@@ -222,32 +268,32 @@ func (o Operation[I, R]) run(ctx context.Context, scope Scope, key Key, input I,
 	case outcome == database.Unknown:
 		return o.reconcile(ctx, address, fingerprint, err)
 	case inProgress:
-		return Result[R]{}, err
+		return Result[R]{failure: result.failure}, err
 	case locked:
-		// An application statement's own lock wait expired; the transaction
-		// rolled back, so the same key can be retried.
-		return Result[R]{}, failure(Unavailable, err)
+		// Preserve the legacy retryable error for application statement lock
+		// waits. Only framework decisions carry idempotency provenance.
+		if result.applicationPhase {
+			return Result[R]{}, failure(Unavailable, err)
+		}
+		return failedResult[R](unavailableFailure, err)
 	}
-	return Result[R]{}, err
+	return Result[R]{failure: result.failure}, err
 }
 
-// admit enforces the caller's retention quota after this request's claim. It
-// reads at most MaxRetainedPerCaller unexpired committed outcomes and takes no
-// lock, so a caller's operations never serialize on each other.
-func (o Operation[I, R]) admit(ctx context.Context, tx *database.Tx, address idempotencystore.Address) error {
+// atCapacity checks the caller's retention quota after this request's claim.
+// It reads at most MaxRetainedPerCaller unexpired committed outcomes and takes
+// no lock, so a caller's operations never serialize on each other.
+func (o Operation[I, R]) atCapacity(ctx context.Context, tx *database.Tx, address idempotencystore.Address) (bool, error) {
 	now, err := temporal.Now(o.store.db.Clock())
 	if err != nil {
-		return err
+		return false, err
 	}
 	retained, err := idempotencystore.CountRetained(ctx, tx, address, now, o.store.config.MaxRetainedPerCaller)
 	if err != nil {
-		return err
+		return false, err
 	}
 	// The uncommitted claim is this request's own retained record.
-	if retained >= int64(o.store.config.MaxRetainedPerCaller) {
-		return failure(Capacity, nil)
-	}
-	return nil
+	return retained >= int64(o.store.config.MaxRetainedPerCaller), nil
 }
 
 // lockTimeout reports a lock_timeout/NOWAIT expiry within the bounded graph.
@@ -262,19 +308,19 @@ func lockTimeout(err error) bool {
 // Unavailable: re-executing a committed operation could duplicate its effects.
 func (o Operation[I, R]) restore(ctx context.Context, row idempotencystore.Record, fingerprint string) (Result[R], error) {
 	if row.Fingerprint != fingerprint {
-		return Result[R]{}, failure(Mismatch, nil)
+		return failedResult[R](mismatchFailure, nil)
 	}
 	if len(row.Representation) == 0 || len(row.Representation) > o.store.config.MaxResultBytes {
-		return Result[R]{}, failure(Unavailable, nil)
+		return failedResult[R](unavailableFailure, nil)
 	}
 	completed, complete := row.CompletedAt.Get()
 	expires, expiring := row.ExpiresAt.Get()
 	if !complete || !expiring || completed.IsZero() || !expires.UTC().After(completed.UTC()) || !identityPart(row.ResultSchema) || row.ResultHash != digest("foundry.idempotency.result.v1", string(row.Representation)) {
-		return Result[R]{}, failure(Unavailable, nil)
+		return failedResult[R](unavailableFailure, nil)
 	}
 	value, err := o.output.restore(ctx, row.Representation, o.store.config.MaxResultBytes)
 	if err != nil {
-		return Result[R]{}, failure(Unavailable, err)
+		return failedResult[R](unavailableFailure, err)
 	}
 	return Result[R]{value: value, encoded: slices.Clone(row.Representation), replayed: true}, nil
 }
@@ -296,7 +342,7 @@ func (o Operation[I, R]) reconcile(ctx context.Context, address idempotencystore
 		return err
 	}, database.TxOptions{Isolation: database.ReadCommitted, ReadOnly: true})
 	if err != nil {
-		return Result[R]{}, failure(Unavailable, safeerror.Join("operation failed", cause, err))
+		return failedResult[R](unavailableFailure, safeerror.Join("operation failed", cause, err))
 	}
 	result.committed = true
 	// The caller receives the resolved outcome and still reports the lost commit

@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"slices"
+	"strings"
 
+	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonwire"
 )
 
@@ -12,7 +15,11 @@ import (
 // duplicate JSON names, invalid Unicode, dangling references and conflicting
 // declarations. Data is bounded before decoding or canonical copying.
 func Decode(data []byte) (*Manifest, error) {
-	if _, err := jsonwire.Decode(data, jsonwire.Limits{Bytes: MaxBytes, Depth: jsonwire.MaxDepth, Nodes: 1 << 20}); err != nil {
+	wire, err := jsonwire.Decode(data, jsonwire.Limits{Bytes: MaxBytes, Depth: jsonwire.MaxDepth, Nodes: 1 << 20})
+	if err != nil {
+		return nil, err
+	}
+	if err := validateErrorPresentationWire(wire); err != nil {
 		return nil, err
 	}
 	var document Document
@@ -28,6 +35,44 @@ func Decode(data []byte) (*Manifest, error) {
 	return freeze(document)
 }
 
+// encoding/json accepts null for a pointer or bool and matches struct fields
+// case-insensitively. Keep the strict extension's member names exact and require
+// the object whenever that member is present. jsonwire already rejects duplicate
+// member names at every depth.
+func validateErrorPresentationWire(wire any) error {
+	doc, _ := wire.(map[string]any)
+	for section, value := range doc {
+		if !strings.EqualFold(section, "http") {
+			continue
+		}
+		ops, _ := value.([]any)
+		for _, item := range ops {
+			op, _ := item.(map[string]any)
+			for name, member := range op {
+				if !strings.EqualFold(name, "error_presentation") {
+					continue
+				}
+				presentation, object := member.(map[string]any)
+				if name != "error_presentation" || !object {
+					return invalid("invalid error_presentation member")
+				}
+				for field := range presentation {
+					switch field {
+					case "shape", "map":
+					case "no_store":
+						if _, ok := presentation[field].(bool); !ok {
+							return invalid("invalid error_presentation no_store value")
+						}
+					default:
+						return invalid("unknown error_presentation member")
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func freeze(document Document) (*Manifest, error) {
 	if err := normalizeDocument(&document); err != nil {
 		return nil, err
@@ -40,7 +85,16 @@ func freeze(document Document) (*Manifest, error) {
 	if _, err := jsonwire.Decode(data, jsonwire.Limits{Bytes: MaxBytes, Depth: jsonwire.MaxDepth, Nodes: 1 << 20}); err != nil {
 		return nil, invalid("manifest exceeds its wire structure budget")
 	}
-	return &Manifest{data: data}, nil
+	result := &Manifest{data: data}
+	for _, op := range document.HTTP {
+		if op.ErrorVariants != nil {
+			if result.presentations == nil {
+				result.presentations = make(map[foundryhttp.RouteID]*foundryhttp.NormalizedErrorPresentation)
+			}
+			result.presentations[op.Route.ID] = op.ErrorVariants
+		}
+	}
+	return result, nil
 }
 
 // JSON returns a complete deterministic owned document, with no timestamps or
@@ -61,6 +115,18 @@ func (m *Manifest) Snapshot() (Document, error) {
 	var result Document
 	if err := json.Unmarshal(m.data, &result); err != nil {
 		return Document{}, invalid("invalid frozen document")
+	}
+	if m.presentations != nil {
+		for i := range result.HTTP {
+			if p := m.presentations[result.HTTP[i].Route.ID]; p != nil {
+				owned := *p
+				owned.Variants = slices.Clone(p.Variants)
+				for j := range owned.Variants {
+					owned.Variants[j].Producers = slices.Clone(p.Variants[j].Producers)
+				}
+				result.HTTP[i].ErrorVariants = &owned
+			}
+		}
 	}
 	return result, nil
 }

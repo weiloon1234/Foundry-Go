@@ -77,10 +77,10 @@ func discoverDTO(p *packageInput, spec *ast.TypeSpec, named *types.Named, args m
 			declaration.role = value
 		case "http":
 			if !routecontract.ValidHTTP(value) {
-				return declaration, p.diagnostic(spec.Pos(), "DTO http must be body, response or both")
+				return declaration, p.diagnostic(spec.Pos(), "DTO http must be body, response, both or error")
 			}
 		default:
-			return declaration, p.diagnostic(spec.Pos(), "DTO declarations only accept role=response|row and http=body|response|both")
+			return declaration, p.diagnostic(spec.Pos(), "DTO declarations only accept role=response|row and http=body|response|both|error")
 		}
 	}
 	if declaration.role == dtoRowRole {
@@ -96,6 +96,25 @@ func discoverDTO(p *packageInput, spec *ast.TypeSpec, named *types.Named, args m
 		return declaration, err
 	}
 	declaration.http = mode
+	if mode == routecontract.HTTPError {
+		if declaration.role != "" {
+			return declaration, p.diagnostic(spec.Pos(), "http=error cannot be combined with a DTO role")
+		}
+		structure, ok := named.Underlying().(*types.Struct)
+		if !ok || !named.Obj().Exported() || structure.NumFields() != 1 || customJSONShape(named) {
+			return declaration, p.diagnostic(spec.Pos(), "http=error requires an exported concrete DTO with one ordinary http.ErrorCode field")
+		}
+		field := structure.Field(0)
+		scalar, _ := types.Unalias(field.Type()).(*types.Named)
+		if !field.Exported() || field.Embedded() || scalar == nil || !isNamed(scalar, framework+"/http", "ErrorCode") {
+			return declaration, p.diagnostic(field.Pos(), "http=error requires one ordinary exported field of type http.ErrorCode")
+		}
+		if _, ok := jsonshape.RequiredFieldName(structure.Tag(0)); !ok {
+			return declaration, p.diagnostic(field.Pos(), "http=error requires an explicit JSON field name without options")
+		}
+		// Error DTOs use the ordinary output-only descriptor.
+		declaration.role = dtoResponseRole
+	}
 
 	if _, ok := named.Underlying().(*types.Struct); !ok {
 		return declaration, p.diagnostic(spec.Pos(), "DTO declaration must be a struct")

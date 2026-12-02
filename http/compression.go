@@ -21,7 +21,7 @@ const CompressionMiddlewareID MiddlewareID = "foundry.compression"
 func Compression(config CompressionConfig) Middleware {
 	config = config.clone()
 	err := config.Validate()
-	return defineReplayMiddleware(CompressionMiddlewareID, func(next stdhttp.Handler) (stdhttp.Handler, error) {
+	return presentationAwareMiddleware(CompressionMiddlewareID, func(next stdhttp.Handler, hasStrict bool) (stdhttp.Handler, error) {
 		if err != nil {
 			return nil, err
 		}
@@ -39,7 +39,11 @@ func Compression(config CompressionConfig) Middleware {
 				next.ServeHTTP(w, r)
 				return
 			}
-			response := &compressionResponse{underlying: w, request: r, header: w.Header().Clone(), config: config, preferences: preferences, permits: permits, pools: pools, declaredLength: -1}
+			var strict *strictResponse
+			if hasStrict {
+				strict = writerPresentation(w)
+			}
+			response := &compressionResponse{strict: strict, underlying: w, request: r, header: w.Header().Clone(), config: config, preferences: preferences, permits: permits, pools: pools, declaredLength: -1}
 			defer response.release()
 			next.ServeHTTP(responseCapabilities(response), r)
 			if err := response.finish(); err != nil {

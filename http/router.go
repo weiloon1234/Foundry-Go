@@ -19,6 +19,7 @@ import (
 // validation completes before it is returned; startup never partially registers
 // into a shared/global ServeMux. Registration order does not resolve ambiguity.
 type Router struct {
+	strict         *routerPresentation
 	uploads        map[string]uploadRoute
 	pools          []*UploadPool
 	spas           []*spaFallback
@@ -68,9 +69,16 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 	}
 	router := &Router{uploads: make(map[string]uploadRoute), errorDetails: make(map[ErrorCode]*errorDetails), mux: stdhttp.NewServeMux(), endpoints: make(map[RouteID]func() EndpointInfo), ticketPatterns: make(map[string]bool)}
 	ids := make(map[RouteID]bool, len(registrations))
-	errorCatalog := make(map[ErrorCode]ErrorDefinition)
+	errorCatalog := routeErrorCatalogue{definitions: make(map[ErrorCode]ErrorDefinition)}
 	for _, definition := range ErrorDefinitions() {
-		errorCatalog[definition.Code] = definition
+		errorCatalog.definitions[definition.Code] = definition
+	}
+	var bodyPool errorBodyPool
+	for _, reg := range registrations {
+		if reg.policy != nil {
+			errorCatalog.bounded = true
+			break
+		}
 	}
 	for _, registration := range registrations {
 		if registration.err != nil {
@@ -83,17 +91,27 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 			return nil, safeerror.NewFault(fault.Duplicate, "route ID is already registered: "+string(registration.info.ID))
 		}
 		ids[registration.info.ID] = true
-		handler, err := ApplyMiddleware(registration.handler, registration.middlewares...)
+		presentation, err := bodyPool.prepare(registration, errorCatalog)
+		if err != nil {
+			return nil, err
+		}
+		if presentation != nil {
+			if err := validatePresentationMiddleware(registration.info.ID, registration.middlewares); err != nil {
+				return nil, err
+			}
+		}
+		handler, err := applyMiddleware(registration.handler, presentation != nil, registration.middlewares...)
 		if err != nil {
 			return nil, err
 		}
 		info := registration.info.clone()
 		declaredErrors := slices.Clone(registration.errors)
 		for _, definition := range declaredErrors {
-			if prior, exists := errorCatalog[definition.Code]; exists && prior != definition {
-				return nil, safeerror.NewFault(fault.Conflict, "HTTP error code has conflicting declarations")
+			if presentation == nil {
+				if err := errorCatalog.register(definition); err != nil {
+					return nil, err
+				}
 			}
-			errorCatalog[definition.Code] = definition
 			if details := registration.errorDetails[definition.Code]; details != nil {
 				if prior := router.errorDetails[definition.Code]; prior != nil && prior.fingerprint != details.fingerprint {
 					return nil, safeerror.NewFault(fault.Conflict, "HTTP error code has conflicting details schemas")
@@ -141,13 +159,26 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 			handler.ServeHTTP(w, request)
 		})
 		if err := callback.Invoke("HTTP route registration", func() error {
-			router.mux.Handle(registration.pattern, matched)
+			var h stdhttp.Handler = matched
+			if presentation != nil {
+				h = strictRouteHandler{matched, presentation}
+				if router.strict == nil {
+					router.strict = &routerPresentation{operation: info.ID}
+				}
+			}
+			router.mux.Handle(registration.pattern, h)
 			return nil
 		}); err != nil {
 			return nil, safeerror.WrapFault(fault.Conflict, "route conflicts with an existing pattern: "+string(registration.info.ID), err)
 		}
 		if registration.upload.pool != nil {
 			router.uploads[registration.pattern] = registration.upload
+			if presentation != nil {
+				if router.strict.uploads == nil {
+					router.strict.uploads = make(map[string]bool)
+				}
+				router.strict.uploads[registration.pattern] = true
+			}
 			if !slices.Contains(router.pools, registration.upload.pool) {
 				router.pools = append(router.pools, registration.upload.pool)
 			}
@@ -161,7 +192,7 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 		}
 	}
 	slices.SortFunc(router.routes, func(a, b RouteInfo) int { return cmp.Compare(a.ID, b.ID) })
-	for _, definition := range errorCatalog {
+	for _, definition := range errorCatalog.definitions {
 		router.errors = append(router.errors, definition)
 	}
 	slices.SortFunc(router.errors, func(a, b ErrorDefinition) int { return cmp.Compare(a.Code, b.Code) })
@@ -183,9 +214,16 @@ func (r *Router) Routes() []RouteInfo {
 // ServeHTTP dispatches registered routes, rejects ambiguous encoded paths and applies
 // framework errors and configured fallbacks to unmatched requests.
 func (r *Router) ServeHTTP(w stdhttp.ResponseWriter, request *stdhttp.Request) {
+	if r != nil && r.strict != nil {
+		w = r.presentationWriter(w, request)
+	}
+	r.serveSelected(w, request)
+}
+
+func (r *Router) serveSelected(w stdhttp.ResponseWriter, request *stdhttp.Request) {
 	admitted, release, err := beginUpload(request, r.uploadRoute)
 	if err != nil {
-		rejectUpload(w, request, err)
+		rejectUpload(w, request, err, r != nil && r.strict != nil)
 		return
 	}
 	defer release()

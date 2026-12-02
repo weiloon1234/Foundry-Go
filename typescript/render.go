@@ -115,8 +115,17 @@ func Render(source *manifest.Manifest) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	strict := hasStrictErrors(document)
 	for _, name := range slices.Concat(coreSources, []string{realtimeSource}, entrySources) {
-		r.out.Write(texts[name].inline)
+		data := texts[name].inline
+		if strict && name == "http" {
+			http, err := runtimeSource(name, true)
+			if err != nil {
+				return nil, err
+			}
+			data = withoutModuleLines(http)
+		}
+		r.out.Write(data)
 		r.out.WriteByte('\n')
 	}
 	fmt.Fprintf(&r.out, "export type { %s };\n", strings.Join(typeOnlyNames, ", "))
@@ -192,7 +201,12 @@ func (r *renderer) body(source *manifest.Manifest) error {
 		return safeerror.WrapFault(fault.Internal, "manifest JSON is not compactable", err)
 	}
 	literal, _ := json.Marshal(compact.String())
-	fmt.Fprintf(&r.out, "\nexport const manifestJSON = %s;\nlet runtimeDocumentCache: %s | undefined;\nfunction runtimeDocument(): RuntimeDocument { return runtimeDocumentCache ??= loadRuntimeDocument(); }\nlet contractsCache: %s | undefined;\nfunction contracts(): WireCodec { return contractsCache ??= new WireCodec(runtimeDocument().types); }\n\n", literal, r.ref("RuntimeDocument"), r.ref("WireCodec"))
+	runtimeDoc := "loadRuntimeDocument()"
+	if hasStrictErrors(r.document) {
+		r.strictErrors()
+		runtimeDoc = "{ ...loadRuntimeDocument(), strictErrors }"
+	}
+	fmt.Fprintf(&r.out, "\nexport const manifestJSON = %s;\nlet runtimeDocumentCache: %s | undefined;\nfunction runtimeDocument(): RuntimeDocument { return runtimeDocumentCache ??= %s; }\nlet contractsCache: %s | undefined;\nfunction contracts(): WireCodec { return contractsCache ??= new WireCodec(runtimeDocument().types); }\n\n", literal, r.ref("RuntimeDocument"), runtimeDoc, r.ref("WireCodec"))
 	if err := r.types(); err != nil {
 		return err
 	}
@@ -1089,7 +1103,8 @@ func (r *renderer) http() error {
 	}
 	r.out.WriteString("} as const);\nexport type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];\n")
 	fmt.Fprintf(&r.out, "\nexport type ErrorResponse = %s;\n", r.receivedName(r.document.ErrorType))
-	if detailed {
+	typedErrors := detailed || hasStrictErrors(r.document)
+	if detailed || typedErrors && slices.ContainsFunc(r.document.HTTP, func(op manifest.Operation) bool { return op.ErrorVariants == nil }) {
 		r.out.WriteString("export interface OperationErrorVariants {\n")
 		for _, def := range r.document.Errors {
 			details := ""
@@ -1107,13 +1122,20 @@ func (r *renderer) http() error {
 			codes[i] = quote(string(code))
 		}
 		errorType := ""
-		if detailed {
+		if op.ErrorVariants != nil {
+			tuples := "(typeof strictErrors)[" + quote(op.Name) + "][\"variants\"][number]"
+			codes = []string{tuples + "[1]"}
+			errorType = "; readonly error: strictErrorVariant<" + r.receivedName(op.ErrorVariants.Shape) + ", " + quote(op.ErrorVariants.Field) + ", " + tuples + ">"
+			if op.Route.Method == foundryhttp.HEAD {
+				errorType = "; readonly error: never"
+			}
+		} else if typedErrors {
 			errorType = "; readonly error: OperationErrorVariants[" + strings.Join(codes, " | ") + "]"
 		}
 		fmt.Fprintf(&r.out, "  readonly %s: { readonly request: %s; readonly response: %s; readonly errorCode: %s%s };\n", quote(op.Name), r.request(op), r.response(op), strings.Join(codes, " | "), errorType)
 	}
 	r.out.WriteString("}\n")
-	if detailed {
+	if typedErrors {
 		fmt.Fprintf(&r.out, `/** Narrow a caught API error to this entry's declared operation variants. */
 export function isOperationError<K extends keyof Operations>(operation: K, error: unknown): error is Operations[K]["error"] {
   return %s(runtimeDocument(), contracts(), operation, error);

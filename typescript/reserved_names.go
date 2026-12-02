@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -53,7 +54,7 @@ var reservedNames = sync.OnceValues(func() (map[string]bool, error) {
 	}
 	declared, referenced := make(map[string]bool), make(map[string]bool)
 	for _, entry := range entries {
-		data, err := runtimeSources.ReadFile("runtime/" + entry.Name())
+		data, err := runtimeSource(strings.TrimSuffix(entry.Name(), ".ts"), false)
 		if err != nil {
 			return nil, err
 		}

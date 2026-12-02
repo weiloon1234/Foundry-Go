@@ -96,13 +96,29 @@ cancel existing work, dispose resources, create goroutines or bypass auth.
 Every application owns exactly one gate, whether or not observability is enabled;
 `foundation.WithMaintenance` supplies it, the runtime context carries it
 (`maintenance.FromContext`), and a configured recorder shares it. Managed kernels
-consult it. HTTP rejects new requests with 503. While paused, GET and HEAD requests
+consult it. HTTP rejects new requests with 503. With the shared presentation,
+while paused, GET and HEAD requests
 to extensionless paths whose bounded `Accept` explicitly lists `text/html` with
 `q>0` receive a built-in, brand-less HTML maintenance page with the escaped operator
 message or a default notice. API clients keep the standard JSON error envelope.
 Both representations send `Vary: Accept` and configured `Retry-After`; HTML adds a
 Content Security Policy permitting only the built-in style by its SHA-256 hash.
-HEAD sends headers only. Draining keeps the ordinary unavailable response.
+HEAD sends headers only.
+
+For a selected strict operation, the kernel sends the mapped `unavailable`
+code at 503 even when a browser requests HTML. The JSON contains only the
+declared field. Operator text and request IDs stay out of the body. A pause
+retains its configured `Retry-After` (up to 86,400 seconds), `Vary: Accept` and
+maintenance reporting. A successful bypass exchange still returns a 303 and
+cookie. Configured applications use the same trusted-proxy declaration for the
+maintenance allow-network decision and the downstream IP quota.
+
+Draining and capacity refusal also use the selected operation's mapped 503.
+After admission seals, Foundry can write the prepared response without
+creating a request ID or reserving a handler slot. Shutdown waits for previously
+admitted callbacks, writes and observation to finish within its grace period.
+A callback or transport write can outlast that wait.
+
 Workers wait before reserving jobs; schedules stop admitting occurrences
 without advancing their pending time, then apply their existing catch-up policy
 on resume. CLI rejects execution before constructing a command handler unless the

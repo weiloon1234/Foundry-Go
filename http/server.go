@@ -68,6 +68,9 @@ func prepare(handler stdhttp.Handler, config ServerConfig, options ...ServerOpti
 			return nil, safeerror.NewFault(fault.Invalid, "HTTP server needs a non-nil handler")
 		}
 	}
+	if _, _, err := presentationDispatch(handler); err != nil {
+		return nil, err
+	}
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}

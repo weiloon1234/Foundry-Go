@@ -1,8 +1,18 @@
 # Changelog
 
-## Unreleased
+## v0.64.1 — 2026-12-03
 
-- Feature boot admission accepts enabled workload starts queued behind the coordinator after a reboot. Maintenance-held copies stay stopped while continuing copies can start. Restarting nginx leaves a serving feature instance and its routes alone. On hosts with feature instances, run `ACTION=tools-plan` and then `ACTION=tools-apply` to install the updated tools and units. Automatic boot startup takes effect at the next boot.
+- Feature boot admission accepts enabled workload starts queued behind the coordinator after a reboot. Maintenance-held copies stay stopped while continuing copies can start. Restarting nginx leaves a serving feature instance and its routes alone. Before this release a feature instance stayed closed after a host reboot until the next deploy or restart, and an explicit nginx restart could close a serving instance. On hosts with feature instances, run `ACTION=tools-plan` and then `ACTION=tools-apply` to install the updated tools and units. Automatic boot startup takes effect at the next boot.
+
+## v0.64.0 — 2026-12-02
+
+- HTTP scopes can map framework failures to a generated one-field error DTO while preserving each source status. Opted-in endpoints can enforce `no-store`, and their manifest, OpenAPI responses and TypeScript error unions describe the same status/code pairs.
+- Upgrade notes. Use keyed literals for `http.EndpointInfo` (adds `ErrorPresentation`) and `manifest.Operation` (adds `ErrorPresentation` and `ErrorVariants`). Existing positional literals for either type need updating. The existing opaque structs `manifest.Manifest`, `http.Middleware`, `http.Route`, `http.RouteRegistration`, `http.Router`, `http.Scope` and `idempotency.Result` gained private fields. `http.Response` replaced its private refresh-cookie callback. Framework-classified operation failures now retain their source in the result. For an invalid key, `idempotency.Operation.Run` still returns a `BadKey` error, false from `Committed()` and `Replayed()`, and empty encoded bytes. Its `FailureSource()` method now returns `BadKey, true`, so a reflection zero-value check returns false.
+
+## v0.63.1 — 2026-12-02
+
+- `testkit/websocket/plain.DialURL` dials a plain WebSocket route at an `http`, `https`, `ws` or `wss` URL, such as an application started by `testkit/application.RunHTTP`, and returns the same peer and first handshake response as `Host.Dial`; `plain.WithHTTPClient` supplies a client for TLS roots.
+- VM acceptance: the guest seed re-executes the service manager before SSH starts. A re-execution in cloud-init's final stage that overlapped the first login's user-manager start left every login of that user hanging on Ubuntu 26.04 (systemd 259); a readiness failure now carries the guest's own SSH and session state from the serial console.
 
 ## v0.63.0 — 2026-12-02
 

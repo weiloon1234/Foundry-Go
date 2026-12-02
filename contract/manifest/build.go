@@ -151,6 +151,9 @@ func Build(ctx context.Context, sources Sources) (*Manifest, error) {
 				return nil, err
 			}
 			operation := Operation{TableOperation: endpoint.TableOperation, Route: endpoint.Route, Name: name, Status: endpoint.Status, Statuses: slices.Clone(endpoint.Statuses), Redirect: endpoint.Redirect, Limits: endpoint.Limits, Preparation: endpoint.Preparation, Idempotency: endpoint.Idempotency, Validation: endpoint.Validation, Body: g.payload(endpoint.Body), Response: g.payload(endpoint.Response)}
+			if presentation := endpoint.ErrorPresentation; presentation != nil {
+				operation.ErrorPresentation = &ErrorPresentation{Shape: g.add(presentation.Shape), Map: presentation.Map, NoStore: presentation.NoStore}
+			}
 			if cookie := endpoint.RefreshCookie; cookie != nil {
 				owned := *cookie
 				operation.RefreshCookie = &owned

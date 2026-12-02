@@ -42,6 +42,26 @@ func proofAdmission(trip func(string), verify func(context.Context, proofHeader)
 		Admit:       func(ctx context.Context, v proofHeader) (int, error) { trip("admit"); return verify(ctx, v) },
 	}
 }
+func TestPlainAdmissionRefusesInheritedErrorPolicy(t *testing.T) {
+	admit := proofAdmission(func(string) {}, func(context.Context, proofHeader) (int, error) { return 0, nil })
+	declared := Errors(DefineError("proof_expired", 409, "Proof expired."))
+	register := func(parent Scope) RouteRegistration {
+		scope := DefineScope("/workers", "workers").Within(parent)
+		route := DefineRoute(RouteSpec{ID: "connect", Method: GET, Access: Public}, StaticPath("/connect"), Within(scope))
+		return admissionOn(route, admit, declared)
+	}
+	parent := DefineScope("/api", "api")
+	if _, err := NewRouter(register(parent)); err != nil {
+		t.Fatal("ordinary WebSocket admission", err)
+	}
+	policy := serviceErrorPolicy(t, DefineError("temporarily_unavailable", 503, "Try again."))
+	router, err := NewRouter(register(parent.WithErrorPolicy(policy)))
+	if router != nil || !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "api.workers.connect") ||
+		!strings.Contains(err.Error(), "scope without WithErrorPolicy") {
+		t.Fatalf("strict WebSocket registration = %v, want scoped route ID and remedy", err)
+	}
+}
+
 func TestPlainAdmissionRegistration(t *testing.T) {
 	a := proofAdmission(func(string) {}, func(context.Context, proofHeader) (int, error) { return 0, nil })
 	for _, change := range []func(*testAdmission){

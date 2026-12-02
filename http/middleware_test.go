@@ -123,8 +123,9 @@ func TestGlobalMiddlewareCoversFallbacksAndPreservesNativeWriter(t *testing.T) {
 
 func TestMiddlewareRejectsInvalidChainsBeforeConstruction(t *testing.T) {
 	calls := 0
-	middleware := DefineMiddleware("valid", func(next stdhttp.Handler) (stdhttp.Handler, error) { calls++; return next, nil })
-	for _, chain := range [][]Middleware{{{}}, {middleware, {}}, {middleware, middleware}, {DefineMiddleware("bad id", middleware.construct)}} {
+	construct := func(next stdhttp.Handler) (stdhttp.Handler, error) { calls++; return next, nil }
+	middleware := DefineMiddleware("valid", construct)
+	for _, chain := range [][]Middleware{{{}}, {middleware, {}}, {middleware, middleware}, {DefineMiddleware("bad id", construct)}} {
 		handler, err := ApplyMiddleware(stdhttp.HandlerFunc(func(stdhttp.ResponseWriter, *stdhttp.Request) {}), chain...)
 		if err == nil || handler != nil || calls != 0 {
 			t.Fatal("invalid chain constructed a partial handler")
@@ -132,7 +133,7 @@ func TestMiddlewareRejectsInvalidChainsBeforeConstruction(t *testing.T) {
 	}
 	tooMany := make([]Middleware, maxMiddlewares+1)
 	for i := range tooMany {
-		tooMany[i] = DefineMiddleware(MiddlewareID(fmt.Sprintf("step.%d", i)), middleware.construct)
+		tooMany[i] = DefineMiddleware(MiddlewareID(fmt.Sprintf("step.%d", i)), construct)
 	}
 	if _, err := ApplyMiddleware(stdhttp.HandlerFunc(func(stdhttp.ResponseWriter, *stdhttp.Request) {}), tooMany...); err == nil || calls != 0 {
 		t.Fatal("unbounded declaration accepted")

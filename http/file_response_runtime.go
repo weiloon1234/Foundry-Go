@@ -10,7 +10,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
-func (p *preparedFile) write(w stdhttp.ResponseWriter, r *stdhttp.Request) error {
+func (p *preparedFile) write(w stdhttp.ResponseWriter, r *stdhttp.Request, strict *strictResponse) error {
 	if p.stream {
 		return p.writeStream(w, r)
 	}
@@ -25,10 +25,10 @@ func (p *preparedFile) write(w stdhttp.ResponseWriter, r *stdhttp.Request) error
 		stdhttp.ServeContent(writer, r, "", p.modified, p.reader)
 		return nil
 	})
-	return p.finish(w, r, writer, owned, nil)
+	return p.finish(w, r, writer, owned, nil, strict)
 }
 
-func (p *preparedFile) finish(w stdhttp.ResponseWriter, r *stdhttp.Request, writer *fileResponseWriter, owned, transfer error) error {
+func (p *preparedFile) finish(w stdhttp.ResponseWriter, r *stdhttp.Request, writer *fileResponseWriter, owned, transfer error, strict *strictResponse) error {
 	// Reader callbacks already have their own boundary. A failure here means
 	// the native writer or transport itself failed; it may no longer be usable
 	// even when Header panicked before commit. Never call that writer again to
@@ -67,7 +67,11 @@ func (p *preparedFile) finish(w stdhttp.ResponseWriter, r *stdhttp.Request, writ
 		case stdhttp.StatusRequestedRangeNotSatisfiable:
 			responseError = RangeNotSatisfiable.WithCause(nil)
 		}
-		writeRoutingError(fileRangeErrorWriter{ResponseWriter: w, contentRange: writer.Header().Get("Content-Range")}, r, responseError)
+		dst := fileRangeErrorWriter{ResponseWriter: w, contentRange: writer.Header().Get("Content-Range")}
+		if strict != nil {
+			return writeError(dst, r, responseError, "", strict)
+		}
+		writeRoutingError(dst, r, responseError)
 	}
 	return nil
 }

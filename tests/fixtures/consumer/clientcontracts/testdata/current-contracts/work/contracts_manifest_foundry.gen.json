@@ -1,0 +1,1683 @@
+{
+  "version": 14,
+  "types": [
+    {
+      "id": "[]contract.Issue",
+      "kind": "array",
+      "nullable": true,
+      "element": "github.com/weiloon1234/Foundry-Go/contract.Issue"
+    },
+    {
+      "id": "bool",
+      "kind": "boolean",
+      "nullable": false
+    },
+    {
+      "id": "foundry.test/consumer/clientcontracts.QueueFailure",
+      "kind": "object",
+      "nullable": false,
+      "properties": [
+        {
+          "name": "reason",
+          "type": "github.com/weiloon1234/Foundry-Go/http.ErrorCode",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "foundry.test/consumer/clientcontracts.QueueStatus",
+      "kind": "object",
+      "nullable": false,
+      "properties": [
+        {
+          "name": "ready",
+          "type": "bool",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "foundry.test/consumer/clientcontracts.ServiceFailure",
+      "kind": "object",
+      "nullable": false,
+      "properties": [
+        {
+          "name": "code",
+          "type": "github.com/weiloon1234/Foundry-Go/http.ErrorCode",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "github.com/weiloon1234/Foundry-Go/attribution.RequestID",
+      "kind": "string",
+      "nullable": false
+    },
+    {
+      "id": "github.com/weiloon1234/Foundry-Go/contract.Issue",
+      "kind": "object",
+      "nullable": false,
+      "properties": [
+        {
+          "name": "code",
+          "type": "github.com/weiloon1234/Foundry-Go/contract.IssueCode",
+          "required": true
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "label_key",
+          "type": "github.com/weiloon1234/Foundry-Go/i18n.MessageKey",
+          "required": false
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "github.com/weiloon1234/Foundry-Go/contract.IssueCode",
+      "kind": "string",
+      "nullable": false
+    },
+    {
+      "id": "github.com/weiloon1234/Foundry-Go/http.ErrorCode",
+      "kind": "string",
+      "nullable": false
+    },
+    {
+      "id": "github.com/weiloon1234/Foundry-Go/http.ErrorResponse",
+      "kind": "object",
+      "nullable": false,
+      "properties": [
+        {
+          "name": "error_code",
+          "type": "github.com/weiloon1234/Foundry-Go/http.ErrorCode",
+          "required": true
+        },
+        {
+          "name": "issues",
+          "type": "[]contract.Issue",
+          "required": false
+        },
+        {
+          "name": "issues_truncated",
+          "type": "bool",
+          "required": false
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "request_id",
+          "type": "github.com/weiloon1234/Foundry-Go/attribution.RequestID",
+          "required": false
+        },
+        {
+          "name": "status",
+          "type": "int",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "github.com/weiloon1234/Foundry-Go/i18n.MessageKey",
+      "kind": "string",
+      "nullable": false
+    },
+    {
+      "id": "int",
+      "kind": "integer",
+      "nullable": false,
+      "bits": 64,
+      "signed": true
+    },
+    {
+      "id": "string",
+      "kind": "string",
+      "nullable": false
+    }
+  ],
+  "roots": null,
+  "http": [
+    {
+      "route": {
+        "id": "work.applications.start",
+        "method": "POST",
+        "path": "/api/work/v1/applications/start",
+        "parameters": [],
+        "access": "public",
+        "raw": false,
+        "middlewares": [
+          "work.no-store",
+          "foundry.rate-limit.a316b5811ef8d14ef6589320d3e1313241112d1c9be00f1b432a09158c97614f"
+        ]
+      },
+      "name": "workApplicationsStart",
+      "path": [],
+      "query": [],
+      "headers": [
+        {
+          "name": "X-Work-Invitation",
+          "type": "string",
+          "syntax": "text",
+          "required": false,
+          "repeated": false
+        },
+        {
+          "name": "X-Work-Purpose",
+          "type": "string",
+          "syntax": "text",
+          "required": true,
+          "repeated": false
+        }
+      ],
+      "body": {
+        "media_type": "application/json",
+        "type": "string"
+      },
+      "response": {
+        "media_type": "application/json",
+        "type": "foundry.test/consumer/clientcontracts.QueueStatus"
+      },
+      "status": 200,
+      "limits": {
+        "Multipart": {
+          "Bytes": 2097152,
+          "FileBytes": 2097152,
+          "Parts": 128,
+          "Files": 16,
+          "Readers": 16,
+          "HeaderBytes": 32768,
+          "FieldBytes": 65536,
+          "FieldsBytes": 262144,
+          "Issues": 16
+        },
+        "Files": {
+          "Bytes": 1073741824,
+          "Ranges": 16,
+          "RangeBytes": 4096
+        },
+        "Query": {
+          "Bytes": 16384,
+          "Pairs": 128,
+          "Issues": 16
+        },
+        "Headers": {
+          "FieldBytes": 8192,
+          "Bytes": 16384,
+          "Fields": 32,
+          "Values": 64,
+          "Issues": 16
+        },
+        "Form": {
+          "Bytes": 2097152,
+          "Pairs": 1024,
+          "Issues": 16
+        },
+        "Body": {
+          "Bytes": 2097152,
+          "Depth": 32,
+          "Nodes": 65536,
+          "Steps": 262144,
+          "Issues": 16
+        },
+        "Response": {
+          "Bytes": 33554432,
+          "Depth": 32,
+          "Nodes": 1048576,
+          "Steps": 4194304,
+          "Issues": 16
+        },
+        "Validation": {
+          "Checks": 65536,
+          "Issues": 32,
+          "Depth": 32,
+          "ValueBytes": 1048576
+        },
+        "Raw": {
+          "Bytes": 2097152
+        }
+      },
+      "validation": {
+        "kind": "all",
+        "children": [
+          {
+            "kind": "field",
+            "field": "body",
+            "children": [
+              {
+                "kind": "all",
+                "children": [
+                  {
+                    "kind": "rule",
+                    "spec": {
+                      "id": "foundry.non_blank",
+                      "message": "This field must not be blank.",
+                      "translation": {
+                        "definition": {
+                          "key": "validation.non_blank",
+                          "parameters": [
+                            {
+                              "name": "attribute",
+                              "kind": "text"
+                            }
+                          ]
+                        },
+                        "arguments": [
+                          {
+                            "name": "attribute",
+                            "kind": "text",
+                            "value": "This field"
+                          }
+                        ],
+                        "fallback": {
+                          "other": "{{attribute}} must not be blank."
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "errors": [
+        "application_exists",
+        "bad_request",
+        "conflict",
+        "forbidden",
+        "internal_error",
+        "invitation_invalid",
+        "invitation_required",
+        "method_not_allowed",
+        "mfa_required",
+        "name_invalid",
+        "name_too_long",
+        "not_acceptable",
+        "not_found",
+        "payload_too_large",
+        "precondition_failed",
+        "purpose_unavailable",
+        "range_not_satisfiable",
+        "rate_limited",
+        "request_timeout",
+        "unauthenticated",
+        "unavailable",
+        "unsupported_media_type",
+        "validation_failed"
+      ]
+    },
+    {
+      "route": {
+        "id": "work.applications.status",
+        "method": "POST",
+        "path": "/api/work/v1/applications/status",
+        "parameters": [],
+        "access": "public",
+        "raw": false,
+        "middlewares": [
+          "work.no-store",
+          "foundry.rate-limit.4140f464bf95343f24494ba89d435dd3a3dff050e0c071660af71a398b5d68f0"
+        ]
+      },
+      "name": "workApplicationsStatus",
+      "path": [],
+      "query": [],
+      "headers": [
+        {
+          "name": "X-Work-Invitation",
+          "type": "string",
+          "syntax": "text",
+          "required": false,
+          "repeated": false
+        },
+        {
+          "name": "X-Work-Purpose",
+          "type": "string",
+          "syntax": "text",
+          "required": true,
+          "repeated": false
+        }
+      ],
+      "body": {
+        "media_type": "application/json",
+        "type": "string"
+      },
+      "response": {
+        "media_type": "application/json",
+        "type": "foundry.test/consumer/clientcontracts.QueueStatus"
+      },
+      "status": 200,
+      "limits": {
+        "Multipart": {
+          "Bytes": 2097152,
+          "FileBytes": 2097152,
+          "Parts": 128,
+          "Files": 16,
+          "Readers": 16,
+          "HeaderBytes": 32768,
+          "FieldBytes": 65536,
+          "FieldsBytes": 262144,
+          "Issues": 16
+        },
+        "Files": {
+          "Bytes": 1073741824,
+          "Ranges": 16,
+          "RangeBytes": 4096
+        },
+        "Query": {
+          "Bytes": 16384,
+          "Pairs": 128,
+          "Issues": 16
+        },
+        "Headers": {
+          "FieldBytes": 8192,
+          "Bytes": 16384,
+          "Fields": 32,
+          "Values": 64,
+          "Issues": 16
+        },
+        "Form": {
+          "Bytes": 2097152,
+          "Pairs": 1024,
+          "Issues": 16
+        },
+        "Body": {
+          "Bytes": 2097152,
+          "Depth": 32,
+          "Nodes": 65536,
+          "Steps": 262144,
+          "Issues": 16
+        },
+        "Response": {
+          "Bytes": 33554432,
+          "Depth": 32,
+          "Nodes": 1048576,
+          "Steps": 4194304,
+          "Issues": 16
+        },
+        "Validation": {
+          "Checks": 65536,
+          "Issues": 32,
+          "Depth": 32,
+          "ValueBytes": 1048576
+        },
+        "Raw": {
+          "Bytes": 2097152
+        }
+      },
+      "validation": {
+        "kind": "all",
+        "children": [
+          {
+            "kind": "field",
+            "field": "body",
+            "children": [
+              {
+                "kind": "all",
+                "children": [
+                  {
+                    "kind": "rule",
+                    "spec": {
+                      "id": "foundry.non_blank",
+                      "message": "This field must not be blank.",
+                      "translation": {
+                        "definition": {
+                          "key": "validation.non_blank",
+                          "parameters": [
+                            {
+                              "name": "attribute",
+                              "kind": "text"
+                            }
+                          ]
+                        },
+                        "arguments": [
+                          {
+                            "name": "attribute",
+                            "kind": "text",
+                            "value": "This field"
+                          }
+                        ],
+                        "fallback": {
+                          "other": "{{attribute}} must not be blank."
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "errors": [
+        "bad_request",
+        "conflict",
+        "forbidden",
+        "internal_error",
+        "invitation_invalid",
+        "invitation_required",
+        "method_not_allowed",
+        "mfa_required",
+        "name_invalid",
+        "name_too_long",
+        "not_acceptable",
+        "not_found",
+        "payload_too_large",
+        "precondition_failed",
+        "purpose_unavailable",
+        "range_not_satisfiable",
+        "rate_limited",
+        "request_timeout",
+        "reservation_unknown",
+        "unauthenticated",
+        "unavailable",
+        "unsupported_media_type",
+        "validation_failed"
+      ]
+    },
+    {
+      "route": {
+        "id": "work.applications.submit",
+        "method": "POST",
+        "path": "/api/work/v1/applications",
+        "parameters": [],
+        "access": "public",
+        "raw": false,
+        "middlewares": [
+          "work.no-store",
+          "foundry.rate-limit.2a83a7d7d43ea7da7a372183fa0c67f2e7b6aa7d5d9ea094632f5c124caaa28b"
+        ]
+      },
+      "name": "workApplicationsSubmit",
+      "path": [],
+      "query": [],
+      "headers": [
+        {
+          "name": "X-Work-Invitation",
+          "type": "string",
+          "syntax": "text",
+          "required": false,
+          "repeated": false
+        },
+        {
+          "name": "X-Work-Purpose",
+          "type": "string",
+          "syntax": "text",
+          "required": true,
+          "repeated": false
+        }
+      ],
+      "body": {
+        "media_type": "application/json",
+        "type": "string"
+      },
+      "response": {
+        "media_type": "application/json",
+        "type": "foundry.test/consumer/clientcontracts.QueueStatus"
+      },
+      "status": 200,
+      "limits": {
+        "Multipart": {
+          "Bytes": 2097152,
+          "FileBytes": 2097152,
+          "Parts": 128,
+          "Files": 16,
+          "Readers": 16,
+          "HeaderBytes": 32768,
+          "FieldBytes": 65536,
+          "FieldsBytes": 262144,
+          "Issues": 16
+        },
+        "Files": {
+          "Bytes": 1073741824,
+          "Ranges": 16,
+          "RangeBytes": 4096
+        },
+        "Query": {
+          "Bytes": 16384,
+          "Pairs": 128,
+          "Issues": 16
+        },
+        "Headers": {
+          "FieldBytes": 8192,
+          "Bytes": 16384,
+          "Fields": 32,
+          "Values": 64,
+          "Issues": 16
+        },
+        "Form": {
+          "Bytes": 2097152,
+          "Pairs": 1024,
+          "Issues": 16
+        },
+        "Body": {
+          "Bytes": 2097152,
+          "Depth": 32,
+          "Nodes": 65536,
+          "Steps": 262144,
+          "Issues": 16
+        },
+        "Response": {
+          "Bytes": 33554432,
+          "Depth": 32,
+          "Nodes": 1048576,
+          "Steps": 4194304,
+          "Issues": 16
+        },
+        "Validation": {
+          "Checks": 65536,
+          "Issues": 32,
+          "Depth": 32,
+          "ValueBytes": 1048576
+        },
+        "Raw": {
+          "Bytes": 2097152
+        }
+      },
+      "validation": {
+        "kind": "all",
+        "children": [
+          {
+            "kind": "field",
+            "field": "body",
+            "children": [
+              {
+                "kind": "all",
+                "children": [
+                  {
+                    "kind": "rule",
+                    "spec": {
+                      "id": "foundry.non_blank",
+                      "message": "This field must not be blank.",
+                      "translation": {
+                        "definition": {
+                          "key": "validation.non_blank",
+                          "parameters": [
+                            {
+                              "name": "attribute",
+                              "kind": "text"
+                            }
+                          ]
+                        },
+                        "arguments": [
+                          {
+                            "name": "attribute",
+                            "kind": "text",
+                            "value": "This field"
+                          }
+                        ],
+                        "fallback": {
+                          "other": "{{attribute}} must not be blank."
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "errors": [
+        "application_exists",
+        "bad_request",
+        "conflict",
+        "forbidden",
+        "internal_error",
+        "invitation_invalid",
+        "invitation_required",
+        "method_not_allowed",
+        "mfa_required",
+        "name_invalid",
+        "name_too_long",
+        "not_acceptable",
+        "not_found",
+        "payload_too_large",
+        "precondition_failed",
+        "purpose_unavailable",
+        "range_not_satisfiable",
+        "rate_limited",
+        "request_timeout",
+        "reservation_unknown",
+        "unauthenticated",
+        "unavailable",
+        "unsupported_media_type",
+        "validation_failed"
+      ]
+    },
+    {
+      "route": {
+        "id": "work.queues.probe",
+        "method": "GET",
+        "path": "/api/work/v1/queues/probe",
+        "parameters": [],
+        "access": "public",
+        "raw": false
+      },
+      "name": "workQueuesProbe",
+      "path": [],
+      "query": [],
+      "headers": [],
+      "response": {
+        "media_type": "application/json",
+        "type": "foundry.test/consumer/clientcontracts.QueueStatus"
+      },
+      "status": 200,
+      "limits": {
+        "Multipart": {
+          "Bytes": 2097152,
+          "FileBytes": 2097152,
+          "Parts": 128,
+          "Files": 16,
+          "Readers": 16,
+          "HeaderBytes": 32768,
+          "FieldBytes": 65536,
+          "FieldsBytes": 262144,
+          "Issues": 16
+        },
+        "Files": {
+          "Bytes": 1073741824,
+          "Ranges": 16,
+          "RangeBytes": 4096
+        },
+        "Query": {
+          "Bytes": 16384,
+          "Pairs": 128,
+          "Issues": 16
+        },
+        "Headers": {
+          "FieldBytes": 8192,
+          "Bytes": 16384,
+          "Fields": 32,
+          "Values": 64,
+          "Issues": 16
+        },
+        "Form": {
+          "Bytes": 2097152,
+          "Pairs": 1024,
+          "Issues": 16
+        },
+        "Body": {
+          "Bytes": 2097152,
+          "Depth": 32,
+          "Nodes": 65536,
+          "Steps": 262144,
+          "Issues": 16
+        },
+        "Response": {
+          "Bytes": 33554432,
+          "Depth": 32,
+          "Nodes": 1048576,
+          "Steps": 4194304,
+          "Issues": 16
+        },
+        "Validation": {
+          "Checks": 65536,
+          "Issues": 32,
+          "Depth": 32,
+          "ValueBytes": 1048576
+        },
+        "Raw": {
+          "Bytes": 2097152
+        }
+      },
+      "errors": [
+        "bad_request",
+        "conflict",
+        "forbidden",
+        "internal_error",
+        "method_not_allowed",
+        "mfa_required",
+        "not_acceptable",
+        "not_found",
+        "payload_too_large",
+        "precondition_failed",
+        "queue_busy",
+        "range_not_satisfiable",
+        "rate_limited",
+        "request_timeout",
+        "unauthenticated",
+        "unavailable",
+        "unsupported_media_type",
+        "validation_failed"
+      ],
+      "error_presentation": {
+        "shape": "foundry.test/consumer/clientcontracts.QueueFailure",
+        "map": {
+          "bad_request": "invalid_request",
+          "conflict": "invalid_request",
+          "forbidden": "invalid_request",
+          "internal_error": "unavailable",
+          "method_not_allowed": "invalid_request",
+          "mfa_required": "invalid_request",
+          "not_acceptable": "invalid_request",
+          "not_found": "invalid_request",
+          "payload_too_large": "invalid_request",
+          "precondition_failed": "invalid_request",
+          "range_not_satisfiable": "invalid_request",
+          "rate_limited": "rate_limited",
+          "request_timeout": "invalid_request",
+          "unauthenticated": "invalid_request",
+          "unavailable": "unavailable",
+          "unsupported_media_type": "invalid_request",
+          "validation_failed": "invalid_request"
+        }
+      }
+    },
+    {
+      "route": {
+        "id": "work.service.approve",
+        "method": "POST",
+        "path": "/api/work/v1/service/approvals",
+        "parameters": [],
+        "access": "public",
+        "raw": false,
+        "middlewares": [
+          "foundry.rate-limit.a737c2304b72c3a78634b7ae8de1e287504e71859563f2bcadc2c7a24848d044"
+        ]
+      },
+      "name": "workServiceApprove",
+      "path": [],
+      "query": [],
+      "headers": [
+        {
+          "name": "X-Work-Purpose",
+          "type": "string",
+          "syntax": "text",
+          "required": true,
+          "repeated": false
+        }
+      ],
+      "body": {
+        "media_type": "application/json",
+        "type": "string"
+      },
+      "response": {
+        "media_type": "application/json",
+        "type": "foundry.test/consumer/clientcontracts.QueueStatus"
+      },
+      "status": 200,
+      "limits": {
+        "Multipart": {
+          "Bytes": 2097152,
+          "FileBytes": 2097152,
+          "Parts": 128,
+          "Files": 16,
+          "Readers": 16,
+          "HeaderBytes": 32768,
+          "FieldBytes": 65536,
+          "FieldsBytes": 262144,
+          "Issues": 16
+        },
+        "Files": {
+          "Bytes": 1073741824,
+          "Ranges": 16,
+          "RangeBytes": 4096
+        },
+        "Query": {
+          "Bytes": 16384,
+          "Pairs": 128,
+          "Issues": 16
+        },
+        "Headers": {
+          "FieldBytes": 8192,
+          "Bytes": 16384,
+          "Fields": 32,
+          "Values": 64,
+          "Issues": 16
+        },
+        "Form": {
+          "Bytes": 2097152,
+          "Pairs": 1024,
+          "Issues": 16
+        },
+        "Body": {
+          "Bytes": 2097152,
+          "Depth": 32,
+          "Nodes": 65536,
+          "Steps": 262144,
+          "Issues": 16
+        },
+        "Response": {
+          "Bytes": 16384,
+          "Depth": 31,
+          "Nodes": 1048576,
+          "Steps": 4194304,
+          "Issues": 16
+        },
+        "Validation": {
+          "Checks": 65536,
+          "Issues": 32,
+          "Depth": 32,
+          "ValueBytes": 1048576
+        },
+        "Raw": {
+          "Bytes": 2097152
+        }
+      },
+      "validation": {
+        "kind": "all",
+        "children": [
+          {
+            "kind": "field",
+            "field": "body",
+            "children": [
+              {
+                "kind": "all",
+                "children": [
+                  {
+                    "kind": "rule",
+                    "spec": {
+                      "id": "foundry.non_blank",
+                      "message": "This field must not be blank.",
+                      "translation": {
+                        "definition": {
+                          "key": "validation.non_blank",
+                          "parameters": [
+                            {
+                              "name": "attribute",
+                              "kind": "text"
+                            }
+                          ]
+                        },
+                        "arguments": [
+                          {
+                            "name": "attribute",
+                            "kind": "text",
+                            "value": "This field"
+                          }
+                        ],
+                        "fallback": {
+                          "other": "{{attribute}} must not be blank."
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "errors": [
+        "already_approved",
+        "approval_denied",
+        "bad_request",
+        "conflict",
+        "forbidden",
+        "internal_error",
+        "method_not_allowed",
+        "mfa_required",
+        "not_acceptable",
+        "not_found",
+        "payload_too_large",
+        "precondition_failed",
+        "range_not_satisfiable",
+        "rate_limited",
+        "request_timeout",
+        "reservation_unknown",
+        "unauthenticated",
+        "unavailable",
+        "unsupported_media_type",
+        "validation_failed"
+      ],
+      "error_presentation": {
+        "shape": "foundry.test/consumer/clientcontracts.ServiceFailure",
+        "map": {
+          "bad_request": "invalid_request",
+          "conflict": "reservation_conflict",
+          "forbidden": "not_authorized",
+          "internal_error": "temporarily_unavailable",
+          "method_not_allowed": "invalid_request",
+          "mfa_required": "not_authorized",
+          "not_acceptable": "invalid_request",
+          "not_found": "invalid_request",
+          "payload_too_large": "too_large",
+          "precondition_failed": "invalid_request",
+          "range_not_satisfiable": "invalid_request",
+          "rate_limited": "temporarily_unavailable",
+          "request_timeout": "invalid_request",
+          "unauthenticated": "not_authorized",
+          "unavailable": "temporarily_unavailable",
+          "unsupported_media_type": "content_type",
+          "validation_failed": "invalid_request"
+        },
+        "no_store": true
+      }
+    },
+    {
+      "route": {
+        "id": "work.service.inspect",
+        "method": "POST",
+        "path": "/api/work/v1/service/reports",
+        "parameters": [],
+        "access": "public",
+        "raw": false,
+        "middlewares": [
+          "foundry.rate-limit.71553b14d823875b70a466b122ded92947e00ac278822c2b237c90fa6fd08928"
+        ]
+      },
+      "name": "workServiceInspect",
+      "path": [],
+      "query": [],
+      "headers": [
+        {
+          "name": "X-Work-Purpose",
+          "type": "string",
+          "syntax": "text",
+          "required": true,
+          "repeated": false
+        }
+      ],
+      "body": {
+        "media_type": "application/json",
+        "type": "string"
+      },
+      "response": {
+        "media_type": "application/json",
+        "type": "foundry.test/consumer/clientcontracts.QueueStatus"
+      },
+      "status": 200,
+      "limits": {
+        "Multipart": {
+          "Bytes": 2097152,
+          "FileBytes": 2097152,
+          "Parts": 128,
+          "Files": 16,
+          "Readers": 16,
+          "HeaderBytes": 32768,
+          "FieldBytes": 65536,
+          "FieldsBytes": 262144,
+          "Issues": 16
+        },
+        "Files": {
+          "Bytes": 1073741824,
+          "Ranges": 16,
+          "RangeBytes": 4096
+        },
+        "Query": {
+          "Bytes": 16384,
+          "Pairs": 128,
+          "Issues": 16
+        },
+        "Headers": {
+          "FieldBytes": 8192,
+          "Bytes": 16384,
+          "Fields": 32,
+          "Values": 64,
+          "Issues": 16
+        },
+        "Form": {
+          "Bytes": 2097152,
+          "Pairs": 1024,
+          "Issues": 16
+        },
+        "Body": {
+          "Bytes": 2097152,
+          "Depth": 32,
+          "Nodes": 65536,
+          "Steps": 262144,
+          "Issues": 16
+        },
+        "Response": {
+          "Bytes": 16384,
+          "Depth": 31,
+          "Nodes": 1048576,
+          "Steps": 4194304,
+          "Issues": 16
+        },
+        "Validation": {
+          "Checks": 65536,
+          "Issues": 32,
+          "Depth": 32,
+          "ValueBytes": 1048576
+        },
+        "Raw": {
+          "Bytes": 2097152
+        }
+      },
+      "validation": {
+        "kind": "all",
+        "children": [
+          {
+            "kind": "field",
+            "field": "body",
+            "children": [
+              {
+                "kind": "all",
+                "children": [
+                  {
+                    "kind": "rule",
+                    "spec": {
+                      "id": "foundry.non_blank",
+                      "message": "This field must not be blank.",
+                      "translation": {
+                        "definition": {
+                          "key": "validation.non_blank",
+                          "parameters": [
+                            {
+                              "name": "attribute",
+                              "kind": "text"
+                            }
+                          ]
+                        },
+                        "arguments": [
+                          {
+                            "name": "attribute",
+                            "kind": "text",
+                            "value": "This field"
+                          }
+                        ],
+                        "fallback": {
+                          "other": "{{attribute}} must not be blank."
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "errors": [
+        "bad_request",
+        "conflict",
+        "forbidden",
+        "internal_error",
+        "method_not_allowed",
+        "mfa_required",
+        "not_acceptable",
+        "not_found",
+        "payload_too_large",
+        "precondition_failed",
+        "range_not_satisfiable",
+        "rate_limited",
+        "request_timeout",
+        "reservation_unknown",
+        "unauthenticated",
+        "unavailable",
+        "unsupported_media_type",
+        "validation_failed"
+      ],
+      "error_presentation": {
+        "shape": "foundry.test/consumer/clientcontracts.ServiceFailure",
+        "map": {
+          "bad_request": "invalid_request",
+          "conflict": "reservation_conflict",
+          "forbidden": "not_authorized",
+          "internal_error": "temporarily_unavailable",
+          "method_not_allowed": "invalid_request",
+          "mfa_required": "not_authorized",
+          "not_acceptable": "invalid_request",
+          "not_found": "invalid_request",
+          "payload_too_large": "too_large",
+          "precondition_failed": "invalid_request",
+          "range_not_satisfiable": "invalid_request",
+          "rate_limited": "temporarily_unavailable",
+          "request_timeout": "invalid_request",
+          "unauthenticated": "not_authorized",
+          "unavailable": "temporarily_unavailable",
+          "unsupported_media_type": "content_type",
+          "validation_failed": "invalid_request"
+        },
+        "no_store": true
+      }
+    },
+    {
+      "route": {
+        "id": "work.service.release",
+        "method": "POST",
+        "path": "/api/work/v1/service/releases",
+        "parameters": [],
+        "access": "public",
+        "raw": false,
+        "middlewares": [
+          "foundry.rate-limit.12edfaae9d919561badc2231cb804116d3ee23e0948f093fb7bcad79bd322d3c"
+        ]
+      },
+      "name": "workServiceRelease",
+      "path": [],
+      "query": [],
+      "headers": [
+        {
+          "name": "X-Work-Purpose",
+          "type": "string",
+          "syntax": "text",
+          "required": true,
+          "repeated": false
+        }
+      ],
+      "body": {
+        "media_type": "application/json",
+        "type": "string"
+      },
+      "response": {
+        "media_type": "application/json",
+        "type": "foundry.test/consumer/clientcontracts.QueueStatus"
+      },
+      "status": 200,
+      "limits": {
+        "Multipart": {
+          "Bytes": 2097152,
+          "FileBytes": 2097152,
+          "Parts": 128,
+          "Files": 16,
+          "Readers": 16,
+          "HeaderBytes": 32768,
+          "FieldBytes": 65536,
+          "FieldsBytes": 262144,
+          "Issues": 16
+        },
+        "Files": {
+          "Bytes": 1073741824,
+          "Ranges": 16,
+          "RangeBytes": 4096
+        },
+        "Query": {
+          "Bytes": 16384,
+          "Pairs": 128,
+          "Issues": 16
+        },
+        "Headers": {
+          "FieldBytes": 8192,
+          "Bytes": 16384,
+          "Fields": 32,
+          "Values": 64,
+          "Issues": 16
+        },
+        "Form": {
+          "Bytes": 2097152,
+          "Pairs": 1024,
+          "Issues": 16
+        },
+        "Body": {
+          "Bytes": 2097152,
+          "Depth": 32,
+          "Nodes": 65536,
+          "Steps": 262144,
+          "Issues": 16
+        },
+        "Response": {
+          "Bytes": 16384,
+          "Depth": 31,
+          "Nodes": 1048576,
+          "Steps": 4194304,
+          "Issues": 16
+        },
+        "Validation": {
+          "Checks": 65536,
+          "Issues": 32,
+          "Depth": 32,
+          "ValueBytes": 1048576
+        },
+        "Raw": {
+          "Bytes": 2097152
+        }
+      },
+      "validation": {
+        "kind": "all",
+        "children": [
+          {
+            "kind": "field",
+            "field": "body",
+            "children": [
+              {
+                "kind": "all",
+                "children": [
+                  {
+                    "kind": "rule",
+                    "spec": {
+                      "id": "foundry.non_blank",
+                      "message": "This field must not be blank.",
+                      "translation": {
+                        "definition": {
+                          "key": "validation.non_blank",
+                          "parameters": [
+                            {
+                              "name": "attribute",
+                              "kind": "text"
+                            }
+                          ]
+                        },
+                        "arguments": [
+                          {
+                            "name": "attribute",
+                            "kind": "text",
+                            "value": "This field"
+                          }
+                        ],
+                        "fallback": {
+                          "other": "{{attribute}} must not be blank."
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "errors": [
+        "approval_required",
+        "bad_request",
+        "conflict",
+        "forbidden",
+        "internal_error",
+        "method_not_allowed",
+        "mfa_required",
+        "not_acceptable",
+        "not_found",
+        "payload_too_large",
+        "precondition_failed",
+        "range_not_satisfiable",
+        "rate_limited",
+        "request_timeout",
+        "reservation_unknown",
+        "unauthenticated",
+        "unavailable",
+        "unsupported_media_type",
+        "validation_failed"
+      ],
+      "error_presentation": {
+        "shape": "foundry.test/consumer/clientcontracts.ServiceFailure",
+        "map": {
+          "bad_request": "invalid_request",
+          "conflict": "reservation_conflict",
+          "forbidden": "not_authorized",
+          "internal_error": "temporarily_unavailable",
+          "method_not_allowed": "invalid_request",
+          "mfa_required": "not_authorized",
+          "not_acceptable": "invalid_request",
+          "not_found": "invalid_request",
+          "payload_too_large": "too_large",
+          "precondition_failed": "invalid_request",
+          "range_not_satisfiable": "invalid_request",
+          "rate_limited": "temporarily_unavailable",
+          "request_timeout": "invalid_request",
+          "unauthenticated": "not_authorized",
+          "unavailable": "temporarily_unavailable",
+          "unsupported_media_type": "content_type",
+          "validation_failed": "invalid_request"
+        },
+        "no_store": true
+      }
+    },
+    {
+      "route": {
+        "id": "work.service.reserve",
+        "method": "POST",
+        "path": "/api/work/v1/service/reservations",
+        "parameters": [],
+        "access": "public",
+        "raw": false,
+        "middlewares": [
+          "foundry.rate-limit.144b380c307ba7924fd0fee6daa3250e2b3fb5739f0bf9aa2c052f6ec4303050"
+        ]
+      },
+      "name": "workServiceReserve",
+      "path": [],
+      "query": [],
+      "headers": [
+        {
+          "name": "X-Work-Purpose",
+          "type": "string",
+          "syntax": "text",
+          "required": true,
+          "repeated": false
+        }
+      ],
+      "body": {
+        "media_type": "application/json",
+        "type": "string"
+      },
+      "response": {
+        "media_type": "application/json",
+        "type": "foundry.test/consumer/clientcontracts.QueueStatus"
+      },
+      "status": 200,
+      "limits": {
+        "Multipart": {
+          "Bytes": 2097152,
+          "FileBytes": 2097152,
+          "Parts": 128,
+          "Files": 16,
+          "Readers": 16,
+          "HeaderBytes": 32768,
+          "FieldBytes": 65536,
+          "FieldsBytes": 262144,
+          "Issues": 16
+        },
+        "Files": {
+          "Bytes": 1073741824,
+          "Ranges": 16,
+          "RangeBytes": 4096
+        },
+        "Query": {
+          "Bytes": 16384,
+          "Pairs": 128,
+          "Issues": 16
+        },
+        "Headers": {
+          "FieldBytes": 8192,
+          "Bytes": 16384,
+          "Fields": 32,
+          "Values": 64,
+          "Issues": 16
+        },
+        "Form": {
+          "Bytes": 2097152,
+          "Pairs": 1024,
+          "Issues": 16
+        },
+        "Body": {
+          "Bytes": 2097152,
+          "Depth": 32,
+          "Nodes": 65536,
+          "Steps": 262144,
+          "Issues": 16
+        },
+        "Response": {
+          "Bytes": 16384,
+          "Depth": 31,
+          "Nodes": 1048576,
+          "Steps": 4194304,
+          "Issues": 16
+        },
+        "Validation": {
+          "Checks": 65536,
+          "Issues": 32,
+          "Depth": 32,
+          "ValueBytes": 1048576
+        },
+        "Raw": {
+          "Bytes": 2097152
+        }
+      },
+      "validation": {
+        "kind": "all",
+        "children": [
+          {
+            "kind": "field",
+            "field": "body",
+            "children": [
+              {
+                "kind": "all",
+                "children": [
+                  {
+                    "kind": "rule",
+                    "spec": {
+                      "id": "foundry.non_blank",
+                      "message": "This field must not be blank.",
+                      "translation": {
+                        "definition": {
+                          "key": "validation.non_blank",
+                          "parameters": [
+                            {
+                              "name": "attribute",
+                              "kind": "text"
+                            }
+                          ]
+                        },
+                        "arguments": [
+                          {
+                            "name": "attribute",
+                            "kind": "text",
+                            "value": "This field"
+                          }
+                        ],
+                        "fallback": {
+                          "other": "{{attribute}} must not be blank."
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "errors": [
+        "bad_request",
+        "conflict",
+        "forbidden",
+        "internal_error",
+        "method_not_allowed",
+        "mfa_required",
+        "not_acceptable",
+        "not_authorized",
+        "not_found",
+        "payload_too_large",
+        "precondition_failed",
+        "purpose_mismatch",
+        "range_not_satisfiable",
+        "rate_limited",
+        "request_timeout",
+        "reservation_conflict",
+        "temporarily_unavailable",
+        "unauthenticated",
+        "unavailable",
+        "unsupported_media_type",
+        "validation_failed"
+      ],
+      "error_presentation": {
+        "shape": "foundry.test/consumer/clientcontracts.ServiceFailure",
+        "map": {
+          "bad_request": "invalid_request",
+          "conflict": "reservation_conflict",
+          "forbidden": "not_authorized",
+          "internal_error": "temporarily_unavailable",
+          "method_not_allowed": "invalid_request",
+          "mfa_required": "not_authorized",
+          "not_acceptable": "invalid_request",
+          "not_found": "invalid_request",
+          "payload_too_large": "too_large",
+          "precondition_failed": "invalid_request",
+          "range_not_satisfiable": "invalid_request",
+          "rate_limited": "temporarily_unavailable",
+          "request_timeout": "invalid_request",
+          "unauthenticated": "not_authorized",
+          "unavailable": "temporarily_unavailable",
+          "unsupported_media_type": "content_type",
+          "validation_failed": "invalid_request"
+        },
+        "no_store": true
+      }
+    }
+  ],
+  "error_type": "github.com/weiloon1234/Foundry-Go/http.ErrorResponse",
+  "errors": [
+    {
+      "error_code": "already_approved",
+      "status": 409,
+      "message": "Reservation already approved."
+    },
+    {
+      "error_code": "application_exists",
+      "status": 409,
+      "message": "An application already exists."
+    },
+    {
+      "error_code": "approval_denied",
+      "status": 403,
+      "message": "An external reviewer owns this approval."
+    },
+    {
+      "error_code": "approval_required",
+      "status": 409,
+      "message": "Approval required."
+    },
+    {
+      "error_code": "bad_request",
+      "status": 400,
+      "message": "Invalid request"
+    },
+    {
+      "error_code": "conflict",
+      "status": 409,
+      "message": "Request conflicts with current state"
+    },
+    {
+      "error_code": "content_type",
+      "status": 415,
+      "message": "Unsupported content type."
+    },
+    {
+      "error_code": "forbidden",
+      "status": 403,
+      "message": "Access denied"
+    },
+    {
+      "error_code": "internal_error",
+      "status": 500,
+      "message": "Internal server error"
+    },
+    {
+      "error_code": "invalid_request",
+      "status": 400,
+      "message": "Invalid request."
+    },
+    {
+      "error_code": "invitation_invalid",
+      "status": 401,
+      "message": "Invalid invitation."
+    },
+    {
+      "error_code": "invitation_required",
+      "status": 401,
+      "message": "An invitation is required."
+    },
+    {
+      "error_code": "method_not_allowed",
+      "status": 405,
+      "message": "Method not allowed"
+    },
+    {
+      "error_code": "mfa_required",
+      "status": 403,
+      "message": "Additional authentication required"
+    },
+    {
+      "error_code": "name_invalid",
+      "status": 422,
+      "message": "Work names must be single path segments."
+    },
+    {
+      "error_code": "name_too_long",
+      "status": 422,
+      "message": "Work name is too long."
+    },
+    {
+      "error_code": "not_acceptable",
+      "status": 406,
+      "message": "No acceptable response encoding"
+    },
+    {
+      "error_code": "not_authorized",
+      "status": 403,
+      "message": "Not authorized."
+    },
+    {
+      "error_code": "not_found",
+      "status": 404,
+      "message": "Resource not found"
+    },
+    {
+      "error_code": "payload_too_large",
+      "status": 413,
+      "message": "Payload too large"
+    },
+    {
+      "error_code": "precondition_failed",
+      "status": 412,
+      "message": "Request precondition failed"
+    },
+    {
+      "error_code": "purpose_mismatch",
+      "status": 409,
+      "message": "The work belongs to a different purpose."
+    },
+    {
+      "error_code": "purpose_unavailable",
+      "status": 403,
+      "message": "Applications for this purpose are closed."
+    },
+    {
+      "error_code": "queue_busy",
+      "status": 409,
+      "message": "Queue is busy."
+    },
+    {
+      "error_code": "range_not_satisfiable",
+      "status": 416,
+      "message": "Requested range is not satisfiable"
+    },
+    {
+      "error_code": "rate_limited",
+      "status": 429,
+      "message": "Rate limit exceeded"
+    },
+    {
+      "error_code": "request_timeout",
+      "status": 408,
+      "message": "Request timed out"
+    },
+    {
+      "error_code": "reservation_conflict",
+      "status": 409,
+      "message": "Reservation conflict."
+    },
+    {
+      "error_code": "reservation_unknown",
+      "status": 409,
+      "message": "Unknown reservation."
+    },
+    {
+      "error_code": "temporarily_unavailable",
+      "status": 429,
+      "message": "Temporarily unavailable."
+    },
+    {
+      "error_code": "too_large",
+      "status": 413,
+      "message": "Request too large."
+    },
+    {
+      "error_code": "unauthenticated",
+      "status": 401,
+      "message": "Authentication required"
+    },
+    {
+      "error_code": "unavailable",
+      "status": 503,
+      "message": "Service unavailable"
+    },
+    {
+      "error_code": "unsupported_media_type",
+      "status": 415,
+      "message": "Unsupported media type"
+    },
+    {
+      "error_code": "validation_failed",
+      "status": 422,
+      "message": "Validation failed"
+    }
+  ]
+}

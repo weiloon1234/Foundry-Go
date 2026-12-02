@@ -63,7 +63,7 @@ func runMake(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	var cases string
 	switch options.Kind {
 	case generate.DTOScaffold:
-		flags.StringVar(&options.HTTP, "http", "", "HTTP helper: body, response or both (default: no helper)")
+		flags.StringVar(&options.HTTP, "http", "", "HTTP helper: body, response, both or error (default: no helper)")
 		flags.StringVar(&options.Role, "role", "", "DTO role: response (no request validation) or row (datatable row bindings) (default: request validation)")
 	case generate.EndpointScaffold:
 		flags.StringVar(&options.Method, "method", "POST", "HTTP method: GET, POST, PUT, PATCH or DELETE")

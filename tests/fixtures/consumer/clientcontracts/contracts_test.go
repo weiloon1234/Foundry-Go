@@ -161,6 +161,28 @@ func TestTypeScriptClientAgainstRealHTTPAndWebSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	budgetHandler := memberErrorBudgetClients(t, dir)
+	strictRouter, strictSource := clientcontracts.ErrorShapeClientFixture(t)
+	strictDir := filepath.Join(dir, "strict")
+	if err := os.Mkdir(strictDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := typescript.Generate(t.Context(), strictSource, typescript.Options{
+		Dir: strictDir, OpenAPI: openapi.Options{Title: "Requests", APIVersion: "1"},
+		Surfaces: []typescript.Surface{
+			{Name: "services", Routes: []foundryhttp.RouteID{"service", "alternate"}},
+			{Name: "queue", Routes: []foundryhttp.RouteID{"queues"}},
+			{Name: "members", Routes: []foundryhttp.RouteID{"members"}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inline, err := typescript.Render(strictSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(strictDir, "inline.ts"), inline, 0600); err != nil {
+		t.Fatal(err)
+	}
 	options := typescript.Options{Dir: dir, OpenAPI: openapi.Options{Title: "Consumer", APIVersion: "1"}, Surfaces: clientcontracts.PortalSurfaces}
 	if _, err := clientcontracts.Export(t.Context(), source, options); err != nil {
 		t.Fatal(err)
@@ -250,7 +272,7 @@ func TestTypeScriptClientAgainstRealHTTPAndWebSocket(t *testing.T) {
 			t.Fatalf("invalid TypeScript compiler input %q", name)
 		}
 	}
-	for _, name := range append(compilerInputs, "request-headers.mjs", "error-details.mjs", "runtime.mjs", "surfaces.mjs", "messages.mjs", "portal-session.mjs", "token-session.mjs", "browser-storage.mjs", "cookie-refresh.mjs", "authenticated-transport.mjs", "fetch-transport.mjs") {
+	for _, name := range append(compilerInputs, "request-headers.mjs", "error-details.mjs", "error-shape.mjs", "runtime.mjs", "surfaces.mjs", "messages.mjs", "portal-session.mjs", "token-session.mjs", "browser-storage.mjs", "cookie-refresh.mjs", "authenticated-transport.mjs", "fetch-transport.mjs") {
 		data, err := os.ReadFile(filepath.Join("testdata", name))
 		if err != nil {
 			t.Fatal(err)
@@ -300,6 +322,7 @@ func TestTypeScriptClientAgainstRealHTTPAndWebSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux.Handle("/", routes)
+	mux.Handle("/strict/", http.StripPrefix("/strict", strictRouter))
 	mux.Handle("/details-budget/", http.StripPrefix("/details-budget", budgetHandler))
 	mux.Handle("/ws", hub)
 	// Native Node WebSocket has no browser cookie jar. This loopback-only test
@@ -334,6 +357,7 @@ func TestTypeScriptClientAgainstRealHTTPAndWebSocket(t *testing.T) {
 	run("surface clients against real HTTP/WebSocket", append(append([]string{filepath.Join(dir, "surfaces.mjs")}, entries...), server.URL)...)
 	run("catalog translations and message formatting", filepath.Join(dir, "messages.mjs"), entries[0], entries[1])
 	run("typed error details against real HTTP", filepath.Join(dir, "error-details.mjs"), entries[0], entries[1], filepath.Join(dir, "dist", "older-errors.js"), filepath.Join(dir, "dist", "error-details.js"), server.URL)
+	run("strict error presentations", filepath.Join(dir, "error-shape.mjs"), server.URL+"/strict")
 	bundles(t, node, compiler, dir)
 }
 

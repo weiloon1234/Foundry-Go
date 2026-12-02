@@ -123,7 +123,7 @@ func TestApplicationLockWaitsAreNotInProgress(t *testing.T) {
 	release := make(chan struct{})
 	locked, finished = hold(time.Minute, release)
 	<-locked
-	_, err = op.Run(t.Context(), identity, testKey(t, "lock-wait-key-00002"), testInput{"timed-out"}, func(ctx context.Context, tx *database.Tx, in testInput) (testOutput, error) {
+	result, err = op.Run(t.Context(), identity, testKey(t, "lock-wait-key-00002"), testInput{"timed-out"}, func(ctx context.Context, tx *database.Tx, in testInput) (testOutput, error) {
 		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '50ms'`); err != nil {
 			return testOutput{}, err
 		}
@@ -133,6 +133,7 @@ func TestApplicationLockWaitsAreNotInProgress(t *testing.T) {
 		return effect(ctx, tx, in)
 	})
 	close(release)
+	requireFailureSource(t, result, "")
 	if !errors.Is(err, Unavailable) || errors.Is(err, InProgress) || !errors.Is(err, database.LockNotAvailable) {
 		t.Fatal("application lock timeout reported an in-progress duplicate", err)
 	}

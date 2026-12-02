@@ -537,8 +537,63 @@ Error codes defined in the manifest are transformed to PascalCase keys (e.g. `va
 
 Typed details use per-operation error unions and `isOperationError`; see the
 [compiled narrowing example](http-application-errors.md#client-narrowing). A portal
-with no detailed errors generates no guard; shared code cannot assume the export
-exists in every entry.
+exports the guard when it contains detailed errors or strict operations. Shared
+code that imports the guard must select an entry that provides it.
+
+### Strict operation errors
+
+Manifest v14 carries optional `error_presentation` metadata on a strict
+operation. Its `shape` refers to a closed object with one required string
+property. Its `map` contains 17 framework sources on a strict operation, or
+22 when the operation supports idempotency. The operation's `errors` list continues to reference the framework sources and its
+direct declarations. A mapping-only target enters the error catalogue and the
+selected portal's projection. It does not become a direct handler error.
+`no_store: true` records an effective cache policy.
+
+OpenAPI describes the legal wire codes at each HTTP status and omits content
+for HEAD. Shared statuses admit the headers their producers can send. For
+example, an idempotent 503 can carry `Retry-After` from overload, idempotency or
+maintenance, or omit it. Maintenance can advertise 86,400 seconds.
+`APIError.retryAfterSeconds` exposes supported hints of one through 300
+seconds. Applications that need longer hints can retain the header in their
+transport adapter.
+
+Generated TypeScript uses each operation's legal status/code combinations for
+both decoding and `isOperationError` narrowing. A valid body-bearing error
+produces an `APIError` shared by the full and projected client entries. The
+`response` contains the operation's declared property, such as `code` or
+`reason`. Two scopes can use the same DTO with different mappings. If both
+operations allow the same status and bytes, either guard can recognize that
+response.
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/testdata/error-shape.ts#strict-client-narrowing -->
+```typescript
+export function retryService(error: unknown): boolean {
+  if (!sdk.isOperationError("serviceProbe", error)) return false;
+  return error.response.code === "temporarily_unavailable" && error.status === 503;
+}
+```
+
+The decoder requires JSON with exactly one occurrence of the required member
+and checks its value against the received status. Wrong media types, duplicate
+or extra members, an unexpected code, or an exceeded response budget produce a
+`ResponseContractError` carrying the received status. The checks also apply
+when `strictResponses` is disabled. HEAD keeps its bodyless contract.
+
+Strict decoding reads the body once and bounds accepted bytes and JSON work.
+Sixty-four consecutive empty chunks fail the operation. A custom transport
+must let a pending body read finish when the caller's signal aborts or the
+runtime calls `close()`. The runtime invokes the response closer once.
+`requestTimeoutMs` bounds the wait for headers. Use the caller's signal to
+cancel a body read.
+
+An error decoder never retries a mutation. Follow the server's replay policy
+and retain the same key and input when reconciling an idempotent submission.
+Only committed successes and allowlisted headers are retained. Current
+admission failures and duplicate waits use the current request's error
+presentation. A stricter success budget can make an older result unreadable.
+That key then reports unavailable without running the committed handler again.
+[Roll out strict HTTP errors](../compatibility.md#strict-http-error-presentation)
 
 <a id="recipe-table-bindings"></a>
 ### Typed datatable descriptors

@@ -26,7 +26,11 @@ type requestIdentity struct{}
 // inherits an application-level subject or trusts forwarding headers. Guards
 // may later enrich this same immutable origin with a concrete authenticated model.
 func prepareRequest(r *stdhttp.Request) (*stdhttp.Request, error) {
-	id, err := model.NewIDAt[requestIdentity](time.Now())
+	return prepareRequestAt(r, time.Now())
+}
+
+func prepareRequestAt(r *stdhttp.Request, now time.Time) (*stdhttp.Request, error) {
+	id, err := model.NewIDAt[requestIdentity](now)
 	if err != nil {
 		return r, InternalError.WithCause(err)
 	}

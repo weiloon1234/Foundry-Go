@@ -3,7 +3,6 @@ package http
 import (
 	"context"
 	"errors"
-	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"log/slog"
 	stdhttp "net/http"
 	"sync/atomic"
@@ -11,8 +10,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/attribution"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
-	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
+	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
 type requestScopeKey struct{}
@@ -96,12 +95,12 @@ func admissionRejection(err error) bool {
 	return rejected
 }
 
-func reportServerFailure(r *stdhttp.Request, payload ErrorResponse, err error) {
+func reportServerFailure(r *stdhttp.Request, payload ErrorResponse, err error, describe func(error) fault.Diagnostic) {
 	ctx := r.Context()
 	if errors.Is(ctx.Err(), context.Canceled) || payload.Code == Unavailable && admissionRejection(err) {
 		return
 	}
-	diagnostic := errordiag.Describe(err)
+	diagnostic := describe(err)
 	recordRequestDiagnostic(ctx, diagnostic)
 	logger := requestLogger(ctx)
 	if logger == nil {
@@ -109,4 +108,18 @@ func reportServerFailure(r *stdhttp.Request, payload ErrorResponse, err error) {
 	}
 	info, _ := MatchedRoute(ctx)
 	logger.ErrorContext(ctx, "HTTP request failed", slog.String("route_id", string(info.ID)), slog.Int("status", payload.Status), slog.String("error_code", string(payload.Code)), slog.Any("diagnostic", diagnostic))
+}
+
+// Preparation happens before admission. Only read the concrete owner's fault
+// snapshot; the cause's error methods are outside that boundary.
+func preparationDiagnostic(err error) fault.Diagnostic {
+	d := fault.Diagnostic{Faults: []fault.Note{{Code: fault.Internal, Message: "HTTP request preparation failed"}}}
+	if e, ok := safeerror.UnwrapOwned(err).(*responseError); ok {
+		err = e.cause
+	}
+	if note, frames, ok := safeerror.FaultDiagnostic(err); ok {
+		d.Faults = append(d.Faults, note)
+		d.Frames = frames
+	}
+	return d
 }
