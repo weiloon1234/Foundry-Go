@@ -291,9 +291,10 @@ empties `/run` and starts every count at zero.
 The bounds are 64 receipts per unit, 32 views per unit and resolution, and 128
 validation permits per instance. Validation permits of finished operations are removed
 when the next permit is issued. At most 1024 operation journals and 1024 cleanup owners
-exist for the life of an instance, and nothing removes them: every refused operation
-uses one of each. An instance that has used all 1024 refuses further operations and needs
-the framework maintainer.
+exist for the life of an instance, and nothing removes them: every operation that
+starts on the host uses one of each, whether it succeeds or is refused after it starts.
+A request refused at review, before the operation starts, uses none. An instance that
+has used all 1024 refuses further operations and needs the framework maintainer.
 
 A deploy, rollback, restart, stop, configuration change or recovery activation checks
 these bounds before it stops anything; a stop starts nothing, so no unit bound can
