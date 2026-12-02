@@ -1121,7 +1121,8 @@ class AdmissionTests(unittest.TestCase):
         _, written = self.compact()
         self.assertIn(damaged, self.journals())
         self.assertIn(damaged_owner, self.owners() & self.journals())
-        self.assertEqual(1, written.count("admission_history_kept"))
+        self.assertEqual(1, written.count("admission_history_incomplete"))
+        self.assertEqual("evidence_refused", self.store.history_reason())
         self.assertNotIn(str(self.host.paths.root), written)
 
     def test_removal_order_and_every_crash_prefix_is_accepted(self):
@@ -1225,9 +1226,9 @@ class AdmissionTests(unittest.TestCase):
 
     def test_the_listings_still_refuse_above_the_bound_and_the_pass_works_there_in_steps(self):
         self.commit()
+        for number in range(1, 131):  # Existing over-limit state from before writer enforcement.
+            self.seed(number, trail=False, pin=False, stage=False)
         with patch.object(admission, "MAX_OPERATION_RECORDS", 100):
-            for number in range(1, 131):
-                self.seed(number, trail=False, pin=False, stage=False)
             for refusal, code, noun in ((self.store._operations, "admission_journal", "131 operation records"),
                                         (self.store.cleanup_records, "operation_cleanup", "130 cleanup owners")):
                 with self.assertRaises(c.DeployError) as raised:
@@ -1611,6 +1612,85 @@ class AdmissionTests(unittest.TestCase):
                 self.assertFalse(operations.directory(self.host, reviews[1]).exists())
         self.compact()
         self.assertFalse(trail.exists() or retired.exists() or stage.exists())
+
+    def test_local_records_and_proven_reviews_retire_on_an_incomplete_shared_scan(self):
+        self.commit()
+        operations_to_remove = [self.seed(i, phase="validation") for i in range(1, 4)]
+        reviews = [self.seed_review(i, mtime=10+i) for i in range(4)]
+        shared = operations.root(self.host)
+        listing = admission.reference_entries
+        def partial(host, directory, *args, **kwargs):
+            if directory != shared:
+                yield from listing(host, directory, *args, **kwargs)
+                return
+            yield from (shared / i for i in reviews[:3])
+            raise c.DeployError("history_inventory_limit", "incomplete")
+        private = self.host.paths.instance_config(self.entry["name"]) / "configuration-intents" / (self.operation_id(1700) + ".json")
+        c.atomic_json(private, {})
+        pending = self.store.retiring_trails / self.operation_id(1900)
+        pending.mkdir(parents=True)
+        detached = self.host.paths.opt(self.entry["name"]) / "runtime-removing" / self.operation_id(1901)
+        detached.mkdir(parents=True)
+        with patch.object(admission, "ATTEMPT_HISTORY", 1), patch.object(admission, "reference_entries", partial):
+            self.compact()
+        self.assertFalse(pending.exists())
+        self.assertFalse(detached.exists())
+        self.assertFalse(set(operations_to_remove[:2]) & (self.journals() | self.owners() | self.trails() | self.stagings()))
+        self.assertFalse(set(reviews[:2]) & self.trails())
+        self.assertTrue(set(reviews[2:]) <= self.trails())
+        self.assertTrue(private.is_file())
+        self.assertEqual("inventory_incomplete", self.store.history_reason())
+
+    def test_shared_scan_deadline_does_not_preempt_local_retirement(self):
+        self.commit()
+        old = self.seed(1, phase="validation")
+        self.seed(2, phase="validation")
+        detached = self.host.paths.opt(self.entry["name"]) / "runtime-removing" / self.operation_id(1901)
+        detached.mkdir(parents=True)
+        duration = [0]
+        original = admission.reference_entries
+        def slow(host, path, checkpoint=None, **kwargs):
+            if path == operations.root(host):
+                duration[0] = admission.PASS_SECONDS - 0.5
+                checkpoint()
+            yield from original(host, path, checkpoint, **kwargs)
+        with patch.object(admission, "ATTEMPT_HISTORY", 1), patch.object(admission, "reference_entries", slow):
+            self.compact(clock=lambda: duration[0])
+        self.assertNotIn(old, self.journals() | self.owners() | self.trails())
+        self.assertFalse(detached.exists())
+        self.assertEqual("pass_limit", self.store.history_reason())
+
+    def test_journal_and_owner_only_records_each_free_a_physical_slot(self):
+        self.commit()
+        journal = self.seed(1, owner=None, phase="validation")
+        owner = self.seed(2, journal=False)
+        self.seed(3, phase="validation")
+        with patch.object(admission, "ATTEMPT_HISTORY", 0), patch.object(admission, "MAX_REMOVALS_PER_PASS", 1):
+            self.compact()
+        self.assertNotIn(journal, self.journals())
+        self.assertNotIn(owner, self.owners())
+
+    def test_owner_bound_permits_updates_and_refuses_a_new_reservation(self):
+        first = self.operation_id(1)
+        self.store.cleanup_status(first, self.ident(1), "complete")
+        with patch.object(admission, "MAX_OPERATION_RECORDS", 1):
+            self.store.cleanup_status(first, self.ident(1), "complete")
+            self.assert_denied(lambda: self.store.cleanup_status(self.operation_id(2), "0" * 32, "reserved"), "operation_cleanup")
+        self.assertEqual({first}, self.owners())
+
+    def test_one_attempt_opens_both_full_directories(self):
+        self.commit()
+        older_journal = self.seed(1, owner=None)
+        pair = self.seed(2)
+        for n in (3, 4):
+            self.seed(n, journal=False, owner="pending")
+        with patch.object(admission, "MAX_OPERATION_RECORDS", 3), patch.object(admission, "ATTEMPT_HISTORY", 0), \
+                patch.object(admission, "MAX_REMOVALS_PER_PASS", 1):
+            self.compact()
+            self.store.require_owner_slot(self.operation_id(5))
+            self.store.require_journal_slot(self.operation_id(5))
+        self.assertNotIn(pair, self.journals() | self.owners())
+        self.assertIn(older_journal, self.journals())
 
     def test_cheap_obstructions_do_not_spend_the_family_attempt_budget(self):
         self.commit()

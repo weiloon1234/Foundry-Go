@@ -148,10 +148,10 @@ def record_selection(host, entry, state, version):
     record_selection_versions(host, entry, selected_releases(host, entry, state) | {version})
 
 
-def compact_history(host, entry, keep, *, input_paths=()):
+def compact_history(host, entry, keep):
     """The one request-side trigger of operation history cleanup; call under the host lock, first thing.
 
-    `keep` are the operation ids of the request. `input_paths` protects supplied files until staging has read them.
+    `keep` are the operation ids of the request.
     """
     require(host.host_lock_fd is not None, "operation_locked", "History cleanup requires the caller-held host lock.")
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
@@ -159,7 +159,7 @@ def compact_history(host, entry, keep, *, input_paths=()):
         pins = admission.history_pins(entry, host.load_state(entry), keep)
     except (DeployError, OSError):
         return store.history_failed("evidence_refused")
-    store.compact_history(entry, pins, input_paths=input_paths, fold=lambda versions: record_selection_versions(host, entry, versions))
+    store.compact_history(entry, pins, fold=lambda versions: record_selection_versions(host, entry, versions))
 
 
 def transition_request(entry, inventory, operation, *, names=None, previous=None):
@@ -357,7 +357,7 @@ def resolve(host, entry, manifest, declaration, release_path, roots, operation_i
     return inventory, secrets
 
 
-def save_launch(host, entry, inventory, declaration, roots, secret_paths):
+def save_launch(host, entry, inventory, declaration, roots, secret_paths, *, before_publish=None):
     path = host.paths.opt(entry["name"]) / "runtime" / inventory.resolution.id / "launch.json"
     if admission._mode(path) is None:
         admission.AdmissionStore(host, inventory.profile.instance_id).require_launch_slot(entry)
@@ -369,8 +369,26 @@ def save_launch(host, entry, inventory, declaration, roots, secret_paths):
               "descriptors": descriptors}
     if path.exists():
         require(read_json(path) == launch, "runtime_resolution_conflict", "Immutable launch record already differs.")
-    host.owned_write(path, json.dumps(launch, sort_keys=True) + "\n", mode=0o640, group=entry["name"])
+    destination = path if before_publish is None else path.with_name(".pending-launch.json")
+    host.owned_write(destination, json.dumps(launch, sort_keys=True) + "\n", mode=0o640, group=entry["name"])
+    if before_publish is not None:
+        before_publish()
+        publish_pending_launch(host, entry, inventory.resolution.id)
     return launch
+
+
+def publish_pending_launch(host, entry, identifier):
+    """Promote the exact sealed recovery candidate under the caller's host lock."""
+    directory = host.paths.opt(entry["name"]) / "runtime" / contract_uuid(identifier)
+    target = admission.protected_path(host, directory / "launch.json", "file")
+    require(admission._mode(target) is None, "runtime_resolution_conflict", "The recovery launch already exists.")
+    admission.AdmissionStore(host, entry["profile"]["instance_id"]).require_launch_slot(entry)
+    pending = admission.protected_path(host, directory / ".pending-launch.json", "file")
+    candidate = admission.read_owned(host, pending, lambda value: value)
+    require(candidate["resolution"]["id"] == identifier and candidate["profile"]["instance_id"] == entry["profile"]["instance_id"],
+            "recovery_conflict", "The staged recovery launch belongs to another identity.")
+    pending.rename(target)
+    admission._fsync_directory(directory)
 
 
 def prepare_shared_directories(host, entry, inventory):
@@ -830,23 +848,23 @@ def open_boot(host, entry, inventory):
         feature_network.open_public(host, entry, resolution, evidence)
 
 
-def configuration_request(host, project, profile, changes):
+def configuration_request(host, project, profile, changes, *, outer_operation_id=None):
     import release
     with host.lock("host"), host.lock(profile["instance_id"]):
         registry, entry = host.require_identity(project, profile)
-        compact_history(host, entry, (), input_paths=runtime_config.request_files(changes))
+        runtime_config.validate_configuration_inputs(host, entry, changes)
+        compact_history(host, entry, (contract_uuid(outer_operation_id),) if outer_operation_id else ())
         release.require_idle(host.load_state(entry))
         store, _, inventory, _ = load(host, entry)
         store.require_cleanup_clear()
-        runtime_config.validate_configuration_changes(changes, entry)
-        identifier = runtime_config.stage_configuration_revision(host, entry, changes, inventory.topology, inventory.profile)
-        record, values = runtime_config.read_configuration_revision(host, entry, identifier)
-        if (record["paths"] == runtime_config.service_secret_snapshot(host, entry)
-                and values == runtime_config.validate_runtime_environment(host, entry)
-                and not (store.durable / "configuration-hold.json").exists()):
+        operation = str(uuid.uuid4())
+        identifier = runtime_config.stage_configuration_revision(host, entry, changes, inventory.topology,
+                                                                 inventory.profile, operation_id=operation)
+        if identifier is None:
             return {"ok": True, "unchanged": True, "configuration_revision": entry["configuration_revision"]}
+        runtime_config.read_configuration_revision(host, entry, identifier)
         request, owner, receipt = _prepare_request(host, registry, entry, "config-set", project, profile,
-                                                 str(uuid.uuid4()), configuration_intent=identifier)
+                                                 operation, configuration_intent=identifier)
     return operations.launch(host, request, owner) if owner else receipt
 
 
@@ -1062,7 +1080,7 @@ def execute(host, request, *, pin=None):
 
 
 def refuse_replayed_operation(host, entry, operation_id):
-    """An id whose permanent outcome record exists while its trail is gone belongs to a finished, cleaned-up operation."""
+    """A reserved UUID can replay only an intact request/result pair owned by this instance."""
     import release
     trail = operations.directory(host, operation_id)
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
@@ -1074,7 +1092,7 @@ def refuse_replayed_operation(host, entry, operation_id):
         request = trail / "request.json"
         result = trail / "result.json"
         require(request.is_file() and result.is_file(), "operation_identity",
-                "This completed operation has no intact request and result; use a new operation UUID.")
+                "This operation UUID has no intact request and result; use a new operation UUID.")
         saved = admission.read_owned(host, request, lambda v: v)
         receipt = admission.read_owned(host, result, lambda v: v)
         require(isinstance(saved, dict) and saved.get("operation_id") == operation_id and isinstance(receipt, dict)
@@ -1094,12 +1112,17 @@ def refuse_replayed_operation(host, entry, operation_id):
 
 
 
-def request_operation(host, action, project, profile, *, operation_id=None, input_paths=(), **arguments):
+def request_operation(host, action, project, profile, *, operation_id=None, outer_operation_id=None, **arguments):
+    from host import validate_history_inputs
     check_operation(action)
     operation_id = contract_uuid(operation_id or str(uuid.uuid4()))
     with host.lock("host"):
         registry, entry = host.require_identity(project, profile)
-        compact_history(host, entry, {operation_id}, input_paths=(*input_paths, *runtime_config.request_files({}, arguments.get("archive"))))
+        validate_history_inputs(host, entry["name"], archive=arguments.get("archive"))
+        pins = {operation_id}
+        if outer_operation_id:
+            pins.add(contract_uuid(outer_operation_id))
+        compact_history(host, entry, pins)
         request, owner, receipt = _prepare_request(host, registry, entry, action, project, profile, operation_id, **arguments)
     return operations.launch(host, request, owner) if owner else receipt
 
@@ -1127,7 +1150,7 @@ def _prepare_request(host, registry, entry, action, project, profile, operation_
         refuse("interrupted-operation reconciliation")
     store = admission.AdmissionStore(host, profile["instance_id"])
     store.require_cleanup_clear()
-    needs_launch = action == "config-set" or (action in ("restart", "stop") and
+    needs_launch = (action in ("restart", "stop") and
                     (arguments.get("role", "all") != "all" or arguments.get("copy") is not None))
     if action in ("down", "up"):
         needs_launch = feature_maintenance.affected_units(host, entry, load(host, entry)[2])

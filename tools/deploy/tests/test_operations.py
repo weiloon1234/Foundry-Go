@@ -63,6 +63,47 @@ class OperationTests(unittest.TestCase):
                 operations.launch(self.host, self.request, owner)
             self.assertEqual("fixture_failure", failed.exception.code)
 
+    def test_retired_pre_attempt_failure_owns_uuid_and_original_waiter_gets_its_error(self):
+        import upgrades
+        self.registry["tools"] = {"active_path": "/opt/foundry/test-tools", "bundle_sha256": DIGEST}
+        root = operations.directory(self.host, OPERATION)
+        with patch.object(upgrades, "_installed"), patch.object(operations, "install_runtime"), \
+                patch.object(self.host, "read_registry", return_value=self.registry), \
+                patch.object(self.host, "require_identity", return_value=(self.registry, self.entry)), \
+                patch.object(self.host, "load_state", return_value={}), \
+                patch.object(self.host, "run", return_value=subprocess.CompletedProcess([], 1)):
+            owner = operations.prepare(self.host, self.registry, self.entry, self.request)
+            marker = c.read_json(release._operation_path(self.host, self.entry, OPERATION))
+            self.assertEqual(("prepared", c.canonical_digest(self.request)), (marker["outcome"], marker["request_sha256"]))
+            c.atomic_json(root / "result.json", {"error": {"code": "stale_plan", "detail": "Old inputs"}})
+            self.assertEqual(0, operations.cleanup(self.host, self.request, self.pin))
+            terminal = c.validate_attempt(c.read_json(release._operation_path(self.host, self.entry, OPERATION)))
+            self.assertEqual(("failed", "stale_plan", marker["id"]), (terminal["outcome"], terminal["error"], terminal["id"]))
+            admission.remove_tree(root)
+            (self.store.durable / "cleanup" / (OPERATION + ".json")).unlink()
+            for changed in (self.request, {**self.request, "action": "stop"}):
+                with self.assertRaises(c.DeployError) as denied:
+                    operations.prepare(self.host, self.registry, self.entry, changed)
+                self.assertEqual("operation_identity", denied.exception.code)
+            with self.assertRaises(c.DeployError) as denied:
+                lifecycle.refuse_replayed_operation(self.host, self.entry, OPERATION)
+            self.assertEqual("operation_identity", denied.exception.code)
+            with self.assertRaises(c.DeployError) as failed:
+                operations.launch(self.host, self.request, owner)
+            self.assertEqual("stale_plan", failed.exception.code)
+
+    def test_retirement_backfills_pre_upgrade_failure_or_reserves_a_partially_removed_identity(self):
+        root = admission.protected_directory(self.host, operations.directory(self.host, OPERATION), 0o700)
+        c.atomic_json(root / "request.json", self.request)
+        c.atomic_json(root / "result.json", {"error": {"code": "stale_plan", "detail": "Old inputs"}})
+        operations.preserve_retired_identity(self.host, self.entry, OPERATION, trail=root)
+        receipt = c.validate_attempt(c.read_json(release._operation_path(self.host, self.entry, OPERATION)))
+        self.assertEqual("stale_plan", receipt["error"])
+        other = str(uuid.uuid4())
+        operations.preserve_retired_identity(self.host, self.entry, other)
+        with self.assertRaises(c.DeployError) as denied:
+            lifecycle.refuse_replayed_operation(self.host, self.entry, other)
+        self.assertEqual("operation_identity", denied.exception.code)
     def context(self):
         transition = lifecycle.transition_request(self.entry, self.inventory, OPERATION)
         operations.bind_transition(self.host, self.entry, self.inventory, transition)

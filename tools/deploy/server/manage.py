@@ -11,7 +11,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from contracts import DeployError, MAX_JSON, check_path, identity, is_feature, now, parse_env, parse_json, read_json, require
 from topology import instance_units, selected_units
-from host import Host
+from host import Host, validate_history_inputs
 import journal
 import maintenance
 import operation_selection
@@ -26,6 +26,7 @@ def execute(host, action, request):
     from provision import inspect_host, bootstrap_plan, bootstrap_apply
     from report import collect_report
     import release
+    import runtime_config
     import upgrades
 
     require(action in ACTIONS, "invalid_action", "Unknown deployment action.")
@@ -67,9 +68,11 @@ def execute(host, action, request):
     if action == "inspect":
         return inspect_host(host)
     project, profile = request.get("project"), request.get("profile")
-    identity(project, profile)
+    request_identity = identity(project, profile)
+    validate_history_inputs(host, request_identity["name"], archive=request.get("archive"))
     if action in ("recover-plan", "recover-apply"):
         import recover
+        validate_history_inputs(host, request_identity["name"], archive=request.get("recovery_archive"))
         arguments = {key: request.get(key) for key in ("topology", "mode", "operation_id", "archive_sha256", "target_time", "recovery_public_binding")}
         require(isinstance(request.get("recovery_archive"), str), "recovery_members", "A staged private recovery archive is required.")
         arguments["recovery_archive"] = request["recovery_archive"]
@@ -88,6 +91,8 @@ def execute(host, action, request):
         # between the operator's approved plan and that fresh snapshot.
         private = request.get("secrets", {})
         require(isinstance(private, dict), "invalid_secrets", "Bootstrap secrets must be an object.")
+        runtime_config.validate_configuration_inputs(host, {**request_identity, "topology": request.get("topology")},
+                                                     private.get("configuration"))
         host.secrets = private
         try:
             return bootstrap_apply(host, project, profile, Path(__file__).resolve().parents[1],
@@ -111,13 +116,15 @@ def execute(host, action, request):
                 and not ("values" in request and "configuration" in private),
                 "invalid_secrets", "Supply one private configuration change set.")
         changes = private.get("configuration", request.get("values"))
+    if changes:
+        runtime_config.validate_configuration_inputs(host, entry, changes, archive=request.get("archive"),
+                                                     checksum=request.get("archive_sha256"))
     import feature_lifecycle
     if is_feature(entry):
         if action not in ("down", "up", "activate", "rollback", "reconcile", "migrate-status"):
             import feature_maintenance
-            import runtime_config
             feature_maintenance.reconcile(host, project, profile,
-                input_paths=runtime_config.request_files(changes, request.get("archive")),
+                outer_operation_id=request.get("operation_id"),
                 allow_start=action in ("status", "restart", "config-set", "keys-rotate"))
             _, entry = host.require_identity(project, profile)
     if action == "release-plan":
@@ -201,7 +208,7 @@ def execute(host, action, request):
         return release.reconcile(host, project, profile)
     if action == "config-set":
         require(request.get("confirm") is True, "confirmation_required", "Confirm this explicit configuration change.")
-        return release.config_set(host, project, profile, changes)
+        return release.config_set(host, project, profile, changes, outer_operation_id=request.get("operation_id"))
     if action == "keys-rotate":
         require(request.get("confirm") is True, "confirmation_required", "Confirm encryption key rotation.")
         private = request.get("secrets", {})

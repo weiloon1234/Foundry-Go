@@ -123,51 +123,60 @@ The bounds are 64 receipts per unit, 32 views per unit and resolution, and 128
 validation permits per instance. Validation permits of finished operations, and permits
 whose operation journal is gone, are removed when the next permit is issued. At most 1024
 operation journals and 1024 cleanup owners are admitted per instance. Preparation reserves a
-cleanup owner. An operation that reaches its durable attempt also gets a journal. A request
+cleanup owner under the admission lock. At 1024 owners, a new reservation refuses with
+`operation_cleanup`; existing owners can still update their status. An operation that reaches its
+durable attempt also gets a journal. A request
 refused during release review uses neither.
 
 New reviews and operation requests run history cleanup under the host lock. A cached release review
 returns its existing plan before running its own pass. The pass keeps the newest 50 finished operations, the
 selected operation, the last attempt, the requested and recovered-from operations, unfinished
 operations, unresolved cleanup owners and unreadable records. It also keeps the newest 50
-attributable review-only trails and any pinned review.
+attributable review-only trails and any pinned review. An implicit maintenance operation also
+pins the outer request’s UUID.
 
 Cleanup moves a retiring trail out of the shared namespace into the instance's removal directory
 before recursively removing anything. Later passes find interrupted work there. A foreign trail
 and its operation pins stay with their instance. A shared operation pin without ownership evidence
 stays until reboot. The cleanup owner and journal are removed after the operation's trees.
 
-- Both intent directories retain references from every surviving attributable trail. A request protects
-  its input files through staging. Configuration staging and publication of the request and cleanup
+- Both intent directories retain references from every surviving attributable trail. Request file
+  inputs must be outside cleanup-managed history, including runtime environments, staging, intent
+  directories, revision files and operation trails. Configuration staging and publication of the request and cleanup
   reservation hold the same host lock. Cleanup removes a private revision before its intent JSON
   and sweeps unreferenced revision files left by interrupted staging. Each intent directory has a
   physical bound of 128, with refusal codes `service_secret_intents` and `configuration_reconciliation`.
 - The selected and previous resolutions, their unit origins, retained unit pins, surviving trails
-  and the recovery operation retain their resolutions. Installed workload, boot and opener units
-  retain their exact generations and launches. Cleanup also keeps an exact renderer of the on-disk
+  and the recovery operation retain their resolutions. Workload, boot and opener commands on disk
+  and commands still loaded by systemd retain their exact generations and launches. These commands
+  can differ after a failed daemon reload. Cleanup also keeps an exact renderer of the on-disk
   site, preferring a kept launch, then the newest match with ID as tiebreaker.
 - At 256 physical launches a new launch refuses with `network_inventory`. Existing launches still
   reserve listeners during withdrawal, closure and reconciliation. Cleanup removes an obsolete
   resolution's generations, retained record and private environment before retiring its launch tree.
 
-The fullest family relative to its bound is served first. For intents, the fuller of the two
-directories sets the priority. Review-only trails use the trail inventory ceiling for this
-comparison. Ties go to operations, review trails, intents and resolutions in that order.
-Each family can attempt up to 32 removals.
-Cheap obstruction checks leave the removal budget available for later candidates. All families
-share a 15-second deadline. Incomplete reference evidence preserves private history for a later
-request. A host-wide trail listing or instance generation listing above 262,144 entries counts
-as incomplete. A failed pass reports its most serious reason on manager stderr. Before removing an
+Each request can attempt up to 32 retirements against each physical directory for journals,
+cleanup owners, service-secret intents, configuration intents and launches, plus up to 32 review
+trails. An operation with both a journal and an owner charges both limits. The pass handles local
+operations and retired trails first, then live review trails. Within local operations and within
+private history, the fuller directories have priority. Launches and configuration intents that
+free slots precede debris that uses the same budget. All families share a 15-second deadline.
+If the shared trail scan is incomplete, local journals, owners and already-retired trees can
+still be removed, a discovered review can retire with proof of 50 newer reviews of this
+instance, and cleanup of live private history waits for a complete scan.
+The shared trail and per-instance generation scans have a safety ceiling of 262,144 entries.
+An inspection failure preserves the affected private family for a later pass. A failed pass
+reports its most serious reason on manager stderr. Before removing an
 operation journal the pass records its release evidence in selection history.
 
-More than 1024 operation journals or cleanup owners refuses with `admission_journal` or
-`operation_cleanup`. Bound refusals give the count, what request-side cleanup keeps, and the last
+At 1024 operation journals or cleanup owners, a new record in the full directory refuses with
+`admission_journal` or `operation_cleanup`. Bound refusals give the count, what request-side cleanup keeps, and the last
 reason when the process issuing the refusal recorded one.
 
-A completed operation can replay from an intact request and result pair. Once retired, its
-permanent private outcome prevents reuse of its UUID and can answer its original waiting caller.
-An executor failure before the attempt began leaves no permanent outcome, so its UUID can be
-reused after the trail and cleanup owner age out.
+Preparation permanently reserves the operation UUID on that instance. A completed request can replay
+from an intact matching request and result. After retirement the permanent outcome answers a delayed
+caller. The UUID stays reserved even if the executor failed before its release attempt began.
+An unexecuted review can age out. A new review using its UUID gets a fresh candidate and confirmation token.
 
 A start that exceeds its receipt or view bound refuses with `admission_retained` or
 `service_preparation_retained` and identifies the unit and bound. A receipt or pin that matches its file name but cannot be read, or that names

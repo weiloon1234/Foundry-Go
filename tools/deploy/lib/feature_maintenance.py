@@ -170,7 +170,7 @@ def shared_change(host, entry, request):
     return maintenance.run(host, entry, path, action, maintenance.arguments(action, request.get("maintenance", {})))
 
 
-def reconcile(host, project, profile, *, allow_start=True, input_paths=()):
+def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=None):
     """Observe first; the owned executor rechecks before any marker or stop."""
     import feature_lifecycle as lifecycle
     with host.lock("host"), host.lock(profile["instance_id"]):
@@ -194,4 +194,4 @@ def reconcile(host, project, profile, *, allow_start=True, input_paths=()):
         if actual == expected:
             return
     lifecycle.request_operation(host, "down" if observed["down"] else "up", project, profile,
-        input_paths=input_paths, maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))
+        outer_operation_id=outer_operation_id, maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))

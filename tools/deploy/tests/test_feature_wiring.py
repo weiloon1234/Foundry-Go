@@ -5,6 +5,7 @@ and HTTP responses are fixtures; all public calls retain their signatures.
 """
 from dataclasses import asdict
 import copy
+import fnmatch
 import hashlib
 import ipaddress
 import io
@@ -73,6 +74,7 @@ class WiringHost(Host):
         self.clock = services.time
         self.commands, self.started = [], []
         self.loaded_boot = None
+        self.loaded_units = {}
         self.shared_prepared = set()
         self.account, self.nginx = None, False
         self.account_sequence = 0
@@ -263,6 +265,28 @@ class WiringHost(Host):
             elif action == "daemon-reload":
                 boot = self.paths.p(feature_network.BOOT_PATH)
                 self.loaded_boot = boot.read_text() if boot.exists() else None
+                self.loaded_units = {path.name: path.read_text() for path in
+                                     self.paths.p("/etc/systemd/system").glob("foundry-*.service") if path.is_file()}
+            elif action == "show" and "--all" in args and any(arg.startswith("--property=") and "ExecCondition" in arg for arg in args):
+                patterns = [arg for arg in args[2:] if not arg.startswith("-")]
+                rows = ["Id=system.slice\nLoadState=loaded"]
+                units = dict(self.loaded_units)
+                for name in patterns:
+                    if "*" not in name and "[" not in name and name.endswith(".service") and name not in units:
+                        path = self.paths.p("/etc/systemd/system/" + name)
+                        if path.exists():
+                            units[name] = path.read_text()
+                for name, text in units.items():
+                    if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns):
+                        fields = {"Id": name, "LoadState": "loaded", "ExecStartPost": ""}
+                        for line in text.splitlines():
+                            key, _, value = line.partition("=")
+                            if key in ("ExecCondition", "ExecStartPre", "ExecStart", "ExecStartPost", "ExecStopPost",
+                                       "ExecStop", "ExecReload"):
+                                command = " ".join(shlex.split(value.removeprefix("+")))
+                                fields[key] = "{ path=/usr/bin/python3 ; argv[]=" + command + " ; ignore_errors=no ; }"
+                        rows.append("\n".join(key + "=" + val for key, val in fields.items()))
+                output = "\n\n".join(rows)
             elif action == "show":
                 if unit == feature_network.BOOT_UNIT:
                     command = next(line.split("=", 1)[1] for line in self.loaded_boot.splitlines() if line.startswith("ExecStart="))
@@ -1157,6 +1181,127 @@ class FeatureWiringTests(FeatureWiringFixture):
                      secrets={"configuration": {"FOUNDRY_SERVICE_SECRET__RELAY_TOKEN": "initial-canary"}})
         self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
 
+    def test_loaded_relay_survives_failed_reloads_after_unit_replacement(self):
+        self.activate_with_independent_relay()
+        self.request("restart", role="relay", operation_id=str(uuid.uuid4()))
+        _, entry = self.host.require_identity(self.project, self.profile)
+        store, _, inventory, _ = lifecycle.load(self.host, entry)
+        relay = inventory.units[inventory.identity("relay")]
+        disk, loaded = services.unit_generations(self.host, entry)
+        old = loaded[relay]
+        self.assertEqual(disk[relay], old)
+        self.assertNotEqual(old.resolution, loaded[inventory.units[inventory.identity("http")]].resolution)
+        run = self.host.run
+        def fail_reload(args, **kwargs):
+            if args == ["systemctl", "daemon-reload"]:
+                raise c.DeployError("reload_failed", "Injected daemon-reload failure.")
+            return run(args, **kwargs)
+        # Ordering at the one-operation window must be independent of UUID ties.
+        stamps = iter(range(1, 100))
+        def next_stamp():
+            return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + next(stamps)))
+        with patch.object(self.host, "run", side_effect=fail_reload), patch.object(release.backup, "archive_keys"), \
+                patch.object(admission, "ATTEMPT_HISTORY", 1), patch.object(release, "now", next_stamp):
+            for value in ("first", "second", "third", "fourth"):
+                with self.assertRaises(c.DeployError) as failed:
+                    self.request("config-set", secrets={"configuration": {"APP__TEST__TOKEN": value}}, confirm=True)
+                self.assertEqual("reload_failed", failed.exception.code)
+            _, entry = self.host.require_identity(self.project, self.profile)
+            with self.host.lock("host"):
+                lifecycle.compact_history(self.host, entry, ())
+        disk, loaded = services.unit_generations(self.host, entry)
+        self.assertNotEqual(disk[relay].resolution, old.resolution)
+        self.assertEqual(old, loaded[relay])
+        self.assertEqual(old.resolution, c.read_json(store.durable / "generations" / old.filename)["resolution_id"])
+        launch = self.host.paths.opt(entry["name"]) / "runtime" / old.resolution / "launch.json"
+        self.assertTrue(launch.is_file())
+        self.assertTrue((self.host.paths.instance_config(entry["name"]) / "runtime" / old.resolution).is_dir())
+        # Once systemd adopts the new files, the last loaded reference disappears.
+        run(["systemctl", "daemon-reload"])
+        with patch.object(admission, "ATTEMPT_HISTORY", 1), self.host.lock("host"):
+            lifecycle.compact_history(self.host, entry, ())
+        self.assertIsNone(store.history_reason())
+        self.assertFalse(launch.exists())
+        self.assertFalse((store.durable / "generations" / old.filename).exists())
+
+    def test_four_hook_generations_and_loaded_only_copies(self):
+        self.activate_with_independent_relay()
+        _, entry = self.host.require_identity(self.project, self.profile)
+        _, _, inventory, _ = lifecycle.load(self.host, entry)
+        name = inventory.units[inventory.identity("relay")]
+        path = self.host.paths.p("/etc/systemd/system/" + name)
+        old = services.installed_generations(self.host, entry)[name]
+        four_hooks = "\n".join(line for line in path.read_text().splitlines() if not line.startswith("ExecStartPost="))
+        path.write_text(four_hooks + "\n")
+        self.host.run(["systemctl", "daemon-reload"])
+        disk, loaded = services.unit_generations(self.host, entry)
+        self.assertEqual((old, old), (disk[name], loaded[name]))
+        path.unlink()
+        disk, loaded = services.unit_generations(self.host, entry)
+        self.assertNotIn(name, disk)
+        self.assertEqual(old, loaded[name])
+        self.host.loaded_units[name] = four_hooks.replace(old.command("cleanup"), old.command("admit"))
+        with self.assertRaises(c.DeployError):
+            services.unit_generations(self.host, entry)
+
+    def test_incomplete_loaded_inventory_preserves_intents_and_launches(self):
+        from runtime_history_fixture import seed_launches
+        self.activate_with_independent_relay()
+        _, entry = self.host.require_identity(self.project, self.profile)
+        store, _, _, _ = lifecycle.load(self.host, entry)
+        spare, = seed_launches(self.host, entry, 1)
+        intent = self.host.paths.instance_config(entry["name"]) / "configuration-intents" / (str(uuid.uuid4()) + ".json")
+        c.atomic_json(intent, {})
+        run = self.host.run
+        for fault in ("read_failed", "empty", "no_load_state", "no_post_start", "no_units"):
+            def observe(args, **kwargs):
+                result = run(args, **kwargs)
+                if args[:3] != ["systemctl", "show", "--all"]:
+                    return result
+                if fault == "read_failed":
+                    raise OSError("injected systemctl failure")
+                if fault == "empty":
+                    result.stdout = ""
+                elif fault == "no_units":
+                    result.stdout = "Id=system.slice\nLoadState=loaded"
+                else:
+                    key = "LoadState=" if fault == "no_load_state" else "ExecStartPost="
+                    result.stdout = "\n".join(line for line in result.stdout.splitlines() if not line.startswith(key))
+                return result
+            with self.subTest(fault=fault), patch.object(self.host, "run", side_effect=observe), self.host.lock("host"):
+                lifecycle.compact_history(self.host, entry, ())
+                self.assertIsNotNone(store.history_reason())
+                self.assertIn(spare, store.runtime_resolutions(entry).launches)
+                self.assertTrue(intent.exists())
+        with self.host.lock("host"):
+            lifecycle.compact_history(self.host, entry, ())
+        self.assertNotIn(spare, store.runtime_resolutions(entry).launches)
+        self.assertFalse(intent.exists())
+
+    def test_acceptance_checks_reloaded_units_and_exact_launch_spec(self):
+        from acceptance_feature import assert_installed_resolutions
+        self.activate_with_independent_relay()
+        _, entry = self.host.require_identity(self.project, self.profile)
+        store, _, inventory, _ = lifecycle.load(self.host, entry)
+        remaining = store.runtime_resolutions(entry).launches
+        def check():
+            assert_installed_resolutions(self.host, entry, inventory, remaining, just_restarted=True)
+        check()
+        relay = inventory.units[inventory.identity("relay")]
+        text = self.host.loaded_units[relay]
+        self.host.loaded_units[relay] = text.replace(inventory.resolution.id, str(uuid.uuid4()))
+        with self.assertRaisesRegex(AssertionError, "Reloaded unit commands differ"):
+            check()
+        self.host.loaded_units[relay] = text
+        path = self.host.paths.opt(entry["name"]) / "runtime" / inventory.resolution.id / "launch.json"
+        saved = c.read_json(path)
+        spec = next(spec for spec in saved["deployment"]["units"] if spec["identity"]["role"] == "relay")
+        spec["configuration_sha256"] = "a" * 64
+        saved["resolution"]["deployment_sha256"] = c.canonical_digest(saved["deployment"])
+        c.atomic_json(path, saved)
+        with self.assertRaises(AssertionError):
+            check()
+
     def test_one_unit_started_seventy_times_through_the_trampoline_keeps_a_bounded_record(self):
         self.activate_with_independent_relay()
         _, entry = self.host.require_identity(self.project, self.profile)
@@ -1233,7 +1378,9 @@ class FeatureWiringTests(FeatureWiringFixture):
         self.activate_with_independent_relay()
         _, entry = self.host.require_identity(self.project, self.profile)
         store, _, _, _ = lifecycle.load(self.host, entry)
-        self.seed_finished_operations(store, 1030)
+        # Recreate inventory admitted by older writers before enforcing today's bound.
+        with patch.object(admission, "MAX_OPERATION_RECORDS", 1032):
+            self.seed_finished_operations(store, 1030)
         self.assertGreater(len(list((store.durable / "operations").iterdir())), admission.MAX_OPERATION_RECORDS)
         with self.assertRaises(c.DeployError) as raised:
             store._operations()

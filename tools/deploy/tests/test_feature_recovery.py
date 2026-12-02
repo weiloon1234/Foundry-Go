@@ -314,6 +314,44 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
             self.assertTrue(lifecycle.recovery_ready(self.host, entry, self.journal))
             self.assertEqual(set(self.host.running), {inventory.units[inventory.identity('http')]})
 
+    def test_recovery_resumes_exact_launch_on_both_sides_of_last_slot_publication(self):
+        registry, entry = self.target()
+        store = admission.AdmissionStore(self.host, self.profile['instance_id'])
+        root = operations.directory(self.host, self.journal['intent']['operation_id'])
+        promote = lifecycle.publish_pending_launch
+        with self.host.lock('host'), patch.object(admission, 'MAX_RUNTIME_RESOLUTIONS', 1):
+            with patch.object(lifecycle, 'publish_pending_launch', side_effect=OSError('before rename')), self.assertRaises(OSError):
+                self.prepare(registry, entry)
+            record = c.read_json(root / 'recovery.json')
+            identifier = record['resolution_id']
+            directory = self.host.paths.opt(entry['name']) / 'runtime' / identifier
+            expected = (directory / '.pending-launch.json').read_bytes()
+            self.assertEqual({}, store.runtime_resolutions(entry).launches)
+            lifecycle.compact_history(self.host, entry, ())
+            self.assertTrue((directory / '.pending-launch.json').exists())
+            # A different request acquired the free physical slot during the interruption.
+            neighbor = directory.with_name(str(uuid.uuid4()))
+            other = json.loads(expected)
+            other['resolution']['id'] = neighbor.name
+            c.atomic_json(neighbor / 'launch.json', other)
+            with self.assertRaises(c.DeployError) as full:
+                self.prepare(registry, entry)
+            self.assertEqual('network_inventory', full.exception.code)
+            self.assertEqual(expected, (directory / '.pending-launch.json').read_bytes())
+            admission.remove_tree(neighbor)
+
+            def interrupted(*args):
+                promote(*args)
+                raise OSError('after rename')
+
+            with patch.object(lifecycle, 'publish_pending_launch', side_effect=interrupted), self.assertRaises(OSError):
+                self.prepare(registry, entry)
+            for _ in range(2):
+                self.prepare(registry, entry)
+                self.assertEqual({identifier}, set(store.runtime_resolutions(entry).launches))
+                self.assertEqual(expected, (directory / 'launch.json').read_bytes())
+                self.assertEqual(record, c.read_json(root / 'recovery.json'))
+
     def test_wrong_source_release_refuses_before_packages_or_units(self):
         registry, entry = self.target()
         self.snapshot['declaration'] = copy.deepcopy(self.snapshot['declaration'])

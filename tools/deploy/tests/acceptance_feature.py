@@ -760,8 +760,10 @@ def history_inventory(host, entry, store):
     history = store.history(entry, admission.history_pins(entry, host.load_state(entry), ()))
     runtime = store.runtime_resolutions(entry)
     config = host.paths.instance_config(entry["name"])
-    return {"operations": set(history.operations), "reviews": set(history.review_trails),
-            "intents": {path for name in admission.INTENT_DIRECTORIES for path in (config / name).glob("*.json")},
+    return {"operations": {item.identifier for item in history.operations.values() if item.journal},
+            "cleanup_owners": {item.identifier for item in history.operations.values() if item.owner},
+            "reviews": set(history.review_trails),
+            **{name: set((config / name).glob("*.json")) for name in admission.INTENT_DIRECTORIES},
             "resolutions": runtime.launches.keys() | runtime.unfinished}
 
 
@@ -807,7 +809,7 @@ def assert_runtime_history_compacted(host, project, profile, entry, inventory, s
         current = history_inventory(host, entry, store)
         for family, old in previous.items():
             assert len(old - current[family]) <= admission.MAX_REMOVALS_PER_PASS, family
-        assert_installed_resolutions(host, entry, inventory, remaining)
+        assert_installed_resolutions(host, entry, inventory, remaining, just_restarted=turn == 0)
         use = json.loads(run([LAUNCHER, "status"], input=json.dumps(request(project, profile))).stdout)["admission_use"]
         for name, physical in (("runtime_resolutions", len(remaining)), ("service_secret_intents", len(files))):
             assert use[name]["used"] + use[name]["reclaimable"] == physical, (name, use[name], physical)
@@ -822,22 +824,30 @@ def assert_runtime_history_compacted(host, project, profile, entry, inventory, s
     raise AssertionError(("History did not converge within eight requests", counts))
 
 
-def assert_installed_resolutions(host, entry, inventory, remaining):
+def assert_installed_resolutions(host, entry, inventory, remaining, *, just_restarted=False):
     import admission
     import contracts
     store = admission.AdmissionStore(host, inventory.profile.instance_id)
-    installed = services.installed_generations(host, entry)
+    installed, loaded = services.unit_generations(host, entry)
     expected = {*inventory.units.values(), "foundry-admission-" + store.instance_id + ".service",
                 "foundry-admission-open-" + store.instance_id + ".service"}
     assert expected <= installed.keys()
-    for name, ref in installed.items():
-        text = run(["systemctl", "cat", name]).stdout
-        action_name = "open" if name.startswith("foundry-admission-open-") else "boot" if name.startswith("foundry-admission-") else "admit"
-        assert services.generation_from_unit(text, "ExecCondition=+" if action_name == "admit" else "ExecStart=", action_name) == ref
+    if just_restarted:
+        for name in inventory.units.values():
+            assert loaded.get(name) == installed[name], ("Reloaded unit commands differ from disk", name)
+    specs_by_resolution = {}
+    for ref in set(installed.values()) | set(loaded.values()):
         record = contracts.read_json(store.durable / "generations" / ref.filename)
         assert ref.resolution in remaining and record["resolution_id"] == ref.resolution and record["unit"] == asdict(ref.unit)
         launch = host.paths.opt(entry["name"]) / "runtime" / ref.resolution / "launch.json"
-        assert Path(record["launch_file"]) == launch and contracts.read_json(launch)["resolution"]["id"] == ref.resolution
+        assert host.paths.p(record["launch_file"]) == launch
+        if ref.resolution not in specs_by_resolution:
+            saved = contracts.read_json(launch)
+            assert saved["resolution"]["id"] == ref.resolution
+            deployment = contracts.Deployment.parse(saved["deployment"])
+            specs_by_resolution[ref.resolution] = {spec.identity: spec for spec in deployment.units}
+        spec = specs_by_resolution[ref.resolution][ref.unit]
+        assert contracts.canonical_digest(contracts.record_document(spec)) == ref.spec, ref.unit
     site = listeners.feature_site(host, entry).read_text()
     assert any(listeners.renders_site(entry, listeners._feature_inventory(host, entry, identifier), site)
                for identifier in remaining), "Cleanup removed the on-disk site's renderer"

@@ -5,7 +5,7 @@
 - Feature deployment requests reclaim unreferenced private intents, runtime resolutions and their
   environment and admission files. Status and root reports show the retained and reclaimable counts.
   Rollback review verifies the retained release's published artifacts independently of launch history.
-  Cleanup serves the fullest family first, up to 32 removals per family. Installed units and surviving
+  Cleanup first retires local operations and allows up to 32 attempts per bounded directory. Installed and loaded units and surviving
   trails retain their startup inputs, and an interrupted trail removal remains attributable to its instance.
 
 - Deploy tools: the admission of a unit's start also removes the `/run` base (`/run/foundry/services/<instance>/<resolution>/<unit>`)
@@ -25,15 +25,15 @@
 - Deploy tools: the operation records of a feature instance clean up after themselves (the generation stays 20).
   New reviews and operation requests reclaim the instance's operation journals, cleanup owners, trails under
   `/var/lib/foundry/feature-operations`, staging under `/opt/foundry/<instance>/operations` and operation pins under
-  `/run/foundry/runtime-pins/operations` older than its newest 50 finished operations, at most 32 operations and
-  32 review trails per pass under a shared 15-second deadline. A cached review returns before cleanup.
+  `/run/foundry/runtime-pins/operations` older than its newest 50 finished operations, at most 32 attempts each against journals, owners
+  and review trails per pass under a shared 15-second deadline. A cached review returns before cleanup.
   The selected operation, the last attempt, the requested
   operation, the operation a recovery came from and every unfinished or unreadable record are kept; a trail that
   the pass cannot prove belongs to the instance (the host's trail directory is shared) is never touched; the
   releases of removed journals are recorded in the selection history first. Validation permits of removed
   operations are reaped like those of finished ones. The 1024 bound refusals give the count and any cleanup
   reason recorded by the issuing process, and `admission_use` reports `used` (kept) and `reclaimable` (removable) records
-  from the same classifier. An operation UUID whose permanent outcome record exists while its trail is gone is
+  from the same classifier. A prepared operation UUID whose live request and result have retired is
   refused with `operation_identity`. `operations.clean_staging` removes sealed trees and refuses a link. A host
   takes this with `ACTION=tools-plan` and `ACTION=tools-apply`.
 - Fix: a completed shutdown that exceeded its budget reports `fault.Timeout` also when a cleanup hook

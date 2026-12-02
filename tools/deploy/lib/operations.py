@@ -14,7 +14,8 @@ from topology import parse_profile, parse_topology
 
 def root(host):
     """Host-wide: every feature instance of the host keeps its operation trails here."""
-    return host.paths.state / "feature-operations"
+    from host import operation_trails
+    return operation_trails(host)
 
 
 def directory(host, operation):
@@ -23,7 +24,8 @@ def directory(host, operation):
 
 def staging(host, entry, operation):
     # Same filesystem as releases for atomic publication; never in release inventory.
-    return host.paths.opt(entry["name"]) / "operations" / contract_uuid(operation)
+    from host import HistoryPaths
+    return HistoryPaths(host, entry["name"]).staging / contract_uuid(operation)
 
 
 def check_runtime(host, tools_dir):
@@ -46,17 +48,25 @@ def command(action, operation, bundle):
 
 
 def prepare(host, registry, entry, request):
+    import release
     import upgrades
     bundle = host.paths.p(registry["tools"]["active_path"])
     upgrades._installed(host, registry["tools"])
-    install_runtime(host, bundle)
     root = directory(host, request["operation_id"])
-    admission.protected_directory(host, root, 0o700)
     owner = {"schema": 1, "operation_id": request["operation_id"], "instance_id": entry["profile"]["instance_id"],
              "bundle_sha256": registry["tools"]["bundle_sha256"], "request_sha256": canonical_digest(request)}
+    require(not release.operation_record_exists(host, entry, owner["operation_id"]),
+            "operation_identity", "This operation UUID was already prepared; use a new operation UUID.")
+    store = admission.AdmissionStore(host, owner["instance_id"])
+    store.require_owner_slot(owner["operation_id"])
+    store.require_journal_slot(owner["operation_id"])
+    release.record_preparation(host, entry, request, owner["request_sha256"])
+    install_runtime(host, bundle)
+    admission.protected_directory(host, root, 0o700)
     atomic_json(root / "owner.json", owner, mode=0o600)
     atomic_json(root / "request.json", request, mode=0o600)
-    admission.AdmissionStore(host, owner["instance_id"]).cleanup_status(owner["operation_id"], "0" * 32, "reserved")
+    # A crash before this reservation consumes the UUID without blocking other requests.
+    store.cleanup_status(owner["operation_id"], "0" * 32, "reserved")
     return owner
 
 
@@ -114,6 +124,41 @@ def completion(host, entry, pin):
 
 def clean_staging(host, entry, operation):
     admission.remove_tree(admission.protected_path(host, staging(host, entry, operation), "directory"))
+
+
+def _failure_code(host, trail):
+    path = trail / "result.json"
+    if admission._mode(path) is None:
+        return None
+    result = admission.read_owned(host, path, lambda v: v)
+    require(isinstance(result, dict), "operation_identity", "Invalid operation result.")
+    if result.get("ok") is True:
+        return None
+    error = result.get("error")
+    require(isinstance(error, dict) and isinstance(error.get("code"), str), "operation_identity", "Missing operation error code.")
+    return error["code"]
+
+
+def preserve_retired_identity(host, entry, identifier, *, trail=None, attempt=None):
+    """Freeze any pre-reservation operation before deleting its last local evidence."""
+    import release
+    if release.operation_record_exists(host, entry, identifier):
+        return
+    if attempt and attempt.get("finished_at"):
+        release._save_operation(host, entry, attempt)
+        return
+    if trail is not None and admission._mode(trail / "request.json") is not None:
+        request = admission.read_owned(host, trail / "request.json", lambda v: v)
+        require(isinstance(request, dict) and isinstance(request.get("profile"), dict) and request.get("operation_id") == identifier
+                and request["profile"].get("instance_id") == entry["profile"]["instance_id"],
+                "operation_identity", "Retiring request belongs to another operation.")
+        code = _failure_code(host, trail)
+        if code is not None:
+            release.record_preparation(host, entry, request, canonical_digest(request), error=code)
+            return
+    # An old interrupted retirement may have removed both the request and the
+    # result. Local ownership is sufficient to reserve the ID, not to infer success.
+    release._save_operation(host, entry, {"operation_id": identifier, "outcome": "prepared"})
 
 
 def cleanup_reconciled(attempt):
@@ -234,6 +279,11 @@ def cleanup(host, request, pin):
             attempt.get("outcome") == "failed" and attempt.get("maintenance_action") in ("down", "up"))
         context = directory(host, operation) / "transition.json"
         if not context.exists() and (attempt.get("operation_id") != operation or attempt.get("outcome") == "failed"):
+            if attempt.get("operation_id") == operation:
+                release._save_operation(host, entry, attempt)
+            else:
+                code = _failure_code(host, context.parent) or "feature_operation_interrupted"
+                release.record_preparation(host, entry, request, pin["request_sha256"], error=code)
             store.cleanup_status(operation, pin["invocation_id"], "complete")
             return 0
         if attempt.get("operation_id") == operation and not applied:
@@ -362,7 +412,7 @@ def launch(host, request, owner):
     if not same_owner:
         import release
         entry = host.read_registry()["instances"][store.instance_id]
-        attempt = release.operation_outcome(host, entry, operation_id)
+        attempt = release.operation_outcome(host, entry, operation_id, canonical_digest(request))
         if attempt["outcome"] != "succeeded":
             raise DeployError(attempt["error"] or "feature_operation_failed",
                               "The permanent operation outcome is " + attempt["outcome"] + ".") from None

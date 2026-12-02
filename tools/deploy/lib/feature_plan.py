@@ -58,15 +58,18 @@ def retained_release(host, entry, target):
         try:
             admission.protected_path(host, tree, "directory")
             artifacts.verify_tree(tree, payload.members, uid=artifacts.publication_uid(host))
-        except (DeployError, OSError):
+        except (DeployError, OSError) as failure:
+            detail = "Target artifact tree cannot be inspected. Have the administrator check access before retrying."
             try:
                 tree.lstat()
             except FileNotFoundError:
                 detail = "Target artifact tree is absent. Upload the original release archive for reviewed reactivation."
             except OSError:
-                detail = "Target artifact tree cannot be inspected. Have the administrator check access before retrying."
+                pass
             else:
-                detail = "The existing target artifact tree failed verification. Have the administrator restore the verified published tree before retrying."
+                if isinstance(failure, DeployError):
+                    detail = ("The existing target artifact tree failed verification. Have the administrator "
+                              "restore the verified published tree before retrying.")
             raise DeployError("rollback_artifacts_required", detail) from None
         roots[reference.artifact] = [lifecycle.absolute(host, tree), reference.sha256]
     return manifest, declaration, path, roots, recorded["archive_sha256"]
@@ -77,6 +80,7 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
     operation_id = contract_uuid(operation_id)
     with host.lock("host"), host.lock(profile["instance_id"]):
         registry, entry = host.require_identity(project, profile)
+        runtime_config.validate_configuration_inputs(host, entry, configuration, archive=archive, checksum=checksum)
         path = operations.directory(host, operation_id) / "release-plan.json"
         if path.exists():
             lifecycle.refuse_replayed_operation(host, entry, operation_id)
@@ -88,7 +92,7 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                     and digest(Path(archive)) == checksum)
             require(same and not configuration, "operation_identity", "Use a fresh operation UUID for a changed review.")
             return public
-        lifecycle.compact_history(host, entry, {operation_id}, input_paths=runtime_config.request_files(configuration or {}, archive))
+        lifecycle.compact_history(host, entry, {operation_id})
         lifecycle.refuse_replayed_operation(host, entry, operation_id)
         store = admission.AdmissionStore(host, profile["instance_id"])
         store.require_launch_slot(entry)
@@ -125,16 +129,13 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
         feature_maintenance.stopped_roles(topology)
         application, changes = runtime_config.configuration_parts(configuration or {}, topology=topology)
         require(not application, "invalid_configuration", "Release review accepts only declared service secrets; use config for application changes.")
-        paths = runtime_config.stage_service_secrets(host, entry, topology, changes, required=False)
-        requirements = runtime_config.service_secret_requirements(topology, candidate_profile, paths)
-        if any(not r["present"] for r in requirements):
+        requirements, intent, configuration_intent = runtime_config.stage_review_intents(
+            host, entry, topology, candidate_profile, changes)
+        if intent is None:
             require(not rollback, "rollback_secret_required", "Target requires a secret absent from current configuration; rotate configuration explicitly before rollback.")
             return {"ok": False, "operation_id": operation_id, "required_service_secrets": requirements}
-        intent = runtime_config.stage_service_secret_intent(host, entry, topology, candidate_profile, changes)
         paths = runtime_config.read_service_secret_intent(host, entry, intent, topology, candidate_profile)
-        configuration_intent = None
-        if paths != runtime_config.service_secret_snapshot(host, entry):
-            configuration_intent = runtime_config.stage_configuration_revision(host, entry, changes, topology, candidate_profile)
+        if configuration_intent:
             config, values = runtime_config.read_configuration_revision(host, entry, configuration_intent)
             paths = config["paths"]
         else:

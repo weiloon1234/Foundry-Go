@@ -55,6 +55,29 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         self.assertEqual("rollback_artifacts_required", error.exception.code)
         self.assertIn("restore the verified published tree", error.exception.detail)
 
+    def test_rollback_member_read_failure_reports_inspection(self):
+        entry, _ = self.reviewed_roots("bundle")
+        with patch.object(feature_plan.artifacts, "digest", side_effect=OSError("member read failed")):
+            with self.assertRaises(c.DeployError) as error:
+                feature_plan.retained_release(self.host, entry, self.version)
+        self.assertEqual("rollback_artifacts_required", error.exception.code)
+        self.assertIn("cannot be inspected", error.exception.detail)
+
+    def test_reusing_a_retired_review_uuid_cannot_confirm_the_old_review(self):
+        self.deploy()
+        prior = self.review()
+        with patch.object(admission, "ATTEMPT_HISTORY", 0):
+            self.compact()
+        op = prior["operation_id"]
+        self.assertFalse(operations.directory(self.host, op).exists())
+        review = self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive), operation_id=op)
+        self.assertNotEqual(prior["candidate_resolution"], review["candidate_resolution"])
+        self.assertNotEqual(prior["plan_token"], review["plan_token"])
+        with self.assertRaises(c.DeployError) as error:
+            self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive),
+                         operation_id=op, plan_token=prior["plan_token"])
+        self.assertEqual("stale_plan", error.exception.code)
+
     def test_rollback_derives_executable_tarball_roots(self):
         self.assertEqual({"relay"}, self.reviewed_roots("tar-executable")[1].keys())
 
@@ -247,12 +270,12 @@ class RuntimeHistoryTests(FeatureWiringFixture):
                          *(self.host.paths.instance_config("other") / name / (garbage + ".json") for name in admission.INTENT_DIRECTORIES)]
         for path in foreign_paths:
             c.atomic_json(path, {"resolution_id": unused})
-        self.compact({**self.entry, "recovered_from": {"operation_id": restore_op}}, input_paths=(self.config / ("revision-" + in_flight + ".env"),))
+        self.compact({**self.entry, "recovered_from": {"operation_id": restore_op}})
         self.assertEqual({selected, previous, current_origin, previous_origin, pinned, old, candidate, plan, recovery, recovered_from},
                          self.store.runtime_resolutions(self.entry).launches.keys())
         for identifier in (in_flight, by_request, by_plan, private, garbage):
             self.assertEqual(identifier == private, (self.config / "service-secret-intents" / (identifier + ".json")).exists())
-            kept = identifier in (in_flight, by_request, by_plan)
+            kept = identifier in (by_request, by_plan)
             self.assertEqual(kept, (self.config / "configuration-intents" / (identifier + ".json")).exists())
             self.assertEqual(kept, (self.config / ("revision-" + identifier + ".env")).exists())
         self.assertTrue(marker.exists() and operations.directory(self.host, foreign_op).is_dir())
@@ -435,34 +458,154 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         self.assertEqual({ids[0]}, set(ids) & self.store.runtime_resolutions(self.entry).launches.keys())
         self.assertEqual({ids[1]}, {p.stem for p in directory.iterdir()})
 
-    def test_configuration_and_review_keep_supplied_files_through_staging(self):
-        import release
+    def test_managed_inputs_refuse_before_maintenance_staging_and_executor(self):
+        from shutil import copyfile
         self.deploy()
         spare, = seed_launches(self.host, self.entry, 1)
         source = self.config / "runtime" / spare / "http" / "app.env"
-        expected = runtime_config._read_value_file(self.host, self.entry, str(source))
-        key = "APP__TEST__TOKEN_FILE"
-        # This request must first reconcile a shared maintenance change. Its implicit
-        # operation runs a history pass before the config request takes its locks.
+        archive = self.opt / "runtime" / spare / "upload.tar.gz"
+        copyfile(self.archive, archive)
+        revision = self.config / ("revision-" + str(uuid.uuid4()) + ".env")
+        self.host.owned_write(revision, "revision-as-input\n", 0o640)
         self.host.maintenance_down = True
-        with patch.object(release.backup, "archive_keys"):
-            self.request("config-set", secrets={"configuration": {key: str(source)}}, confirm=True)
-        self.entry = self.host.require_identity(self.project, self.profile)[1]
-        staged = runtime_config.validate_runtime_environment(self.host, self.entry)[key]
-        self.assertEqual(expected, runtime_config._read_value_file(self.host, self.entry, staged))
-
+        op = str(uuid.uuid4())
+        with patch.object(lifecycle, "compact_history", side_effect=AssertionError("cleanup preceded validation")):
+            for action, args, code, root in (
+                    ("release-plan", {"archive": str(archive)}, "invalid_archive", "/opt/foundry/<instance>/runtime"),
+                    ("activate", {"plan_token": "unneeded", "archive": str(archive)}, "invalid_archive", "/opt/foundry/<instance>/runtime"),
+                    ("release-plan", {"archive": str(self.archive), "archive_sha256": c.digest(self.archive), "secrets": {"configuration":
+                        {"FOUNDRY_SERVICE_SECRET__RELAY_TOKEN_FILE": str(revision)}}}, "invalid_configuration", "revision-*.env"),
+                    ("config-set", {"secrets": {"configuration": {"APP__TEST__TOKEN_FILE": str(source)}}},
+                        "invalid_configuration", "/etc/foundry/instances/<instance>/runtime")):
+                with self.subTest(action=action, root=root), self.assertRaises(c.DeployError) as raised:
+                    self.request(action, operation_id=op, **args)
+                self.assertEqual(code, raised.exception.code)
+                self.assertIn(str(root), raised.exception.detail)
+        self.assertFalse(operations.directory(self.host, op).exists())
         self.build_archive(secrets=True, independent=True, version="20261115T000000Z-abcdef12")
-        revision = str(uuid.uuid4())
-        old = self.config / ("revision-" + revision + ".env")
-        self.host.owned_write(old, "revision-as-input\n", 0o640)
-        c.atomic_json(self.config / "configuration-intents" / (revision + ".json"), {})
-        result = self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
-                              operation_id=str(uuid.uuid4()), secrets={"configuration": {"FOUNDRY_SERVICE_SECRET__RELAY_TOKEN_FILE": str(old)}})
-        self.assertTrue(result["ok"])
-        intent = c.read_json(self.config / "service-secret-intents" / (result["private_intent_id"] + ".json"))
-        self.assertEqual("revision-as-input", runtime_config._read_value_file(self.host, self.entry, intent["paths"]["relay-token"]))
-        self.compact()
-        self.assertFalse(old.exists())
+        ordinary = self.config / "ordinary-input"
+        self.host.owned_write(ordinary, "accepted\n", 0o640)
+        review = self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
+                              operation_id=op, secrets={"configuration": {"FOUNDRY_SERVICE_SECRET__RELAY_TOKEN_FILE": str(ordinary)}})
+        self.assertTrue(review["ok"])
+        intent = c.read_json(self.config / "service-secret-intents" / (review["private_intent_id"] + ".json"))
+        self.assertEqual("accepted", runtime_config._read_value_file(self.host, self.entry, intent["paths"]["relay-token"]))
+
+    def test_declared_secret_ending_in_file_accepts_literal_managed_path(self):
+        self.deploy()
+        self.build_archive(secrets=True, independent=True)
+        raw = self.topology.projection()
+        raw["secrets"]["relay-token-file"] = raw["secrets"].pop("relay-token")
+        raw["roles"][1]["secret_files"]["TOKEN_FILE"] = "relay-token-file"
+        entry = {**self.entry, "topology": raw}
+        value = str(self.config / "runtime" / "private")
+        key = "FOUNDRY_SERVICE_SECRET__RELAY_TOKEN_FILE"
+        runtime_config.validate_configuration_inputs(self.host, entry, {key: value})
+        with self.assertRaises(c.DeployError) as refused:
+            runtime_config.validate_configuration_inputs(self.host, entry, {key + "_FILE": value})
+        self.assertEqual("invalid_configuration", refused.exception.code)
+
+    def test_managed_archive_paths_cover_other_instances_links_and_removal_namespaces(self):
+        from host import validate_history_inputs
+        self.deploy()
+        other = "other-name"
+        opt = self.host.paths.opt(other)
+        config = self.host.paths.instance_config(other)
+        for parent in (opt / "runtime", opt / "runtime-removing", opt / "operations", config / "runtime",
+                       config / "service-secret-intents", config / "configuration-intents",
+                       operations.root(self.host), self.store.retiring_trails, self.host.paths.p(admission.RUNTIME_PINS) / admission.OPERATION_PINS,
+                       self.store.runtime / "operation-pins-removing", self.store.durable / "generations"):
+            with self.subTest(parent=parent.name), self.assertRaises(c.DeployError) as refused:
+                validate_history_inputs(self.host, self.entry["name"], archive=parent / "upload")
+            self.assertEqual("invalid_archive", refused.exception.code)
+        link = self.config / "indirect"
+        link.symlink_to(opt / "runtime" / "upload")
+        with self.assertRaises(c.DeployError):
+            validate_history_inputs(self.host, self.entry["name"], archive=link)
+        (opt / "runtime").mkdir(parents=True)
+        (opt / "runtime" / "upload").symlink_to(self.archive)
+        self.assertEqual(link.resolve(), self.archive.resolve())
+        with self.assertRaises(c.DeployError) as refused:
+            validate_history_inputs(self.host, self.entry["name"], archive=link)
+        self.assertIn("/runtime", refused.exception.detail)
+        with self.assertRaises(c.DeployError):
+            validate_history_inputs(self.host, self.entry["name"], archive=opt / "runtime" / "obsolete" / ".." / ".." / "upload")
+        validate_history_inputs(self.host, self.entry["name"], archive=opt / "runtime-not-managed" / "upload")
+
+    def test_changed_config_requires_slot_before_writes_and_unchanged_config_stages_nothing(self):
+        import release
+        self.deploy()
+        source = self.config / "external-value"
+        key = "APP__TEST__TOKEN_FILE"
+        self.host.owned_write(source, "allowed\n", 0o640)
+        def configure():
+            return self.request("config-set", secrets={"configuration": {key: str(source)}}, confirm=True)
+        with patch.object(release.backup, "archive_keys"):
+            self.assertTrue(configure()["ok"])
+        def files():
+            return {p for pattern in ("configuration-intents/*.json", "revision-*.env", "value-*.secret",
+                                      "service-*.secret", "copy-secrets/*") for p in self.config.glob(pattern)}
+        before = files()
+        with patch.object(admission, "MAX_RUNTIME_RESOLUTIONS", 1):
+            self.assertTrue(configure()["unchanged"])
+            self.assertEqual(before, files())
+            self.host.owned_write(source, "changed\n", 0o640)
+            with self.assertRaises(c.DeployError) as raised:
+                configure()
+            self.assertEqual("network_inventory", raised.exception.code)
+            self.assertEqual(before, files())
+
+    def test_owner_and_private_intent_refusals_publish_no_private_snapshots(self):
+        import release
+        self.deploy()
+        source = self.config / "ordinary-input"
+        self.host.owned_write(source, "first\n", 0o640)
+        def files():
+            return {p for pattern in ("configuration-intents/*.json", "service-secret-intents/*.json", "revision-*.env",
+                                      "value-*.secret", "service-*.secret") for p in self.config.glob(pattern)}
+        def configure():
+            return self.request("config-set", values={"APP__TEST__TOKEN_FILE": str(source)}, confirm=True)
+        before = files()
+        with patch.object(admission, "MAX_OPERATION_RECORDS", len(self.store.cleanup_records())), self.assertRaises(c.DeployError) as refused:
+            configure()
+        self.assertEqual("operation_cleanup", refused.exception.code)
+        self.assertEqual(before, files())
+
+        # Two completed configuration requests retain their two revisions, while the
+        # selected release trail retains only one service intent.
+        with patch.object(release.backup, "archive_keys"):
+            configure()
+            self.host.owned_write(source, "second\n", 0o640)
+            configure()
+        self.build_archive(secrets=True, independent=True, version="20261115T000000Z-abcdef12")
+        before = files()
+        for cap, code in ((1, "service_secret_intents"), (2, "configuration_reconciliation")):
+            with self.subTest(cap=cap), patch.object(admission, "MAX_PRIVATE_INTENTS", cap), self.assertRaises(c.DeployError) as refused:
+                self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
+                             operation_id=str(uuid.uuid4()), secrets={"configuration": {"FOUNDRY_SERVICE_SECRET__RELAY_TOKEN_FILE": str(source)}})
+            self.assertEqual(code, refused.exception.code)
+            self.assertEqual(before, files())
+
+    def test_outer_restart_and_cached_review_survive_implicit_maintenance_cleanup(self):
+        self.deploy()
+        op = str(uuid.uuid4())
+        receipt = self.request("restart", operation_id=op)
+        self.request("restart", operation_id=str(uuid.uuid4()))
+        self.host.maintenance_down = True
+        with patch.object(admission, "ATTEMPT_HISTORY", 0):
+            self.assertEqual(receipt, self.request("restart", operation_id=op))
+        # Create a new, now oldest review after the maintenance pass above.
+        review = self.review()
+        self.review()
+        self.host.maintenance_down = False
+        # A release-plan only reconciles external down (no-start), so set down again
+        # after an explicit up clears the tool's holds.
+        self.request("up", confirm=True)
+        self.host.maintenance_down = True
+        with patch.object(admission, "ATTEMPT_HISTORY", 0):
+            cached = self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
+                                  operation_id=review["operation_id"])
+        self.assertEqual(review, cached)
 
     def test_reference_inspection_error_preserves_both_families_and_confirmation(self):
         import errno
@@ -511,7 +654,7 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         for trail in operations.root(self.host).iterdir():
             admission.remove_tree(trail)
         listeners.feature_site(self.host, self.entry).unlink()
-        with patch.object(services, "installed_generations", return_value={}):
+        with patch.object(services, "unit_generations", return_value=({}, {})):
             self.assertNotIn(original, self.store.resolutions(self.entry, ()).kept)
         self.compact()
         self.assertIsNone(self.store.history_reason())
@@ -597,12 +740,55 @@ class RuntimeHistoryTests(FeatureWiringFixture):
             self.store.require_resolution_capacity(admission.MAX_RUNTIME_RESOLUTIONS)
         self.assertIn("safety ceiling", refused.exception.detail)
         self.assertTrue(orphan.is_file())
-        self.compact(input_paths=(orphan,))
+        self.compact()
         self.assertIsNone(self.store.history_reason())
         self.assertNotIn(spare, self.store.runtime_resolutions(self.entry).launches)
-        self.assertTrue(orphan.is_file())
-        self.compact()
         self.assertFalse(orphan.exists())
+
+    def test_late_eligibility_error_precedes_every_mutation_of_its_family(self):
+        self.deploy()
+        resolutions = seed_launches(self.host, self.entry, 2)
+        late_launch = self.opt / "runtime" / resolutions[-1]
+        config = self.config / "configuration-intents"
+        intents = [config / (str(uuid.uuid4()) + ".json") for _ in range(2)]
+        for index, path in enumerate(intents):
+            c.atomic_json(path, {})
+            os.utime(path, (index + 1, index + 1))
+        eligible = admission.AdmissionStore._eligible
+        def inspect(store, paths):
+            if any(path in (late_launch, intents[-1]) for path, _ in paths):
+                raise OSError("late eligibility inspection failed")
+            return eligible(store, paths)
+        with patch.object(admission.AdmissionStore, "_eligible", inspect):
+            self.compact()
+        self.assertEqual("filesystem_error", self.store.history_reason())
+        self.assertTrue(all(path.is_file() for path in intents))
+        self.assertTrue(set(resolutions) <= self.store.runtime_resolutions(self.entry).launches.keys())
+        self.compact()
+        self.assertFalse(any(path.exists() for path in intents))
+        self.assertTrue(set(resolutions).isdisjoint(self.store.runtime_resolutions(self.entry).launches))
+
+    def test_separate_intent_slots_and_launch_slots_precede_debris(self):
+        self.deploy()
+        launches = seed_launches(self.host, self.entry, 2)
+        groups = []
+        for family in admission.INTENT_DIRECTORIES:
+            files = [self.config / family / (str(uuid.uuid4()) + ".json") for _ in range(2)]
+            for path in files:
+                c.atomic_json(path, {})
+            groups.append(files)
+        orphan = self.config / ("revision-" + str(uuid.uuid4()) + ".env")
+        orphan.touch()
+        unfinished = self.opt / "runtime" / str(uuid.uuid4())
+        unfinished.mkdir()
+        pending = self.opt / "runtime-removing" / str(uuid.uuid4())
+        pending.mkdir(parents=True)
+        with patch.object(admission, "MAX_REMOVALS_PER_PASS", 1):
+            self.compact()
+        for files in groups:
+            self.assertEqual(1, sum(path.exists() for path in files))
+        self.assertEqual(1, len(set(launches) & self.store.runtime_resolutions(self.entry).launches.keys()))
+        self.assertTrue(orphan.exists() and pending.exists() and unfinished.exists())
 
     def test_fullest_family_frees_executor_slot_and_overfull_cleanup_still_closes(self):
         self.deploy()
