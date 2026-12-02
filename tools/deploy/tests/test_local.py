@@ -295,7 +295,7 @@ class LocalDeploymentTests(unittest.TestCase):
         ssh = object.__new__(cli.SSH)
         ssh.base = ["ssh", "fixture-host"]
         hello_gen19 = subprocess.CompletedProcess([], 0, json.dumps({"tools": {"generation": 19}}).encode(), b"")
-        hello_gen20 = subprocess.CompletedProcess([], 0, json.dumps({"tools": {"generation": 20}}).encode(), b"")
+        hello_current = subprocess.CompletedProcess([], 0, json.dumps({"tools": {"generation": cli.protocol()["generation"]}}).encode(), b"")
         argparse_reject = subprocess.CompletedProcess(
             [], 2, b"", b"usage: manage.py ... error: argument action: invalid choice: 'migrate-status'\n")
         invalid_action = subprocess.CompletedProcess(
@@ -325,7 +325,7 @@ class LocalDeploymentTests(unittest.TestCase):
             ("invalid_action", invalid_action, r"invalid_action: Unknown deployment action\."),
         ):
             with self.subTest(case="same_gen_" + label), \
-                    patch.object(cli.subprocess, "run", side_effect=[failure, hello_gen20]) as run:
+                    patch.object(cli.subprocess, "run", side_effect=[failure, hello_current]) as run:
                 with self.assertRaisesRegex(cli.LocalError, expected):
                     ssh.request("migrate-status", {"profile": profile})
                 self.assertEqual(2, run.call_count)
@@ -1559,6 +1559,12 @@ class LocalDeploymentTests(unittest.TestCase):
 
             def request(self, action, payload):
                 requests.append((action, payload))
+                if action == "hello":
+                    return {"host_id": profile["host"]["host_id"], "tools": {"generation": cli.protocol()["generation"]}}
+                if action == "sync":
+                    return {"profile": profile, "current": current, "previous": target, "is_feature": False}
+                if action == "rollback":
+                    return {"ok": True}
                 return {"state": {"current": {"version": current}, "previous": {"version": target}}}
 
         with patch.object(cli, "ROOT", self.root), patch.object(cli, "SSH", return_value=Remote()), \
@@ -1574,7 +1580,7 @@ class LocalDeploymentTests(unittest.TestCase):
         self.assertEqual(rollbacks[0]["target"], target)
         self.assertNotEqual(rollbacks[0]["expected_current"], target)
         self.assertEqual(rollbacks[0]["operation_id"], operation)
-        self.assertEqual([operation] * 4, [payload.get("operation_id") for action, payload in requests if action == "status"])
+        self.assertEqual([operation] * 2, [payload.get("operation_id") for action, payload in requests if action == "status"])
 
     def test_invalid_resume_id_is_refused_before_preliminary_manager_calls(self):
         project, profile = fixture()

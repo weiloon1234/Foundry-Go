@@ -13,7 +13,7 @@ confirmation rules, host prerequisites, and recovery procedures.
 | `lib/backup.py` | PostgreSQL and encrypted key/config backups |
 | `protocol.json` | Wire protocol and tool generation |
 
-The bundle uses protocol 2.0 and generation 20. Hosts and clients must run generation
+The bundle uses protocol 2.0 and generation 21. Hosts and clients must run generation
 20 or later. The local command checks the installed host's `hello` response before
 staging any bundle; the candidate checks again before planning or installation.
 Older hosts receive `tools_upgrade_floor`: the host must already run generation 20
@@ -129,7 +129,7 @@ report budget), while local host checks keep the 1-second `CHECK_TIMEOUT`. Its
 `migration_status_unavailable` problem carries the fixed detail `The probe exceeded
 its 5-second limit. Run ACTION=migrate-status to see how long the command takes.`
 when the probe exceeds its limit, and `Run ACTION=migrate-status to see why.` for
-every other failure. Install generation 20 (or update a generation-20 bundle) with
+every other failure. Install the current bundle with
 `ACTION=tools-plan` and `ACTION=tools-apply`.
 
 ## Public TCP listeners

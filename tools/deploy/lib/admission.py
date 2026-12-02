@@ -611,7 +611,9 @@ class AdmissionStore:
         """
         from operations import staging
         local_claim = False
-        for name, instance in (("owner.json", lambda v: v["instance_id"]),
+        from rollback_archive import RECORD
+        for name, instance in ((RECORD, lambda v: v["instance_id"]),
+                               ("owner.json", lambda v: v["instance_id"]),
                                ("request.json", lambda v: v["profile"]["instance_id"]),
                                ("release-plan.json", lambda v: v["launch"]["profile"]["instance_id"]),
                                ("prepared-release.json", lambda v: v["manifest"]["instance_id"] if "manifest" in v else None)):
@@ -923,8 +925,13 @@ class AdmissionStore:
 
     def _finish_trail(self, entry, pending):
         from operations import staging
+        import rollback_archive
         self._remove_tree(self.runtime / "operation-pins-removing" / pending.name)
-        self._remove_tree(staging(self.host, entry, pending.name))
+        binding = rollback_archive.binding_at(self.host, pending)
+        if binding is None:
+            self._remove_tree(staging(self.host, entry, pending.name))
+        else:
+            rollback_archive.scratch(self.host, entry, binding, trail=pending, dispose=True)
         self._remove_tree(pending)
 
     def _remove_operation(self, entry, item):

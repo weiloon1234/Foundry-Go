@@ -572,6 +572,34 @@ def verify_release_tree(declaration: ReleaseDeclaration, root: Path, budget: Exp
     The outer extractor must also call budget.retain_archive(upload.stat().st_size).
     artifact_staging must be a new directory on the publication filesystem.
     """
+    verify_release_members(declaration, root, None if outer_charged else budget)
+    topology = parse_topology(declaration.topology_json)
+    artifact_staging = check_path(artifact_staging, "directory")
+    require(not artifact_staging.exists(), "artifact_conflict", "Artifact staging root already exists.")
+    artifact_staging.mkdir(mode=0o700)
+    try:
+        return tuple(prepare_payload(dict(topology.artifacts)[payload.artifact], payload,
+                                     root / payload.path, budget, artifact_staging / payload.artifact)
+                     for payload in declaration.artifacts)
+    except BaseException:
+        _remove_staging(artifact_staging)
+        raise
+
+
+def tree_members(root):
+    """Visit members without following links or suppressing a directory read error."""
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                yield path
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(path)
+
+
+def verify_release_members(declaration, root, budget=None, *, exact=False, uid=None):
     root = check_path(root, "directory")
     expected = {m.path: m for m in declaration.inventory}
     topology = parse_topology(declaration.topology_json)
@@ -583,17 +611,21 @@ def verify_release_tree(declaration: ReleaseDeclaration, root: Path, budget: Exp
         require(member.kind == release_member_kind(name, declared),
                 "artifact_inventory", "Release inventory member has an undeclared kind.")
     actual = set()
-    for path in sorted(root.rglob("*")):
+    for path in tree_members(root):
         check_path(path)
         name = path.relative_to(root).as_posix()
         _safe_path(name)
         require(path.is_file() or path.is_dir(), "artifact_inventory", "Nonregular release member.")
-        require(not path.stat().st_mode & 0o6000, "artifact_inventory", "Privileged release member.")
+        info = path.stat()
+        require(not info.st_mode & 0o6000, "artifact_inventory", "Privileged release member.")
+        if uid is not None:
+            require(info.st_uid == uid and not info.st_mode & 0o022, "release_conflict",
+                    "Historical release member has unsafe ownership or modes.")
         if path.is_dir():
-            require(name in ("public", "private-source-maps") or name.startswith(("public/", "private-source-maps/"))
+            require((not exact and (name in ("public", "private-source-maps") or name.startswith(("public/", "private-source-maps/"))))
                     or any(n.startswith(name + "/") for n in expected),
                     "artifact_inventory", "Release contains an undeclared directory.")
-        if not outer_charged:
+        if budget is not None:
             budget.charge(name, path.stat().st_size if path.is_file() else 0, directory=path.is_dir())
         if path.is_file() and name != "manifest.json":
             actual.add(name)
@@ -605,16 +637,6 @@ def verify_release_tree(declaration: ReleaseDeclaration, root: Path, budget: Exp
                 with path.open("rb") as binary:
                     validate_binary(binary.read(64), "linux-" + profile.architecture)
     require(actual == set(expected), "artifact_inventory", "Release inventory differs from staged files.")
-    artifact_staging = check_path(artifact_staging, "directory")
-    require(not artifact_staging.exists(), "artifact_conflict", "Artifact staging root already exists.")
-    artifact_staging.mkdir(mode=0o700)
-    try:
-        return tuple(prepare_payload(dict(topology.artifacts)[payload.artifact], payload,
-                                     root / payload.path, budget, artifact_staging / payload.artifact)
-                     for payload in declaration.artifacts)
-    except BaseException:
-        _remove_staging(artifact_staging)
-        raise
 
 
 @dataclass(frozen=True, order=True)
@@ -662,16 +684,18 @@ def validate_abi(artifact: Artifact, observed_service_abi: str | None):
                 "artifact_abi", "Bundle compatibility with the selected service ABI is unproven.")
 
 
-def verify_tree(path: Path, members: tuple[PayloadMember, ...], *, uid=0):
+def verify_tree(path: Path, members: tuple[PayloadMember, ...], *, uid=0, root_mode=0o555):
     path = check_path(path, "directory")
     expected, actual = {m.path: m for m in members}, set()
-    for child in [path, *sorted(path.rglob("*"))]:
+    from itertools import chain
+    for child in chain((path,), tree_members(path)):
         check_path(child)
         info = child.stat()
-        require(info.st_uid == uid and not info.st_mode & 0o222 and (child.is_file() or child.is_dir()),
+        require(info.st_uid == uid and (child.is_file() or child.is_dir()),
                 "artifact_ownership", "Immutable artifact tree has unsafe ownership or modes.")
         if child.is_dir():
-            require(stat.S_IMODE(info.st_mode) == 0o555, "artifact_ownership", "Immutable artifact directory has unsafe modes.")
+            require(stat.S_IMODE(info.st_mode) == (root_mode if child == path else 0o555),
+                    "artifact_ownership", "Immutable artifact directory has unsafe modes.")
         if child.is_dir() and child != path:
             require(any(name.startswith(child.relative_to(path).as_posix() + "/") for name in expected),
                     "artifact_inventory", "Published artifact has an uninventoried directory.")
@@ -695,6 +719,20 @@ def published_path(host, instance, reference):
     return host.paths.opt(instance) / "artifacts" / reference.relative_path()
 
 
+def publication_ancestors(host, base, target, *, create):
+    for parent in reversed([target.parent, *target.parent.parents]):
+        if parent == base or base in parent.parents:
+            host.check_control_directory(parent)
+            if not parent.exists():
+                if not create:
+                    continue
+                parent.mkdir(mode=0o755)
+                parent.chmod(0o755)
+                _sync(parent.parent)
+            require(stat.S_IMODE(parent.stat().st_mode) == 0o755,
+                    "artifact_ownership", "Artifact publication ancestry must be service-readable and root-writable only.")
+
+
 def publish(host, instance: str, prepared: PreparedArtifact, *, history: tuple[ArtifactReference, ...],
             observed_service_abi=None) -> Path:
     """Publish under M3's host/instance locks. Never repair a selected tree in place.
@@ -716,15 +754,7 @@ def publish(host, instance: str, prepared: PreparedArtifact, *, history: tuple[A
     target = published_path(host, instance, reference)
     require(staging != target and not staging.is_relative_to(target) and not target.is_relative_to(staging),
             "artifact_conflict", "Artifact staging must be separate from its immutable publication tree.")
-    for parent in reversed([target.parent, *target.parent.parents]):
-        if parent == base or base in parent.parents:
-            host.check_control_directory(parent)
-            if not parent.exists():
-                parent.mkdir(mode=0o755)
-                parent.chmod(0o755)
-                _sync(parent.parent)
-            require(stat.S_IMODE(parent.stat().st_mode) == 0o755,
-                    "artifact_ownership", "Artifact publication ancestry must be service-readable and root-writable only.")
+    publication_ancestors(host, base, target, create=True)
     check_path(target, "directory")
     uid = publication_uid(host)
     transfer = None
@@ -773,12 +803,17 @@ def bundle_export(reference: ArtifactReference, artifact: Artifact, tree: Path, 
     validate_abi(artifact, observed_service_abi)
     require(tree.as_posix().endswith("/artifacts/" + reference.relative_path()),
             "artifact_reference", "Bundle source is not its canonical immutable artifact tree.")
+    verify_tree(tree, members, uid=uid)
+    source = export_directory(reference, artifact, tree, bundle)
+    return BundleExport(reference, bundle, source)
+
+
+def export_directory(reference, artifact, tree, bundle):
     require(reference.version == artifact.version and dict(artifact.platforms)[reference.platform].accepts_digest(reference.sha256)
             and bundle in dict(artifact.bundles), "artifact_reference", "Unknown bundle export or version.")
-    verify_tree(tree, members, uid=uid)
     source = check_path(tree / dict(artifact.bundles)[bundle], "directory")
     require(source.is_dir(), "artifact_inventory", "Bundle export directory is missing.")
-    return BundleExport(reference, bundle, source)
+    return source
 
 
 @dataclass(frozen=True)

@@ -26,6 +26,7 @@ from contracts import (HOST_PATHS, MAX_JSON, DeployError, atomic_json, atomic_wr
                        is_feature, now, parse_json, read_json, require, valid_uuid,
                        TOPOLOGY_SCHEMA, FEATURE_PROFILE_SCHEMA)
 
+ROLLBACK_ARCHIVE_GENERATION = 21
 READ_ACTIONS = frozenset({"hello", "inspect", "status", "report", "logs", "migrate-status", "config-keys", "sync", "tools-plan", "recover-plan", "capacity-plan"})
 UPGRADE_ACTIONS = frozenset({"tools-apply", "upgrade-resume"})
 REHEARSAL_FILES = frozenset({

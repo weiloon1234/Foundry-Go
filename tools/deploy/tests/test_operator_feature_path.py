@@ -128,7 +128,7 @@ class OperatorFeaturePathTests(FeatureWiringFixture):
             self.host.maintenance_down = True
             self.calls.clear()
             cli.deploy(self.project, self.profile, {})
-            self.assertEqual(["sync", "status", "release-plan", "rollback", "status"], [action for action, _ in self.calls])
+            self.assertEqual(["hello", "sync", "release-plan", "rollback", "sync", "status"], [action for action, _ in self.calls])
             self.assertTrue(feature_maintenance.record(self.host, entry)["holds"])
             self.assertEqual([review, receipt], [call.args[0] for call in self.output.call_args_list[-2:]])
 

@@ -33,12 +33,12 @@ import journal
 import maintenance
 import release_review
 
-from contracts import (BACKUP_POLICY, DeployError, PREFIX, RENEWAL_WARNING, SCHEMA, PROFILE_SCHEMA, LAYOUT_VERSION, VERSION_PATTERN, atomic_json, check_path, digest, identity, instance_name, instance_paths, now, parse_json, read_json, slug,
+from contracts import (BACKUP_POLICY, DeployError, PREFIX, RENEWAL_WARNING, SCHEMA, PROFILE_SCHEMA, LAYOUT_VERSION, VERSION_PATTERN, atomic_json, canonical_digest, check_path, digest, identity, instance_name, instance_paths, now, parse_json, read_json, slug,
                        validate_profile, validate_project)
-from release import MAX_CONFIGURATION_CHANGES, validate_manifest
+from release import MAX_CONFIGURATION_CHANGES, unpack_archive, valid_version, validate_manifest
 from release_publication import WARNING as PUBLICATION_WARNING
 from topology import load_topology
-from upgrades import READ_ACTIONS, check_upgrade_generation, protocol, protocol_metadata, tool_bundle
+from upgrades import READ_ACTIONS, ROLLBACK_ARCHIVE_GENERATION, check_upgrade_generation, protocol, protocol_metadata, tool_bundle
 
 INSTALLED = f"/usr/local/sbin/{PREFIX}-host"
 COMMANDS = {
@@ -1003,7 +1003,7 @@ def build(project, profile):
     limit = int(os.environ.get("DEPLOY_BUILDER_CACHE_MB", "12288"))
     if not 256 <= limit <= 1048576:
         raise LocalError("DEPLOY_BUILDER_CACHE_MB must be between 256 and 1048576")
-    output = ROOT / "dist" / "releases" / project["id"] / profile["instance_id"]
+    output = release_directory(project, profile)
     shared_lock = Path(tempfile.gettempdir()).resolve() / f"{PREFIX}-builder-{os.getuid()}.lock"
     with lock(shared_lock), lock(ROOT / ".deploy" / (profile["instance_id"] + ".lock")):
         execute(["docker", "info"], timeout=30)
@@ -1123,8 +1123,31 @@ def known_releases(profile):
     return tuple(version for version in versions if version is not None)
 
 
+def release_directory(project, profile):
+    return ROOT / "dist" / "releases" / project["id"] / profile["instance_id"]
+
+
+def exact_archive(project, profile, version, *, historical=False):
+    archive = check_path(release_directory(project, profile) / version / "app.tar.gz", "file")
+    sidecar = check_path(archive.parent / "manifest.json", "file")
+    if historical and (not archive.is_file() or not sidecar.is_file()):
+        raise LocalError(f"Rollback needs the archived app.tar.gz and manifest.json for {version} in {archive.parent}.")
+    manifest = read_json(sidecar)
+    entry = {**identity(project, profile), "profile": profile}
+    validate_manifest(manifest, entry, reviewed=historical)
+    if historical:
+        if manifest["version"] != version or manifest["schema"] != 2:
+            raise LocalError(f"Local archive manifest does not identify historical release {version}.")
+        # The host repeats this header check against its protected publication evidence.
+        checksum = digest(archive)
+        unpack_archive(None, archive, None, {**entry, "topology": manifest["deployment"]["topology"]},
+                       checksum, reviewed=True, historical=(version, canonical_digest(manifest)))
+        return archive, checksum
+    return archive, None
+
+
 def select_archive(project, profile):
-    directory = ROOT / "dist" / "releases" / project["id"] / profile["instance_id"]
+    directory = release_directory(project, profile)
     selection = os.environ.get("RELEASE")
     if not selection and sys.stdin.isatty():
         versions = sorted((path.name for path in directory.glob("*") if VERSION_PATTERN.fullmatch(path.name)
@@ -1137,10 +1160,7 @@ def select_archive(project, profile):
         return build(project, profile)
     if not VERSION_PATTERN.fullmatch(selection):
         raise LocalError("RELEASE must be build or an exact retained release version")
-    archive = check_path(directory / selection / "app.tar.gz", "file")
-    manifest = read_json(archive.parent / "manifest.json")
-    validate_manifest(manifest, {**identity(project, profile), "profile": profile})
-    return archive
+    return exact_archive(project, profile, selection)[0]
 
 
 def declared_role(role):
@@ -1227,6 +1247,82 @@ def select_deploy_action():
     if action not in ACTIONS:
         raise LocalError("unsupported deployment action")
     return action
+
+
+def rollback_observation(ssh, request):
+    observed = ssh.request("sync", request)
+    if (type(observed.get("is_feature")) is not bool or not {"current", "previous", "profile"} <= observed.keys()
+            or any(value is not None and not valid_version(value) for value in (observed["current"], observed["previous"]))):
+        raise LocalError("protocol_error: Host sync did not identify the rollback route and observed versions.")
+    profile = validate_profile(observed["profile"], request["project"])
+    local = request["profile"]
+    if (profile["host"]["host_id"], profile["instance_id"], profile["environment"]) != (
+            local["host"]["host_id"], local["instance_id"], local["environment"]):
+        raise LocalError("protocol_error: Host sync returned a different environment identity.")
+    return observed
+
+
+def rollback_review(ssh, request):
+    try:
+        return ssh.request("release-plan", request)
+    except RemoteError as error:
+        if error.code != "rollback_payload_absent":
+            raise
+    archive, checksum = exact_archive(request["project"], request["profile"], request["target"], historical=True)
+    with ssh.temporary() as temporary:
+        destination = temporary + "/app.tar.gz"
+        ssh.upload(archive, destination)
+        return ssh.request("release-plan", {**request, "archive": destination, "archive_sha256": checksum})
+
+
+def rollback(ssh, request, pin):
+    if "RELEASE" in os.environ:
+        raise LocalError("Use TARGET and EXPECTED_CURRENT for rollback. Remove RELEASE from the command.")
+    hello = ssh.request("hello", {**request, **pin})
+    generation = (hello.get("tools") or {}).get("generation")
+    if type(generation) is not int:
+        raise LocalError("protocol_error: Host negotiation did not identify the installed generation.")
+    if generation < ROLLBACK_ARCHIVE_GENERATION:
+        raise LocalError(f"host_upgrade_required: Host tools are generation {generation}. Run ACTION=tools-plan then ACTION=tools-apply before rollback.")
+    if hello.get("host_id") != request["profile"]["host"]["host_id"]:
+        raise LocalError("Host negotiation returned a different host identity.")
+    observed = rollback_observation(ssh, {**request, **pin})
+    profile = observed["profile"]
+    saved = {}
+    if pin:
+        path = ROOT / ".deploy" / "operations" / (pin["operation_id"] + ".json")
+        if path.exists():
+            saved = read_json(path)
+    target = os.environ.get("TARGET") or saved.get("target")
+    if not target:
+        say("Observed previous release: " + str(observed["previous"]))
+        target = ask("Exact rollback target release")
+    expected = os.environ.get("EXPECTED_CURRENT") or saved.get("expected_current") or observed["current"]
+    if not valid_version(target) or not valid_version(expected):
+        raise LocalError("rollback requires exact TARGET and EXPECTED_CURRENT release versions")
+    arguments = {"target": target, "expected_current": expected}
+    say(json.dumps(arguments, indent=2))
+    operation = operation_id(profile, "rollback", arguments)
+    pinned = {**request, "profile": profile, "operation_id": operation}
+    selection = {**pinned, **arguments}
+    if observed["is_feature"]:
+        plan = rollback_review(ssh, selection)
+        if (plan.get("operation_id") != operation or plan.get("release") != target or plan.get("expected_current") != expected
+                or not (plan.get("action") == "rollback" or plan.get("replay") is True) or not plan.get("plan_token")):
+            raise LocalError("protocol_error: Host review does not match the requested feature rollback.")
+        display(plan)
+        selection["plan_token"] = plan["plan_token"]
+    confirm(f"Roll back {instance_name(request['project'], profile)} to this target")
+    result = ssh.request("rollback", {**selection, "confirm": True})
+    display(result)
+    if result.get("ok") is not True:
+        raise LocalError("protocol_error: The host did not return a successful rollback receipt.")
+    try:
+        current = rollback_observation(ssh, pinned)["profile"]
+        save_profile(current)
+        remember_releases(current, ssh.request("status", {**pinned, "profile": current}))
+    except (LocalError, DeployError, OSError, ValueError, KeyError, TypeError) as error:
+        raise LocalError(f"Rollback succeeded. Refreshing the workstation profile or release cache failed: {error}") from error
 
 
 def deploy(project, profile, settings):
@@ -1346,7 +1442,10 @@ def deploy(project, profile, settings):
             confirm(f"{action} for {instance_name(project, profile)}")
             display(ssh.request(action, {**request, **arguments, "confirm": True}))
             return
-        if action in ("deploy", "rollback") and profile.get("schema") == 3:
+        if action == "rollback":
+            rollback(ssh, request, pin)
+            return
+        if action == "deploy" and profile.get("schema") == 3:
             canonical = ssh.request("sync", {**request, **pin})
             request["profile"] = canonical["profile"]
         status = ssh.request("status", {**request, **pin})
@@ -1416,36 +1515,6 @@ def deploy(project, profile, settings):
             operation = operation_id(profile, "keys-rotate", {})
             display(ssh.request("keys-rotate", {**request, "secrets": {"encryption": encryption} if encryption else {},
                                                 "operation_id": operation, "confirm": True}))
-        elif action == "rollback":
-            previous_intent = {}
-            operation = pin.get("operation_id")
-            if operation:
-                path = ROOT / ".deploy" / "operations" / (operation + ".json")
-                if path.exists():
-                    previous_intent = read_json(path)
-            state = status["state"]
-            target = os.environ.get("TARGET") or previous_intent.get("target")
-            if not target:
-                say("Observed previous release: " + str((state.get("previous") or {}).get("version")))
-                target = ask("Exact rollback target release")
-            expected = os.environ.get("EXPECTED_CURRENT") or previous_intent.get("expected_current") or (state.get("current") or {}).get("version")
-            if not isinstance(target, str) or not VERSION_PATTERN.fullmatch(target) or not isinstance(expected, str) or not VERSION_PATTERN.fullmatch(expected):
-                raise LocalError("rollback requires exact TARGET and EXPECTED_CURRENT release versions")
-            arguments = {"target": target, "expected_current": expected}
-            say(json.dumps(arguments, indent=2))
-            operation = operation_id(profile, "rollback", arguments)
-            if "deployment_selection" in status.get("instance", {}):
-                review_request = {**request, **arguments, "operation_id": operation}
-                plan = ssh.request("release-plan", review_request)
-                display(plan)
-                arguments["plan_token"] = plan["plan_token"]
-            confirm(f"Roll back {instance_name(project, profile)} to this target")
-            result = ssh.request("rollback", {**request, **arguments, "operation_id": operation, "confirm": True})
-            display(result)
-            if result.get("profile_update"):
-                save_profile(result["profile_update"])
-                request["profile"] = result["profile_update"]
-            remember_releases(profile, ssh.request("status", {**request, **pin}))
         elif action == "logs":
             result = ssh.request("logs", {**request, "role": role, "lines": logs["lines"], **({"copy": ordinal} if ordinal is not None else {})})
             if sys.stdin.isatty():

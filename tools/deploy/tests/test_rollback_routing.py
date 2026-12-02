@@ -1,0 +1,140 @@
+"""Generation negotiation and the normal host dispatch order for rollback."""
+import os
+import unittest
+from unittest.mock import Mock, patch
+import uuid
+
+import test_feature_wiring as wiring
+import test_release as standard
+import test_rollback_import as imported
+from test_local import cli
+import contracts as c
+import feature_maintenance
+import operations
+import release
+import upgrades
+
+
+class FeatureRoutingTests(wiring.FeatureWiringFixture):
+    bootstrap = imported.RollbackImportTests.bootstrap
+    activate = imported.RollbackImportTests.activate
+    pair = imported.RollbackImportTests.pair
+
+    def arguments(self):
+        return dict(target=self.target, expected_current=self.current, operation_id=self.operation)
+
+    def test_sync_reports_sticky_feature_and_interactive_defaults(self):
+        self.pair()
+        previous = self.current
+        imported.RollbackImportTests.select_schema_one(self)
+        before = self.host.paths.registry.read_bytes()
+        commands = list(self.host.commands)
+        with patch.object(feature_maintenance, "reconcile", side_effect=AssertionError):
+            result = self.request("sync")
+        self.assertEqual(result, {"is_feature": True, "current": self.current, "previous": previous,
+                                  "profile": self.profile, "topology": self.entry["topology"]})
+        self.assertEqual(self.entry["topology"]["schema"], 1)
+        self.assertEqual(self.host.paths.registry.read_bytes(), before)
+        self.assertEqual(self.host.commands, commands)
+
+    def test_invalid_feature_target_precedes_maintenance(self):
+        self.pair()
+        self.host.maintenance_down = True
+        args = self.arguments()
+        before = dict(self.host.running)
+        with patch.object(feature_maintenance, "live", side_effect=AssertionError("maintenance before validation")), \
+                patch.object(operations, "launch", side_effect=AssertionError("launched")):
+            for invalid in ({"target": "../bad"}, {"expected_current": self.target}, {"expected_current": None},
+                            {"archive": str(self.archive)}, {"archive_sha256": c.digest(self.upload)}, {"secrets": {}}):
+                with self.subTest(invalid=invalid), self.assertRaises(c.DeployError):
+                    self.request("release-plan", **{**args, **invalid})
+        self.assertEqual(before, self.host.running)
+        self.assertFalse(operations.directory(self.host, self.operation).exists())
+
+    def test_pending_maintenance_requires_explicit_reconciliation(self):
+        self.pair()
+        args = self.arguments()
+        self.host.maintenance_down = True
+        before = dict(self.host.running)
+        with patch.object(operations, "launch", side_effect=AssertionError("submitted maintenance")), self.assertRaises(c.DeployError) as caught:
+            self.request("release-plan", **args)
+        self.assertIn("ACTION=status", caught.exception.detail)
+        self.assertEqual(before, self.host.running)
+        self.assertFalse(operations.directory(self.host, self.operation).exists())
+        self.request("status")
+        self.assertTrue(feature_maintenance.record(self.host, self.entry)["holds"])
+        self.assertTrue(self.request("release-plan", **args)["restoring"])
+
+    def test_conflicting_claim_precedes_implicit_maintenance(self):
+        self.pair()
+        self.tree.rename(self.tree.with_suffix(".away"))
+        self.request("release-plan", **self.arguments(), archive=str(self.upload), archive_sha256=c.digest(self.upload))
+        self.host.maintenance_down = True
+        with patch.object(feature_maintenance, "live", side_effect=AssertionError("maintenance before guard")):
+            for action, extra in (("restart", {}), ("stop", {}),
+                                  ("release-plan", {"archive": str(self.archive), "archive_sha256": c.digest(self.archive)})):
+                with self.subTest(action=action), self.assertRaises(c.DeployError) as caught:
+                    self.request(action, operation_id=self.operation, **extra)
+                self.assertEqual("operation_identity", caught.exception.code)
+
+    def test_gen20_client_gen21_host(self):
+        self.pair()
+        client = {"generation": 20}
+        args = self.arguments()
+        self.assertEqual(self.request("hello")["client_generation"], {"minimum": 20, "maximum": 21})
+        self.assertEqual(self.request("sync", client=client), self.request("sync"))
+        plan = self.request("release-plan", **args, client=client)
+        self.assertEqual(self.request("release-plan", **args, client=client), plan)
+        with patch.object(operations, "launch", side_effect=AssertionError("launched")):
+            with self.assertRaises(c.DeployError) as refused:
+                self.request("release-plan", **args, client=client, archive=str(self.upload), archive_sha256=c.digest(self.upload))
+            self.assertEqual(refused.exception.code, "client_too_old")
+            self.tree.rename(self.tree.with_suffix(".away"))
+            with self.assertRaises(c.DeployError) as absent:
+                self.request("release-plan", **{**args, "operation_id": str(uuid.uuid4())}, client=client)
+            self.assertEqual(absent.exception.code, "rollback_payload_absent")
+            self.assertIn("Upgrade the workstation", absent.exception.detail)
+
+
+class StandardRoutingTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = standard.ReleaseTests()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        self.host = self.fixture.host
+        self.args = {**upgrades.protocol_metadata(), "project": self.fixture.project, "profile": self.fixture.profile}
+
+    def test_standard_rollback_replays_after_current_moves(self):
+        fixture = self.fixture
+        archives = [fixture.bundle(i) for i in (1, 2, 3)]
+        first, second, third = [item[1]["version"] for item in archives]
+        fixture.deploy(archives[0][0])
+        fixture.deploy(archives[1][0])
+        request = {**self.args, "target": first, "expected_current": second, "operation_id": str(uuid.uuid4()), "confirm": True}
+        with patch.object(release, "legacy_rollback_plan", side_effect=AssertionError("standard review")):
+            self.assertTrue(wiring.manager.execute(self.host, "rollback", request)["ok"])
+            fixture.deploy(archives[2][0])
+            before = list(self.host.commands)
+            self.assertTrue(wiring.manager.execute(self.host, "rollback", request)["unchanged"])
+        self.assertEqual(release.current_version(self.host, fixture.entry), third)
+        self.assertEqual(before, self.host.commands)
+
+    def test_standard_rejects_archive_target_combination(self):
+        args = {**self.args, "target": "20261110T000000Z-abcdef12", "expected_current": "20261111T000000Z-abcdef12",
+                "operation_id": str(uuid.uuid4()), "archive": str(self.fixture.root / "archive"), "archive_sha256": "a" * 64}
+        with patch.object(release, "legacy_rollback_plan", side_effect=AssertionError), patch.object(release, "rollback", side_effect=AssertionError):
+            for action in ("release-plan", "rollback"):
+                with self.subTest(action=action), self.assertRaises(c.DeployError) as caught:
+                    wiring.manager.execute(self.host, action, args)
+                self.assertEqual(caught.exception.code, "invalid_request")
+        self.assertFalse(wiring.manager.execute(self.host, "sync", self.args)["is_feature"])
+
+    def test_gen21_client_gen20_host(self):
+        remote = Mock()
+        remote.request.return_value = {"tools": {"generation": 20}}
+        with patch.dict(os.environ, {"ACTION": "rollback"}, clear=True), patch.object(cli, "SSH", return_value=remote), \
+                self.assertRaisesRegex(cli.LocalError, "host_upgrade_required.*ACTION=tools-plan.*ACTION=tools-apply"):
+            cli.deploy(self.fixture.project, self.fixture.profile, {})
+        self.assertEqual([call.args[0] for call in remote.request.call_args_list], ["hello"])
+        remote.upload.assert_not_called()
+        self.assertEqual(self.host.commands, [])

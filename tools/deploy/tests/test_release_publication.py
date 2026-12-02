@@ -21,9 +21,9 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
         return self.host.require_identity(self.project, self.profile)[1]
 
-    def review(self):
+    def review(self, operation=None):
         return self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
-                            operation_id=str(uuid.uuid4()))
+                            operation_id=operation or str(uuid.uuid4()))
 
     def test_failed_index_is_not_publication(self):
         entry = self.bootstrap()
@@ -58,8 +58,12 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
             if path == target.parent:
                 raise OSError("injected release parent sync failure")
             sync(path)
+        operation = str(uuid.uuid4())
         with patch.object(admission, "_fsync_directory", side_effect=fail_parent), self.assertRaises(OSError):
-            self.review()
+            self.review(operation)
+        with self.assertRaises(c.DeployError) as retry:
+            self.review(operation)
+        self.assertEqual(retry.exception.code, "artifact_conflict")
         self.assertTrue(target.is_dir())
         self.assertFalse(proof.exists())
         inode = target.stat().st_ino

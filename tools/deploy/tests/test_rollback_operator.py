@@ -1,0 +1,212 @@
+"""Single-command rollback using the normal workstation and manager entrypoints."""
+from contextlib import contextmanager
+import copy
+import os
+from pathlib import Path
+import shutil
+import tempfile
+from unittest.mock import patch
+
+import test_feature_wiring as wiring
+import test_rollback_import as imported
+from test_local import cli
+import contracts as c
+import operations
+
+
+class OperatorRollbackTests(wiring.FeatureWiringFixture):
+    bootstrap = imported.RollbackImportTests.bootstrap
+    pair = imported.RollbackImportTests.pair
+    activate = imported.RollbackImportTests.activate
+
+    def setUp(self):
+        super().setUp()
+        self.local = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(cli, "ROOT", self.local))
+        self.confirm = self.enterContext(patch.object(cli, "confirm"))
+        self.display = self.enterContext(patch.object(cli, "display"))
+        self.say = self.enterContext(patch.object(cli, "say"))
+        self.calls, self.uploads = [], []
+        self.reply = None
+        fixture = self
+
+        class Transport:
+            def close(self):
+                pass
+
+            @contextmanager
+            def temporary(self):
+                with tempfile.TemporaryDirectory(dir=fixture.host.paths.root) as directory:
+                    yield directory
+
+            def upload(self, source, destination):
+                fixture.uploads.append((source, Path(destination)))
+                shutil.copyfile(source, destination)
+
+            def request(self, action, request):
+                fixture.calls.append((action, copy.deepcopy(request)))
+                try:
+                    result = wiring.manager.execute(fixture.host, action, {**fixture.envelope, **request})
+                except c.DeployError as error:
+                    raise cli.RemoteError(error.code, error.detail) from None
+                return fixture.reply(action, result) if fixture.reply else result
+        self.enterContext(patch.object(cli, "SSH", return_value=Transport()))
+
+    def local_archive(self):
+        directory = cli.release_directory(self.project, self.profile) / self.target
+        directory.mkdir(parents=True)
+        c.atomic_json(directory / "manifest.json", self.manifest)
+        shutil.copyfile(self.upload, directory / "app.tar.gz")
+        return directory / "app.tar.gz"
+
+    def operate(self, **overrides):
+        env = {"ACTION": "rollback", "OPERATION": self.operation, "TARGET": self.target, "EXPECTED_CURRENT": self.current, **overrides}
+        with patch.dict(os.environ, {key: value for key, value in env.items() if value is not None}, clear=True):
+            return cli.deploy(self.project, self.profile, {})
+
+    def actions(self):
+        return [action for action, request in self.calls]
+
+    def test_explicit_rollback_uploads_only_on_typed_absence(self):
+        self.pair()
+        local = self.local_archive()
+        self.tree.rename(self.tree.with_suffix(".away"))
+        self.operate()
+        self.assertEqual(self.actions(), ["hello", "sync", "release-plan", "release-plan", "rollback", "sync", "status"])
+        self.assertEqual([source for source, _ in self.uploads], [local])
+        first, second, execution = [request for _, request in self.calls[2:5]]
+        self.assertEqual(first, {k: v for k, v in second.items() if k not in {"archive", "archive_sha256"}})
+        self.assertNotIn("archive", execution)
+        self.assertNotIn("archive_sha256", execution)
+        self.assertEqual(self.confirm.call_count, 1)
+        for _, request in self.calls[2:]:
+            self.assertEqual(request["operation_id"], self.operation)
+        self.calls.clear()
+        self.operate()
+        self.assertEqual(self.actions(), ["hello", "sync", "release-plan", "rollback", "sync", "status"])
+        self.assertEqual(len(self.uploads), 1)
+        with patch.object(cli, "exact_archive", side_effect=AssertionError("read local bytes")), \
+                patch.object(wiring.manager, "execute", side_effect=c.DeployError("other", "Published rollback target is absent.")):
+            with self.assertRaises(cli.RemoteError) as refused:
+                cli.rollback_review(cli.SSH(), first)
+            self.assertEqual(refused.exception.code, "other")
+
+    def test_interactive_rollback_uses_server_previous_and_current(self):
+        self.pair(selected=True)
+        with patch.object(cli, "ask", return_value=self.target) as ask:
+            self.operate(TARGET=None, EXPECTED_CURRENT=None)
+        ask.assert_called_once_with("Exact rollback target release")
+        self.say.assert_any_call("Observed previous release: " + self.target)
+        self.assertEqual((self.calls[2][1]["target"], self.calls[2][1]["expected_current"]), (self.target, self.current))
+        self.assertEqual(self.actions().count("status"), 1)
+
+    def test_standard_cli_uses_direct_rollback(self):
+        self.pair()
+        # The generation-21 discriminator alone selects the route, even for a local schema-3 profile.
+        def response(action, request):
+            self.calls.append((action, copy.deepcopy(request)))
+            if action == "hello":
+                return {"host_id": self.profile["host"]["host_id"], "tools": {"generation": 21}}
+            if action == "sync":
+                return {"profile": self.profile, "is_feature": False, "previous": self.target, "current": self.current}
+            if action == "status":
+                return {"state": {"instance_id": self.profile["instance_id"]}}
+            self.assertEqual(action, "rollback")
+            self.assertEqual(set(request), {"project", "profile", "operation_id", "target", "expected_current", "confirm"})
+            return {"ok": True, "unchanged": True}
+        with patch.object(cli.SSH(), "request", side_effect=response):
+            self.operate()
+        self.assertEqual(self.actions(), ["hello", "sync", "rollback", "sync", "status"])
+        self.assertEqual(self.uploads, [])
+
+    def test_sticky_schema1_feature_uses_review(self):
+        self.pair()
+        imported.RollbackImportTests.select_schema_one(self)
+        self.local_archive()
+        self.tree.rename(self.tree.with_suffix(".away"))
+        self.operate()
+        self.assertEqual(self.actions()[2:5], ["release-plan", "release-plan", "rollback"])
+        self.assertEqual(self.calls[2][1]["profile"]["schema"], 2)
+        self.assertEqual(self.calls[-1][1]["profile"]["schema"], 3)
+
+    def test_operation_retry_keeps_original_expected_current(self):
+        self.pair()
+        self.operate()
+        self.calls.clear()
+        self.operate(TARGET=None, EXPECTED_CURRENT=None)
+        self.assertEqual(self.calls[2][1]["expected_current"], self.current)
+        self.assertEqual(self.calls[2][1]["target"], self.target)
+        self.assertEqual(self.uploads, [])
+
+    def test_missing_exact_archive_never_builds(self):
+        self.pair()
+        self.tree.rename(self.tree.with_suffix(".away"))
+        with patch.object(cli, "build", side_effect=AssertionError), patch.object(cli, "select_archive", side_effect=AssertionError), \
+                self.assertRaisesRegex(cli.LocalError, self.target):
+            self.operate()
+        self.assertEqual(self.actions(), ["hello", "sync", "release-plan"])
+        self.assertEqual(self.uploads, [])
+        self.assertFalse(self.confirm.called)
+
+    def test_lost_response_replay_preserves_later_workstation_placement(self):
+        self.pair()
+        local = self.local_archive()
+        self.tree.rename(self.tree.with_suffix(".away"))
+        historical = {}
+        def drop(action, result):
+            if action == "rollback":
+                historical.update(copy.deepcopy(result))
+                raise cli.LocalError("SSH connection dropped. The outcome is unknown.")
+            return result
+        self.reply = drop
+        with self.assertRaisesRegex(cli.LocalError, "unknown"):
+            self.operate()
+        self.assertEqual(self.actions()[-1], "rollback")
+        self.assertFalse(self.uploads[0][1].exists())
+        local.unlink()
+        self.upload.unlink()
+        (operations.directory(self.host, self.operation) / "release-plan.json").unlink()
+        self.profile = copy.deepcopy(historical["profile_update"])
+        old_profile = copy.deepcopy(self.profile)
+        self.build_archive(copies=1, independent=True, version="20261117T000000Z-abcdef12")
+        self.profile = old_profile
+        self.activate()
+        later = copy.deepcopy(self.profile)
+        self.assertNotEqual(later["placement"], historical["profile_update"]["placement"])
+        self.profile = old_profile
+        self.reply = None
+        self.display.reset_mock()
+        self.calls.clear()
+        before = list(self.host.started)
+        self.operate(TARGET=None, EXPECTED_CURRENT=None)
+        self.assertTrue(self.display.call_args_list[0].args[0]["replay"])
+        self.assertEqual(self.display.call_args.args[0], historical)
+        self.assertEqual(before, self.host.started)
+        self.assertEqual(len(self.uploads), 1)
+        self.assertEqual(self.calls[-1][1]["profile"], later)
+        self.assertEqual(c.read_json(self.local / "deploy/environments" / (later["environment"] + ".json")), later)
+        self.assertIn(self.version, cli.known_releases(later))
+
+    def test_known_success_survives_refresh_failure(self):
+        self.pair()
+        def fail(action, result):
+            if action == "sync" and "rollback" in self.actions():
+                raise cli.LocalError("connection failed")
+            return result
+        self.reply = fail
+        with patch.object(cli, "save_profile") as save, self.assertRaisesRegex(cli.LocalError, "Rollback succeeded.*Refreshing"):
+            self.operate()
+        save.assert_not_called()
+        self.assertTrue(self.display.call_args.args[0]["ok"])
+        self.assertEqual(self.actions()[-2:], ["rollback", "sync"])
+
+    def test_invalid_sync_and_release_argument_fail_before_review(self):
+        self.pair()
+        self.reply = lambda action, value: {k: v for k, v in value.items() if k != "is_feature"} if action == "sync" else value
+        with self.assertRaisesRegex(cli.LocalError, "protocol_error"):
+            self.operate()
+        self.assertEqual(self.actions(), ["hello", "sync"])
+        self.calls.clear()
+        with self.assertRaisesRegex(cli.LocalError, "Remove RELEASE"):
+            self.operate(RELEASE=self.target)
+        self.assertEqual(self.actions(), [])

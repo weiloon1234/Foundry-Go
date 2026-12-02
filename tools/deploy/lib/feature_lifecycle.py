@@ -854,11 +854,13 @@ def configuration_request(host, project, profile, changes, *, outer_operation_id
     with host.lock("host"), host.lock(profile["instance_id"]):
         registry, entry = host.require_identity(project, profile)
         runtime_config.validate_configuration_inputs(host, entry, changes)
+        import rollback_archive
+        operation = str(uuid.uuid4())
+        rollback_archive.guard(host, entry, operation, "config-set", registry=registry)
         compact_history(host, entry, (contract_uuid(outer_operation_id),) if outer_operation_id else ())
         release.require_idle(host.load_state(entry))
         store, _, inventory, _ = load(host, entry)
         store.require_cleanup_clear()
-        operation = str(uuid.uuid4())
         with ExitStack() as staging:
             identifier = runtime_config.stage_configuration_revision(host, entry, changes, inventory.topology,
                                                                      inventory.profile, staging)
@@ -908,6 +910,23 @@ def configuration_candidate(host, entry, state, request):
     return inventory, launch, affected, attempt
 
 
+def require_import_packages(host, topology, profile_record):
+    plan = packages.inspect(host, feature_network.package_topology(topology), profile_record)
+    require(not plan["missing"], "capability_unavailable", "Activation cannot install newly required packages; prepare a replacement host with the required topology before deployment.")
+
+
+def artifact_abi(host, topology, prepared_artifact):
+    if not prepared_artifact.artifact.bundles:
+        return None
+    consumers = [role for role in topology.roles if isinstance(role, ExecutableRole) and
+                 any(m.artifact == prepared_artifact.payload.artifact for _, m in role.common.artifact_mounts)]
+    versions = {packages.executable_evidence(host, role.executable)["version"] for role in consumers
+                if isinstance(role.executable, PackageExecutable)}
+    require(len(versions) == 1 and len(consumers) == sum(isinstance(r.executable, PackageExecutable) for r in consumers),
+            "capability_unavailable", "Service bundle ABI lacks matching package-version evidence; use a package executable with verified version evidence.")
+    return next(iter(versions))
+
+
 def prepare_release(host, entry, request, manifest, declaration, topology, profile_record):
     import release
     archive = check_path(Path(request["archive"]), "file")
@@ -922,8 +941,7 @@ def prepare_release(host, entry, request, manifest, declaration, topology, profi
     require(release.legacy_profile(profile_record.projection()) == release.legacy_profile(entry["profile"]),
             "release_identity", "Reviewed releases cannot change the instance host or infrastructure profile.")
     release.persist_declaration(host, entry, manifest, topology.projection(), profile_record.projection(), request["archive_sha256"])
-    plan = packages.inspect(host, feature_network.package_topology(topology), profile_record)
-    require(not plan["missing"], "capability_unavailable", "Activation cannot install newly required packages; prepare a replacement host with the required topology before deployment.")
+    require_import_packages(host, topology, profile_record)
     prepared = artifacts.verify_release_tree(declaration, staging, budget,
                  artifact_staging=stage_root / "artifacts", outer_charged=True)
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
@@ -936,15 +954,7 @@ def prepare_release(host, entry, request, manifest, declaration, topology, profi
     roots = {}
     for prepared_artifact in prepared:
         artifact = prepared_artifact.artifact
-        abi = None
-        if artifact.bundles:
-            consumers = [role for role in topology.roles if isinstance(role, ExecutableRole) and
-                         any(m.artifact == prepared_artifact.payload.artifact for _, m in role.common.artifact_mounts)]
-            versions = {packages.executable_evidence(host, role.executable)["version"] for role in consumers
-                        if isinstance(role.executable, PackageExecutable)}
-            require(len(versions) == 1 and len(consumers) == sum(isinstance(r.executable, PackageExecutable) for r in consumers),
-                    "capability_unavailable", "Service bundle ABI lacks matching package-version evidence; use a package executable with verified version evidence.")
-            abi = next(iter(versions))
+        abi = artifact_abi(host, topology, prepared_artifact)
         tree = artifacts.publish(host, entry["name"], prepared_artifact, history=history, observed_service_abi=abi)
         reference = next(ref for ref in refs if ref.artifact == prepared_artifact.payload.artifact)
         for bundle_name, _ in artifact.bundles:
@@ -1103,16 +1113,23 @@ def refuse_replayed_operation(host, entry, operation_id):
 
 
 
-def request_operation(host, action, project, profile, *, operation_id=None, outer_operation_id=None, **arguments):
+def request_operation(host, action, project, profile, *, operation_id=None, outer_operation_id=None, claim_action=None, **arguments):
     from host import validate_history_inputs
     check_operation(action)
     operation_id = contract_uuid(operation_id or str(uuid.uuid4()))
     with host.lock("host"):
         registry, entry = host.require_identity(project, profile)
+        if action == "rollback":
+            require(is_feature(entry), "capability_unavailable", "The instance classification changed; review rollback again.")
         validate_history_inputs(host, entry["name"], archive=arguments.get("archive"))
+        import rollback_archive
+        rollback_archive.guard(host, entry, operation_id, action, registry=registry, target=arguments.get("target"),
+                               expected_current=arguments.get("expected_current"), checksum=arguments.get("archive_sha256"))
         pins = {operation_id}
         if outer_operation_id:
             pins.add(contract_uuid(outer_operation_id))
+            if claim_action:
+                rollback_archive.guard(host, entry, outer_operation_id, claim_action, registry=registry)
         compact_history(host, entry, pins)
         request, owner, receipt = _prepare_request(host, registry, entry, action, project, profile, operation_id, **arguments)
     return operations.launch(host, request, owner) if owner else receipt

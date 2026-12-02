@@ -8,7 +8,7 @@ How a release activates and rolls back, how configuration and encryption-key cha
 [`tools/deploy/protocol.json`](../../tools/deploy/protocol.json) owns the current protocol and tool generation. The stable
 launcher dispatches to the active immutable bundle. `hello` reports host metadata
 without a mutation. Requests include the client's protocol, framework version,
-generation, and bundle digest. The current tool generation is 20. Hosts and clients
+generation, and bundle digest. The current tool generation is 21. Hosts and clients
 must run generation 20 or later. Every manager-protocol action except `hello`,
 including reads, negotiates the actual client generation. `ACTION=report` uses the
 standalone report command, and `ACTION=logs FOLLOW=yes` runs `journalctl` directly;

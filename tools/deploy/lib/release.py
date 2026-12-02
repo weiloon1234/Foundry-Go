@@ -221,7 +221,7 @@ def write_runtime_descriptor(host, entry, release_path):
                                  "work_dir": paths["data"]}, sort_keys=True) + "\n", mode=0o644)
 
 
-def unpack_archive(host, archive, destination, entry, checksum, *, expansion_budget=None, manifest_check=None, reviewed=False):
+def unpack_archive(host, archive, destination, entry, checksum, *, expansion_budget=None, manifest_check=None, reviewed=False, historical=None):
     """Inspect every header before writing; no links, devices or extraction API."""
     check_path(archive, "file")
     require(archive.stat().st_size <= MAX_ARCHIVE_BYTES and isinstance(checksum, str)
@@ -230,7 +230,9 @@ def unpack_archive(host, archive, destination, entry, checksum, *, expansion_bud
     if destination is not None:
         check_path(destination, "directory")
         require(not destination.exists(), "release_conflict", "Release staging path already exists.")
-    feature = entry.get("topology", {}).get("schema") == 2
+    if historical is not None:
+        require(reviewed and is_feature(entry), "invalid_rollback", "Historical archives require feature rollback review.")
+    feature = historical is not None or entry.get("topology", {}).get("schema") == 2
     if feature:
         from artifacts import ExpansionBudget
         expansion_budget = expansion_budget or ExpansionBudget()
@@ -257,6 +259,10 @@ def unpack_archive(host, archive, destination, entry, checksum, *, expansion_bud
                     require(feature or name in (".", "config", "public", "private-source-maps") or name.startswith(("public/", "private-source-maps/")), "unsafe_archive", "Unexpected release directory.")
                 members.append((item, name))
             manifest = validate_manifest(manifest, entry, reviewed=reviewed)
+            if historical is not None:
+                from contracts import canonical_digest
+                require(manifest["schema"] == 2 and (manifest["version"], canonical_digest(manifest)) == historical,
+                        "release_identity", "Uploaded manifest differs from the published rollback target.")
             actual = {name for item, name in members if item.isfile() and name != "manifest.json"}
             require(actual == set(manifest["files"]), "release_inventory", "Archive files differ from the manifest.")
             if feature:
@@ -1578,6 +1584,7 @@ def legacy_rollback_plan(host, project, profile, target, expected_current, opera
     contract_uuid(operation_id)
     with host.lock("host"), host.lock(profile["instance_id"]):
         registry, entry = host.require_identity(project, profile)
+        require(not is_feature(entry), "capability_unavailable", "The instance classification changed; review rollback again.")
         path = host.paths.instance_state(entry["name"]) / "rollback-plans" / (operation_id + ".json")
         if path.exists():
             from admission import read_owned
@@ -1615,6 +1622,7 @@ def rollback(host, project, profile, target, expected_current, operation_id, pla
     _, entry = host.require_identity(project, profile)
     with host.lock("host"), host.lock(entry["profile"]["instance_id"]):
         registry, entry = host.require_identity(project, profile)
+        require(not is_feature(entry), "capability_unavailable", "The instance classification changed; review rollback again.")
         state = host.load_state(entry)
         target_manifest = read_json(release_path(host, entry, target) / "manifest.json")
         validate_manifest(target_manifest, entry)

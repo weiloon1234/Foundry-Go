@@ -170,28 +170,40 @@ def shared_change(host, entry, request):
     return maintenance.run(host, entry, path, action, maintenance.arguments(action, request.get("maintenance", {})))
 
 
-def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=None):
+def pending_reconciliation(host, entry, *, allow_start):
+    """Observe under the deployment locks. Only reconcile submits a transition."""
+    import feature_lifecycle as lifecycle
+    if "deployment_selection" not in entry:
+        return
+    store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
+    if (store.durable / "configuration-hold.json").exists():
+        return
+    observed = live(host, entry)
+    if observed is None:
+        return  # Unavailable shared state never clears a hold.
+    if not allow_start and not observed["down"]:
+        return  # A drill/inspection/stop cannot restore workloads as a side effect.
+    saved = record(host, entry)
+    _, _, inventory, _ = lifecycle.load(host, entry)
+    expected = set(inventory.select(roles=tuple(stopped_roles(inventory.topology) & inventory.roles.keys()))) if observed["down"] else set()
+    actual = set(unit_selection_identities(inventory.profile.instance_id, saved["holds"])) & inventory.units.keys() if saved else set()
+    if not allow_start:
+        expected |= actual
+    if actual == expected:
+        return
+    return "down" if observed["down"] else "up"
+
+
+def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=None, claim_action=None):
     """Observe first; the owned executor rechecks before any marker or stop."""
     import feature_lifecycle as lifecycle
     with host.lock("host"), host.lock(profile["instance_id"]):
-        _, entry = host.require_identity(project, profile)
-        if "deployment_selection" not in entry:
+        registry, entry = host.require_identity(project, profile)
+        if claim_action and outer_operation_id:
+            import rollback_archive
+            rollback_archive.guard(host, entry, outer_operation_id, claim_action, registry=registry)
+        action = pending_reconciliation(host, entry, allow_start=allow_start)
+        if action is None:
             return
-        store = admission.AdmissionStore(host, profile["instance_id"])
-        if (store.durable / "configuration-hold.json").exists():
-            return
-        observed = live(host, entry)
-        if observed is None:
-            return  # Unavailable shared state never clears a hold.
-        if not allow_start and not observed["down"]:
-            return  # A drill/inspection/stop cannot restore workloads as a side effect.
-        saved = record(host, entry)
-        _, _, inventory, _ = lifecycle.load(host, entry)
-        expected = set(inventory.select(roles=tuple(stopped_roles(inventory.topology) & inventory.roles.keys()))) if observed["down"] else set()
-        actual = set(unit_selection_identities(inventory.profile.instance_id, saved["holds"])) & inventory.units.keys() if saved else set()
-        if not allow_start:
-            expected |= actual
-        if actual == expected:
-            return
-    lifecycle.request_operation(host, "down" if observed["down"] else "up", project, profile,
-        outer_operation_id=outer_operation_id, maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))
+    lifecycle.request_operation(host, action, project, profile,
+        outer_operation_id=outer_operation_id, claim_action=claim_action, maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))

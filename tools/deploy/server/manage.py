@@ -101,12 +101,33 @@ def execute(host, action, request):
         finally:
             del host.secrets
     if action == "sync":
-        registry = host.read_registry()
-        require(registry["host_id"] == profile["host"]["host_id"], "host_mismatch", "Host binding differs.")
-        entry = registry["instances"].get(profile["instance_id"])
-        require(entry is not None and entry["project_id"] == project["id"], "identity_mismatch", "Unknown project/instance UUID.")
-        return {"profile": entry["profile"], "topology": entry["topology"]}
+        with host.lock("host", capacity_transition=True), host.lock(profile["instance_id"]):
+            registry = host.read_registry()
+            require(registry["host_id"] == profile["host"]["host_id"], "host_mismatch", "Host binding differs.")
+            entry = registry["instances"].get(profile["instance_id"])
+            require(entry is not None and entry["project_id"] == project["id"], "identity_mismatch", "Unknown project/instance UUID.")
+            state = host.load_state(entry)
+            return {"profile": entry["profile"], "topology": entry["topology"], "is_feature": is_feature(entry),
+                    "current": release.current_version(host, entry), "previous": (state["previous"] or {}).get("version")}
     _, entry = host.require_identity(project, profile)
+    if action == "release-plan" and ("target" in request or "expected_current" in request):
+        from contracts import contract_digest
+        new_route = request["client"]["generation"] >= upgrades.ROLLBACK_ARCHIVE_GENERATION
+        has_archive = "archive" in request or "archive_sha256" in request
+        require(not has_archive or is_feature(entry), "invalid_request", "Standard rollback does not accept an archive.")
+        require(not has_archive or new_route, "client_too_old", "Upgrade the workstation tools for archive-backed rollback.")
+        if new_route and is_feature(entry):
+            require(release.valid_version(request.get("target")) and release.valid_version(request.get("expected_current"))
+                    and "secrets" not in request, "invalid_rollback",
+                    "Rollback needs exact target and expected current versions and accepts no private changes.")
+            if has_archive:
+                require(isinstance(request.get("archive"), str) and request["archive"] and "archive_sha256" in request,
+                        "invalid_request", "Supply both archive and archive_sha256 for historical rollback.")
+                contract_digest(request["archive_sha256"])
+            import feature_plan
+            return feature_plan.plan(host, project, profile, request.get("archive"), request.get("archive_sha256"),
+                                     request.get("operation_id"), target=request["target"], expected_current=request["expected_current"],
+                                     historical_review=True)
     if "copy" in request:
         operation_selection.units(entry, request["role"], request["copy"])
     changes = None
@@ -125,6 +146,8 @@ def execute(host, action, request):
             import feature_maintenance
             feature_maintenance.reconcile(host, project, profile,
                 outer_operation_id=request.get("operation_id"),
+                claim_action=("activate" if action == "release-plan" and "target" not in request else
+                              action if action in ("restart", "stop") else None),
                 allow_start=action in ("status", "restart", "config-set", "keys-rotate"))
             _, entry = host.require_identity(project, profile)
     if action == "release-plan":
@@ -133,9 +156,14 @@ def execute(host, action, request):
             return release.legacy_rollback_plan(host, project, profile, request["target"], request.get("expected_current"),
                                                 request.get("operation_id"))
         import feature_plan
-        return feature_plan.plan(host, project, profile, request.get("archive"), request.get("archive_sha256"),
-                                 request.get("operation_id"), changes, target=request.get("target"),
-                                 expected_current=request.get("expected_current"))
+        try:
+            return feature_plan.plan(host, project, profile, request.get("archive"), request.get("archive_sha256"),
+                                     request.get("operation_id"), changes, target=request.get("target"),
+                                     expected_current=request.get("expected_current"))
+        except DeployError as error:
+            if error.code == "rollback_payload_absent" and request["client"]["generation"] < upgrades.ROLLBACK_ARCHIVE_GENERATION:
+                raise DeployError(error.code, "Upgrade the workstation tools to supply the archive for this published rollback target.") from None
+            raise
     if is_feature(entry) and action in ("activate", "rollback", "restart", "stop", "down", "up"):
         feature_lifecycle.check_operation(action)
         arguments = {key: request[key] for key in ("archive", "archive_sha256", "plan_token", "role", "copy", "target", "expected_current") if key in request}

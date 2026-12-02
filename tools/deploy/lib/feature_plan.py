@@ -12,10 +12,11 @@ import operations
 import packages
 import runtime_config
 import release_publication
+import rollback_archive
 import services
 from contracts import unit_selection_names
 from contracts import (Deployment, DeployError, ReleaseDeclaration, RuntimeResolution, atomic_json,
-                       canonical_digest, contract_uuid, digest, read_json, require)
+                       canonical_digest, contract_uuid, digest, is_feature, read_json, require)
 from topology import parse_profile, parse_topology
 
 
@@ -88,11 +89,29 @@ def retained_release(host, entry, target):
     return manifest, declaration, path, roots, recorded["archive_sha256"]
 
 
-def plan(host, project, profile, archive, checksum, operation_id, configuration=None, *, target=None, expected_current=None):
+def plan(host, project, profile, archive, checksum, operation_id, configuration=None, *, target=None, expected_current=None,
+         historical_review=False):
     import release
     operation_id = contract_uuid(operation_id)
     with host.lock("host"), host.lock(profile["instance_id"]):
         registry, entry = host.require_identity(project, profile)
+        require(is_feature(entry), "capability_unavailable", "The instance classification changed; refresh the deployment profile.")
+        action = "rollback" if target is not None else "activate"
+        binding = rollback_archive.guard(host, entry, operation_id, action, registry=registry, target=target,
+                                         expected_current=expected_current, checksum=checksum)
+        if historical_review:
+            require(target is not None and not configuration and (archive is None) == (checksum is None),
+                    "invalid_rollback", "Rollback requires a target, current release and no private changes.")
+            replay = rollback_archive.lookup(host, registry, entry, project, operation_id, target, expected_current, binding,
+                                             upload=archive is not None)
+            if replay is not None:
+                return replay
+            require(release.valid_version(target) and release.valid_version(expected_current)
+                    and release.current_version(host, entry) == expected_current, "stale_current",
+                    "Review an explicit rollback target against the current release.")
+            import feature_maintenance
+            require(feature_maintenance.pending_reconciliation(host, entry, allow_start=True) is None,
+                    "maintenance_changed", "Run ACTION=status to reconcile maintenance, then review rollback again.")
         runtime_config.validate_configuration_inputs(host, entry, configuration, archive=archive, checksum=checksum)
         path = operations.directory(host, operation_id) / "release-plan.json"
         if path.exists():
@@ -119,8 +138,11 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
         if rollback:
             require(release.valid_version(target) and release.current_version(host, entry) == expected_current,
                     "stale_current", "Review an explicit rollback target against the current release.")
-            require(not configuration and archive is None and checksum is None,
+            require(not configuration and (historical_review or archive is None and checksum is None),
                     "invalid_rollback", "Rollback retains current credentials; private restoration is a separate operation.")
+            if archive is not None:
+                import rollback_import
+                rollback_import.restore(host, registry, entry, operation_id, target, expected_current, Path(archive), checksum)
             manifest, declaration, target_path, roots, checksum = retained_release(host, entry, target)
         else:
             request = {"operation_id": operation_id, "archive": str(archive), "archive_sha256": checksum}
@@ -245,6 +267,9 @@ def reviewed(host, registry, entry, request, *, pin=None):
             and public["plan_token"] == canonical_digest({k: v for k, v in public.items() if k != "plan_token"})
             and request["action"] == public["action"], "stale_plan", "Release request differs from its reviewed token.")
     if public["action"] == "rollback":
+        import release
+        require(release.current_version(host, entry) == public["expected_current"], "stale_current",
+                "The current release changed after rollback review.")
         require(request.get("target") == public["release"] and request.get("expected_current") == public["expected_current"],
                 "stale_plan", "Rollback selection differs from review.")
     else:
@@ -281,7 +306,11 @@ def reviewed(host, registry, entry, request, *, pin=None):
     inventory = services.UnitInventory(entry["name"], topology, profile,
         Deployment.parse(launch["deployment"]), RuntimeResolution.parse(launch["resolution"]))
     import release
-    target = release.verified_release(host, entry, value["manifest"], reviewed=True)
+    if public["action"] == "rollback" and rollback_archive.binding_at(host, path.parent) is not None:
+        manifest, _, target, roots, _ = retained_release(host, entry, public["release"])
+        rollback_archive.identity(manifest == value["manifest"] and roots == launch["artifact_roots"])
+    else:
+        target = release.verified_release(host, entry, value["manifest"], reviewed=True)
     env = runtime_config.effective_environment_path(host, entry, inventory.resolution, candidate=True)
     release.app(host, entry, target, "config:check", env_file=env)
     if public["restoring"]:
