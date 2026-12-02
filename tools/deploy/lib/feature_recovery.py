@@ -97,6 +97,8 @@ def prepare(host, registry, entry, journal, snapshot, archive, checksum, tools_d
         feature_maintenance.stopped_roles(topology)
         source_path = root / 'recovery-source.json'
         source_evidence = {'intent_sha256': canonical_digest(intent), 'snapshot': snapshot, 'manifest': manifest}
+        if not (root / 'request.json').exists() and not (root / 'recovery.json').exists():
+            admission.AdmissionStore(host, profile.instance_id).require_launch_slot(entry)
         if source_path.exists():
             require(admission.read_owned(host, source_path, lambda v: v) == source_evidence,
                     'recovery_conflict', 'Recovery source evidence changed.')

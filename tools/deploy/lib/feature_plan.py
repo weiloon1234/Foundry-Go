@@ -59,7 +59,15 @@ def retained_release(host, entry, target):
             admission.protected_path(host, tree, "directory")
             artifacts.verify_tree(tree, payload.members, uid=artifacts.publication_uid(host))
         except (DeployError, OSError):
-            raise DeployError("rollback_artifacts_required", "Target artifact tree is missing or differs from its published inventory; upload the original release archive for reviewed reactivation.") from None
+            try:
+                tree.lstat()
+            except FileNotFoundError:
+                detail = "Target artifact tree is absent. Upload the original release archive for reviewed reactivation."
+            except OSError:
+                detail = "Target artifact tree cannot be inspected. Have the administrator check access before retrying."
+            else:
+                detail = "The existing target artifact tree failed verification. Have the administrator restore the verified published tree before retrying."
+            raise DeployError("rollback_artifacts_required", detail) from None
         roots[reference.artifact] = [lifecycle.absolute(host, tree), reference.sha256]
     return manifest, declaration, path, roots, recorded["archive_sha256"]
 
@@ -80,8 +88,10 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                     and digest(Path(archive)) == checksum)
             require(same and not configuration, "operation_identity", "Use a fresh operation UUID for a changed review.")
             return public
-        lifecycle.compact_history(host, entry, {operation_id})
+        lifecycle.compact_history(host, entry, {operation_id}, input_paths=runtime_config.request_files(configuration or {}, archive))
         lifecycle.refuse_replayed_operation(host, entry, operation_id)
+        store = admission.AdmissionStore(host, profile["instance_id"])
+        store.require_launch_slot(entry)
         state = host.load_state(entry)
         release.require_idle(state)
         admission.AdmissionStore(host, profile["instance_id"]).require_cleanup_clear()

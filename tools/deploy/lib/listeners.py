@@ -419,7 +419,6 @@ def _feature_history(host, registry=None):
         require(identity == entry["profile"]["instance_id"], "network_inventory", "Invalid host instance inventory.")
         store = admission.AdmissionStore(host, identity)
         launches = store.runtime_resolutions(entry).launches
-        store.require_resolution_capacity(len(launches))
         for identifier in launches:
             inventory = _feature_inventory(host, entry, identifier, missing=True)
             if inventory is not None:

@@ -58,13 +58,19 @@ def live(host, entry):
     return maintenance.status(host, entry, release.release_path(host, entry, version)) if version else None
 
 
+def affected_units(host, entry, inventory):
+    stopped = set(inventory.select(roles=tuple(stopped_roles(inventory.topology) & inventory.roles.keys())))
+    saved = record(host, entry)
+    if saved:
+        stopped.update(set(unit_selection_identities(inventory.profile.instance_id, saved["holds"])) & inventory.units.keys())
+    return stopped
+
+
 def candidate(host, entry, state, request):
     import feature_lifecycle as lifecycle
     import release
     _, _, previous, launch = lifecycle.load(host, entry)
-    stopped = set(previous.select(roles=tuple(stopped_roles(previous.topology) & previous.roles.keys())))
-    saved = record(host, entry)
-    affected = stopped | (set(unit_selection_identities(previous.profile.instance_id, saved["holds"])) & previous.units.keys() if saved else set())
+    affected = affected_units(host, entry, previous)
     if not affected:
         return previous, launch, affected
     declaration = release.runtime_declaration(launch["declaration"])
@@ -164,7 +170,7 @@ def shared_change(host, entry, request):
     return maintenance.run(host, entry, path, action, maintenance.arguments(action, request.get("maintenance", {})))
 
 
-def reconcile(host, project, profile, *, allow_start=True):
+def reconcile(host, project, profile, *, allow_start=True, input_paths=()):
     """Observe first; the owned executor rechecks before any marker or stop."""
     import feature_lifecycle as lifecycle
     with host.lock("host"), host.lock(profile["instance_id"]):
@@ -188,4 +194,4 @@ def reconcile(host, project, profile, *, allow_start=True):
         if actual == expected:
             return
     lifecycle.request_operation(host, "down" if observed["down"] else "up", project, profile,
-        maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))
+        input_paths=input_paths, maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))

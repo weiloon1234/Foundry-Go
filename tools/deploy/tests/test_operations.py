@@ -45,6 +45,24 @@ class OperationTests(unittest.TestCase):
         self.registry = {"instances": {INSTANCE: self.entry}}
         self.state = {"status": "deploying", "history": [], "last_attempt": attempt(), "current": None, "previous": None}
 
+    def test_original_waiter_recovers_aged_out_outcome_and_error(self):
+        owner = {"bundle_sha256": DIGEST}
+        from types import SimpleNamespace
+        with patch.object(self.host, "read_registry", return_value=self.registry), patch.object(self.host, "run", return_value=SimpleNamespace(returncode=0)):
+            with self.assertRaises(c.DeployError) as missing:
+                operations.launch(self.host, self.request, owner)
+            self.assertEqual("operation_identity", missing.exception.code)
+            release._save_operation(self.host, self.entry, attempt("succeeded", operation=OPERATION))
+            self.assertEqual("succeeded", operations.launch(self.host, self.request, owner)["outcome"])
+            root = admission.protected_directory(self.host, operations.directory(self.host, OPERATION), 0o700)
+            c.atomic_json(root / "owner.json", {**owner, "instance_id": str(uuid.uuid4())})
+            c.atomic_json(root / "result.json", {"error": {"code": "other_instance", "detail": "different request"}})
+            self.assertEqual("succeeded", operations.launch(self.host, self.request, owner)["outcome"])
+            release._save_operation(self.host, self.entry, {**attempt("failed", operation=OPERATION), "error": "fixture_failure"})
+            with self.assertRaises(c.DeployError) as failed:
+                operations.launch(self.host, self.request, owner)
+            self.assertEqual("fixture_failure", failed.exception.code)
+
     def context(self):
         transition = lifecycle.transition_request(self.entry, self.inventory, OPERATION)
         operations.bind_transition(self.host, self.entry, self.inventory, transition)
@@ -228,6 +246,7 @@ class OperationTests(unittest.TestCase):
         root = operations.directory(self.host, OPERATION)
         def prepare(*args):
             admission.protected_directory(self.host, root, 0o700)
+            c.atomic_json(root / "owner.json", self.pin)
             return self.pin
         def run(argv, **kwargs):
             self.assertEqual(argv[0], "systemd-run")
@@ -408,6 +427,12 @@ class HistoryTriggerTests(unittest.TestCase):
             refuse()
         self.assertEqual("operation_identity", raised.exception.code)
         self.assertIn("use a new operation UUID", raised.exception.detail)
-        admission.protected_directory(self.host, operations.directory(self.host, operation), 0o700)
+        trail = admission.protected_directory(self.host, operations.directory(self.host, operation), 0o700)
+        c.atomic_json(trail / "result.json", {"ok": True})
+        with self.assertRaises(c.DeployError) as raised:
+            refuse()
+        self.assertEqual("operation_identity", raised.exception.code)
+        self.assertFalse((trail / "request.json").exists())
+        c.atomic_json(trail / "request.json", {"operation_id": operation, "profile": self.entry["profile"]})
         refuse()
         self.assertIsNone(lifecycle.refuse_replayed_operation(self.host, self.entry, str(uuid.UUID(int=10_002, version=4))))

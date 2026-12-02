@@ -1256,6 +1256,18 @@ def operation_record_exists(host, entry, operation_id):
     return _operation_path(host, entry, operation_id).exists()
 
 
+def operation_outcome(host, entry, operation_id):
+    """Permanent terminal evidence when the original systemd waiter outlives its trail."""
+    from contracts import validate_attempt
+    try:
+        attempt = validate_attempt(read_json(_operation_path(host, entry, operation_id)))
+    except FileNotFoundError:
+        raise DeployError("operation_identity", "No receipt or permanent outcome remains for this operation UUID.") from None
+    require(attempt.get("operation_id") == operation_id and attempt["finished_at"] is not None,
+            "operation_identity", "The permanent record has no matching terminal outcome.")
+    return attempt
+
+
 def _save_operation(host, entry, attempt):
     path = _operation_path(host, entry, attempt["operation_id"])
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

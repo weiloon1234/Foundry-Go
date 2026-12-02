@@ -41,6 +41,7 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         with self.assertRaises(c.DeployError) as error:
             feature_plan.retained_release(self.host, entry, self.version)
         self.assertEqual("rollback_artifacts_required", error.exception.code)
+        self.assertIn("Upload the original release archive", error.exception.detail)
 
     def test_rollback_derives_release_carried_bundle_roots_and_rechecks_members(self):
         entry, roots = self.reviewed_roots("bundle")
@@ -52,6 +53,7 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         with self.assertRaises(c.DeployError) as error:
             feature_plan.retained_release(self.host, entry, self.version)
         self.assertEqual("rollback_artifacts_required", error.exception.code)
+        self.assertIn("restore the verified published tree", error.exception.detail)
 
     def test_rollback_derives_executable_tarball_roots(self):
         self.assertEqual({"relay"}, self.reviewed_roots("tar-executable")[1].keys())
@@ -80,10 +82,12 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         target_id = prior["candidate_resolution"]
         admission.remove_tree(operations.directory(self.host, prior["operation_id"]))
         (self.config / "service-secret-intents" / (prior["private_intent_id"] + ".json")).unlink()
-        seeded = set(seed_launches(self.host, self.entry, 255))
+        with patch.object(admission, "MAX_RUNTIME_RESOLUTIONS", 257):  # pre-upgrade physical inventory
+            seeded = set(seed_launches(self.host, self.entry, 255))
         self.assertEqual(257, len(self.store.runtime_resolutions(self.entry).launches))
         with self.assertRaises(c.DeployError) as error:
-            listeners._feature_history(self.host)
+            self.store.require_launch_slot(self.entry)
+        self.assertEqual(257, len(listeners._feature_history(self.host)[1]))
         self.assertEqual("network_inventory", error.exception.code)
         for text in ("257 runtime resolutions", "bound 256", "selected", "site"):
             self.assertIn(text, error.exception.detail)
@@ -173,11 +177,9 @@ class RuntimeHistoryTests(FeatureWiringFixture):
                     self.assertTrue((self.config / ("revision-" + staged[0] + ".env")).is_file())
         import release
         with patch.object(self.host, "lock", lock), patch.object(runtime_config, "stage_configuration_revision", stage), \
-                patch.object(lifecycle, "compact_history", wraps=lifecycle.compact_history) as passes, \
                 patch.object(release.backup, "archive_keys"):
             self.request("config-set", secrets={"configuration": {"APP__TEST__TOKEN": "new-name"}}, confirm=True)
         self.assertEqual(1, len(submitted))
-        self.assertEqual(tuple(staged), passes.call_args_list[0].kwargs["configuration_intent_ids"])
 
     def test_each_reference_keeps_only_its_own_intent_or_resolution(self):
         self.deploy()
@@ -245,7 +247,7 @@ class RuntimeHistoryTests(FeatureWiringFixture):
                          *(self.host.paths.instance_config("other") / name / (garbage + ".json") for name in admission.INTENT_DIRECTORIES)]
         for path in foreign_paths:
             c.atomic_json(path, {"resolution_id": unused})
-        self.compact({**self.entry, "recovered_from": {"operation_id": restore_op}}, configuration_intent_ids=(in_flight,))
+        self.compact({**self.entry, "recovered_from": {"operation_id": restore_op}}, input_paths=(self.config / ("revision-" + in_flight + ".env"),))
         self.assertEqual({selected, previous, current_origin, previous_origin, pinned, old, candidate, plan, recovery, recovered_from},
                          self.store.runtime_resolutions(self.entry).launches.keys())
         for identifier in (in_flight, by_request, by_plan, private, garbage):
@@ -370,7 +372,7 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         self.assertEqual("", stderr.getvalue())
         self.assertEqual("pass_limit", self.store.history_reason())
         self.assertEqual(8, usage()["configuration_intents"]["reclaimable"])
-        self.assertEqual(set(seeds), set(seeds) & self.store.runtime_resolutions(self.entry).launches.keys())
+        self.assertEqual(8, len(set(seeds) & self.store.runtime_resolutions(self.entry).launches.keys()))
         with patch.object(admission, "MAX_PRIVATE_INTENTS", 8):
             with self.assertRaises(c.DeployError) as error:
                 self.store.require_intent_capacity(directory, "configuration_reconciliation")
@@ -378,11 +380,11 @@ class RuntimeHistoryTests(FeatureWiringFixture):
                 self.assertIn(text, error.exception.detail)
         ticks = iter([0, 1])
         self.store.compact_history(self.entry, (), fold=self.fail, clock=lambda: next(ticks, 16))
-        self.assertEqual(7, usage()["configuration_intents"]["reclaimable"])
-        self.assertEqual(40, usage()["runtime_resolutions"]["reclaimable"])
+        self.assertEqual(8, usage()["configuration_intents"]["reclaimable"])
+        self.assertEqual(8, usage()["runtime_resolutions"]["reclaimable"])
         self.compact()
         self.assertEqual(0, usage()["configuration_intents"]["reclaimable"])
-        self.assertEqual(15, usage()["runtime_resolutions"]["reclaimable"])
+        self.assertEqual(0, usage()["runtime_resolutions"]["reclaimable"])
 
     def test_cached_review_and_request_refuse_foreign_trail(self):
         self.bootstrap()
@@ -432,3 +434,227 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         self.assertEqual("filesystem_error", self.store.history_reason())
         self.assertEqual({ids[0]}, set(ids) & self.store.runtime_resolutions(self.entry).launches.keys())
         self.assertEqual({ids[1]}, {p.stem for p in directory.iterdir()})
+
+    def test_configuration_and_review_keep_supplied_files_through_staging(self):
+        import release
+        self.deploy()
+        spare, = seed_launches(self.host, self.entry, 1)
+        source = self.config / "runtime" / spare / "http" / "app.env"
+        expected = runtime_config._read_value_file(self.host, self.entry, str(source))
+        key = "APP__TEST__TOKEN_FILE"
+        # This request must first reconcile a shared maintenance change. Its implicit
+        # operation runs a history pass before the config request takes its locks.
+        self.host.maintenance_down = True
+        with patch.object(release.backup, "archive_keys"):
+            self.request("config-set", secrets={"configuration": {key: str(source)}}, confirm=True)
+        self.entry = self.host.require_identity(self.project, self.profile)[1]
+        staged = runtime_config.validate_runtime_environment(self.host, self.entry)[key]
+        self.assertEqual(expected, runtime_config._read_value_file(self.host, self.entry, staged))
+
+        self.build_archive(secrets=True, independent=True, version="20261115T000000Z-abcdef12")
+        revision = str(uuid.uuid4())
+        old = self.config / ("revision-" + revision + ".env")
+        self.host.owned_write(old, "revision-as-input\n", 0o640)
+        c.atomic_json(self.config / "configuration-intents" / (revision + ".json"), {})
+        result = self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
+                              operation_id=str(uuid.uuid4()), secrets={"configuration": {"FOUNDRY_SERVICE_SECRET__RELAY_TOKEN_FILE": str(old)}})
+        self.assertTrue(result["ok"])
+        intent = c.read_json(self.config / "service-secret-intents" / (result["private_intent_id"] + ".json"))
+        self.assertEqual("revision-as-input", runtime_config._read_value_file(self.host, self.entry, intent["paths"]["relay-token"]))
+        self.compact()
+        self.assertFalse(old.exists())
+
+    def test_reference_inspection_error_preserves_both_families_and_confirmation(self):
+        import errno
+        self.deploy()
+        review = self.review()
+        trail = operations.directory(self.host, review["operation_id"])
+        garbage, = seed_launches(self.host, self.entry, 1)
+        spare = self.config / "configuration-intents" / (str(uuid.uuid4()) + ".json")
+        c.atomic_json(spare, {})
+        generation = next((self.store.durable / "generations").iterdir())
+        retained = self.store.durable / "retained" / (garbage + ".json")
+        c.atomic_json(retained, {"roles": {}})
+        unit = self.host.paths.p("/etc/systemd/system/" + self.inventory.units[self.inventory.identity("http")])
+        for target in (trail, unit, generation, retained, spare, self.opt / "runtime" / garbage / "launch.json"):
+            with self.subTest(target=target.name):
+                original = os.lstat
+                failed = []
+                def inspect(path, *args, **kwargs):
+                    if path == target and not failed:
+                        failed.append(path)
+                        raise OSError(errno.EIO, "injected inspection failure")
+                    return original(path, *args, **kwargs)
+                with patch.object(os, "lstat", inspect):
+                    self.compact()
+                self.assertEqual([target], failed)
+                self.assertIsNotNone(self.store.history_reason())
+                self.assertTrue(spare.exists() and (self.opt / "runtime" / garbage / "launch.json").exists())
+                self.assertTrue((self.config / "service-secret-intents" / (review["private_intent_id"] + ".json")).is_file())
+        self.assertTrue(self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive),
+                                     operation_id=review["operation_id"], plan_token=review["plan_token"])["ok"])
+
+    def test_failed_installs_keep_the_generations_named_by_actual_units(self):
+        import services
+        import release
+        self.deploy()
+        installed = services.installed_generations(self.host, self.entry)
+        original = self.inventory.resolution.id
+        with patch.object(lifecycle, "install_units", side_effect=c.DeployError("injected", "installation interrupted")), patch.object(release.backup, "archive_keys"):
+            for value in ("first", "second"):
+                with self.assertRaises(c.DeployError):
+                    self.request("config-set", secrets={"configuration": {"APP__TEST__TOKEN": value}}, confirm=True)
+        self.entry = self.host.require_identity(self.project, self.profile)[1]
+        _, current, _, _ = lifecycle.load(self.host, self.entry)
+        self.assertNotIn(original, (current.selected_resolution_id, current.previous_resolution_id))
+        # Isolate installed text from independent reasons that normally retain R0.
+        for trail in operations.root(self.host).iterdir():
+            admission.remove_tree(trail)
+        listeners.feature_site(self.host, self.entry).unlink()
+        with patch.object(services, "installed_generations", return_value={}):
+            self.assertNotIn(original, self.store.resolutions(self.entry, ()).kept)
+        self.compact()
+        self.assertIsNone(self.store.history_reason())
+        self.assertEqual(installed, services.installed_generations(self.host, self.entry))
+        self.assertEqual(len(self.inventory.units) + 2, len(installed))
+        for ref in installed.values():
+            self.assertEqual(original, ref.resolution)
+            self.assertEqual(original, c.read_json(self.store.durable / "generations" / ref.filename)["resolution_id"])
+            self.assertTrue((self.opt / "runtime" / original / "launch.json").is_file())
+            self.assertTrue((self.config / "runtime" / original).is_dir())
+
+    def test_retired_copy_on_disk_pins_its_own_launch_and_unreadable_hooks_keep_all(self):
+        from dataclasses import replace
+        import services
+        self.deploy()
+        retained, spare = seed_launches(self.host, self.entry, 2)
+        directory = self.host.paths.p("/etc/systemd/system")
+        source_name = self.inventory.units[self.inventory.identity("relay")]
+        source = services.installed_generations(self.host, self.entry)[source_name]
+        stale = replace(source, resolution=retained, unit=replace(source.unit, ordinal=2))
+        text = (directory / source_name).read_text()
+        for hook in ("admit", "prepare", "dispatch", "running", "cleanup"):
+            text = text.replace(source.command(hook), stale.command(hook))
+        stale_file = directory / source_name.replace("@1.service", "@2.service")
+        self.assertNotEqual(source_name, stale_file.name)
+        stale_file.write_text(text.replace(stale.command("cleanup"), source.command("cleanup")))
+        self.compact()
+        self.assertIsNotNone(self.store.history_reason())
+        self.assertTrue((self.opt / "runtime" / spare / "launch.json").exists())
+        stale_file.write_text(text)
+        self.compact()
+        self.assertIsNone(self.store.history_reason())
+        self.assertIn(retained, self.store.runtime_resolutions(self.entry).launches)
+        self.assertNotIn(spare, self.store.runtime_resolutions(self.entry).launches)
+
+    def test_interrupted_configuration_staging_sweeps_its_unpublished_revision(self):
+        self.deploy()
+        write = self.host.owned_write
+        def interrupt(path, *args, **kwargs):
+            if path.parent == self.config / "configuration-intents":
+                raise OSError("interrupted before intent publication")
+            return write(path, *args, **kwargs)
+        with patch.object(self.host, "owned_write", side_effect=interrupt), self.assertRaises(OSError):
+            self.request("config-set", secrets={"configuration": {"APP__TEST__TOKEN": "new"}}, confirm=True)
+        orphan, = [p for p in self.config.glob("revision-*.env")
+                   if not (self.config / "configuration-intents" / (p.stem.removeprefix("revision-") + ".json")).exists()]
+        self.compact()
+        self.assertFalse(orphan.exists())
+
+    def test_retained_finished_deploy_protects_its_review_and_transition(self):
+        self.deploy()
+        op = self.selection.admission.operation_id
+        self.request("restart", operation_id=str(uuid.uuid4()))
+        self.entry = self.host.require_identity(self.project, self.profile)[1]
+        self.assertNotEqual(op, self.host.load_state(self.entry)["last_attempt"]["operation_id"])
+        pins = admission.history_pins(self.entry, self.host.load_state(self.entry), ())
+        self.assertFalse(self.store.history(self.entry, pins).operations[op].pinned)
+        root = operations.directory(self.host, op)
+        plan = c.read_json(root / "release-plan.json")["public"]
+        spare, = seed_launches(self.host, self.entry, 1)
+        transition = c.read_json(root / "transition.json")
+        transition["transition"]["old_resolution_id"] = spare
+        c.atomic_json(root / "transition.json", transition)
+        self.compact()
+        self.assertTrue((self.config / "service-secret-intents" / (plan["private_intent_id"] + ".json")).exists())
+        self.assertIn(spare, self.store.runtime_resolutions(self.entry).launches)
+
+    def test_orphan_revision_crash_prefix_and_legacy_inventory_ceiling(self):
+        self.deploy()
+        root = operations.root(self.host)
+        for i in range(4100):
+            (root / ("unrelated-" + str(i))).touch()
+        gens = self.store.durable / "generations"
+        for i in range(4100):
+            (gens / ("unrelated-" + str(i))).touch()
+        spare, = seed_launches(self.host, self.entry, 1)
+        orphan = self.config / ("revision-" + str(uuid.uuid4()) + ".env")
+        self.host.owned_write(orphan, "unreferenced", 0o640)
+        with patch.object(admission, "REFERENCE_CEILING", 4000):
+            self.compact()
+        self.assertEqual("inventory_incomplete", self.store.history_reason())
+        with self.assertRaises(c.DeployError) as refused:
+            self.store.require_resolution_capacity(admission.MAX_RUNTIME_RESOLUTIONS)
+        self.assertIn("safety ceiling", refused.exception.detail)
+        self.assertTrue(orphan.is_file())
+        self.compact(input_paths=(orphan,))
+        self.assertIsNone(self.store.history_reason())
+        self.assertNotIn(spare, self.store.runtime_resolutions(self.entry).launches)
+        self.assertTrue(orphan.is_file())
+        self.compact()
+        self.assertFalse(orphan.exists())
+
+    def test_fullest_family_frees_executor_slot_and_overfull_cleanup_still_closes(self):
+        self.deploy()
+        extra = seed_launches(self.host, self.entry, 2)
+        intents = self.config / "configuration-intents"
+        for _ in range(2):
+            c.atomic_json(intents / (str(uuid.uuid4()) + ".json"), {})
+        order = []
+        remove_intent, remove_resolution = admission.AdmissionStore._remove_intent, admission.AdmissionStore._remove_resolution
+        def intent(store, item):
+            order.append("intent")
+            return remove_intent(store, item)
+        def resolution(store, *args):
+            order.append("resolution")
+            return remove_resolution(store, *args)
+        op = str(uuid.uuid4())
+        def interrupt(*args):
+            # The installation fails on a host that now exceeds the writer bound.
+            # ExecStopPost still has to withdraw, stop and prove closure.
+            admission.MAX_RUNTIME_RESOLUTIONS = 1
+            raise c.DeployError("injected_install", "Installation interrupted.")
+        with patch.object(admission, "MAX_RUNTIME_RESOLUTIONS", 3), patch.object(admission, "MAX_REMOVALS_PER_PASS", 1), \
+                patch.object(admission.AdmissionStore, "_remove_intent", intent), \
+                patch.object(admission.AdmissionStore, "_remove_resolution", resolution), \
+                patch.object(lifecycle, "install_units", interrupt):
+            with self.assertRaises(c.DeployError) as failed:
+                self.request("restart", role="relay", operation_id=op)
+            self.assertEqual("injected_install", failed.exception.code)
+            self.assertEqual(["resolution", "intent"], order)
+            self.assertEqual(1, len(set(extra) & self.store.runtime_resolutions(self.entry).launches.keys()))
+            self.assertEqual(3, len(listeners._feature_history(self.host)[1]))
+            self.assertTrue((operations.directory(self.host, op) / "cleanup-closure.json").is_file())
+            self.assertIn(self.store.cleanup_records()[op]["status"], ("closed", "complete"))
+            other = str(uuid.uuid4())
+            other_entry = {**self.entry, "name": "other-production", "profile": {**self.profile, "instance_id": other}}
+            registry = {"instances": {other: other_entry, self.profile["instance_id"]: self.entry}}
+            admission.AdmissionStore(self.host, other).require_launch_slot(other_entry)
+            with patch.object(admission, "MAX_ENTRIES", 1):
+                self.assertEqual(3, len(listeners._feature_history(self.host, registry)[1]))
+
+    def test_no_slot_refuses_with_manager_reason_before_changing_selection(self):
+        self.deploy()
+        extra, = seed_launches(self.host, self.entry, 1)
+        before = self.store._selection()[0]
+        environment = self.config / "runtime" / extra
+        original = environment.with_name("blocked")
+        environment.rename(original)
+        environment.symlink_to(original)
+        with patch.object(admission, "MAX_RUNTIME_RESOLUTIONS", 2):
+            with self.assertRaises(c.DeployError) as refused:
+                self.request("restart", role="relay", operation_id=str(uuid.uuid4()))
+            self.assertEqual("network_inventory", refused.exception.code)
+            self.assertIn(admission.HISTORY_REASONS["evidence_refused"], refused.exception.detail)
+            self.assertEqual(before, self.store._selection()[0])
+            self.store.require_cleanup_clear()

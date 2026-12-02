@@ -122,67 +122,55 @@ start stay until a boot. A host boot empties `/run` and starts every count at ze
 The bounds are 64 receipts per unit, 32 views per unit and resolution, and 128
 validation permits per instance. Validation permits of finished operations, and permits
 whose operation journal is gone, are removed when the next permit is issued. At most 1024
-operation journals and 1024 cleanup owners exist at one time: every operation that
-starts on the host uses one of each, whether it succeeds or is refused after it starts.
-A request refused at review, before the operation starts, uses none.
+operation journals and 1024 cleanup owners are admitted per instance. Preparation reserves a
+cleanup owner. An operation that reaches its durable attempt also gets a journal. A request
+refused during release review uses neither.
 
-The history of an instance is cleaned by the request that follows it. A review, a
-deploy, a rollback, a restart, a stop, a maintenance change or a configuration change
-first removes every operation older than the newest 50 finished ones of the instance, the
-same window as the 50 attempts of `ACTION=status`. An operation is kept whatever its age
-when it is the selected operation, the last attempt, the operation being requested, the
-operation a recovery came from, or when its journal is not finished, its cleanup owner is
-not `complete`, or either file cannot be read. For each operation removed the pass takes
-its operation pin under `/run/foundry/runtime-pins/operations/`, its trail under
-`/var/lib/foundry/feature-operations/`, its staging under `/opt/foundry/<instance>/operations/`,
-then its cleanup owner and its journal; the record that names the operation goes last,
-so an interrupted pass is finished by the next one. Trails that belong to no journal (a
-review that never executed) keep the newest 50 as well. The trail directory is shared by
-every instance on the host; the pass removes a trail only when its own records prove it
-belongs to this instance through `owner.json`, `request.json`, `release-plan.json` or a
-staging directory here. If a shared trail or its prepared release manifest names another instance,
-its pin and trail stay with that instance. A pin without a trail stays until reboot. For a review
-without a journal or owner, cleanup removes the staged release first and its trail last.
+New reviews and operation requests run history cleanup under the host lock. A cached release review
+returns its existing plan before running its own pass. The pass keeps the newest 50 finished operations, the
+selected operation, the last attempt, the requested and recovered-from operations, unfinished
+operations, unresolved cleanup owners and unreadable records. It also keeps the newest 50
+attributable review-only trails and any pinned review.
 
-The same pass then cleans private intents and runtime resolutions:
+Cleanup moves a retiring trail out of the shared namespace into the instance's removal directory
+before recursively removing anything. Later passes find interrupted work there. A foreign trail
+and its operation pins stay with their instance. A shared operation pin without ownership evidence
+stays until reboot. The cleanup owner and journal are removed after the operation's trees.
 
-- A service-secret or configuration intent stays while a pinned operation or retained review trail
-  references it. A configuration request holds the host lock from staging until its request and cleanup
-  reservation are durable. Cleanup removes a configuration intent's private revision file before its JSON.
-  Each directory has a physical bound of 128. Staging at that bound refuses with
-  `service_secret_intents` or `configuration_reconciliation`.
-- The selected and previous resolutions stay, along with unit origins from both selections,
-  resolutions named by live or otherwise retained unit pins, pinned operations, kept reviews and the
-  recovery operation. An exact renderer of the installed HTTP site also stays. If none of those
-  launches renders the site, cleanup keeps the newest matching launch, breaking timestamp ties by ID.
-  Each launch still on disk reserves its listeners. More than 256 launches in an instance refuses
-  network inventory with `network_inventory`.
-- Cleanup removes a retired resolution's generation records, retained-unit record and private environment,
-  then moves its launch directory out of the listener inventory before removing the tree. Later requests
-  finish interrupted removals and clean abandoned launch directories and orphan environments.
+- Both intent directories retain references from every surviving attributable trail. A request protects
+  its input files through staging. Configuration staging and publication of the request and cleanup
+  reservation hold the same host lock. Cleanup removes a private revision before its intent JSON
+  and sweeps unreferenced revision files left by interrupted staging. Each intent directory has a
+  physical bound of 128, with refusal codes `service_secret_intents` and `configuration_reconciliation`.
+- The selected and previous resolutions, their unit origins, retained unit pins, surviving trails
+  and the recovery operation retain their resolutions. Installed workload, boot and opener units
+  retain their exact generations and launches. Cleanup also keeps an exact renderer of the on-disk
+  site, preferring a kept launch, then the newest match with ID as tiebreaker.
+- At 256 physical launches a new launch refuses with `network_inventory`. Existing launches still
+  reserve listeners during withdrawal, closure and reconciliation. Cleanup removes an obsolete
+  resolution's generations, retained record and private environment before retiring its launch tree.
 
-All families share a 15-second deadline for starting removals. Across all families, a request removes
-at most 32 items and attempts at most 64, oldest candidates first within each family. An obstructed
-item stays available for retry and other candidates can still be removed. An ordinary capped pass is quiet. A failed pass
-reports its most serious reason on manager stderr. If all 64 examined items repeatedly fail, later items
-must wait until an obstruction is resolved. Before removing journals the pass records
-their release evidence in selection history. A failed evidence write stops the pass before removal.
+The fullest family relative to its bound is served first. For intents, the fuller of the two
+directories sets the priority. Review-only trails use the trail inventory ceiling for this
+comparison. Ties go to operations, review trails, intents and resolutions in that order.
+Each family can attempt up to 32 removals.
+Cheap obstruction checks leave the removal budget available for later candidates. All families
+share a 15-second deadline. Incomplete reference evidence preserves private history for a later
+request. A host-wide trail listing or instance generation listing above 262,144 entries counts
+as incomplete. A failed pass reports its most serious reason on manager stderr. Before removing an
+operation journal the pass records its release evidence in selection history.
 
 More than 1024 operation journals or cleanup owners refuses with `admission_journal` or
 `operation_cleanup`. Bound refusals give the count, what request-side cleanup keeps, and the last
 reason when the process issuing the refusal recorded one.
 
-An operation UUID resumed after its records were cleaned is refused with
-`operation_identity` and the message to use a new operation UUID: the permanent outcome
-record of the operation in the private instance directory exists while its trail is
-gone, so the request is not a new one and cannot be answered from the trail.
+A completed operation can replay from an intact request and result pair. Once retired, its
+permanent private outcome prevents reuse of its UUID and can answer its original waiting caller.
+An executor failure before the attempt began leaves no permanent outcome, so its UUID can be
+reused after the trail and cleanup owner age out.
 
-A deploy, rollback, restart, stop, configuration change or recovery activation checks
-these bounds before it stops anything; a stop starts nothing, so no unit bound can
-refuse it. When a unit holds its bound in receipts or views of executors
-that cannot be proven gone, the operation is refused with `admission_retained` or
-`service_preparation_retained`, names the unit and the bound, and leaves the site
-running. A receipt or pin that matches its file name but cannot be read, or that names
+A start that exceeds its receipt or view bound refuses with `admission_retained` or
+`service_preparation_retained` and identifies the unit and bound. A receipt or pin that matches its file name but cannot be read, or that names
 another unit, is never removed; it refuses the start with `admission_journal` and stays
 until a host boot clears it. Reboot the host to clear a bound held by entries that cannot
 be proven gone. A start refused at its own admission shows only its code in the unit's
@@ -193,7 +181,7 @@ feature instance: per unit the receipts and views, and per instance the permits,
 operations, cleanup owners, `service_secret_intents`, `configuration_intents` and
 `runtime_resolutions`, each as `used`, `reclaimable` and `bound`. For each block, `used`
 counts entries that cleanup keeps and `reclaimable` counts entries eligible for removal.
-A request can leave eligible items for later requests when it reaches its shared budget.
+A request can leave eligible items for later requests when it reaches a removal cap or the deadline.
 A `used` count near the bound means the retained entries account for most of the capacity. A report run as root adds
 the same block and the problem `admission_use_high` when a `used` count reaches three
 quarters of its bound. An unprivileged report cannot read the private admission files

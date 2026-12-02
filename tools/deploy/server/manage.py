@@ -104,11 +104,20 @@ def execute(host, action, request):
     _, entry = host.require_identity(project, profile)
     if "copy" in request:
         operation_selection.units(entry, request["role"], request["copy"])
+    changes = None
+    if action == "config-set" or (action == "release-plan" and is_feature(entry)):
+        private = request.get("secrets", {})
+        require(isinstance(private, dict) and set(private) <= {"configuration"}
+                and not ("values" in request and "configuration" in private),
+                "invalid_secrets", "Supply one private configuration change set.")
+        changes = private.get("configuration", request.get("values"))
     import feature_lifecycle
     if is_feature(entry):
         if action not in ("down", "up", "activate", "rollback", "reconcile", "migrate-status"):
             import feature_maintenance
+            import runtime_config
             feature_maintenance.reconcile(host, project, profile,
+                input_paths=runtime_config.request_files(changes, request.get("archive")),
                 allow_start=action in ("status", "restart", "config-set", "keys-rotate"))
             _, entry = host.require_identity(project, profile)
     if action == "release-plan":
@@ -117,10 +126,8 @@ def execute(host, action, request):
             return release.legacy_rollback_plan(host, project, profile, request["target"], request.get("expected_current"),
                                                 request.get("operation_id"))
         import feature_plan
-        private = request.get("secrets", {})
-        require(isinstance(private, dict) and set(private) <= {"configuration"}, "invalid_secrets", "Invalid release private input.")
         return feature_plan.plan(host, project, profile, request.get("archive"), request.get("archive_sha256"),
-                                 request.get("operation_id"), private.get("configuration"), target=request.get("target"),
+                                 request.get("operation_id"), changes, target=request.get("target"),
                                  expected_current=request.get("expected_current"))
     if is_feature(entry) and action in ("activate", "rollback", "restart", "stop", "down", "up"):
         feature_lifecycle.check_operation(action)
@@ -194,11 +201,7 @@ def execute(host, action, request):
         return release.reconcile(host, project, profile)
     if action == "config-set":
         require(request.get("confirm") is True, "confirmation_required", "Confirm this explicit configuration change.")
-        private = request.get("secrets", {})
-        require(isinstance(private, dict) and set(private) <= {"configuration"}
-                and not ("values" in request and "configuration" in private),
-                "invalid_secrets", "Supply one private configuration change set.")
-        return release.config_set(host, project, profile, private.get("configuration", request.get("values")))
+        return release.config_set(host, project, profile, changes)
     if action == "keys-rotate":
         require(request.get("confirm") is True, "confirmation_required", "Confirm encryption key rotation.")
         private = request.get("secrets", {})

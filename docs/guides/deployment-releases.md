@@ -117,7 +117,8 @@ An unproven outcome remains blocked for reconciliation.
 
 Feature rollback can review any retained target with its recorded declaration and published artifact
 trees, including after its last launch record has been cleaned. Review verifies each tree against
-the target's member inventory. A missing or changed tree refuses with `rollback_artifacts_required`.
+the target's member inventory. An absent or changed tree refuses with `rollback_artifacts_required`. Upload the original archive
+to recreate an absent tree. An administrator must restore a damaged existing publication.
 
 Configuration edits accept 1 through 16 string-valued settings in one revision.
 The current application's `config:inspect` and `config:check` commands own key

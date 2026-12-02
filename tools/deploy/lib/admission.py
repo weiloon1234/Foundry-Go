@@ -13,6 +13,8 @@ from itertools import islice
 import os
 import re
 import shutil
+from fractions import Fraction
+from collections import Counter
 import stat
 import sys
 from pathlib import Path
@@ -20,7 +22,7 @@ import time
 
 from contracts import (ATTEMPT_HISTORY, AdmissionDisposition, ClosureEvidence, ClosureStage, DeployError,
                        DeploymentSelection, HelperInvocation, RuntimeResolution,
-                       UnitIdentity, ValidationPermit, atomic_json, atomic_write, check_path,
+                       UnitIdentity, ValidationPermit, atomic_json, atomic_write,
                        contract_uuid, read_json, record_document, require, valid_uuid, validate_attempt)
 
 VALIDATION_PHASES = frozenset({"health"})
@@ -29,19 +31,22 @@ MAX_PERMITS = 128
 MAX_ADMITTED_INVOCATIONS = 64
 MAX_BASES_REAPED = 64
 MAX_ENTRIES = 4096
+# Shared trails span many instances; a generation names one spec/bundle pair, not one release.
+REFERENCE_CEILING = 262144
 MAX_OPERATION_RECORDS = 1024
 MAX_PRIVATE_INTENTS = 128
 MAX_RUNTIME_RESOLUTIONS = 256
 INTENT_DIRECTORIES = ("service-secret-intents", "configuration-intents")
 GENERATION_FILE = re.compile(r"[a-f0-9]{64}-[a-f0-9]{64}\.json")
-# Shared by all request-side history families. Failed items use only an examination slot.
+# Each family has this many mutation attempts. Cheap checks precede the attempt.
 MAX_REMOVALS_PER_PASS = 32
 PASS_SECONDS = 15
 OWNER_STATUSES = ("reserved", "armed", "pending", "closed", "complete")
 # Reason codes of a history pass that could not finish; the bound refusals name them (no paths, the client shows no stderr).
 HISTORY_REASONS = {
-    "pass_limit": f"cleanup removes at most {MAX_REMOVALS_PER_PASS} items per request and starts no removal after {PASS_SECONDS} seconds",
+    "pass_limit": f"cleanup removes at most {MAX_REMOVALS_PER_PASS} items per family and starts no removal after {PASS_SECONDS} seconds",
     "coordination_busy": "start coordination was busy",
+    "inventory_incomplete": "the reference inventory reached its safety ceiling or could not be completed",
     "evidence_refused": "an operation, release or selection record was refused",
     "filesystem_error": "a filesystem error prevented removal",
     "unsafe_removal": "this Python cannot remove history safely",
@@ -58,21 +63,25 @@ CURRENT_VIEW = re.compile(r"invocations/([a-f0-9]{32})")
 
 def protected_path(host, path, kind):
     """Control ancestry is never writable by the service account."""
-    path = check_path(path, kind)
-    for parent in [path, *path.parents]:
-        if parent == host.paths.root:
-            break
-        if parent.exists():
-            info = parent.stat()
-            require(not info.st_mode & 0o022 and
-                    (info.st_uid == 0 or host.paths.root != Path("/")),
+    path = Path(path)
+    for part in (*reversed(path.parents), path):
+        try:
+            info = os.lstat(part)
+        except FileNotFoundError:
+            continue
+        require(not stat.S_ISLNK(info.st_mode), "unsafe_path", "A deployment control path is a symlink; administrator review required.")
+        if part == path:
+            require((stat.S_ISDIR if kind == "directory" else stat.S_ISREG)(info.st_mode),
+                    "unsafe_path", "Deployment path has an unexpected file type.")
+        if part != host.paths.root and part.is_relative_to(host.paths.root):
+            require(not info.st_mode & 0o022 and (info.st_uid == 0 or host.paths.root != Path("/")),
                     "admission_ownership", "Admission evidence must be owned and protected.")
     return path
 
 
 def read_owned(host, path, parser):
     path = protected_path(host, path, "file")
-    require(path.exists(), "admission_missing", "Required admission evidence is missing.")
+    require(_mode(path) is not None, "admission_missing", "Required admission evidence is missing.")
     return parser(read_json(path))
 
 
@@ -109,7 +118,7 @@ def boot_id(host):
     return contract_uuid(host.paths.p("/proc/sys/kernel/random/boot_id").read_text().strip())
 
 
-def executor_alive(host, expected):
+def executor_alive(host, expected, *, strict=False):
     """Reject reuse, zombies and a different systemd invocation; never format proc data."""
     root = host.paths.p("/proc") / str(expected.pid)
     try:
@@ -121,7 +130,14 @@ def executor_alive(host, expected):
         return (fields[0] not in ("Z", "X") and after_fields[0] not in ("Z", "X") and
                 int(fields[19]) == int(after_fields[19]) == expected.start_ticks and
                 b"INVOCATION_ID=" + expected.invocation_id.encode() in environment.split(b"\0"))
-    except (OSError, ValueError, IndexError):
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    except OSError:
+        if strict:
+            raise
+        return False
+    except (ValueError, IndexError):
+        require(not strict, "admission_journal", "Cannot inspect invocation process identity.")
         return False
 
 
@@ -133,9 +149,37 @@ def _fsync_directory(path):
         os.close(fd)
 
 
+def reference_entries(host, directory, checkpoint=None, *, bounded=True):
+    """Stream names with bounded memory and fail closed on an incomplete large inventory."""
+    directory = protected_path(host, directory, "directory")
+    try:
+        listing = os.scandir(directory)
+    except FileNotFoundError:
+        return
+    with listing:
+        for index, item in enumerate(listing):
+            if checkpoint and index % 128 == 0:
+                checkpoint()
+            require(not bounded or index < REFERENCE_CEILING, "history_inventory_limit", "Reference inventory exceeds its safety ceiling.")
+            yield Path(item.path)
+
+
+def rename_for_removal(host, source, parent):
+    """Retire the whole namespace entry atomically before touching its contents."""
+    source = protected_path(host, source, "directory")
+    parent = protected_directory(host, parent, 0o700)
+    target = parent / source.name
+    require(_mode(target) is None and source.stat().st_dev == parent.stat().st_dev,
+            "admission_obstructed", "Removal destination is obstructed or on another filesystem.")
+    source.rename(target)
+    _fsync_directory(parent)
+    _fsync_directory(source.parent)
+    return target
+
+
 def _entries(directory):
     """Bounded listing; a missing directory is empty."""
-    if not directory.exists():
+    if _mode(directory) is None:
         return []
     result = []
     for path in directory.iterdir():
@@ -291,16 +335,20 @@ class PartialListing(list):
     """A directory listing whose unread suffix may contain references."""
 
 
+class HistoryDeadline(Exception):
+    """The shared monotonic deadline elapsed between inventory phases."""
+
+
 class HistoryPass:
-    """One deadline and one removal and examination budget for the whole request."""
+    """One deadline across scan and removal phases, with an attempt budget per family."""
     def __init__(self, clock):
         self.clock = clock
         self.deadline = clock() + PASS_SECONDS
         self.reasons = set()
         self.notes = set()
         self.failed = 0
-        self.removed = 0
-        self.examined = 0
+        self.attempts = Counter()
+        self.references_complete = True
 
     def failure(self, error):
         self.failed += 1
@@ -308,6 +356,8 @@ class HistoryPass:
             self.reasons.add("filesystem_error")
         elif isinstance(error, DeployError) and error.code == "admission_unsafe_removal":
             self.reasons.add("unsafe_removal")
+        elif isinstance(error, DeployError) and error.code == "history_inventory_limit":
+            self.reasons.add("inventory_incomplete")
         elif isinstance(error, DeployError) and error.code == "admission_busy":
             self.reasons.add("coordination_busy")
         else:
@@ -315,19 +365,32 @@ class HistoryPass:
             if isinstance(error, DeployError) and error.code == "admission_obstructed":
                 self.notes.add("a link or file where a record directory belongs was left alone")
 
-    def remove(self, items, remove):
+    def checkpoint(self):
+        if self.clock() >= self.deadline:
+            self.reasons.add("pass_limit")
+            raise HistoryDeadline
+
+    def remove(self, family, items, remove, eligible=lambda item: True):
         for item in items:
-            if self.removed >= MAX_REMOVALS_PER_PASS or self.examined >= 2 * MAX_REMOVALS_PER_PASS or self.clock() >= self.deadline:
+            self.checkpoint()
+            if self.attempts[family] >= MAX_REMOVALS_PER_PASS:
                 self.reasons.add("pass_limit")
                 break
-            require(views_removable(), "admission_unsafe_removal", "This Python cannot remove history safely.")
-            self.examined += 1
             try:
+                if not eligible(item):
+                    continue
+            except (OSError, DeployError) as error:
+                if not isinstance(error, DeployError) or error.code != "admission_obstructed":
+                    self.references_complete = False
+                self.failure(error)
+                continue
+            try:
+                require(views_removable(), "admission_unsafe_removal", "This Python cannot remove history safely.")
+                self.checkpoint()
+                self.attempts[family] += 1
                 remove(item)
             except (OSError, DeployError) as error:
                 self.failure(error)
-            else:
-                self.removed += 1
 
 
 class AdmissionStore:
@@ -335,6 +398,7 @@ class AdmissionStore:
         self.host = host
         self.instance_id = contract_uuid(instance_id)
         self._pass = None
+        self.retiring_trails = host.paths.state / "feature-operations-removing" / self.instance_id
         self.durable = host.paths.state / "admission" / self.instance_id
         self.runtime = host.paths.p("/run/foundry/admission") / self.instance_id
 
@@ -378,7 +442,7 @@ class AdmissionStore:
         except FileNotFoundError:
             return None
         except DeployError as error:
-            if error.code == "admission_missing" and not path.exists():
+            if error.code == "admission_missing" and _mode(path) is None:
                 return None
             raise
         require(attempt.get("operation_id") == operation, "admission_journal", "Operation identity mismatch.")
@@ -391,7 +455,7 @@ class AdmissionStore:
         except FileNotFoundError:
             return None
         except DeployError as error:
-            if error.code == "admission_missing" and not path.exists():
+            if error.code == "admission_missing" and _mode(path) is None:
                 return None
             raise
         require(isinstance(value, dict) and valid_uuid(value.get("operation_id")) and path.name == value["operation_id"] + ".json" and
@@ -445,7 +509,7 @@ class AdmissionStore:
                     value["status"] in ("reserved", "armed") and value["operation_id"] == validation_operation,
                     "operation_cleanup_pending", "An independent cleanup owner remains unresolved; starts are blocked.")
 
-    # Operation history: journals, cleanup owners, trails, staging and operation pins of THIS instance.
+    # Durable request history and its reference inventory, scoped to this instance.
 
     def _reasons(self):
         return vars(self.host).setdefault("history_reasons", {})
@@ -467,7 +531,7 @@ class AdmissionStore:
         try:
             directory = protected_path(self.host, directory, "directory")
             paths = list(islice(directory.iterdir(), MAX_ENTRIES + 1))
-        except (FileNotFoundError, NotADirectoryError):
+        except FileNotFoundError:
             return []
         if len(paths) > MAX_ENTRIES:
             warning = "admission_history_truncated: a history directory exceeds its inventory bound; only part of it was examined"
@@ -501,7 +565,7 @@ class AdmissionStore:
             if error.code == "admission_missing" and _mode(path) is None:
                 return None, None
             return False, None
-        except (KeyError, TypeError, ValueError, OSError):
+        except (KeyError, TypeError, ValueError):
             return False, None
         return (None, None) if value is None else (value, info.st_mtime)
 
@@ -512,7 +576,7 @@ class AdmissionStore:
         except FileNotFoundError:
             return None, True
         except DeployError as error:
-            return None, error.code == "admission_missing" and not (self.durable / "selection.json").exists()
+            return None, error.code == "admission_missing" and _mode(self.durable / "selection.json") is None
         except (KeyError, TypeError, ValueError, OSError):
             return None, False
         return selection.admission.operation_id, True
@@ -528,25 +592,25 @@ class AdmissionStore:
         for name, instance in (("owner.json", lambda v: v["instance_id"]),
                                ("request.json", lambda v: v["profile"]["instance_id"]),
                                ("release-plan.json", lambda v: v["launch"]["profile"]["instance_id"]),
-                               ("prepared-release.json", lambda v: v["manifest"]["instance_id"])):
+                               ("prepared-release.json", lambda v: v["manifest"]["instance_id"] if "manifest" in v else None)):
             path = trail / name
             if _mode(path) is None:
                 continue
             try:
                 claimed = instance(read_owned(self.host, path, lambda v: v))
             except DeployError as error:
-                if error.code not in ("invalid_json", "admission_missing"):
+                if error.code != "admission_missing" or _mode(path) is not None:
                     raise
                 continue
-            except (FileNotFoundError, KeyError, TypeError, ValueError):
+            except FileNotFoundError:
                 continue
-            if isinstance(claimed, str):
-                if claimed != self.instance_id:
-                    return claimed
-                # A prepared-only review can veto a stale staging claim. Positive
-                # attribution still requires an owner, request, plan or local staging.
-                if name != "prepared-release.json":
-                    local_claim = True
+            except (KeyError, TypeError, ValueError):
+                raise DeployError("admission_journal", "Operation trail ownership is unreadable.") from None
+            if claimed is None and name == "prepared-release.json":
+                continue
+            if contract_uuid(claimed) != self.instance_id:
+                return claimed
+            local_claim = True
         if local_claim:
             return self.instance_id
         stage = staging(self.host, entry, identifier)
@@ -579,6 +643,7 @@ class AdmissionStore:
                 value, mtime = self._history_file(path, reader)
                 if value is False:
                     bad += 1
+                    complete = False
                 if value is not None:
                     store[identifier] = (value, mtime)
         outcomes = {identifier: value if value is not False else {"outcome": "unreadable"}
@@ -598,16 +663,15 @@ class AdmissionStore:
                 or bool(owner and owner["status"] != "complete"))
         finished = sorted((item for item in operations.values() if not item.pinned), key=lambda item: item.key)
         removable = tuple(finished[:max(len(finished) - ATTEMPT_HISTORY, 0)])
-        paths = self._listed(trails(self.host)) if reviews else []
+        paths = reference_entries(self.host, trails(self.host), self._pass.checkpoint if self._pass else None) if reviews else ()
         reviews = []
-        complete &= not isinstance(paths, PartialListing)
         for path in paths:
             identifier = self._identifier(path.name, "")
             if identifier is None or identifier in operations:
                 continue
             try:
                 info = os.lstat(path)
-            except OSError:
+            except FileNotFoundError:
                 continue
             if stat.S_ISDIR(info.st_mode):
                 try:
@@ -634,26 +698,26 @@ class AdmissionStore:
         """Read only trails attributable to this instance that still exist after history removal."""
         from operations import directory
         require(history.complete, "admission_journal", "History references are incomplete.")
-        owned = {item.identifier for item in history.operations.values() if item.pinned}
+        owned = set(history.operations)
         owned.update(history.review_trails)
         # An interrupted recovery can have recovery.json before its owner or request.
         recovered = (entry.get("recovered_from") or {}).get("operation_id")
         if recovered:
             owned.add(contract_uuid(recovered))
         service, configuration, resolutions = set(), set(), set()
-        for identifier in owned:
+        for index, identifier in enumerate(owned):
+            if self._pass and index % 128 == 0:
+                self._pass.checkpoint()
             trail = directory(self.host, identifier)
-            if not trail.exists():
+            if _mode(trail) is None:
                 continue
             owner = self.trail_instance(entry, identifier, trail)
             if owner is not None and owner != self.instance_id:
                 continue
             for name in ("release-plan", "request", "transition", "recovery"):
                 path = protected_path(self.host, trail / (name + ".json"), "file")
-                if not path.exists():
-                    continue
                 value, _ = self._history_file(path, lambda p: read_owned(self.host, p, lambda v: v))
-                if value is None or (value is False and not path.exists()):
+                if value is None:
                     continue
                 require(isinstance(value, dict), "admission_journal", "Invalid operation trail reference.")
                 if name == "release-plan":
@@ -679,7 +743,7 @@ class AdmissionStore:
             if identifier is None:
                 continue
             try:
-                info = path.lstat()
+                info = os.lstat(path)
             except FileNotFoundError:
                 continue
             if stat.S_ISREG(info.st_mode):
@@ -689,8 +753,8 @@ class AdmissionStore:
     def _bound_detail(self, count, bound, noun, keeps):
         reason = self.history_reason()
         detail = f" ({HISTORY_REASONS[reason]})" if reason else ""
-        return (f"The instance holds {count} {noun} (bound {bound}); cleanup runs at the start of each request "
-                f"and keeps {keeps}{detail}; nothing was stopped.")
+        return (f"The instance holds {count} {noun} (bound {bound}); cleanup runs on new reviews and operation requests "
+                f"and keeps {keeps}{detail}.")
 
     def require_intent_capacity(self, directory, code):
         count = self.intents(directory).count
@@ -698,8 +762,11 @@ class AdmissionStore:
                 "in-flight intents and intents referenced by retained operations and reviews"))
 
     def require_resolution_capacity(self, count):
-        require(count <= MAX_RUNTIME_RESOLUTIONS, "network_inventory", self._bound_detail(count, MAX_RUNTIME_RESOLUTIONS,
+        require(count < MAX_RUNTIME_RESOLUTIONS, "network_inventory", self._bound_detail(count, MAX_RUNTIME_RESOLUTIONS,
                 "runtime resolutions", "selected and referenced resolutions and one renderer of the on-disk site"))
+
+    def require_launch_slot(self, entry):
+        self.require_resolution_capacity(len(self.runtime_resolutions(entry).launches))
 
     def _uuid_directories(self, directory):
         return [path for path in self._complete_listing(directory)
@@ -707,9 +774,13 @@ class AdmissionStore:
 
     def runtime_resolutions(self, entry):
         launches, unfinished = {}, set()
-        for path in self._uuid_directories(self.host.paths.opt(entry["name"]) / "runtime"):
+        # Loaded listener reservations must remain readable at every physical count.
+        directory = self.host.paths.opt(entry["name"]) / "runtime"
+        for path in reference_entries(self.host, directory, self._pass.checkpoint if self._pass else None, bounded=False):
+            if not self._identifier(path.name, "") or not stat.S_ISDIR(_mode(path) or 0):
+                continue
             try:
-                info = (path / "launch.json").lstat()
+                info = os.lstat(path / "launch.json")
             except FileNotFoundError:
                 unfinished.add(path.name)
                 continue
@@ -744,39 +815,36 @@ class AdmissionStore:
         for path in self._complete_listing(self.host.paths.p(RUNTIME_PINS) / self.instance_id):
             if stat.S_ISDIR(_mode(path) or 0):
                 unit = UnitIdentity.from_record_key(self.instance_id, path.name)
-                unit_sources.update(self._scan(unit, origins.get(unit, selected)).named)
+                unit_sources.update(self._scan(unit, origins.get(unit, selected), strict_liveness=True).named)
+        from services import installed_generations
+        installed = installed_generations(self.host, entry)
+        unit_sources.update(ref.resolution for ref in installed.values())
         unit_sources.update(selected_ids)
         keep = unit_sources | referenced
         if runtime.launches:
             site = listeners.feature_site(self.host, entry)
-            if site.exists():
+            if _mode(site) is not None:
                 text = site.read_text()
                 # Prefer any existing keep; otherwise the newest exact renderer, then highest ID.
                 ranked = sorted(runtime.launches, key=lambda i: (i in keep, runtime.launches[i], i), reverse=True)
                 for identifier in ranked:
-                    try:
-                        inventory = listeners._feature_inventory(self.host, entry, identifier, missing=True)
-                        matches = inventory is not None and listeners.renders_site(entry, inventory, text)
-                    except (DeployError, OSError, KeyError, TypeError, ValueError) as error:
-                        keep.add(identifier)
-                        if self._pass:
-                            self._pass.failure(error)
-                        continue
+                    inventory = listeners._feature_inventory(self.host, entry, identifier, missing=True)
+                    matches = inventory is not None and listeners.renders_site(entry, inventory, text)
                     if matches:
                         keep.add(identifier)
                         break
-        return selected_ids, unit_sources, keep
+        return selected_ids, unit_sources, keep, {ref.filename for ref in installed.values()}
 
-    def resolutions(self, entry, referenced):
+    def resolutions(self, entry, referenced, *, runtime=None):
         opt = self.host.paths.opt(entry["name"])
-        runtime = self.runtime_resolutions(entry)
+        runtime = runtime or self.runtime_resolutions(entry)
         env = self.host.paths.instance_config(entry["name"]) / "runtime"
         auxiliary = {path.name for path in self._uuid_directories(env)}
         retained = {identifier for path in self._complete_listing(self.durable / "retained")
                     if (identifier := self._identifier(path.name, ".json")) and stat.S_ISREG(_mode(path) or 0)}
         auxiliary.update(retained)
         generations = {}
-        for path in self._complete_listing(self.durable / "generations"):
+        for path in reference_entries(self.host, self.durable / "generations", self._pass.checkpoint if self._pass else None):
             if GENERATION_FILE.fullmatch(path.name) and stat.S_ISREG(_mode(path) or 0):
                 record, _ = self._history_file(path, lambda p: read_owned(self.host, p, lambda v: contract_uuid(v["resolution_id"])))
                 require(record is not False, "admission_journal", "Invalid unit generation.")
@@ -784,15 +852,13 @@ class AdmissionStore:
                     generations.setdefault(record, []).append(path)
         auxiliary.update(generations)
         present = runtime.launches.keys() | runtime.unfinished
-        if not (present or auxiliary):
-            return ResolutionRecords(set(), (), {}, set())
-        selected, sources, keep = self._resolution_keep(entry, runtime, set(referenced))
+        selected, sources, keep, installed_files = self._resolution_keep(entry, runtime, set(referenced))
         orphan = {i for i in auxiliary if _mode(opt / "runtime" / i) is None}
         # A missing launch can still be referenced by a review. Only selections need
         # retained records, and only unit sources need generation records.
         stale = (orphan & (retained - selected)) | (orphan & (generations.keys() - sources))
         removable = sorted(((present | orphan) - keep) | stale, key=lambda i: (runtime.launches.get(i, -1), i))
-        generations = {i: paths for i, paths in generations.items() if i not in sources}
+        generations = {i: [p for p in paths if p.name not in installed_files] for i, paths in generations.items() if i not in sources}
         return ResolutionRecords(keep, tuple(removable), generations, retained - selected)
 
     def _unlink_record(self, path):
@@ -811,15 +877,14 @@ class AdmissionStore:
         remove_tree(protected_path(self.host, env, "directory"))
         opt = self.host.paths.opt(entry["name"])
         source = protected_path(self.host, opt / "runtime" / identifier, "directory")
-        if source.exists():
-            parent = protected_directory(self.host, opt / "runtime-removing", 0o700)
-            target = parent / identifier
-            require(_mode(target) is None and source.stat().st_dev == parent.stat().st_dev,
-                    "admission_obstructed", "Resolution removal destination is obstructed or on another filesystem.")
-            source.rename(target)
-            _fsync_directory(parent)
-            _fsync_directory(source.parent)
-            remove_tree(target)
+        if _mode(source) is not None:
+            remove_tree(rename_for_removal(self.host, source, opt / "runtime-removing"))
+
+    def _finish_trail(self, entry, pending):
+        from operations import staging
+        self._remove_tree(self.runtime / "operation-pins-removing" / pending.name)
+        self._remove_tree(staging(self.host, entry, pending.name))
+        self._remove_tree(pending)
 
     def _remove_operation(self, entry, item):
         from operations import directory, staging
@@ -830,8 +895,12 @@ class AdmissionStore:
             owner = self.trail_instance(entry, identifier, trail)
             require(owner is not None, "admission_journal", "An operation trail has unknown ownership.")
             if owner == self.instance_id:
-                self._remove_tree(self.host.paths.p(RUNTIME_PINS) / OPERATION_PINS / identifier)
-                self._remove_tree(trail)
+                pin = self.host.paths.p(RUNTIME_PINS) / OPERATION_PINS / identifier
+                if _mode(pin) is not None:
+                    rename_for_removal(self.host, pin, self.runtime / "operation-pins-removing")
+                pending = rename_for_removal(self.host, trail, self.retiring_trails)
+                self._finish_trail(entry, pending)
+        require(_mode(self.retiring_trails / identifier) is None, "admission_obstructed", "Trail removal is unfinished.")
         # A pin without its trail has no proven owner. Only local records may be removed.
         self._remove_tree(staging(self.host, entry, identifier))
         with self._lock():
@@ -841,44 +910,188 @@ class AdmissionStore:
                 self._unlink_record(self.durable / "operations" / (identifier + ".json"))
 
     def _remove_review(self, entry, identifier):
-        from operations import directory, staging
-        self._remove_tree(staging(self.host, entry, identifier))
-        self._remove_tree(directory(self.host, identifier))
+        from operations import directory
+        pending = rename_for_removal(self.host, directory(self.host, identifier), self.retiring_trails)
+        self._finish_trail(entry, pending)
 
     def _remove_intent(self, item):
         _, path = item
+        if path.suffix == ".env":
+            self._unlink_record(path)
+            return
         if path.parent.name == "configuration-intents":
             self._unlink_record(path.parent.parent / ("revision-" + path.stem + ".env"))
         self._unlink_record(path)
 
-    def compact_history(self, entry, pins, *, fold, configuration_intent_ids=(), clock=time.monotonic):
-        """Under the host lock, remove oldest unreferenced records, keeping each enumerator until last."""
+    def _history_targets(self, entry, identifier, *, operation=False):
+        """Cheap eligibility checks precede both rename and the removal-attempt budget."""
+        from operations import directory, staging
+        stage = staging(self.host, entry, identifier)
+        trail = directory(self.host, identifier)
+        if _mode(self.retiring_trails / identifier) is not None:
+            return []
+        paths = [(stage, "directory")]
+        if _mode(trail) is not None:
+            protected_path(self.host, trail, "directory")
+            owner = self.trail_instance(entry, identifier, trail)
+            require(owner is not None, "admission_obstructed", "Cannot attribute an operation trail.")
+            if not operation and owner != self.instance_id:
+                return []
+            if owner == self.instance_id:
+                paths.append((trail, "directory"))
+                paths.append((self.runtime / "operation-pins-removing" / identifier, "directory"))
+                if operation:
+                    paths.append((self.host.paths.p(RUNTIME_PINS) / OPERATION_PINS / identifier, "directory"))
+        if operation:
+            paths.extend((self.durable / name / (identifier + ".json"), "file") for name in ("operations", "cleanup"))
+        return paths
+
+    def _eligible(self, paths, inputs):
+        present = False
+        for path, kind in paths:
+            if any(value.is_relative_to(path) for value in inputs):
+                return False
+            mode = _mode(path)
+            if mode is None:
+                continue
+            require((stat.S_ISDIR if kind == "directory" else stat.S_ISREG)(mode),
+                    "admission_obstructed", "A removal target is obstructed.")
+            protected_path(self.host, path, kind)
+            present = True
+        return present
+
+    def _intent_targets(self, item):
+        _, path = item
+        paths = [(path, "file")]
+        if path.parent.name == "configuration-intents":
+            paths.append((path.parent.parent / ("revision-" + path.stem + ".env"), "file"))
+        return paths
+
+    def _resolution_targets(self, entry, records, identifier):
+        paths = [(path, "file") for path in records.generations.get(identifier, ())]
+        if identifier not in records.kept or identifier in records.retained:
+            paths.append((self.durable / "retained" / (identifier + ".json"), "file"))
+        if identifier not in records.kept:
+            paths.extend(((self.host.paths.instance_config(entry["name"]) / "runtime" / identifier, "directory"),
+                          (self.host.paths.opt(entry["name"]) / "runtime" / identifier, "directory")))
+        return paths
+
+    def _orphan_revisions(self, config):
+        result = []
+        for path in reference_entries(self.host, config, self._pass.checkpoint if self._pass else None):
+            if not path.name.startswith("revision-"):
+                continue
+            identifier = self._identifier(path.name[len("revision-"):], ".env")
+            if identifier and _mode(config / "configuration-intents" / (identifier + ".json")) is None:
+                try:
+                    info = os.lstat(path)
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    result.append((info.st_mtime_ns, path))
+        return result
+
+    def _compact_operations(self, entry, records, input_paths, budget, fold):
+        if budget.attempts["operations"] >= MAX_REMOVALS_PER_PASS:
+            if records.removable:
+                budget.reasons.add("pass_limit")
+            return
+        # Fold exactly the release evidence of eligible candidates before removing any journal.
+        candidates = []
+        versions = set()
+        for item in records.removable:
+            budget.checkpoint()
+            try:
+                if not self._eligible(self._history_targets(entry, item.identifier, operation=True), input_paths):
+                    continue
+            except (DeployError, OSError) as error:
+                if not isinstance(error, DeployError) or error.code != "admission_obstructed":
+                    budget.references_complete = False
+                budget.failure(error)
+                continue
+            candidates.append(item)
+            if item.attempt and item.attempt.get("phase") in ("switch", "health") and item.attempt.get("release"):
+                versions.add(item.attempt["release"])
+            if len(candidates) == MAX_REMOVALS_PER_PASS - budget.attempts["operations"]:
+                if len(records.removable) > len(candidates):
+                    budget.reasons.add("pass_limit")
+                break
+        if candidates:
+            require(views_removable(), "admission_unsafe_removal", "This Python cannot remove history safely.")
+        if versions:
+            fold(versions)
+        budget.remove("operations", candidates, lambda item: self._remove_operation(entry, item))
+
+    def _private_candidates(self, entry, history, intents, orphan_revisions, runtime):
+        # Snapshot both families before removing either. Trails awaiting a later
+        # family turn still retain their references until the next request.
+        service, configuration, referenced = self._trail_references(entry, history)
+        self._pass.checkpoint()
+        candidates = [item for item in orphan_revisions if item[1].stem.removeprefix("revision-") not in configuration]
+        for group, keep in zip(intents, (service, configuration)):
+            candidates.extend(group.removable(keep))
+        self._pass.checkpoint()
+        resolutions = self.resolutions(entry, referenced, runtime=runtime)
+        removing = self._uuid_directories(self.host.paths.opt(entry["name"]) / "runtime-removing")
+        return sorted(candidates), resolutions, removing
+
+    def compact_history(self, entry, pins, *, fold, input_paths=(), clock=time.monotonic):
+        """Under the host lock, service the fullest family first, with a shared deadline."""
+        from operations import staging
         self._reasons().pop(self.instance_id, None)
         budget = self._pass = HistoryPass(clock)
         try:
+            for pending in self._uuid_directories(self.retiring_trails):
+                operation = any(_mode(self.durable / name / (pending.name + ".json")) is not None for name in ("operations", "cleanup"))
+                targets = [(path, "directory") for path in (pending, staging(self.host, entry, pending.name),
+                           self.runtime / "operation-pins-removing" / pending.name)]
+                budget.remove("operations" if operation else "reviews", (pending,), lambda p: self._finish_trail(entry, p),
+                              lambda p: self._eligible(targets, input_paths))
+            budget.checkpoint()
             records = self.history(entry, pins)
             if records.unreadable:
                 budget.notes.add("unreadable or foreign operation records are kept")
-            if records.removable:
-                require(views_removable(), "admission_unsafe_removal", "This Python cannot remove history safely.")
-                versions = {item.attempt["release"] for item in records.removable[:2 * MAX_REMOVALS_PER_PASS]
-                            if item.attempt and item.attempt.get("phase") in ("switch", "health") and item.attempt.get("release")}
-                if versions:
-                    fold(versions)
-            budget.remove(records.removable, lambda item: self._remove_operation(entry, item))
-            budget.remove(records.removable_trails, lambda identifier: self._remove_review(entry, identifier))
-
+            budget.checkpoint()
             config = self.host.paths.instance_config(entry["name"])
-            if self._has_private_history(entry):
-                service, configuration, referenced = self._trail_references(entry, records)
-                configuration.update(configuration_intent_ids)
-                intents = sorted(item for name, keep in zip(INTENT_DIRECTORIES, (service, configuration))
-                                 for item in self.intents(config / name).removable(keep))
-                budget.remove(intents, self._remove_intent)
-                pending = self.host.paths.opt(entry["name"]) / "runtime-removing"
-                budget.remove(self._uuid_directories(pending), self._remove_tree)
-                resolutions = self.resolutions(entry, referenced)
-                budget.remove(resolutions.removable, lambda identifier: self._remove_resolution(entry, resolutions, identifier))
+            intents = [self.intents(config / name) for name in INTENT_DIRECTORIES]
+            budget.checkpoint()
+            runtime = self.runtime_resolutions(entry)
+            pressure = {
+                "operations": Fraction(max(sum(records.counts(name)) for name in ("journal", "owner")), MAX_OPERATION_RECORDS),
+                "reviews": Fraction(len(records.review_trails), REFERENCE_CEILING),
+                "intents": Fraction(max(group.count for group in intents), MAX_PRIVATE_INTENTS),
+                "resolutions": Fraction(len(runtime.launches), MAX_RUNTIME_RESOLUTIONS)}
+            orphan_revisions = self._orphan_revisions(config)
+            private_needed = bool(runtime.launches or runtime.unfinished or orphan_revisions or any(g.candidates for g in intents)
+                                  or any(_mode(path) is not None for path in (config / "runtime", self.durable / "retained",
+                                         self.durable / "generations", self.host.paths.opt(entry["name"]) / "runtime-removing")))
+            private = None
+            for family in sorted(pressure, key=pressure.get, reverse=True):
+                budget.checkpoint()
+                if family == "operations":
+                    self._compact_operations(entry, records, input_paths, budget, fold)
+                elif family == "reviews":
+                    budget.remove(family, records.removable_trails, lambda i: self._remove_review(entry, i),
+                                  lambda i: self._eligible(self._history_targets(entry, i), input_paths))
+                else:
+                    if not private_needed or not budget.references_complete:
+                        continue
+                    if private is None:
+                        try:
+                            private = self._private_candidates(entry, records, intents, orphan_revisions, runtime)
+                        except (DeployError, OSError, KeyError, TypeError, ValueError) as error:
+                            budget.references_complete = False
+                            budget.failure(error)
+                            continue
+                    candidates, resolutions, removing = private
+                    if family == "intents":
+                        budget.remove(family, candidates, self._remove_intent, lambda item: self._eligible(self._intent_targets(item), input_paths))
+                    else:
+                        budget.remove(family, removing, self._remove_tree, lambda path: self._eligible([(path, "directory")], input_paths))
+                        budget.remove(family, resolutions.removable, lambda i: self._remove_resolution(entry, resolutions, i),
+                                      lambda i: self._eligible(self._resolution_targets(entry, resolutions, i), input_paths))
+        except HistoryDeadline:
+            pass
         except (DeployError, OSError, KeyError, TypeError, ValueError) as error:
             budget.failure(error)
         finally:
@@ -893,12 +1106,6 @@ class AdmissionStore:
                 self.history_failed(reason)
             if details:
                 _warn("admission_history_kept: " + details)
-
-    def _has_private_history(self, entry):
-        config = self.host.paths.instance_config(entry["name"])
-        opt = self.host.paths.opt(entry["name"])
-        return any(path.exists() for path in (config / INTENT_DIRECTORIES[0], config / INTENT_DIRECTORIES[1],
-                   config / "runtime", opt / "runtime", opt / "runtime-removing", self.durable / "generations", self.durable / "retained"))
 
     def _remove_tree(self, path):
         mode = _mode(path)
@@ -1010,7 +1217,7 @@ class AdmissionStore:
 
     def _retained_records(self, resolution):
         path = protected_path(self.host, self.durable / "retained" / (resolution.id + ".json"), "file")
-        if not path.exists():
+        if _mode(path) is None:
             return {}
         record = read_owned(self.host, path, lambda value: value)
         from contracts import unit_selection_identities
@@ -1212,7 +1419,7 @@ class AdmissionStore:
         except FileNotFoundError:
             return None
         except (DeployError, KeyError, TypeError, ValueError) as error:
-            if isinstance(error, DeployError) and error.code == "admission_missing" and not path.exists():
+            if isinstance(error, DeployError) and error.code == "admission_missing" and _mode(path) is None:
                 return None
             self._refused(unit)
         if record.unit != unit or record.process.invocation_id != identifier:
@@ -1231,11 +1438,11 @@ class AdmissionStore:
             except DeployError:
                 continue
             base = self.host.paths.p(ServicePaths.for_unit(unit, identifier).base)
-            if base.exists():
+            if _mode(base) is not None:
                 bases.append((identifier, protected_path(self.host, base, "directory")))
         return bases
 
-    def _scan(self, unit, resolution_id, calling=None, *, tolerant=False):
+    def _scan(self, unit, resolution_id, calling=None, *, tolerant=False, strict_liveness=False):
         """Classify every start record of one unit: reapable, retained, debris or refused.
 
         An invocation is reapable when it is not the caller and its receipt (or, with no receipt, its pin)
@@ -1263,7 +1470,7 @@ class AdmissionStore:
         bases = self._view_bases(unit)
         for resolution, base in bases:
             link = base / "current"
-            if link.is_symlink():
+            if stat.S_ISLNK(_mode(link) or 0):
                 target = CURRENT_VIEW.fullmatch(os.readlink(link))
                 if target:
                     currents[resolution] = target.group(1)
@@ -1296,7 +1503,7 @@ class AdmissionStore:
                 # Without a receipt or pin only an unfinished removal of this reaper is provably ours.
                 if mine and all(path.name.startswith(".reaping-") for _, path in mine):
                     reapable.add(identifier)
-            elif (record.boot_id == boot and executor_alive(self.host, record.process)
+            elif (record.boot_id == boot and executor_alive(self.host, record.process, strict=strict_liveness)
                   or currents.get(resolution_id) == identifier):
                 named.add(record.resolution_id)
                 continue
@@ -1492,19 +1699,19 @@ class AdmissionStore:
             held = [path for identifier, path in records.receipts.items() if identifier not in records.reapable]
             require(len(held) < MAX_ADMITTED_INVOCATIONS, "admission_retained",
                     f"Unit {unit.record_key} holds {len(held)} admission receipts (bound {MAX_ADMITTED_INVOCATIONS}) "
-                    "of executors that cannot be proven exited; nothing was stopped. Reboot the host to clear them.")
+                    "of executors that cannot be proven exited. Reboot the host to clear them.")
             if isinstance(inventory.roles[unit.role], ExecutableRole):
                 views = [1 for identifier, items in records.views.items() if identifier not in records.reapable
                          for resolution, _ in items if resolution == inventory.resolution.id]
                 require(len(views) < MAX_SERVICE_VIEWS, "service_preparation_retained",
                         f"Unit {unit.record_key} holds {len(views)} prepared views (bound {MAX_SERVICE_VIEWS}) "
-                        "of executors that cannot be proven exited; nothing was stopped. Reboot the host to clear them.")
+                        "of executors that cannot be proven exited. Reboot the host to clear them.")
         if starting:
             operations = self._operations() if (self.durable / "operations").exists() else {}
             retained = self._permit_scan(operations)[1]
             require(len(retained) < MAX_PERMITS, "admission_retained",
                     f"The instance holds {len(retained)} validation permits (bound {MAX_PERMITS}) of unfinished operations; "
-                    "nothing was stopped. Run ACTION=reconcile for the unfinished operation, or reboot the host.")
+                    "Run ACTION=reconcile for the unfinished operation, or reboot the host.")
 
 
 def _block(used, reclaimable, bound):
@@ -1546,7 +1753,7 @@ def use(host, instance_id, inventory):
         service = configuration = referenced = None
     kept = runtime.launches.keys()
     if runtime.launches and referenced is not None:
-        _, _, kept = store._resolution_keep(entry, runtime, referenced)
+        _, _, kept, _ = store._resolution_keep(entry, runtime, referenced)
     private = {name.replace("-", "_"): records.usage(keep)
                for name, records, keep in zip(INTENT_DIRECTORIES, intents, (service, configuration))}
     return {**private, "runtime_resolutions": runtime.usage(kept),

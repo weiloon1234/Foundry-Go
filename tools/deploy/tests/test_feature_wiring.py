@@ -1365,7 +1365,7 @@ class FeatureWiringTests(FeatureWiringFixture):
             with self.assertRaises(c.DeployError) as raised:
                 self.request("restart", operation_id=operation)
         self.assertEqual("admission_retained", raised.exception.code)
-        self.assertIn("nothing was stopped", raised.exception.detail)
+        self.assertIn("of executors", raised.exception.detail)
         self.assertEqual("finish", events[events.index("preflight") + 1])
         self.assertNotIn("save", events[events.index("transition"):events.index("preflight")])
         self.assertFalse((operations.directory(self.host, operation) / "transition.json").exists())

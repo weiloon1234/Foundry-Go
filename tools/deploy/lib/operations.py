@@ -351,7 +351,22 @@ def launch(host, request, owner):
               "--property=Type=exec", "--property=Restart=no", "--property=KillMode=control-group",
               "--property=TimeoutStopSec=3600", "--property=RuntimeMaxSec=1800", "--property=ExecStopPost=" + cleanup,
               *rehearsal, *command("operation", operation_id, owner["bundle_sha256"])], timeout=5400, check=False)
-    receipt = admission.read_owned(host, root / "result.json", lambda value: value)
+    try:
+        receipt = admission.read_owned(host, root / "result.json", lambda value: value)
+        # A different instance may already have reused this host-wide UUID.
+        same_owner = admission.read_owned(host, root / "owner.json", lambda value: value) == owner
+    except (DeployError, FileNotFoundError) as error:
+        if isinstance(error, DeployError) and error.code != "admission_missing":
+            raise
+        same_owner = False
+    if not same_owner:
+        import release
+        entry = host.read_registry()["instances"][store.instance_id]
+        attempt = release.operation_outcome(host, entry, operation_id)
+        if attempt["outcome"] != "succeeded":
+            raise DeployError(attempt["error"] or "feature_operation_failed",
+                              "The permanent operation outcome is " + attempt["outcome"] + ".") from None
+        return {"ok": True, "operation_id": operation_id, "outcome": attempt["outcome"], "version": attempt["release"]}
     if "error" in receipt:
         raise DeployError(receipt["error"]["code"], receipt["error"]["detail"])
     store.require_cleanup_clear()

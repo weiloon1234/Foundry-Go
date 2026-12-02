@@ -365,16 +365,16 @@ def read_service_secret_intent(host, entry, identifier, topology, profile):
     return dict(paths)
 
 
-def stage_configuration_revision(host, entry, changes, topology, profile, *, identifier=None):
+def stage_configuration_revision(host, entry, changes, topology, profile):
     """Use the existing configuration aliases/keyring rules before lifecycle effects."""
     from admission import AdmissionStore, protected_directory
-    from contracts import contract_uuid, digest
+    from contracts import digest
     validate_configuration_changes(changes, {**entry, "topology": topology.projection()})
     application, service = configuration_parts(changes, topology=topology)
     current = validate_runtime_environment(host, entry)
     values = candidate_values(host, entry, current, application)
     paths = stage_service_secrets(host, entry, topology, service, profile=profile)
-    identifier = contract_uuid(identifier or str(uuid.uuid4()))
+    identifier = str(uuid.uuid4())
     directory = host.paths.instance_config(entry["name"])
     candidate = directory / ("revision-" + identifier + ".env")
     root = directory / "configuration-intents"
@@ -589,6 +589,15 @@ def initialize_bootstrap_secrets(host, entry, private_secrets=None):
     credentials.update({key: prior[key] for key in ("encryption", "app_storage", "configuration") if key in prior})
     credentials["encryption"] = {**credentials["encryption"], "key_file": str(key_file)}
     return credentials
+
+
+def request_files(changes, archive=None):
+    """The original paths must survive until the ordinary staging and keyring readers snapshot them."""
+    paths = [value for key, value in (changes.items() if isinstance(changes, dict) else ()) if isinstance(key, str) and key.endswith("_FILE")
+             and isinstance(value, str) and Path(value).is_absolute()]
+    if isinstance(archive, (str, os.PathLike)):
+        paths.append(archive)
+    return tuple(Path(os.path.abspath(path)) for path in paths)
 
 
 def _read_value_file(host, entry, value):

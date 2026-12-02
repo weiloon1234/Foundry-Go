@@ -104,7 +104,8 @@ before stopping services.
 
 Feature rollback can review any retained target with its recorded declaration and published artifact
 trees, including after its last launch record has been cleaned. Review verifies each tree against
-the target's member inventory. A missing or changed tree refuses with `rollback_artifacts_required`.
+the target's member inventory. An absent or changed tree refuses with `rollback_artifacts_required`. Upload the original archive
+to recreate an absent tree. An administrator must restore a damaged existing publication.
 
 Application configuration changes use the application's `config:inspect` and
 `config:check`, including private file aliases, storage validation and Redis grant

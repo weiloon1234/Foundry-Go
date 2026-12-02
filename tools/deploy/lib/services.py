@@ -10,13 +10,14 @@ from dataclasses import dataclass, replace
 import http.client
 from pathlib import Path
 import re
+import shlex
 import socket
 import time
 import threading
 
 from contracts import (Deployment, RuntimeResolution, UnitIdentity, canonical_digest,
                        contract_digest, contract_path, contract_uuid, instance_paths,
-                       marker, record_document, require, MAX_UNITS, DeployError)
+                       marker, record_document, require, SERVICE_ROLES, unit_name, MAX_UNITS, DeployError)
 from topology import (ArgumentKind, BuiltinRole, ExecutableRole, parse_profile,
                       parse_topology, expand_placement, role_unit_name)
 
@@ -428,6 +429,76 @@ def resolve_argument(argument, role, spec, resolution, paths, views, secret_path
     return paths.base + "/view/data"
 
 
+@dataclass(frozen=True)
+class UnitGeneration:
+    unit: UnitIdentity
+    resolution: str
+    bundle: str
+    spec: str
+
+    def command(self, action):
+        return command_line(["/usr/bin/python3", "-I", RUNTIME_ENTRY, action, self.unit.instance_id,
+                             self.unit.role, str(self.unit.ordinal), self.resolution, self.bundle, self.spec])
+
+    @property
+    def filename(self):
+        return self.spec + "-" + self.bundle + ".json"
+
+
+def generation_from_unit(text, directive, action):
+    """Decode the canonical trampoline command emitted by the workload, boot and opener renderers."""
+    lines = [line.removeprefix(directive) for line in text.splitlines() if line.startswith(directive)]
+    require(len(lines) == 1, "admission_journal", "Installed unit has no unique generation command.")
+    args = shlex.split(lines[0])
+    require(len(args) == 10 and args[6].isdecimal(), "admission_journal", "Invalid installed unit generation.")
+    ref = UnitGeneration(UnitIdentity(args[4], args[5], int(args[6])), contract_uuid(args[7]),
+                         contract_digest(args[8]), contract_digest(args[9]))
+    require(ref.command(action) == lines[0], "admission_journal", "Unrecognized installed unit generation.")
+    return ref
+
+
+def installed_generations(host, entry):
+    """Include retired copies still on disk, even when the registry placement has changed."""
+    import admission
+    directory = admission.protected_path(host, host.paths.p("/etc/systemd/system"), "directory")
+    instance = entry["profile"]["instance_id"]
+    builtin = {unit_name(entry["name"], role) for role in SERVICE_ROLES}
+    boot = {"foundry-admission-" + instance + ".service": "boot",
+            "foundry-admission-open-" + instance + ".service": "open"}
+    prefix = "foundry-app-" + entry["name"] + "-"
+    result = {}
+    for path in admission.reference_entries(host, directory):
+        name = path.name
+        custom = name.startswith(prefix) and name.endswith(".service")
+        if name not in builtin and name not in boot and not custom:
+            continue
+        try:
+            if admission._mode(path) is None:
+                continue
+            text = admission.protected_path(host, path, "file").read_text()
+        except FileNotFoundError:
+            continue
+        if custom and not text.startswith("# " + marker(entry) + "\n"):
+            # Account names can share a prefix. Only an exact foreign ownership
+            # marker exempts a matching filename from this instance's inventory.
+            if any(other["name"] != entry["name"] and name.startswith("foundry-app-" + other["name"] + "-")
+                   and text.startswith("# " + marker(other) + "\n") for other in host.read_registry()["instances"].values()):
+                continue
+        directive, action = ("ExecStart=", boot[name]) if name in boot else ("ExecCondition=+", "admit")
+        ref = generation_from_unit(text, directive, action)
+        if action == "admit":
+            for key, hook in (("ExecStartPre=+", "prepare"), ("ExecStart=", "dispatch"),
+                              ("ExecStartPost=+", "running"), ("ExecStopPost=+", "cleanup")):
+                require(generation_from_unit(text, key, hook) == ref, "admission_journal", "Installed unit hooks disagree.")
+        expected = (prefix + ref.unit.role + "@" + str(ref.unit.ordinal) + ".service"
+                    if custom else unit_name(entry["name"], ref.unit.role) if name in builtin else name)
+        require(ref.unit.instance_id == instance and name == expected and
+                (name not in boot or (ref.unit.role, ref.unit.ordinal) == ("http", 1)),
+                "admission_journal", "Installed unit generation belongs to another identity.")
+        result[name] = ref
+    return result
+
+
 def render_unit(inventory, name, entry, bundle_sha256, *, views=(), secret_paths=None, dependency_units=None):
     """Render inert units. Installation and observed loaded-unit verification are lifecycle work."""
     require(entry["profile"]["instance_id"] == inventory.profile.instance_id and entry["name"] == inventory.name,
@@ -436,10 +507,8 @@ def render_unit(inventory, name, entry, bundle_sha256, *, views=(), secret_paths
     role, spec = inventory.roles[name.role], inventory.specs[name]
     paths = ServicePaths.for_unit(spec.identity, inventory.resolution.id)
     validate_views(role, paths, views)
-    helper = ["/usr/bin/python3", "-I", RUNTIME_ENTRY]
-    identity = [spec.identity.instance_id, spec.identity.role, str(spec.identity.ordinal), inventory.resolution.id,
-                bundle_sha256, canonical_digest(record_document(spec))]
-    hooks = {action: command_line([*helper, action, *identity]) for action in ("admit", "prepare", "dispatch", "running", "cleanup")}
+    generation = UnitGeneration(spec.identity, inventory.resolution.id, bundle_sha256, canonical_digest(record_document(spec)))
+    hooks = {action: generation.command(action) for action in ("admit", "prepare", "dispatch", "running", "cleanup")}
     from feature_maintenance import marker_path
     condition = "ConditionPathExists=!" + marker_path(spec.identity) + "\n"
     after = " ".join(dependency_units if dependency_units is not None else

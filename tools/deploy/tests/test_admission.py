@@ -756,7 +756,7 @@ class AdmissionTests(unittest.TestCase):
                     with self.assertRaises(c.DeployError) as raised:
                         self.store.require_start_capacity(self.inventory(**roles), {unit})
                 self.assertEqual(code, raised.exception.code)
-                self.assertIn("nothing was stopped" if label != "malformed" else "boot", raised.exception.detail)
+                self.assertIn("of executors" if label != "malformed" else "boot", raised.exception.detail)
 
     def test_preflight_passes_when_everything_at_the_bound_is_reapable(self):
         import topology
@@ -1127,8 +1127,8 @@ class AdmissionTests(unittest.TestCase):
     def test_removal_order_and_every_crash_prefix_is_accepted(self):
         original = Path.unlink
         victim = self.operation_id(1)
-        targets = {"pin": self.host.paths.p(admission.RUNTIME_PINS) / "operations" / victim,
-                   "trail": operations.directory(self.host, victim),
+        targets = {"pin": self.store.runtime / "operation-pins-removing" / victim,
+                   "trail": self.store.retiring_trails / victim,
                    "staging": operations.staging(self.host, self.entry, victim)}
         for step in ("pin", "trail", "staging", "owner", "journal"):
             with self.subTest(step=step):
@@ -1233,7 +1233,7 @@ class AdmissionTests(unittest.TestCase):
                 with self.assertRaises(c.DeployError) as raised:
                     refusal()
                 self.assertEqual(code, raised.exception.code)
-                for text in (noun, "bound 100", "newest 50 finished operations", "nothing was stopped"):
+                for text in (noun, "bound 100", "newest 50 finished operations", "operation requests"):
                     self.assertIn(text, raised.exception.detail)
             self.assertEqual(131, len(self.store.history(self.entry).operations))
             self.compact()
@@ -1263,8 +1263,8 @@ class AdmissionTests(unittest.TestCase):
             self.seed(number, trail=False, pin=False, stage=False)
         ticks = iter(range(0, 10_000, admission.PASS_SECONDS - 5))
         _, _ = self.compact(clock=lambda: next(ticks))
-        # started at 0; the first removal begins at 10 (< 15); the second would begin at 20.
-        self.assertEqual(self.numbers(*range(2, 61)) | {OPERATION}, self.journals())
+        # Scanning consumes this deadline before the first mutation.
+        self.assertEqual(self.numbers(*range(1, 61)) | {OPERATION}, self.journals())
         self.assertEqual("pass_limit", self.store.history_reason())
 
     def test_review_trails_keep_the_newest_fifty_and_the_pinned_ids(self):
@@ -1288,7 +1288,8 @@ class AdmissionTests(unittest.TestCase):
         (broken / "owner.json").write_text("{not json")
         os.utime(broken, (1_000_001, 1_000_001))
         self.compact()
-        self.assertEqual(set(reviews[1:]), self.trails())
+        self.assertIn(reviews[0], self.trails())
+        self.assertTrue((broken / "owner.json").is_file())
         # Without any readable evidence and without staging, the trail is nobody's and stays.
         stranger = self.seed_review(99, evidence="none", mtime=500)
         shutil.rmtree(operations.staging(self.host, self.entry, stranger))
@@ -1590,8 +1591,13 @@ class AdmissionTests(unittest.TestCase):
         trail = operations.directory(self.host, op)
         stage = operations.staging(self.host, self.entry, op)
         (stage / "release").mkdir(parents=True)
+        # The only durable trail input at this point in review is the prepared manifest.
+        (trail / "release-plan.json").unlink()
+        c.atomic_json(trail / "prepared-release.json", {"manifest": {"instance_id": INSTANCE}})
+        os.utime(trail, (100, 100))
         tree = admission.remove_tree
-        for target in (stage, trail):
+        retired = self.store.retiring_trails / op
+        for target in (stage, retired):
             with self.subTest(target=target.name):
                 def remove(path):
                     if path == target:
@@ -1599,39 +1605,39 @@ class AdmissionTests(unittest.TestCase):
                     tree(path)
                 with patch.object(admission, "remove_tree", remove):
                     self.compact()
-                self.assertTrue(trail.is_dir())
+                self.assertFalse(trail.exists())
+                self.assertTrue(retired.is_dir())
                 self.assertEqual(target == stage, stage.is_dir())
                 self.assertFalse(operations.directory(self.host, reviews[1]).exists())
         self.compact()
-        self.assertFalse(trail.exists() or stage.exists())
+        self.assertFalse(trail.exists() or retired.exists() or stage.exists())
 
-    def test_failed_oldest_items_use_only_the_examination_budget(self):
+    def test_cheap_obstructions_do_not_spend_the_family_attempt_budget(self):
         self.commit()
-        for n in range(1, 151):
-            self.seed(n, trail=False, stage=False, pin=False)
-        attempted = []
-        remove = self.store._remove_operation
-        def fail_first(entry, item):
-            attempted.append(item.identifier)
-            if item.identifier in self.numbers(*range(1, 36)):
-                raise OSError()
-            remove(entry, item)
-        with patch.object(self.store, "_remove_operation", fail_first):
-            _, warning = self.compact()
-        self.assertEqual(64, len(attempted))
+        for n in range(1, 185):
+            identifier = self.seed(n, trail=False, stage=False, pin=False)
+            if n <= 70:
+                stage = operations.staging(self.host, self.entry, identifier)
+                stage.parent.mkdir(parents=True, exist_ok=True)
+                stage.touch()
+        _, warning = self.compact()
         self.assertEqual(1, len(warning.splitlines()))
-        self.assertIn("35 failed", warning)
+        self.assertIn("70 failed", warning)
+        self.assertTrue(self.numbers(*range(1, 71)) <= self.owners() & self.journals())
+        self.assertFalse(self.numbers(*range(71, 103)) & self.journals())
+        self.assertIn(self.operation_id(103), self.journals())
+        with patch.object(self.store, "_remove_operation", side_effect=OSError()) as remove:
+            _, warning = self.compact()
+        self.assertEqual(admission.MAX_REMOVALS_PER_PASS, remove.call_count)
         self.assertEqual("filesystem_error", self.store.history_reason())
-        self.assertTrue(self.numbers(*range(1, 36)) <= self.journals() & self.owners())
-        self.assertFalse(self.numbers(*range(36, 65)) & (self.journals() | self.owners()))
-        self.assertIn(self.operation_id(65), self.journals())
-        with patch.object(self.store, "_remove_operation", side_effect=OSError()):
-            _, warning = self.compact()
-        self.assertIn("64 failed", warning)
         self.assertEqual(1, len(warning.splitlines()))
-        with patch.object(self.store, "_remove_operation", fail_first):
-            self.compact()
-        self.assertNotIn(self.operation_id(65), self.journals())
+        executor = admission.AdmissionStore(Host(self.host.paths), INSTANCE)
+        with patch.object(admission, "MAX_OPERATION_RECORDS", 100):
+            for store in (self.store, executor):
+                with self.assertRaises(c.DeployError) as refused:
+                    store.cleanup_records()
+                self.assertEqual(store is self.store,
+                                 admission.HISTORY_REASONS["filesystem_error"] in refused.exception.detail)
 
 
 if __name__ == "__main__":
