@@ -1,0 +1,458 @@
+package http
+
+import (
+	"bufio"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	stdhttp "net/http"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/weiloon1234/Foundry-Go/attribution"
+	"github.com/weiloon1234/Foundry-Go/internal/httplisten"
+	"github.com/weiloon1234/Foundry-Go/maintenance"
+	"github.com/weiloon1234/Foundry-Go/websocket/plain"
+)
+
+type plainTestSocket = plain.Conn[StreamEventPayload, StreamEventPayload]
+
+func socketRoute(limits plain.Limits, handle func(context.Context, plainTestSocket) error, options ...RouteOption) RouteRegistration {
+	route := DefineRoute(RouteSpec{ID: "workers.connect", Access: Public, Method: GET}, StaticPath("/workers/connect"), options...)
+	desc := streamEventPayloadJSON()
+	return HandlePlainWebSocket(route, limits, desc, desc, StreamEventPayload{"invalid"}, handle)
+}
+func runPipeServer(t *testing.T, ctx context.Context, handler stdhttp.Handler, options ...ServerOption) (*httplisten.Pipe, context.CancelFunc) {
+	t.Helper()
+	s, err := Prepare(handler, DefaultServerConfig(), slog.New(slog.DiscardHandler), options...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe := httplisten.NewPipe()
+	run, cancel := context.WithCancel(httplisten.WithListener(ctx, pipe))
+	t.Cleanup(func() { cancel(); <-s.Done() })
+	go func() { _ = s.Run(run) }()
+	if _, err = s.Ready(run); err != nil {
+		t.Fatal(err)
+	}
+	return pipe, cancel
+}
+
+type wirePeer struct {
+	net.Conn
+	*bufio.Reader
+}
+
+func openWire(t *testing.T, p *httplisten.Pipe) *wirePeer {
+	t.Helper()
+	c, err := p.DialContext(t.Context(), "tcp", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return &wirePeer{c, bufio.NewReader(c)}
+}
+func (p *wirePeer) request(t *testing.T, method, path, headers string) *stdhttp.Response {
+	t.Helper()
+	if _, err := fmt.Fprintf(p.Conn, "%s %s HTTP/1.1\r\nHost: worker.test\r\n%s\r\n", method, path, headers); err != nil {
+		t.Fatal(err)
+	}
+	res, err := stdhttp.ReadResponse(p.Reader, &stdhttp.Request{Method: method})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+const upgradeHeaders = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+
+func (p *wirePeer) frame(t *testing.T, op byte, fin bool, data []byte) {
+	t.Helper()
+	if len(data) > 125 {
+		t.Fatal("test frame exceeds short length")
+	}
+	if fin {
+		op |= 0x80
+	}
+	buf := []byte{op, 0x80 | byte(len(data)), 0, 0, 0, 0}
+	if _, err := p.Conn.Write(append(buf, data...)); err != nil {
+		t.Fatal(err)
+	}
+}
+func (p *wirePeer) next(t *testing.T) (byte, []byte) {
+	t.Helper()
+	var head [2]byte
+	if _, err := io.ReadFull(p.Reader, head[:]); err != nil {
+		t.Fatal(err)
+	}
+	if head[1] > 125 {
+		t.Fatal("unexpected server frame length")
+	}
+	body := make([]byte, head[1])
+	if _, err := io.ReadFull(p.Reader, body); err != nil {
+		t.Fatal(err)
+	}
+	return head[0] & 0x0f, body
+}
+func (p *wirePeer) closed(t *testing.T, code uint16) {
+	t.Helper()
+	op, b := p.next(t)
+	if op != 8 || len(b) < 2 || binary.BigEndian.Uint16(b) != code {
+		t.Fatalf("close %d: opcode %d body %x", code, op, b)
+	}
+	_ = p.Conn.Close()
+}
+
+func TestPlainMessageAndControlBounds(t *testing.T) {
+	for _, tc := range []string{"exact", "oversize", "assembly", "partial header", "old timer", "rate", "capacity", "ping echo", "pong timeout", "binary", "utf8"} {
+		t.Run(tc, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := plain.DefaultLimits()
+				l.MaxMessageBytes = 64
+				l.ProofTimeout = 10 * time.Second
+				l.AssemblyTimeout = 50 * time.Millisecond
+				l.PingInterval = time.Second
+				l.PongTimeout = 100 * time.Millisecond
+				if tc == "rate" {
+					l.MessagesPerSecond = 1
+				}
+				if tc == "capacity" {
+					l.InboundQueue = 1
+				}
+				entered := make(chan struct{})
+				router, err := NewRouter(socketRoute(l, func(ctx context.Context, c plainTestSocket) error {
+					if tc != "partial header" {
+						if err := c.MarkAuthenticated(); err != nil {
+							return err
+						}
+					}
+					close(entered)
+					if tc == "capacity" || tc == "ping echo" || tc == "pong timeout" || tc == "partial header" {
+						<-ctx.Done()
+						return nil
+					}
+					for {
+						v, err := c.Read()
+						if err != nil {
+							return err
+						}
+						if err = c.Send(ctx, v); err != nil {
+							return err
+						}
+					}
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				pipe, _ := runPipeServer(t, t.Context(), router)
+				p := openWire(t, pipe)
+				if res := p.request(t, "GET", "/workers/connect", upgradeHeaders); res.StatusCode != 101 {
+					t.Fatal(res.Status)
+				}
+				<-entered
+				data := []byte(`{"name":"` + strings.Repeat("x", 53) + `"}`)
+				switch tc {
+				case "exact", "oversize":
+					if tc == "oversize" {
+						data = append(data, ' ')
+					}
+					p.frame(t, 1, false, data[:31])
+					p.frame(t, 0, true, data[31:])
+					if tc == "oversize" {
+						p.closed(t, 1009)
+					} else {
+						op, got := p.next(t)
+						if op != 1 || string(got) != string(data) {
+							t.Fatal("exact-cap fragmented message failed")
+						}
+					}
+				case "assembly":
+					_, err := p.Conn.Write([]byte{0x81, 0x81, 0, 0, 0, 0})
+					if err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+					time.Sleep(l.AssemblyTimeout)
+					p.closed(t, 1008)
+				case "partial header":
+					_, err := p.Conn.Write([]byte{0x81})
+					if err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(2 * l.AssemblyTimeout)
+					// Complete the header after the assembly interval. Only now
+					// does the message acquire an assembly timer.
+					_, err = p.Conn.Write([]byte{0x81, 0, 0, 0, 0})
+					if err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+					time.Sleep(l.AssemblyTimeout)
+					p.closed(t, 1008)
+				case "old timer":
+					p.frame(t, 1, false, data[:2])
+					time.Sleep(l.AssemblyTimeout / 2)
+					p.frame(t, 0, true, data[2:])
+					p.next(t)
+					p.frame(t, 1, false, data[:2])
+					time.Sleep(l.AssemblyTimeout / 2)
+					p.frame(t, 0, true, data[2:])
+					p.next(t)
+				case "rate", "capacity":
+					p.frame(t, 1, true, data)
+					if tc == "rate" {
+						p.next(t)
+					}
+					p.frame(t, 1, true, data)
+					if tc == "rate" {
+						p.closed(t, 1008)
+					} else {
+						p.closed(t, 1013)
+					}
+				case "ping echo":
+					p.frame(t, 9, true, []byte("echo"))
+					op, b := p.next(t)
+					if op != 10 || string(b) != "echo" {
+						t.Fatal("ping payload lost")
+					}
+				case "pong timeout":
+					time.Sleep(l.PingInterval)
+					op, b := p.next(t)
+					if op != 9 {
+						t.Fatal("missing ping")
+					}
+					p.frame(t, 10, true, append(b, 'x'))
+					time.Sleep(l.PongTimeout)
+					synctest.Wait()
+					if _, err := p.Reader.ReadByte(); err == nil {
+						t.Fatal("unmatched pong kept transport open")
+					}
+				case "binary":
+					p.frame(t, 2, true, data)
+					p.closed(t, 1003)
+				case "utf8":
+					p.frame(t, 1, true, []byte{0xff})
+					p.closed(t, 1007)
+				}
+			})
+		})
+	}
+}
+
+type handshakeWriter struct {
+	stdhttp.ResponseWriter
+	header   func()
+	fail     bool
+	hijacked *atomic.Int32
+}
+
+func (w handshakeWriter) Header() stdhttp.Header { w.header(); return w.ResponseWriter.Header() }
+func (w handshakeWriter) WriteHeader(code int) {
+	header := w.ResponseWriter.Header()
+	header["sec-websocket-protocol"] = []string{"injected"}
+	header.Set("Sec-WebSocket-Extensions", "injected")
+	w.ResponseWriter.WriteHeader(code)
+	if w.fail {
+		_ = stdhttp.NewResponseController(w.ResponseWriter).Flush()
+	}
+}
+func (w handshakeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	w.hijacked.Add(1)
+	if w.fail {
+		return nil, nil, errors.New("hijack refused")
+	}
+	return stdhttp.NewResponseController(w.ResponseWriter).Hijack()
+}
+
+func TestPlainHandshakeDecisionAndReuse(t *testing.T) {
+	for _, mode := range []string{"refuse", "accept", "postcommit failure"} {
+		t.Run(mode, func(t *testing.T) {
+			gate := &maintenance.Gate{}
+			var hijacked atomic.Int32
+			mw := DefineMiddleware("worker.headers", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+				return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+					trigger := sync.OnceFunc(func() {
+						if mode == "refuse" {
+							_ = gate.Set(true)
+						}
+					})
+					next.ServeHTTP(handshakeWriter{w, trigger, mode == "postcommit failure", &hijacked}, r)
+				}), nil
+			})
+			healthy := HandleRaw(DefineRoute(RouteSpec{ID: "ready", Method: GET, Access: Public}, StaticPath("/ready")), func(w stdhttp.ResponseWriter, _ *stdhttp.Request, _ NoPath) { w.WriteHeader(204) })
+			cfg := DefaultSecurityHeadersConfig()
+			cfg.Extra = []ResponseHeader{{"Sec-WebSocket-Protocol", "extra"}}
+			router, err := NewRouter(healthy, socketRoute(plain.DefaultLimits(), func(ctx context.Context, _ plainTestSocket) error { <-ctx.Done(); return nil }, Use(SecurityHeaders(cfg), mw)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pipe, _ := runPipeServer(t, maintenance.WithContext(t.Context(), gate), router)
+			p := openWire(t, pipe)
+			res := p.request(t, "GET", "/workers/connect", upgradeHeaders)
+			if res.Header.Get("Sec-WebSocket-Protocol") != "" || res.Header.Get("Sec-WebSocket-Extensions") != "" {
+				t.Fatal("negotiation metadata escaped", res.Header)
+			}
+			switch mode {
+			case "refuse":
+				body, err := io.ReadAll(res.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if res.StatusCode != 503 || res.Header.Get("Upgrade") != "" || res.Header.Get("Connection") != "" || res.Header.Get("Sec-WebSocket-Accept") != "" || hijacked.Load() != 0 {
+					t.Fatal("refusal leaked handshake", res.Status)
+				}
+				want, err := expectedRefusal(res.Header.Get(RequestIDHeader))
+				if err != nil || string(body) != want {
+					t.Fatalf("complete refusal body %q, expected %q", body, want)
+				}
+				if _, err := stdhttp.ParseTime(res.Header.Get("Date")); err != nil {
+					t.Fatal("missing native HTTP Date", err)
+				}
+				defaults, err := compileSecurityHeaders(DefaultSecurityHeadersConfig())
+				if err != nil {
+					t.Fatal(err)
+				}
+				headers := make(stdhttp.Header)
+				for _, header := range defaults.headers {
+					headers.Set(string(header.Name), string(header.Value))
+				}
+				headers.Set("Content-Type", "application/json")
+				headers.Set("Cache-Control", "no-store")
+				headers.Set("Content-Length", strconv.Itoa(len(want)))
+				headers.Set("Date", res.Header.Get("Date"))
+				headers.Set(RequestIDHeader, res.Header.Get(RequestIDHeader))
+				if res.Header.Get(RequestIDHeader) == "" || !reflect.DeepEqual(res.Header, headers) || res.Close || len(res.TransferEncoding) != 0 {
+					t.Fatalf("refusal headers %v, want %v", res.Header, headers)
+				}
+				_ = gate.Set(false)
+				if p.request(t, "GET", "/ready", "").StatusCode != 204 {
+					t.Fatal("refused transport was not reusable")
+				}
+			case "accept":
+				if res.StatusCode != 101 || res.Header.Get("Sec-WebSocket-Accept") != "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" {
+					t.Fatal("invalid committed upgrade", res.Status)
+				}
+			case "postcommit failure":
+				if res.StatusCode != 101 {
+					t.Fatal(res.Status)
+				}
+				if data, err := io.ReadAll(p.Reader); err != nil || len(data) != 0 || hijacked.Load() != 1 {
+					t.Fatal("postcommit HTTP response appended", string(data), err)
+				}
+			}
+		})
+	}
+}
+
+func expectedRefusal(id string) (string, error) {
+	def, _ := Unavailable.definition()
+	data, err := json.Marshal(ErrorResponse{Status: def.Status, Code: def.Code, Message: def.Message, RequestID: attribution.RequestID(id)})
+	return string(data) + "\n", err
+}
+
+// This writer delays the handoff on either side of 101. The request still owns
+// its connection and capacity until the writer actually returns.
+type pausedHandoff struct {
+	stdhttp.ResponseWriter
+	beforeCommit, beforeTransfer func()
+}
+
+func (w pausedHandoff) Header() stdhttp.Header {
+	w.beforeCommit()
+	return w.ResponseWriter.Header()
+}
+
+func (w pausedHandoff) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := stdhttp.NewResponseController(w.ResponseWriter).Hijack()
+	if err == nil {
+		w.beforeTransfer()
+	}
+	return conn, rw, err
+}
+
+func TestPlainPendingHandoff(t *testing.T) {
+	for _, phase := range []string{"reserved", "hijacked"} {
+		for _, event := range []string{"cancel", "drain"} {
+			t.Run(phase+"/"+event, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					entered, release := make(chan struct{}), make(chan struct{})
+					resume := sync.OnceFunc(func() { close(release) })
+					defer resume()
+					callCancel := make(chan context.CancelFunc, 1)
+					wait := sync.OnceFunc(func() { close(entered); <-release })
+					mw := DefineMiddleware("workers.handoff", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+						return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+							ctx, cancel := context.WithCancel(r.Context())
+							defer cancel()
+							callCancel <- cancel
+							before, after := func() {}, func() {}
+							if phase == "reserved" {
+								before = wait
+							} else {
+								after = wait
+							}
+							next.ServeHTTP(pausedHandoff{w, before, after}, r.WithContext(ctx))
+						}), nil
+					})
+					var calls atomic.Int32
+					l := plain.DefaultLimits()
+					router, err := NewRouter(socketRoute(l, func(context.Context, plainTestSocket) error { calls.Add(1); return nil }, Use(mw)))
+					if err != nil {
+						t.Fatal(err)
+					}
+					pipe, stop := runPipeServer(t, t.Context(), router)
+					p := openWire(t, pipe)
+					_, err = io.WriteString(p.Conn, "GET /workers/connect HTTP/1.1\r\nHost: worker.test\r\n"+upgradeHeaders+"\r\n")
+					if err != nil {
+						t.Fatal(err)
+					}
+					// Hijack flushes the committed 101 before returning the connection.
+					if phase == "hijacked" {
+						res, err := stdhttp.ReadResponse(p.Reader, nil)
+						if err != nil || res.StatusCode != 101 {
+							t.Fatal("expected committed upgrade", err)
+						}
+					}
+					<-entered
+					cancel := <-callCancel
+					if event == "cancel" {
+						cancel()
+					} else {
+						stop()
+					}
+					synctest.Wait()
+					if event == "drain" && phase == "reserved" {
+						resume()
+						res, err := stdhttp.ReadResponse(p.Reader, nil)
+						if err != nil || res.StatusCode != 503 || res.Header.Get("Sec-WebSocket-Accept") != "" {
+							t.Fatal("drain lost precommit refusal", err)
+						}
+					} else {
+						if event == "drain" {
+							time.Sleep(l.CloseTimeout)
+						}
+						if _, err := p.Reader.ReadByte(); err == nil {
+							t.Fatal("pending transport remained open")
+						}
+						resume()
+					}
+					synctest.Wait()
+					if calls.Load() != 0 {
+						t.Fatal("handler ran after handoff lost ownership")
+					}
+				})
+			})
+		}
+	}
+}

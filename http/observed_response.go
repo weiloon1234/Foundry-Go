@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	stdhttp "net/http"
+	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/internal/httpcapture"
 )
@@ -15,6 +16,7 @@ import (
 type observedResponse struct {
 	native           stdhttp.ResponseWriter
 	protectedHeaders stdhttp.Header
+	plainHandshake   bool
 	status           int
 	bytes            int64
 	hijacked         bool
@@ -136,6 +138,13 @@ func (w *observedResponse) enableFullDuplexResponse() error {
 func (w *observedResponse) protectHeaders() {
 	if w.status != 0 {
 		return
+	}
+	if w.plainHandshake {
+		for name := range w.Header() {
+			if strings.HasPrefix(strings.ToLower(name), "sec-websocket-") || strings.EqualFold(name, "Connection") || strings.EqualFold(name, "Upgrade") {
+				delete(w.Header(), name)
+			}
+		}
 	}
 	for name, values := range w.protectedHeaders {
 		w.Header().Del(name)

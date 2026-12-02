@@ -1,0 +1,320 @@
+package devicesocket
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"foundry.test/consumer/devicesocket/wire"
+	"github.com/weiloon1234/Foundry-Go/websocket/plain"
+)
+
+type WorkerID string
+
+type SessionKey struct {
+	Worker     WorkerID
+	Connection string
+	Generation uint64
+}
+
+type Reply func(context.Context, wire.CoordinatorFrame) error
+
+type Enrollment struct {
+	Credential WorkerID
+	Public     ed25519.PublicKey
+	Expires    time.Time
+}
+
+type grant struct {
+	key      SessionKey
+	revision uint64
+	until    time.Time
+}
+
+type session struct {
+	key          SessionKey
+	socket       Socket
+	until        time.Time
+	retiring     chan struct{}
+	order        *offer
+	request      wire.SampleRequest
+	requestUntil time.Time
+}
+
+type enrollment struct {
+	Enrollment
+	allowed          bool
+	completed        uint64
+	revision, next   uint64
+	pending, current *session
+}
+
+// Workers owns enrollment revisions and active sessions for one application.
+type Workers struct {
+	mu     sync.Mutex
+	rows   map[WorkerID]*enrollment
+	signer ed25519.PrivateKey
+	orders map[string]*order
+}
+
+type order struct {
+	worker    WorkerID
+	confirmed wire.CoordinatorFrame
+}
+
+// NewWorkers snapshots the known enrollments and the finite catalogue of jobs.
+// Only application-declared jobs can acquire a receipt record.
+func NewWorkers(signer ed25519.PrivateKey, roster []Enrollment, jobs map[string]WorkerID) (*Workers, error) {
+	if len(signer) != ed25519.PrivateKeySize {
+		return nil, errors.New("invalid coordinator key")
+	}
+	w := &Workers{rows: make(map[WorkerID]*enrollment), signer: slices.Clone(signer), orders: make(map[string]*order)}
+	for _, e := range roster {
+		if e.Credential == "" || len(e.Public) != ed25519.PublicKeySize || e.Expires.IsZero() || w.rows[e.Credential] != nil {
+			return nil, errors.New("invalid worker enrollment")
+		}
+		e.Public = slices.Clone(e.Public)
+		w.rows[e.Credential] = &enrollment{Enrollment: e, allowed: true, revision: 1}
+	}
+	for id, worker := range jobs {
+		if id == "" || w.rows[worker] == nil {
+			return nil, errors.New("invalid work assignment")
+		}
+		w.orders[id] = &order{worker: worker}
+	}
+	return w, nil
+}
+
+func token() string {
+	var data [16]byte
+	rand.Read(data[:])
+	return base64.RawURLEncoding.EncodeToString(data[:])
+}
+
+func decodeSignedBytes(encoded string) ([]byte, error) {
+	if strings.ContainsAny(encoded, "\r\n") {
+		return nil, errors.New("invalid base64url data")
+	}
+	return base64.RawURLEncoding.Strict().DecodeString(encoded)
+}
+
+func verify(key ed25519.PublicKey, data []byte, encoded string) bool {
+	signature, err := decodeSignedBytes(encoded)
+	return err == nil && ed25519.Verify(key, data, signature)
+}
+func (w *Workers) sign(data []byte) string {
+	return base64.RawURLEncoding.EncodeToString(ed25519.Sign(w.signer, data))
+}
+
+func (w *Workers) verifyProof(challenge wire.Challenge, issued time.Time, proof wire.Proof) (grant, wire.ErrorCode) {
+	// doc-example:begin plain-proof
+	id := WorkerID(proof.Credential)
+	w.mu.Lock()
+	row := w.rows[id]
+	if row == nil {
+		w.mu.Unlock()
+		return grant{}, wire.AuthFailed
+	}
+	public, allowed, revision, expires := row.Public, row.allowed, row.revision, row.Expires
+	w.mu.Unlock()
+	domain := strings.Join([]string{"worker/proof", challenge.Connection, challenge.Challenge, string(id), challenge.Nonce}, "\n")
+	if !verify(public, []byte(domain), proof.Signature) {
+		return grant{}, wire.AuthFailed
+	}
+	// doc-example:end plain-proof
+	now := time.Now()
+	if !now.Before(issued.Add(10 * time.Second)) {
+		return grant{}, wire.ChallengeConflict
+	}
+	if !allowed || !now.Before(expires) {
+		return grant{}, wire.ApprovalChanged
+	}
+	return grant{SessionKey{Worker: id, Connection: challenge.Connection}, revision, earlier(now.Add(15*time.Minute), expires)}, ""
+}
+
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func (w *Workers) reserve(g grant, c Socket) (*session, wire.ErrorCode) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	r := w.rows[g.key.Worker]
+	if r == nil || !r.allowed || r.revision != g.revision {
+		return nil, wire.ApprovalChanged
+	}
+	if r.pending != nil {
+		return nil, wire.TemporarilyUnavailable
+	}
+	r.next++
+	g.key.Generation = r.next
+	p := &session{key: g.key, socket: c, until: g.until}
+	r.pending = p
+	return p, ""
+}
+
+// doc-example:begin plain-publish
+func (w *Workers) publish(ctx context.Context, g grant, p *session) (*session, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	r := w.rows[p.key.Worker]
+	if !r.allowed || r.revision != g.revision || r.pending != p || ctx.Err() != nil || !time.Now().Before(p.until) {
+		return nil, false
+	}
+	old := r.current
+	r.pending, r.current = nil, p
+	if old != nil {
+		old.retiring = make(chan struct{})
+	}
+	return old, true
+}
+
+// doc-example:end plain-publish
+
+func (w *Workers) leave(ctx context.Context, p *session) {
+	w.mu.Lock()
+	r := w.rows[p.key.Worker]
+	if r.pending == p {
+		r.pending = nil
+	}
+	if r.current == p {
+		r.current = nil
+	}
+	retiring := p.retiring
+	w.mu.Unlock()
+	if retiring != nil {
+		select {
+		case <-retiring:
+		case <-ctx.Done():
+		}
+	}
+}
+
+func (w *Workers) Serve(ctx context.Context, c Socket) error {
+	issued := time.Now()
+	challenge := wire.Challenge{Connection: token(), Challenge: token(), Nonce: token()}
+	first, err := wire.CoordinatorFrameFromChallenge(challenge)
+	if err != nil {
+		return err
+	}
+	if err = c.Send(ctx, first); err != nil {
+		return err
+	}
+	in, err := c.Read()
+	if err != nil {
+		return err
+	}
+	proof, ok := in.Proof()
+	if !ok {
+		return reject(c, wire.InvalidMessage)
+	}
+	g, code := w.verifyProof(challenge, issued, proof)
+	if code != "" {
+		return reject(c, code)
+	}
+	p, code := w.reserve(g, c)
+	if code != "" {
+		return reject(c, code)
+	}
+	defer w.leave(ctx, p)
+	expiry, err := wire.CoordinatorFrameFromError(wire.ErrorFrame{Code: wire.SessionExpired})
+	if err != nil {
+		return err
+	}
+	if err = c.MarkAuthenticated(); err != nil {
+		return err
+	}
+	if err = c.SetDeadline(g.until, expiry); err != nil {
+		return err
+	}
+	accepted, err := wire.CoordinatorFrameFromAccepted(wire.Accepted{Connection: p.key.Connection})
+	if err != nil {
+		return err
+	}
+	if err = c.Send(ctx, accepted); err != nil {
+		return err
+	}
+	old, ok := w.publish(ctx, g, p)
+	if !ok {
+		return nil
+	}
+	if old != nil {
+		func() { defer close(old.retiring); _ = reject(old.socket, wire.Superseded) }()
+	}
+	for {
+		in, err = c.Read()
+		if err != nil {
+			return err
+		}
+		code, err = w.handle(ctx, p.key, in, c.Send)
+		if err == errRetired {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if code != "" {
+			return reject(c, code)
+		}
+	}
+}
+
+// Revoke invalidates approval before signing a notification for each detached
+// connection. A failed delivery leaves the new revision in force.
+func (w *Workers) Revoke(id WorkerID) error {
+	w.mu.Lock()
+	r := w.rows[id]
+	if r == nil {
+		w.mu.Unlock()
+		return errors.New("unknown worker")
+	}
+	r.revision++
+	r.allowed = false
+	targets := [2]*session{r.pending, r.current}
+	r.pending, r.current = nil, nil
+	for _, p := range targets {
+		if p != nil {
+			p.retiring = make(chan struct{})
+		}
+	}
+	w.mu.Unlock()
+	var result error
+	for _, p := range targets {
+		if p == nil {
+			continue
+		}
+		err := func() error {
+			defer close(p.retiring)
+			message := wire.Revocation{Connection: p.key.Connection, Signature: w.sign([]byte("worker/revoke\n" + p.key.Connection))}
+			frame, err := wire.CoordinatorFrameFromUpdate(message)
+			if err != nil {
+				_ = p.socket.Close(plain.PolicyViolation, "")
+				return err
+			}
+			return p.socket.CloseWith(frame, plain.PolicyViolation)
+		}()
+		result = errors.Join(result, err)
+	}
+	return result
+}
+
+func (w *Workers) Reapprove(id WorkerID) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	r := w.rows[id]
+	if r == nil || r.allowed {
+		return errors.New("worker must be revoked before reapproval")
+	}
+	r.revision++
+	r.allowed = true
+	return nil
+}

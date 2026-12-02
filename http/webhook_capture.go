@@ -60,7 +60,7 @@ func (p *capturePolicy) validateRoutes(handler stdhttp.Handler) error {
 		return nil
 	}
 	for _, route := range captureRouteInventory(handler) {
-		if route.Authentication == nil && !route.uploadAdmission {
+		if route.Authentication == nil && !route.uploadAdmission && route.plainSocket == nil {
 			continue
 		}
 		segments, err := httppath.Parse(route.Path)
@@ -69,6 +69,9 @@ func (p *capturePolicy) validateRoutes(handler stdhttp.Handler) error {
 		}
 		for _, declaration := range p.prefixes {
 			if captureRouteOverlap(segments, declaration.prefix.normalized()) {
+				if route.plainSocket != nil {
+					return safeerror.NewFault(fault.Invalid, "plain WebSocket route lies under an HTTP capture prefix")
+				}
 				return safeerror.NewFault(fault.Invalid, "authenticated or admitted upload route lies under an HTTP capture prefix")
 			}
 		}

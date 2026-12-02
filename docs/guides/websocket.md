@@ -3,6 +3,7 @@
 <a id="agent-entry"></a>
 ## Agent entry
 
+- [Serve an application-owned wire protocol](websocket-plain.md#agent-entry)
 - [Declare channels](#recipe-declare-channel)
 - [Authorize owner rooms](#recipe-authorize-rooms)
 - [Register ticket redeemers](#recipe-realtime-tickets)

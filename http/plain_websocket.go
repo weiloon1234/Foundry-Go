@@ -1,0 +1,285 @@
+package http
+
+import (
+	"bufio"
+	"context"
+	"net"
+	stdhttp "net/http"
+	"strings"
+	"sync"
+	"time"
+
+	ws "github.com/coder/websocket"
+	"github.com/weiloon1234/Foundry-Go/attribution"
+	"github.com/weiloon1234/Foundry-Go/contract"
+	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/httpdeadline"
+	"github.com/weiloon1234/Foundry-Go/internal/plainsocket"
+	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/maintenance"
+	"github.com/weiloon1234/Foundry-Go/observability"
+	"github.com/weiloon1234/Foundry-Go/tracing"
+	"github.com/weiloon1234/Foundry-Go/websocket/plain"
+)
+
+type plainDeclaration struct {
+	path   string
+	limits plain.Limits
+}
+
+type plainBindings struct {
+	listener  *plainsocket.Listener
+	endpoints map[*plainDeclaration]*plainsocket.Endpoint
+	paths     map[string]struct{}
+}
+
+func bindPlainSockets(handler stdhttp.Handler, grace time.Duration) (*plainBindings, error) {
+	var b *plainBindings
+	for _, route := range captureRouteInventory(handler) {
+		d := route.plainSocket
+		if d == nil {
+			continue
+		}
+		if d.limits.CloseTimeout > grace {
+			return nil, safeerror.NewFault(fault.Invalid, "plain WebSocket close timeout exceeds listener grace")
+		}
+		if b == nil {
+			b = &plainBindings{plainsocket.NewListener(), make(map[*plainDeclaration]*plainsocket.Endpoint), make(map[string]struct{})}
+		}
+		b.endpoints[d] = b.listener.Endpoint(d.limits)
+		b.paths[d.path] = struct{}{}
+	}
+	return b, nil
+}
+
+// HandlePlainWebSocket binds a static public GET to a provisional, typed
+// connection on the serving HTTP listener. invalidMessage is encoded once.
+func HandlePlainWebSocket[In, Out any](route Route[NoPath], limits plain.Limits, in contract.JSON[In], out contract.JSON[Out], invalidMessage Out, handle func(context.Context, plain.Conn[In, Out]) error) RouteRegistration {
+	segments, err := routeValidate(route)
+	if err != nil {
+		return RouteRegistration{err: err}
+	}
+	if handle == nil || route.spec.Method != GET || route.spec.Access != Public || route.authentication != nil {
+		return RouteRegistration{err: safeerror.NewFault(fault.Invalid, "plain WebSocket requires a public static GET route and handler")}
+	}
+	for _, segment := range segments {
+		if segment.Name != "" {
+			return RouteRegistration{err: safeerror.NewFault(fault.Invalid, "plain WebSocket path must be static")}
+		}
+	}
+	path, err := RouteURL(route, NoPath{})
+	if err != nil {
+		return RouteRegistration{err: err}
+	}
+	if err := limits.Validate(); err != nil {
+		return RouteRegistration{err: err}
+	}
+	if err := plainsocket.ValidateDescriptor(in); err != nil {
+		return RouteRegistration{err: err}
+	}
+	if err := plainsocket.ValidateDescriptor(out); err != nil {
+		return RouteRegistration{err: err}
+	}
+	invalid, err := out.Encode(context.Background(), invalidMessage, plainsocket.JSONLimits(limits.MaxMessageBytes))
+	if err != nil {
+		return RouteRegistration{err: safeerror.WrapFault(fault.Invalid, "invalid plain WebSocket rejection frame", err)}
+	}
+	d := &plainDeclaration{path, limits}
+	reg := HandleRaw(route, func(w stdhttp.ResponseWriter, r *stdhttp.Request, _ NoPath) {
+		d.upgrade(w, r, func(p *plainsocket.Peer) { plainsocket.Serve(p, in, out, invalid, handle) })
+	})
+	reg.info.plainSocket = d
+	return reg
+}
+
+func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request, serve func(*plainsocket.Peer)) {
+	ctx := r.Context()
+	scope := requestScopeFrom(ctx)
+	var endpoint *plainsocket.Endpoint
+	if scope != nil && scope.plain != nil {
+		endpoint = scope.plain.endpoints[d]
+	}
+	refuse := func(reason plainsocket.Refusal, status ErrorCode) {
+		if endpoint != nil {
+			scope.plain.listener.Refused(reason)
+		}
+		writeRoutingError(w, r, status)
+	}
+	if r.Method == stdhttp.MethodHead {
+		w.Header().Set("Allow", "GET")
+		refuse(plainsocket.InvalidRequest, MethodNotAllowed)
+		return
+	}
+	if r.URL.EscapedPath() != d.path || r.URL.ForceQuery || r.URL.RawQuery != "" || r.URL.User != nil || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		refuse(plainsocket.InvalidRequest, BadRequest)
+		return
+	}
+	if hasPlainHeader(r.Header, "Origin") {
+		refuse(plainsocket.OriginOffered, Forbidden)
+		return
+	}
+	if hasPlainHeader(r.Header, "Sec-WebSocket-Protocol") {
+		refuse(plainsocket.InvalidRequest, BadRequest)
+		return
+	}
+	if endpoint == nil || scope.finalWriter == nil {
+		refuse(plainsocket.Unavailable, Unavailable)
+		return
+	}
+	physical, _ := ctx.Value(requestDeadlineConnKey{}).(*httpdeadline.Conn)
+	recorder := observability.FromContext(ctx)
+	gate := requestMaintenanceGate(ctx)
+	if physical == nil || gate.Admit() != nil {
+		refuse(plainsocket.Unavailable, Unavailable)
+		return
+	}
+	metadata := attribution.FromContext(ctx).Request()
+	if !metadata.IP.IsValid() {
+		metadata.IP = PeerIP(r)
+	}
+	origin, err := (attribution.Origin{}).WithRequest(metadata)
+	if err != nil {
+		refuse(plainsocket.InvalidRequest, BadRequest)
+		return
+	}
+	base, err := attribution.WithContext(context.Background(), origin)
+	if err != nil {
+		refuse(plainsocket.InvalidRequest, BadRequest)
+		return
+	}
+	base = maintenance.WithContext(observability.WithContext(base, recorder), gate)
+	if parent := tracing.FromContext(ctx); !parent.IsZero() {
+		base, _ = tracing.WithContext(base, parent)
+	}
+	p := endpoint.Reserve(ctx, metadata.IP, physical)
+	if p == nil {
+		writeRoutingError(w, r, Unavailable)
+		return
+	}
+	defer p.Release()
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() { defer close(done); _ = physical.Close() })
+	joinWatchdog := sync.OnceFunc(func() {
+		if !stop() {
+			<-done
+		}
+	})
+	defer joinWatchdog()
+	h := &plainHandshake{ResponseWriter: w, request: r, final: scope.finalWriter, decide: func() bool { return p.Commit(ctx, func() bool { return gate.Admit() == nil }) }}
+	var handshake stdhttp.ResponseWriter = h
+	if plainHijackAvailable(w) {
+		handshake = plainHijacker{h}
+	}
+	wire, err := ws.Accept(handshake, r, nil)
+	joinWatchdog()
+	if err != nil {
+		if h.accepted {
+			_ = physical.Close()
+		}
+		reason := plainsocket.Transport
+		if h.decided {
+			reason = plainsocket.Handoff
+		}
+		scope.plain.listener.Refused(reason)
+		return
+	}
+	wire.SetReadLimit(int64(d.limits.MaxMessageBytes))
+	base, span, _ := recorder.Start(base, observability.Operation{Kind: observability.Socket, Name: "connection"})
+	if !p.Start(ctx, base, wire) {
+		scope.plain.listener.Refused(plainsocket.Handoff)
+		_ = physical.Close()
+		_ = wire.CloseNow()
+		span.End(observability.Result{Outcome: observability.Rejected})
+		return
+	}
+	// The span outlives every admitted codec, including reads from goroutines
+	// which have escaped the application handler.
+	serve(p)
+	span.End(observability.Result{Outcome: p.Outcome()})
+}
+
+type plainHandshake struct {
+	stdhttp.ResponseWriter
+	request           *stdhttp.Request
+	final             *observedResponse
+	decide            func() bool
+	decided, accepted bool
+}
+
+func (h *plainHandshake) WriteHeader(code int) {
+	if h.decided {
+		return
+	}
+	if code != stdhttp.StatusSwitchingProtocols {
+		h.ResponseWriter.WriteHeader(code)
+		return
+	}
+	h.decided = true
+	if h.final.status != 0 {
+		return
+	}
+	headers := h.Header()
+	h.accepted = h.decide()
+	pins := stdhttp.Header{}
+	for _, key := range []string{"Upgrade", "Connection", "Sec-WebSocket-Accept", "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions"} {
+		if h.accepted && key != "Sec-WebSocket-Protocol" && key != "Sec-WebSocket-Extensions" {
+			pins[key] = append([]string(nil), headers.Values(key)...)
+		} else {
+			pins[key] = nil
+		}
+	}
+	h.final.protectedHeaders = pins
+	h.final.plainHandshake = true
+	if !h.accepted {
+		writeRoutingError(h.ResponseWriter, h.request, Unavailable)
+		return
+	}
+	h.ResponseWriter.WriteHeader(code)
+	// Coder also reads the outer writer's header map after hijack. A
+	// middleware may own that map independently of the final native map.
+	headers.Del("Sec-WebSocket-Protocol")
+	headers.Del("Sec-WebSocket-Extensions")
+}
+
+func (h *plainHandshake) Write(data []byte) (int, error) {
+	if h.decided {
+		return len(data), nil
+	}
+	return h.ResponseWriter.Write(data)
+}
+
+type plainHijacker struct{ *plainHandshake }
+
+func (h plainHijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if !h.accepted || h.final.status != stdhttp.StatusSwitchingProtocols {
+		return nil, nil, stdhttp.ErrNotSupported
+	}
+	return stdhttp.NewResponseController(h.ResponseWriter).Hijack()
+}
+
+func plainHijackAvailable(w stdhttp.ResponseWriter) bool {
+	for range 64 {
+		if owner, ok := w.(controlledResponseWriter); ok {
+			w = owner.underlyingWriter()
+			continue
+		}
+		if _, ok := w.(stdhttp.Hijacker); ok {
+			return true
+		}
+		wrapper, ok := w.(interface{ Unwrap() stdhttp.ResponseWriter })
+		if !ok {
+			return false
+		}
+		w = wrapper.Unwrap()
+	}
+	return false
+}
+
+func hasPlainHeader(headers stdhttp.Header, name string) bool {
+	for key := range headers {
+		if strings.EqualFold(key, name) {
+			return true
+		}
+	}
+	return false
+}

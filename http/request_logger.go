@@ -21,6 +21,8 @@ type requestScopeKey struct{}
 // injected logger, the optional observation and the kernel's deadline/body
 // budget, so the kernel copies the request once instead of once per value.
 type requestScope struct {
+	plain       *plainBindings
+	finalWriter *observedResponse
 	base        *slog.Logger
 	requestID   attribution.RequestID
 	logger      atomic.Pointer[slog.Logger]

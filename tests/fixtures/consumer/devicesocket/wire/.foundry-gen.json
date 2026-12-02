@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "files": {
+    "accepted_foundry.gen.go": "f47e14c52278352d2bc71c5811b9d1880239c672a514174167e63d22d2624d4a",
+    "ack_foundry.gen.go": "b6cb97e7c74d4d9f373e7d1133deada445a1ef565bb2b677734bfc18f562deb6",
+    "challenge_foundry.gen.go": "2dc7d5f942c6a029484ca604860789960c798910eef53c630f01240fe10a1203",
+    "coordinator_frame_foundry.gen.go": "95eeaca061e55f80fc2a31181a224b1c39a810bfc09078f1102d596c3b243722",
+    "error_code_foundry.gen.go": "79ce7b2582721158c393102348a264ea083444d04fc7412d0279b0c733d3efa3",
+    "error_frame_foundry.gen.go": "d2ebb7e607df90a0b0f38057f57cebf1c08e8a23be39a8d67c33057943404ba2",
+    "proof_foundry.gen.go": "59db5acbf027f344fc3cbfa9914c9f2a72551d54bfbd406f9f535d394ecbcd1b",
+    "receipt_foundry.gen.go": "43ec183e3b213ca6ee534d0876fdcf1edbb278c4cda1419b5afb60d5503e2770",
+    "revocation_foundry.gen.go": "a0b4480303fe50d0958919931b840085af33e0647862772e9f4734bad1aceb17",
+    "sample_request_foundry.gen.go": "1ab39c9438af0d355fcb71083fc5f6098a4d6835bc16733ba40b3fd16a5bdac6",
+    "signed_body_foundry.gen.go": "93e0871ffb997a8502047b6371efae44f348aef95c1a8cf177fa20d4f962da8b",
+    "work_order_foundry.gen.go": "bf813349f6297ee8b327636af0d039b8e3f4cc0bb30b2db643a6f5469a2bf66e",
+    "worker_frame_foundry.gen.go": "cd0046818a097dbad28a3c39488d2a724f6a3744538e0ee68abf6883119e76ea"
+  }
+}

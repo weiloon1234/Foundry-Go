@@ -17,6 +17,9 @@ const (
 	MaxBytes = 1 << 20
 	MaxDepth = 64
 	MaxNodes = 10000
+	// Fixed schema-work budgets for unions and plain socket descriptors.
+	GraphSteps  = 4 * MaxNodes
+	GraphIssues = 16
 )
 
 func invalid() error {
