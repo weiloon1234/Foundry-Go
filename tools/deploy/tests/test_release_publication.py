@@ -181,10 +181,9 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         self.assertTrue(proof.exists())
 
     def test_recovery_publication_uses_replacement_identity(self):
-        with patch.object(release, "check_rollback_access", side_effect=AssertionError("rollback probe during publication")):
-            registry, entry = recovery.FeatureRecoveryTests.target(self)
-            with self.host.lock("host"):
-                recovery.FeatureRecoveryTests.prepare(self, registry, entry)
+        registry, entry = recovery.FeatureRecoveryTests.target(self)
+        with self.host.lock("host"):
+            recovery.FeatureRecoveryTests.prepare(self, registry, entry)
         proof = c.read_json(publication.path(self.host, entry, self.version))
         self.assertEqual(proof["host_id"], self.profile["host"]["host_id"])
         self.assertNotEqual(proof["host_id"], self.journal["intent"]["source_profile"]["host"]["host_id"])
@@ -225,14 +224,3 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         with self.assertRaises(c.DeployError) as refused:
             publication.prove_absent_release(self.host, entry, self.version)
         self.assertEqual(refused.exception.code, "rollback_publication_unproved")
-
-    def test_fresh_and_reused_ordinary_publication_never_probe_as_the_instance(self):
-        entry = self.bootstrap()
-        proof = publication.path(self.host, entry, self.version)
-        for reused in (False, True):
-            with self.subTest(reused=reused):
-                if reused:
-                    proof.unlink()
-                with patch.object(release, "check_rollback_access", side_effect=AssertionError("rollback probe during publication")):
-                    self.assertTrue(self.review()["ok"])
-                self.assertTrue(proof.is_file())

@@ -72,15 +72,15 @@ class OperatorRollbackTests(imported.RestoreFixture):
 
     @contextmanager
     def deny_peer_execution(self, peer):
-        access = os.access
-        def deny(path, mask, **kwargs):
-            if path == peer / "relay" and mask & os.X_OK:
-                return False
-            return access(path, mask, **kwargs)
-        with patch.object(os, "access", side_effect=deny):
+        member = peer / "relay"
+        mode = member.stat().st_mode & 0o777
+        member.chmod(mode & ~0o111)
+        try:
             yield
+        finally:
+            member.chmod(mode)
 
-    def test_surviving_peer_account_denial_refuses_review_and_import(self):
+    def test_surviving_peer_mode_damage_refuses_review_and_import(self):
         self.pair(two=True)
         self.local_archive()
         first, second = self.peers
@@ -92,7 +92,7 @@ class OperatorRollbackTests(imported.RestoreFixture):
             self.calls.clear()
             with self.subTest(importing=importing), self.deny_peer_execution(first), self.assertRaises(cli.RemoteError) as failure:
                 self.operate()
-            self.assertEqual(failure.exception.code, "release_conflict" if importing else "rollback_artifacts_required")
+            self.assertEqual(failure.exception.code, "artifact_inventory" if importing else "rollback_artifacts_required")
             self.assertEqual(self.actions(), ["hello", "sync", "release-plan"] + (["restore"] if importing else []))
             self.assertEqual(len(self.uploads), int(importing))
             self.assertEqual(self.tree.exists(), not importing)
@@ -102,7 +102,7 @@ class OperatorRollbackTests(imported.RestoreFixture):
             self.assertEqual((first / "relay").read_bytes(), before[1])
             self.assertEqual(self.host.running, before[2])
 
-    def test_cached_unexecuted_review_rechecks_surviving_peer_access(self):
+    def test_cached_unexecuted_review_rechecks_surviving_peer_mode(self):
         self.pair()
         parameters = dict(operation_id=self.operation, target=self.target, expected_current=self.current)
         self.assertTrue(self.request("release-plan", **parameters)["ok"])
@@ -180,7 +180,7 @@ class OperatorRollbackTests(imported.RestoreFixture):
         self.assertEqual(release.current_version(self.host, self.entry), self.version)
         self.confirm.assert_not_called()
 
-    def test_surviving_peer_access_rechecked_before_ordinary_rollback_withdrawal(self):
+    def test_surviving_peer_mode_rechecked_before_ordinary_rollback_withdrawal(self):
         self.pair()
         args = dict(operation_id=self.operation, target=self.target, expected_current=self.current)
         plan = self.request("release-plan", **args)

@@ -20,21 +20,13 @@ class Peer:
     present: bool
 
 
-def verify_peer_access(host, entry, root, members, *, destination_parent=None, warn_unavailable=None):
-    directories = {p.as_posix() for member in members for p in Path(member.path).parents}
-    access = [(name, os.R_OK | os.X_OK) for name in directories]
-    access.extend((member.path, os.R_OK | (os.X_OK if member.kind == "application" else 0)) for member in members)
-    release.check_rollback_access(host, entry, root, access, destination_parent=destination_parent, warn_unavailable=warn_unavailable)
-
-
-def published_peer(host, entry, ref, payload, *, warn_unavailable=None):
+def published_peer(host, entry, ref, payload):
     target = artifacts.published_path(host, entry["name"], ref)
     admission.protected_path(host, target, "directory")
     artifacts.publication_ancestors(host, host.paths.opt(entry["name"]) / "artifacts", target, create=False, historical=True)
     present = admission._mode(target) is not None
     if present:
         artifacts.verify_tree(target, payload.members, uid=artifacts.publication_uid(host), exact=True)
-        verify_peer_access(host, entry, target, payload.members, warn_unavailable=warn_unavailable)
     return target, present
 
 
@@ -121,13 +113,12 @@ def restore(host, project, profile, request):
         require(admission._mode(trail) is None and admission._mode(stage) is None,
                 "operation_identity", "Use a fresh restore operation UUID.")
         try:
-            manifest, declaration, live, _, _ = retained_release(host, entry, target, restore=True)
+            manifest, declaration, _, _, _ = retained_release(host, entry, target)
         except DeployError as error:
             if error.code != "rollback_payload_absent":
                 raise
         else:
             require(manifest["schema"] == 2, "invalid_request", "Restore requires a published schema-2 release.")
-            artifacts.verify_release_members(declaration, live, exact=True, uid=artifacts.publication_uid(host))
             _historical_references(host, entry, declaration)
             return {"ok": True}  # A concurrent restore already published every object.
         lifecycle.compact_history(host, entry, {operation})
@@ -154,24 +145,23 @@ def _publish_missing(host, entry, stage, target, archive, checksum, saved):
                                historical=historical, snapshot=snapshot)
     prepared = artifacts.verify_release_tree(declaration, staging, budget, artifact_staging=stage / "artifacts", outer_charged=True, exact=True)
     live = admission.protected_path(host, release.release_path(host, entry, target), "directory")
+    release.verify_rollback_parents(host, live)
     present = admission._mode(live) is not None
     if present:
         release.verified_release(host, entry, manifest, reviewed=True, protected=True)
         artifacts.verify_release_members(declaration, live, exact=True, uid=artifacts.publication_uid(host))
-        release.verify_rollback_access(host, entry, live, manifest)
+        release.verify_release_modes(host, live, manifest)
     peers = _peers(host, entry, declaration, prepared)
     require(canonical_digest(read_json(staging / "manifest.json")) == saved["manifest_sha256"],
             "release_identity", "Staged manifest differs from the published rollback target.")
     if not present:
         require(_mount(staging) == _mount(live.parent), "artifact_filesystem", "Release staging and publication must share a mount.")
-        release.verify_rollback_access(host, entry, staging, manifest, destination_parent=live.parent)
+        release.verify_release_modes(host, staging, manifest)
         _sync_tree(staging)
     base = host.paths.opt(entry["name"]) / "artifacts"
     for peer in peers:
         if not peer.present:
             artifacts.publication_ancestors(host, base, peer.target, create=True, historical=True)
-            verify_peer_access(host, entry, peer.prepared.tree, peer.prepared.payload.members,
-                               destination_parent=peer.target.parent)
     for peer in peers:
         if not peer.present:
             # Extraction seals the tree. Persist that verified mode and its contents

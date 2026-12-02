@@ -334,8 +334,7 @@ def takeover():
             activated.append(True)
             return result
         # Wrappers assert boundaries, then delegate unchanged to the real lifecycle code.
-        with patch.object(release, "check_rollback_access", side_effect=AssertionError("Rollback access probe during recovery")), \
-                patch.object(feature_lifecycle, "prepare_recovery", side_effect=observed_prepare), \
+        with patch.object(feature_lifecycle, "prepare_recovery", side_effect=observed_prepare), \
                 patch.object(feature_lifecycle, "activate_recovery", side_effect=observed_activate):
             result = manager().execute(host, "recover-apply", {**payload, "old_server_gone": True})
         assert prepared and activated and result["ok"] and result["host_ready"]

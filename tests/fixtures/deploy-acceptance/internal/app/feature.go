@@ -71,15 +71,60 @@ func featureRelay(ctx context.Context, args []string) error {
 	return err
 }
 
+// A schema-1 console invocation may select a different descriptor from the one
+// beside the executable. Both identify the same legacy instance.
+func checkLegacyDescriptor(dir, instance string) error {
+	path, selected := os.LookupEnv(deployment.BindingsEnvironment)
+	if !selected {
+		path = filepath.Join(dir, deployment.RuntimeDescriptor)
+	}
+	invalid := errors.New("invalid legacy runtime descriptor")
+	file, err := os.Open(path)
+	if err != nil {
+		return invalid
+	}
+	defer file.Close()
+	const limit = 4 << 10
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return invalid
+	}
+	var descriptor struct {
+		Schema         int
+		Instance, User string
+		EnvFile        string `json:"env_file"`
+		WorkDir        string `json:"work_dir"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(file, limit+1))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&descriptor) != nil || decoder.Decode(new(json.RawMessage)) != io.EOF ||
+		descriptor.Schema != 1 || instance == "" || instance == "root" ||
+		descriptor.Instance != instance || descriptor.User != instance ||
+		!filepath.IsAbs(descriptor.EnvFile) || !filepath.IsAbs(descriptor.WorkDir) {
+		return invalid
+	}
+	return nil
+}
+
 func featureBindingProbe() (func(context.Context) error, error) {
-	// The mixed-schema drill packages this binary as an HTTP-only legacy release.
-	// Its runtime descriptor predates role bindings, just as a real legacy binary does.
-	if exe, err := os.Executable(); err == nil {
-		data, err := os.ReadFile(filepath.Join(filepath.Dir(exe), "manifest.json"))
-		var manifest struct{ Schema int }
-		if err == nil && json.Unmarshal(data, &manifest) == nil && manifest.Schema == 1 {
-			return func(context.Context) error { return nil }, nil
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	return releaseBindingProbe(filepath.Dir(exe))
+}
+
+func releaseBindingProbe(dir string) (func(context.Context) error, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	var manifest struct {
+		Schema   int
+		Instance string
+	}
+	if err == nil && json.Unmarshal(data, &manifest) == nil && manifest.Schema == 1 {
+		if err := checkLegacyDescriptor(dir, manifest.Instance); err != nil {
+			return nil, err
 		}
+		return func(context.Context) error { return nil }, nil
 	}
 	bindings, present, err := deployment.LoadBindings()
 	if err != nil {

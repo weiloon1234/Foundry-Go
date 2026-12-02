@@ -255,9 +255,9 @@ class RollbackImportTests(RestoreFixture):
         self.hide(self.tree)
         mount = rollback_import._mount
         with patch.object(rollback_import, "_mount", side_effect=lambda p: -1 if p == leaf.parent else mount(p)), \
-                patch.object(rollback_import, "verify_peer_access", wraps=rollback_import.verify_peer_access) as access:
+                patch.object(artifacts, "verify_tree", wraps=artifacts.verify_tree) as verify:
             self.assertEqual(self.restore(), {"ok": True})
-            self.assertTrue(any(call.args[2] == leaf for call in access.call_args_list))
+            self.assertTrue(any(call.args[0] == leaf and call.kwargs["exact"] for call in verify.call_args_list))
             self.assertEqual(leaf.stat().st_ino, inode)
             self.hide(leaf)
             with self.assertRaises(c.DeployError) as refused:
@@ -559,43 +559,48 @@ class RollbackImportTests(RestoreFixture):
         self.assertFalse(self.peers[0].exists())
         self.assertEqual(before, self.host.running)
 
-    def test_pinned_rollback_checks_effective_service_access_before_withdrawal(self):
+    def test_pinned_rollback_rechecks_executable_mode_before_withdrawal(self):
         self.pair()
         plan = self.plan(upload=False)
-        access = os.access
-        checks = []
         before = dict(self.host.running)
-        def deny_pinned(path, mask, **kwargs):
-            if path == self.tree / "artisan":
-                checks.append(path)
-                if len(checks) == 2:
-                    return False
-            return access(path, mask, **kwargs)
-        with patch.object(os, "access", side_effect=deny_pinned), self.assertRaises(c.DeployError) as error:
+        reviewed = feature_plan.reviewed
+        def damage_at_executor(*args, **kwargs):
+            if kwargs.get("pin") is not None:
+                (self.tree / "artisan").chmod(0o644)
+            return reviewed(*args, **kwargs)
+        with patch.object(feature_plan, "reviewed", side_effect=damage_at_executor), self.assertRaises(c.DeployError) as error:
             self.confirm_plan(plan)
         self.assertEqual(error.exception.code, "release_conflict")
-        self.assertEqual(len(checks), 2)
         self.assertEqual(self.host.running, before)
         self.assertEqual(release.current_version(self.host, self.entry), self.current)
 
-    def test_staged_access_and_destination_traversal_precede_every_publication(self):
+    def test_staged_and_destination_modes_checked_before_first_publication(self):
         self.pair(two=True)
         self.hide(self.tree)
         for peer in self.peers:
             self.hide(peer)
         before = dict(self.host.running)
-        access = os.access
-        for denied in ("artisan", str(self.tree.parent), "relay", str(self.peers[1].parent)):
-            def refuse(path, mask, **kwargs):
-                if kwargs.get("dir_fd") is not None and path == denied:
+        prepare = artifacts.verify_release_tree
+        for member, code in (("artisan", "release_conflict"), ("releases", "release_conflict"),
+                             ("relay", "artifact_inventory"), ("leaf-parent", "artifact_ownership")):
+            changed = []
+            def damage(declaration, root, *args, **kwargs):
+                prepared = prepare(declaration, root, *args, **kwargs)
+                path = {"artisan": root / "artisan", "releases": self.tree.parent,
+                        "relay": prepared[-1].tree / "relay", "leaf-parent": self.peers[-1].parent}[member]
+                changed.append((path, path.stat().st_mode & 0o777))
+                path.chmod(0o700 if path.is_dir() else 0o444)
+                return prepared
+            with self.subTest(member=member):
+                try:
+                    with patch.object(artifacts, "verify_release_tree", side_effect=damage), self.assertRaises(c.DeployError) as error:
+                        self.restore()
+                    self.assertEqual(error.exception.code, code)
                     self.assertFalse(any(p.exists() for p in (self.tree, *self.peers)))
-                    return False
-                return access(path, mask, **kwargs)
-            with self.subTest(denied=denied), patch.object(os, "access", side_effect=refuse), self.assertRaises(c.DeployError) as error:
-                self.plan()
-            self.assertEqual(error.exception.code, "release_conflict")
-            self.assertFalse(any(p.exists() for p in (self.tree, *self.peers)))
-            self.assertEqual(self.host.running, before)
+                    self.assertEqual(self.host.running, before)
+                finally:
+                    for path, mode in changed:
+                        path.chmod(mode)
 
     def test_historical_tree_fsync_precedes_release_rename_and_parent_sync(self):
         self.pair()
