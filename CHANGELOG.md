@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## v0.63.1 — 2026-12-02
 
 - `testkit/websocket/plain.DialURL` dials a plain WebSocket route at an `http`, `https`, `ws` or `wss` URL, such as an application started by `testkit/application.RunHTTP`, and returns the same peer and first handshake response as `Host.Dial`; `plain.WithHTTPClient` supplies a client for TLS roots.
+- VM acceptance: the guest seed re-executes the service manager before SSH starts. A re-execution in cloud-init's final stage that overlapped the first login's user-manager start left every login of that user hanging on Ubuntu 26.04 (systemd 259); a readiness failure now carries the guest's own SSH and session state from the serial console.
 
 ## v0.63.0 — 2026-12-02
 
