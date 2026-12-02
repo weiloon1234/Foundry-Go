@@ -209,7 +209,7 @@ func (r *Router) Routes() []RouteInfo {
 // ServeHTTP dispatches registered routes, rejects ambiguous encoded paths and applies
 // framework errors and configured fallbacks to unmatched requests.
 func (r *Router) ServeHTTP(w stdhttp.ResponseWriter, request *stdhttp.Request) {
-	w, request = r.withPresentation(w, freshRouterRequest(request))
+	w, request = r.withPresentation(w, request)
 	r.serveSelected(w, request)
 }
 

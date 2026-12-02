@@ -8,6 +8,7 @@ import (
 	stdhttp "net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -250,64 +251,110 @@ func TestStrictKernelRequestPreparationFailure(t *testing.T) {
 	}
 }
 
-type heldPreparationLog struct {
+type preparationLog struct {
 	slog.Handler
-	entered chan struct{}
-	release chan struct{}
+	failed func()
 }
 
-func (h *heldPreparationLog) WithAttrs([]slog.Attr) slog.Handler       { return h }
-func (h *heldPreparationLog) Enabled(context.Context, slog.Level) bool { return true }
-func (h *heldPreparationLog) Handle(_ context.Context, r slog.Record) error {
+func (h *preparationLog) WithAttrs([]slog.Attr) slog.Handler       { return h }
+func (h *preparationLog) Enabled(context.Context, slog.Level) bool { return true }
+func (h *preparationLog) Handle(_ context.Context, r slog.Record) error {
 	if r.Message == "HTTP request failed" {
-		h.entered <- struct{}{}
-		<-h.release
+		h.failed()
 	}
 	return nil
 }
 
-func TestStrictPreparationReportingCapacity(t *testing.T) {
+func failingPreparationHandler(t *testing.T, strict bool, logger *slog.Logger, cfg ServerConfig) stdhttp.Handler {
+	t.Helper()
+	scope := DefineScope("", "")
+	if strict {
+		scope = scope.WithErrorPolicy(serviceErrorPolicy(t, DefineError("temporarily_unavailable", 429, "Try later.")))
+	}
+	router, err := NewRouter(policyProbe("probe", scope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newHandlerLifetime().wrapWithPreparation(router, logger, cfg, func(r *stdhttp.Request) (*stdhttp.Request, error) {
+		return prepareRequestAt(r, time.Unix(-1, 0))
+	})
+}
+
+func TestPreparationLoggerReentersFailingRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		router, err := NewRouter(policyProbe("probe", admissionScope(t)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		logs := &heldPreparationLog{Handler: slog.DiscardHandler, entered: make(chan struct{}, 2), release: make(chan struct{})}
-		cfg := DefaultServerConfig()
-		cfg.MaxConcurrentRequests = 1
-		owner := newHandlerLifetime()
-		failed := owner.wrapWithPreparation(router, slog.New(logs), cfg, func(r *stdhttp.Request) (*stdhttp.Request, error) {
-			return prepareRequestAt(r, time.Unix(-1, 0))
-		})
-		pipe, _ := runPipeServer(t, t.Context(), failed)
-		defer close(logs.release)
-		readFailure := func() {
-			t.Helper()
-			res := openWire(t, pipe).request(t, "GET", "/strict/probe", "")
-			body, err := io.ReadAll(res.Body)
-			res.Body.Close()
-			if err != nil || res.StatusCode != 500 || string(body) != strictUnavailableBody {
-				t.Fatalf("preparation failure: %d %q %v", res.StatusCode, body, err)
+		for _, strict := range []bool{false, true} {
+			var failed stdhttp.Handler
+			reports := 0
+			request := func() {
+				w := httptest.NewRecorder()
+				failed.ServeHTTP(w, httptest.NewRequest("GET", "/probe", nil))
+				if w.Code != 500 || strict && w.Body.String() != strictUnavailableBody || !strict && decodeFailure(t, w).Code != InternalError {
+					t.Errorf("strict=%v: %d %q", strict, w.Code, w.Body)
+				}
+			}
+			logger := slog.New(&preparationLog{Handler: slog.DiscardHandler, failed: func() {
+				reports++
+				if reports == 1 {
+					request()
+				}
+			}})
+			cfg := DefaultServerConfig()
+			cfg.MaxConcurrentRequests = 1
+			failed = failingPreparationHandler(t, strict, logger, cfg)
+			request()
+			if reports != 2 {
+				t.Fatalf("strict=%v reports=%d", strict, reports)
 			}
 		}
-		readFailure()
-		<-logs.entered
-		readFailure()
-		synctest.Wait()
-		select {
-		case <-logs.entered:
-			t.Fatal("two preparation failures entered the logger at capacity one")
-		default:
-		}
-		logs.release <- struct{}{}
-		<-logs.entered
-		owner.seal()
-		select {
-		case <-owner.done:
-			t.Fatal("shutdown released a held diagnostic")
-		default:
-		}
-		logs.release <- struct{}{}
-		<-owner.done
 	})
+}
+
+func TestPreparationLoggerShutdown(t *testing.T) {
+	for _, strict := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			unhold := sync.OnceFunc(func() { close(release) })
+			defer unhold()
+			logger := slog.New(&preparationLog{Handler: slog.DiscardHandler, failed: func() {
+				close(entered)
+				<-release
+			}})
+			cfg := DefaultServerConfig()
+			cfg.MaxConcurrentRequests = 1
+			cfg.ShutdownTimeout = time.Second
+			failed := failingPreparationHandler(t, strict, logger, cfg)
+			server, err := Prepare(failed, cfg, slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pipe, stop := runPreparedPipeServer(t, t.Context(), server)
+			peer := openWire(t, pipe)
+			if _, err := io.WriteString(peer.Conn, "GET /probe HTTP/1.1\r\nHost: localhost\r\n\r\n"); err != nil {
+				t.Fatal(err)
+			}
+			// net.Pipe writes synchronously. Consume the strict flush before
+			// joining the logger, as an HTTP client on a separate connection would.
+			if strict {
+				res, err := stdhttp.ReadResponse(peer.Reader, &stdhttp.Request{Method: "GET"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, err := io.ReadAll(res.Body)
+				res.Body.Close()
+				if err != nil || res.StatusCode != 500 || string(body) != strictUnavailableBody {
+					t.Fatalf("preparation failure: %d %q %v", res.StatusCode, body, err)
+				}
+			}
+			<-entered
+			stop()
+			time.Sleep(2 * cfg.ShutdownTimeout)
+			select {
+			case <-server.Done():
+				t.Fatalf("strict=%v shutdown abandoned its running logger", strict)
+			default:
+			}
+			unhold()
+			<-server.Done()
+		})
+	}
 }

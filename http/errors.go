@@ -305,7 +305,7 @@ func writeError(w stdhttp.ResponseWriter, r *stdhttp.Request, err error, challen
 		logRouteFailure(r, "HTTP error classification failed", classificationErr)
 	}
 	if payload.Status >= 500 {
-		reportServerFailure(r, payload, err)
+		reportServerFailure(r, payload, err, errordiag.Describe)
 	}
 	if strict == nil && body == nil {
 		var encodeErr error

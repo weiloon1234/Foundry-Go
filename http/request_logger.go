@@ -10,7 +10,6 @@ import (
 	"github.com/weiloon1234/Foundry-Go/attribution"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
-	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
@@ -34,25 +33,6 @@ type requestScope struct {
 func requestScopeFrom(ctx context.Context) *requestScope {
 	scope, _ := ctx.Value(requestScopeKey{}).(*requestScope)
 	return scope
-}
-
-// A fresh router dispatch keeps its caller's logging context and cancellation.
-// Route observation, deadline state and mutable upload reservations belong to
-// the serving invocation that acquired them.
-func freshRouterRequest(req *stdhttp.Request) *stdhttp.Request {
-	ctx := req.Context()
-	parent := requestScopeFrom(ctx)
-	if parent == nil {
-		return req
-	}
-	child := &requestScope{base: parent.base, requestID: parent.requestID}
-	child.logger.Store(parent.logger.Load())
-	if parent.budget != nil {
-		// Kernel admission has passed. A hidden router cannot reserve an
-		// upload late or borrow its caller's live upload reservation.
-		ctx = context.WithValue(ctx, uploadReservationKey{}, pastUploadAdmission{})
-	}
-	return req.WithContext(context.WithValue(ctx, requestScopeKey{}, child))
 }
 
 // log derives the request-correlated logger only when something is logged.
@@ -115,12 +95,19 @@ func admissionRejection(err error) bool {
 	return rejected
 }
 
-func reportServerFailure(r *stdhttp.Request, payload ErrorResponse, err error) {
+func reportServerFailure(r *stdhttp.Request, payload ErrorResponse, err error, describe func(error) fault.Diagnostic) {
 	ctx := r.Context()
 	if errors.Is(ctx.Err(), context.Canceled) || payload.Code == Unavailable && admissionRejection(err) {
 		return
 	}
-	reportServerDiagnostic(r, payload, errordiag.Describe(err))
+	diagnostic := describe(err)
+	recordRequestDiagnostic(ctx, diagnostic)
+	logger := requestLogger(ctx)
+	if logger == nil {
+		return
+	}
+	info, _ := MatchedRoute(ctx)
+	logger.ErrorContext(ctx, "HTTP request failed", slog.String("route_id", string(info.ID)), slog.Int("status", payload.Status), slog.String("error_code", string(payload.Code)), slog.Any("diagnostic", diagnostic))
 }
 
 // Preparation happens before admission. Only read the concrete owner's fault
@@ -135,19 +122,4 @@ func preparationDiagnostic(err error) fault.Diagnostic {
 		d.Frames = frames
 	}
 	return d
-}
-
-func reportServerDiagnostic(r *stdhttp.Request, payload ErrorResponse, diagnostic fault.Diagnostic) {
-	recordRequestDiagnostic(r.Context(), diagnostic)
-	logServerDiagnostic(r, payload, diagnostic)
-}
-
-func logServerDiagnostic(r *stdhttp.Request, payload ErrorResponse, diagnostic fault.Diagnostic) {
-	ctx := r.Context()
-	logger := requestLogger(ctx)
-	if logger == nil {
-		return
-	}
-	info, _ := MatchedRoute(ctx)
-	logger.ErrorContext(ctx, "HTTP request failed", slog.String("route_id", string(info.ID)), slog.Int("status", payload.Status), slog.String("error_code", string(payload.Code)), slog.Any("diagnostic", diagnostic))
 }

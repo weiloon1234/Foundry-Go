@@ -4,6 +4,7 @@ package http_test
 
 import (
 	"context"
+	stdhttp "net/http"
 	"net/http/httptest"
 	"runtime"
 	"testing"
@@ -86,5 +87,42 @@ func checkRequestBytes(t *testing.T, measured float64, baseline int) {
 	t.Helper()
 	if measured > float64((baseline*115+99)/100) {
 		t.Fatalf("%.1f bytes per request exceeds the main baseline %d plus 15%% tolerance", measured, baseline)
+	}
+}
+
+func TestOrdinaryMiddlewareDispatchAllocations(t *testing.T) {
+	route := h.DefineRoute(h.RouteSpec{ID: "wrapped", Method: h.GET, Access: h.Public}, h.StaticPath("/wrapped"))
+	ep := h.DefineEndpoint(route, h.EmptyQuery(), h.EmptyBody(), h.EmptyResponse(204))
+	calls := 0
+	router, err := h.NewRouter(ep.Handle(func(context.Context, h.Input[h.NoPath, h.NoQuery, h.NoBody]) (h.NoContent, error) {
+		calls++
+		return h.NoContent{}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "/wrapped", nil)
+	var handler stdhttp.Handler = router
+	const runs = 1000
+	var direct float64
+	for depth := range 5 {
+		allocs, bytes := requestAllocations(runs, func() {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			if w.Code != 204 || w.Body.Len() != 0 {
+				t.Fatalf("depth %d: %d %q", depth, w.Code, w.Body)
+			}
+		})
+		if depth == 0 {
+			direct = allocs
+		}
+		if calls != (runs+1)*(depth+1) || allocs != direct {
+			t.Fatalf("depth %d calls %d allocations %.0f, bare router %.0f", depth, calls, allocs, direct)
+		}
+		t.Logf("depth %d: %.0f allocations, %.1f bytes/request", depth, allocs, bytes)
+		handler, err = h.ApplyMiddleware(handler)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

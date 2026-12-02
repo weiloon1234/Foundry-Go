@@ -175,14 +175,14 @@ func (c routerContinuation) ServeHTTP(w stdhttp.ResponseWriter, r *stdhttp.Reque
 
 // Only framework assembly uses the continuation. A public ServeHTTP call always
 // starts a new dispatch, even if its request inherits a handler's context.
-func presentationContinuation(handler stdhttp.Handler) (stdhttp.Handler, bool) {
+func presentationContinuation(handler stdhttp.Handler) stdhttp.Handler {
 	switch h := handler.(type) {
 	case *Router:
-		return routerContinuation{h}, true
+		return routerContinuation{h}
 	case routedHandler:
-		return h.continuation, true
+		return h.continuation
 	default:
-		return handler, false
+		return handler
 	}
 }
 
@@ -264,7 +264,7 @@ func (p *preparedErrorPresentation) reject(w stdhttp.ResponseWriter, r *stdhttp.
 	header.Set("X-Content-Type-Options", "nosniff")
 	if code == InternalError {
 		// A preparation failure flushes before reporting. Its complete body
-		// can be consumed while the admitted reporter is still running.
+		// can be consumed while the synchronous logger is still running.
 		header.Set("Content-Length", strconv.Itoa(len(p.bodies[code])))
 	}
 	source, _ := code.definition()

@@ -71,7 +71,7 @@ func (o *handlerLifetime) wrap(handler stdhttp.Handler, logger *slog.Logger, con
 	return o.wrapWithPreparation(handler, logger, config, prepareRequest, observers...)
 }
 
-func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *slog.Logger, config ServerConfig, prepareStrict func(*stdhttp.Request) (*stdhttp.Request, error), observers ...RequestObserver) stdhttp.Handler {
+func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *slog.Logger, config ServerConfig, prepare func(*stdhttp.Request) (*stdhttp.Request, error), observers ...RequestObserver) stdhttp.Handler {
 	config = config.Snapshot()
 	limit := config.MaxConcurrentRequests
 	if limit == 0 {
@@ -82,13 +82,10 @@ func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *s
 	// A router that declares larger per-route body limits raises only the early
 	// declared-length ceiling; the router applies each matched route's own limit.
 	router := routerForPresentation(handler)
-	var preparationReports chan struct{}
+	inner := handler
 	if router != nil {
-		// A failed preparation can drain while its caller holds a request
-		// slot. Bound its completion callbacks by the same configured limit.
-		preparationReports = make(chan struct{}, limit)
+		inner = presentationContinuation(handler)
 	}
-	inner, _ := presentationContinuation(handler)
 	ceiling := max(config.MaxBodyBytes, routeBodyCeiling(handler))
 	return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		if !o.begin() {
@@ -108,14 +105,11 @@ func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *s
 			o.release()
 		}()
 		var strict *strictResponse
-		var err error
 		w, r = router.withPresentation(w, r)
 		if router != nil {
 			strict = selectedPresentation(r.Context())
-			r, err = prepareStrict(r)
-		} else {
-			r, err = prepareRequest(r)
 		}
+		r, err := prepare(r)
 		captured := o.capture.begin(r, o.proxy, started)
 		scope := &requestScope{base: logger, requestID: RequestID(r.Context())}
 		ctx, observation := beginRequestObservation(r, config.TrustTraceContext)
@@ -160,33 +154,26 @@ func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *s
 		}
 		// One request copy carries the logger, observation and budget.
 		r = r.WithContext(context.WithValue(ctx, requestScopeKey{}, scope))
-		complete := func() {
+		defer func() {
 			// Completion hooks are owned work; a slow callback cannot release
 			// dependencies while it still uses them.
 			if observation != nil {
 				captured.finish(observation, capture)
 				observation.complete(r.Context(), Method(r.Method), capture, scope, config.AccessLog, observers)
 			}
-		}
-		if err != nil && strict != nil {
-			diagnostic := preparationDiagnostic(err)
-			recordRequestDiagnostic(r.Context(), diagnostic)
-			defer func() {
-				preparationReports <- struct{}{}
-				defer func() { <-preparationReports }()
-				defer complete()
-				logServerDiagnostic(r, ErrorResponse{Code: InternalError, Status: stdhttp.StatusInternalServerError}, diagnostic)
-			}()
-			w.Header().Set(RequestIDHeader, string(scope.requestID))
-			strict.reject(w, r, InternalError)
-			if err := strict.FlushError(); err != nil && err != stdhttp.ErrNotSupported {
-				panic(stdhttp.ErrAbortHandler)
-			}
-			return
-		}
-		defer complete()
+		}()
 		w.Header().Set(RequestIDHeader, string(scope.requestID))
 		if err != nil {
+			if strict != nil {
+				// Commit the known failure before invoking the request's logger.
+				// Completion and reporting have the ordinary lifetime owner.
+				defer reportServerFailure(r, ErrorResponse{Code: InternalError, Status: stdhttp.StatusInternalServerError}, err, preparationDiagnostic)
+				strict.reject(w, r, InternalError)
+				if err := strict.FlushError(); err != nil && err != stdhttp.ErrNotSupported {
+					panic(stdhttp.ErrAbortHandler)
+				}
+				return
+			}
 			writeRequestError(w, r, err, scope.log())
 			return
 		}

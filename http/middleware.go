@@ -139,7 +139,10 @@ func applyMiddleware(handler stdhttp.Handler, strictEndpoint bool, middlewares .
 			return nil, err
 		}
 	}
-	current, routed := presentationContinuation(handler)
+	current := handler
+	if router != nil {
+		current = presentationContinuation(handler)
+	}
 	for i := len(owned) - 1; i >= 0; i-- {
 		item := owned[i]
 		var wrapped stdhttp.Handler
@@ -156,15 +159,20 @@ func applyMiddleware(handler stdhttp.Handler, strictEndpoint bool, middlewares .
 		}
 		current = wrapped
 	}
-	if routed {
-		inner := wrapUploadAdmission(current, selectUpload(handler), router != nil)
-		entry := stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-			w, r = router.withPresentation(w, freshRouterRequest(r))
-			inner.ServeHTTP(w, r)
-		})
-		current = routedHandler{strictRouter: router, idempotent: protected, continuation: inner, pools: uploadPools(handler), uploads: selectUpload(handler), Handler: entry, ceiling: routeBodyCeiling(handler), captureInventory: captureRouteInventory(handler)}
-	} else if protected {
+	if protected {
 		current = idempotentHTTPHandler{current}
+	}
+	if ceiling, inventory := routeBodyCeiling(handler), captureRouteInventory(handler); ceiling > 0 || len(inventory) > 0 || router != nil {
+		inner := wrapUploadAdmission(current, selectUpload(handler), router != nil)
+		routed := routedHandler{Handler: inner, pools: uploadPools(handler), uploads: selectUpload(handler), ceiling: ceiling, captureInventory: inventory, idempotent: protected}
+		if router != nil {
+			routed.strictRouter, routed.continuation = router, inner
+			routed.Handler = stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+				w, r = router.withPresentation(w, r)
+				inner.ServeHTTP(w, r)
+			})
+		}
+		current = routed
 	}
 	return current, nil
 }
