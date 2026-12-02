@@ -2,7 +2,9 @@
 from dataclasses import replace
 import errno
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -317,6 +319,7 @@ class NetworkHostTests(unittest.TestCase):
         directory = edge._runtime(self.host, INSTANCE)
         edge.retain_references(self.host, INSTANCE, runtime())
         refs = edge._reference_path(self.host, INSTANCE)
+        self.assertNotIn("opening", c.read_json(refs))
         removed = directory / "stream-relay.ingress.conf"
         removed.write_text("being withdrawn")
         files = {directory / "http-open.conf": edge.HTTP_GATE.encode(),
@@ -412,7 +415,89 @@ class NetworkHostTests(unittest.TestCase):
             self.assertEqual(caught.exception.detail, "nginx rejects the TLS stream")
             self.assertEqual(list(directory.iterdir()), [])
             self.assertEqual(edge.retained_references(self.host, INSTANCE), resolution.endpoints)
+            self.assertNotIn("opening", c.read_json(edge._reference_path(self.host, INSTANCE)))
             self.host.run(["nginx", "-t", "-q"])
+
+    def test_killed_opener_closes_only_interrupted_instance_on_same_boot(self):
+        resolution = runtime()
+        directory = edge._runtime(self.host, INSTANCE)
+        stream = directory / "stream-relay.ingress.conf"
+        gate = directory / "http-open.conf"
+        reference = edge._reference_path(self.host, INSTANCE)
+        plain = network_topology("none")
+        original = edge.stream_projection(self.profile, resolution, None, topology=plain)[stream.name]
+        neighbor_gate = edge._runtime(self.host, OLD) / gate.name
+        neighbor_gate.write_text(edge.HTTP_GATE)
+        neighbor_ref = edge._reference_path(self.host, OLD)
+        self.host.owned_write(neighbor_ref, json.dumps({"boot_id": BOOT, "endpoints": []}), mode=0o600)
+        neighbors = {p: p.read_bytes() for p in (neighbor_gate, neighbor_ref)}
+        entries = {i: {"topology": {"schema": 2}, "profile": {"instance_id": i}} for i in (INSTANCE, OLD)}
+        self.host.owned_write(self.host.paths.state / "network/nginx-references.json",
+                              json.dumps({"boot_id": BOOT, "sockets": []}))
+
+        def nginx(args, **kwargs):
+            self.assertIn(args, (["nginx", "-T"], ["nginx", "-t", "-q"]))
+            if stream.exists() and "ssl_certificate " in stream.read_text():
+                raise c.DeployError("command_failed", "nginx rejects the candidate TLS stream")
+            return subprocess.CompletedProcess(args, 0, "# configuration file /etc/nginx/nginx.conf:\n", "")
+
+        write = self.host.owned_write
+        for boundary in ("first write", "restore"):
+            with self.subTest(boundary=boundary), patch.object(self.host, "run", side_effect=nginx), \
+                    patch.object(edge, "_worker_identities", return_value=()):
+                stream.write_text(original)
+                gate.write_text(edge.HTTP_GATE)
+                def kill_at_write(path, content, **kwargs):
+                    if path == stream and (boundary == "first write" or content == original.encode()):
+                        os.kill(os.getpid(), signal.SIGKILL)
+                    return write(path, content, **kwargs)
+                pid = os.fork()
+                if pid == 0:
+                    try:
+                        with patch.object(self.host, "owned_write", side_effect=kill_at_write):
+                            edge.open_runtime(self.host, self.profile, resolution, "web.example.org", ("relay",),
+                                              topology=network_topology(), authorize=lambda: True)
+                    finally:
+                        os._exit(1)
+                _, status = os.waitpid(pid, 0)
+                self.assertEqual(os.waitstatus_to_exitcode(status), -signal.SIGKILL)
+                self.assertIs(c.read_json(reference)["opening"], True)
+                if boundary == "restore":
+                    with self.assertRaises(c.DeployError):
+                        self.host.run(["nginx", "-t", "-q"])
+                else:
+                    self.assertEqual(stream.read_text(), original)
+                with patch.object(self.host, "read_registry", return_value={"instances": entries}):
+                    feature_network.prepare_boot(self.host)
+                self.assertEqual(list(directory.iterdir()), [])
+                self.assertEqual({p: p.read_bytes() for p in neighbors}, neighbors)
+                self.assertEqual(edge.retained_references(self.host, INSTANCE), resolution.endpoints)
+                self.assertIs(c.read_json(reference)["opening"], True)
+                self.host.run(["nginx", "-t", "-q"])
+                with patch.object(edge, "_reload_workers"), patch.object(edge, "observe_projection"):
+                    edge.open_runtime(self.host, self.profile, resolution, None, ("relay",),
+                                      topology=plain, authorize=lambda: True)
+                self.assertNotIn("opening", c.read_json(reference))
+                edge.prepare_boot(self.host, INSTANCE)
+                self.assertEqual(stream.read_text(), original)
+
+    def test_unsuccessful_restore_leaves_the_publication_marked(self):
+        stream = edge._runtime(self.host, INSTANCE) / "stream-relay.ingress.conf"
+        stream.write_bytes(b"# original stream\n")
+        write = self.host.owned_write
+        def fail_restore(path, content, **kwargs):
+            if path == stream and content == b"# original stream\n":
+                raise OSError(errno.EIO, "restore failed")
+            return write(path, content, **kwargs)
+        with patch.object(edge, "retain_global_references"), patch.object(self.host, "owned_write", side_effect=fail_restore), \
+                patch.object(edge, "_validate_reload", side_effect=c.DeployError("command_failed", "nginx refused")):
+            with self.assertRaises(OSError) as caught:
+                edge.open_runtime(self.host, self.profile, runtime(), "web.example.org", ("relay",),
+                                  topology=network_topology(), authorize=lambda: True)
+        self.assertEqual(caught.exception.errno, errno.EIO)
+        self.assertIs(c.read_json(edge._reference_path(self.host, INSTANCE))["opening"], True)
+        edge.prepare_boot(self.host, INSTANCE)
+        self.assertFalse(stream.exists())
 
     def test_concurrent_reference_publication_survives_cold_init(self):
         directory = edge._runtime(self.host, INSTANCE)

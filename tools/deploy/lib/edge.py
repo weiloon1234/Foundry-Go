@@ -485,7 +485,11 @@ def _reference_path(host, instance_id):
     return check_path(host.paths.p("/var/lib/foundry/network/" + contract_uuid(instance_id) + "/references.json"), "file")
 
 
-def retain_references(host, instance_id, resolution):
+def _write_references(host, instance_id, record):
+    host.owned_write(_reference_path(host, instance_id), json.dumps(record, sort_keys=True) + "\n", mode=0o600)
+
+
+def retain_references(host, instance_id, resolution, *, opening=False):
     """Journal before exposing nginx; interruption can only over-retain addresses.
 
     References deliberately survive reload and A-to-B-to-A. The admission owner
@@ -504,7 +508,10 @@ def retain_references(host, instance_id, resolution):
         if document not in endpoints:
             endpoints.append(document)
     require(len(endpoints) <= 65536, "nginx_reference_capacity", "Retained reference capacity exhausted; reconcile before opening.")
-    host.owned_write(path, json.dumps({"boot_id": boot, "endpoints": endpoints}, sort_keys=True) + "\n", mode=0o600)
+    if opening:
+        value["opening"] = True
+    _write_references(host, instance_id, value)
+    return value
 
 
 def retained_references(host, instance_id):
@@ -524,18 +531,21 @@ def _check_boot_routes(host, instance_id):
         check_path(path, "file")
 
 
-def _recorded_boot_id(host, instance_id):
+def _settled_boot_id(host, instance_id):
     path = _reference_path(host, instance_id)
     host.check_control_directory(path.parent)
     if path.exists():
-        return contract_uuid(read_json(path)["boot_id"])
+        record = read_json(path)
+        boot = contract_uuid(record["boot_id"])
+        if "opening" not in record:
+            return boot
     return None
 
 
 def check_boot(host, instance_id):
     """Validate every path before boot cleanup removes any runtime routes."""
     _check_boot_routes(host, instance_id)
-    _recorded_boot_id(host, instance_id)
+    _settled_boot_id(host, instance_id)
 
 
 def prepare_boot(host, instance_id):
@@ -546,7 +556,7 @@ def prepare_boot(host, instance_id):
     """
     from firewall import boot_id
     try:
-        recorded_boot = _recorded_boot_id(host, instance_id)
+        recorded_boot = _settled_boot_id(host, instance_id)
     except (DeployError, KeyError, TypeError):
         # Preserve the cold preflight's route-error precedence for malformed records.
         _check_boot_routes(host, instance_id)
@@ -627,9 +637,10 @@ def open_runtime(host, profile, resolution, lineage, roles, *, topology, authori
                   if any(route_belongs_to(name, identity) for identity in identities)}
     if "http" in roles:
         projection["http-open.conf"] = HTTP_GATE
-    retain_references(host, profile.instance_id, resolution)
     directory = _runtime(host, profile.instance_id)
-    with ExitStack() as restore:
+    record = retain_references(host, profile.instance_id, resolution, opening=bool(projection))
+    restore = ExitStack()
+    try:
         for name, content in projection.items():
             path = check_path(directory / name, "file")
             if path.exists():
@@ -641,6 +652,12 @@ def open_runtime(host, profile, resolution, lineage, roles, *, topology, authori
             host.owned_write(path, content)
         previous = _validate_reload(host)
         restore.pop_all()
+    finally:
+        # A failed restore must leave the marker for the pre-nginx prerequisite.
+        restore.close()
+        if "opening" in record:
+            del record["opening"]
+            _write_references(host, profile.instance_id, record)
     try:
         _reload_workers(host, previous)
         require(authorize() is True, "admission_required", "Public-opening authority changed.")
