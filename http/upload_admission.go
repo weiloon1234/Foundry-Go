@@ -125,16 +125,36 @@ func beginUpload(r *stdhttp.Request, selectRoute uploadSelector) (*stdhttp.Reque
 	return r.WithContext(ctx), reservation.Release, nil
 }
 
-func rejectUpload(w stdhttp.ResponseWriter, r *stdhttp.Request, err error) {
+func rejectUpload(w stdhttp.ResponseWriter, r *stdhttp.Request, err error, hasPresentation bool) {
 	rejectUnreadBody(w, r)
+	if hasPresentation {
+		if strict := writerPresentation(w); strict != nil {
+			rejectStrictCapacity(w, r, strict, err)
+			return
+		}
+	}
 	writeRoutingError(w, r, capacityError(err))
+}
+
+// The admission owners issue an immutable fault when capacity is exhausted.
+// Reading that snapshot does not run error methods or start a classifier before admission.
+func rejectStrictCapacity(w stdhttp.ResponseWriter, r *stdhttp.Request, strict *strictResponse, err error) {
+	if safeerror.HasCode(err, fault.Overloaded) {
+		w.Header().Set("Retry-After", "1")
+	}
+	strict.reject(w, r, Unavailable)
 }
 
 func (r *Router) uploadRoute(request *stdhttp.Request) uploadRoute {
 	if r == nil || r.mux == nil || len(r.uploads) == 0 {
 		return uploadRoute{}
 	}
-	_, pattern := r.mux.Handler(request)
+	handler, pattern := r.mux.Handler(request)
+	if r.strict != nil && r.strict.uploads[pattern] {
+		if _, ok := handler.(strictRouteHandler); !ok || ambiguousEncodedPath(request.URL.EscapedPath()) {
+			return uploadRoute{}
+		}
+	}
 	return r.uploads[pattern]
 }
 
@@ -145,11 +165,11 @@ func (h routedHandler) uploadRoute(request *stdhttp.Request) uploadRoute {
 	return h.uploads(request)
 }
 
-func wrapUploadAdmission(handler stdhttp.Handler, selector uploadSelector) stdhttp.Handler {
+func wrapUploadAdmission(handler stdhttp.Handler, selector uploadSelector, hasPresentation bool) stdhttp.Handler {
 	return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		request, release, err := beginUpload(r, selector)
 		if err != nil {
-			rejectUpload(w, r, err)
+			rejectUpload(w, r, err, hasPresentation)
 			return
 		}
 		defer release()

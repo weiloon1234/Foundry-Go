@@ -5,6 +5,7 @@ import (
 	"errors"
 	stdhttp "net/http"
 	"net/http/httptest"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -137,5 +138,21 @@ func TestTypedEndpointMediaAndEarlyFailure(t *testing.T) {
 				t.Fatalf("media/input ordering: status=%d reads=%d", w.Code, body.calls.Load())
 			}
 		})
+	}
+}
+
+func TestPreparedResponseNonAdopterSize(t *testing.T) {
+	if reflect.TypeFor[uintptr]().Size() == 8 {
+		for typ, baseline := range map[reflect.Type]uintptr{
+			reflect.TypeFor[compressionResponse](): 224,
+			reflect.TypeFor[etagResponse]():        152,
+		} {
+			if size := typ.Size(); size > baseline {
+				t.Errorf("%s occupies %d bytes, main budget is %d", typ, size, baseline)
+			}
+		}
+		if size := reflect.TypeFor[preparedResponse]().Size(); size > 128 {
+			t.Fatalf("prepared response occupies %d bytes, main budget is 128", size)
+		}
 	}
 }

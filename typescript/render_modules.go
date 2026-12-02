@@ -41,8 +41,28 @@ var importLine = regexp.MustCompile(`^import (type )?\{([^}]*)\} from "\./runtim
 
 var declaration = regexp.MustCompile(`(?m)^(export\s+)?(declare\s+)?(?:abstract\s+)?(?:async\s+)?(function\*?|class|const|let|interface|type)\s+([A-Za-z_$][\w$]*)`)
 
-func runtimeSource(name string) ([]byte, error) {
-	return runtimeSources.ReadFile("runtime/" + name + ".ts")
+// Strict-only HTTP sections are expanded at generation time so both forms of
+// an ordinary SDK retain their original runtime bytes.
+func runtimeSource(name string, strict bool) ([]byte, error) {
+	data, err := runtimeSources.ReadFile("runtime/" + name + ".ts")
+	if err != nil || name != "http" {
+		return data, err
+	}
+	var out bytes.Buffer
+	var conditional bool
+	for line := range bytes.Lines(data) {
+		switch string(bytes.TrimSpace(line)) {
+		case "// #strict-errors":
+			conditional = true
+		case "// #end-strict-errors":
+			conditional = false
+		default:
+			if strict || !conditional {
+				out.Write(line)
+			}
+		}
+	}
+	return out.Bytes(), nil
 }
 
 func withoutModuleLines(data []byte) []byte {
@@ -65,7 +85,7 @@ type runtimeText struct {
 var runtimeTexts = sync.OnceValues(func() (map[string]runtimeText, error) {
 	result := make(map[string]runtimeText)
 	for _, name := range slices.Concat(coreSources, []string{realtimeSource}, entrySources) {
-		data, err := runtimeSource(name)
+		data, err := runtimeSource(name, false)
 		if err != nil {
 			return nil, err
 		}
@@ -111,7 +131,7 @@ var typeOnlyNames = []string{"FieldBinding"}
 var runtimeNames = sync.OnceValues(func() (map[string]runtimeName, error) {
 	result := maps.Clone(preambleNames)
 	for _, name := range append(slices.Clone(coreSources), realtimeSource) {
-		data, err := runtimeSource(name)
+		data, err := runtimeSource(name, false)
 		if err != nil {
 			return nil, err
 		}
@@ -145,12 +165,12 @@ func specifier(file string) string {
 const moduleNotice = "// Shared runtime of the generated client entries in this directory. Import an\n// entry module; this module's exports are not a stable API.\n\n"
 
 // coreModule holds the preamble and the core runtime.
-func coreModule() ([]byte, error) {
+func coreModule(strict bool) ([]byte, error) {
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "%s\n%s", generate.ArtifactHeader, moduleNotice)
 	out.WriteString(preamble(true))
 	for _, name := range coreSources {
-		data, err := runtimeSource(name)
+		data, err := runtimeSource(name, strict)
 		if err != nil {
 			return nil, err
 		}
@@ -162,7 +182,7 @@ func coreModule() ([]byte, error) {
 
 // realtimeModule holds the realtime runtime, importing the core.
 func realtimeModule(prefix string) ([]byte, error) {
-	data, err := runtimeSource(realtimeSource)
+	data, err := runtimeSource(realtimeSource, false)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +194,7 @@ func realtimeModule(prefix string) ([]byte, error) {
 
 // authModule holds the authentication runtime, importing the core.
 func authModule(prefix string) ([]byte, error) {
-	data, err := runtimeSource(authSource)
+	data, err := runtimeSource(authSource, false)
 	if err != nil {
 		return nil, err
 	}
@@ -405,7 +425,7 @@ func renderModules(source *manifest.Manifest, prefix string, surfaces []Surface)
 		return nil, err
 	}
 	files := make(map[string][]byte, len(surfaces)+4)
-	if files[moduleFile(prefix, "")], err = coreModule(); err != nil {
+	if files[moduleFile(prefix, "")], err = coreModule(hasStrictErrors(document)); err != nil {
 		return nil, err
 	}
 	if files[moduleFile(prefix, realtimeSource)], err = realtimeModule(prefix); err != nil {

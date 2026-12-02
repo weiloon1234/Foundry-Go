@@ -70,6 +70,8 @@ type CoordinatorVariants struct {
 }
 ```
 
+Registration rejects a plain WebSocket route that inherits an error policy, so place the route in a scope without `WithErrorPolicy`.
+
 The binder encodes the rejection frame at registration. The handler receives a complete typed value from each successful read. Any request with an Origin or subprotocol header is refused, including an empty header. Declare request headers and semantic rules with `PlainAdmission`. A malformed header yields 400 with issues under `/headers`. Semantic rejection yields 422. The verifier can return a declared HTTP error, including typed details, through the ordinary correlated error envelope. Its successful identity belongs to this request and is passed directly to the socket handler. Even an anonymous endpoint declares an admission function, using `EmptyQuery()` for an empty header set.
 
 <a id="recipe-authenticate-and-replace-device"></a>
@@ -123,7 +125,7 @@ A registry can retain a typed connection. Any goroutine can use `Send`, `CloseWi
 
 A prepared server with a recorder registers one aggregate collector for all its plain routes. Its `foundry_plain_socket_` metrics count admitted handoffs and socket owners, outstanding frames, retained wire bytes, unused reserved credit, refusals and close outcomes. Collector exhaustion or a name collision fails startup. Header and semantic refusals count as `invalid`. Verifier refusals count as `admission`. Metric labels exclude credentials, identities, private headers and peer reasons.
 
-The manifest lists the endpoint as a raw GET with its access and middleware. TypeScript embeds that inventory in its manifest. Callers use their protocol’s WebSocket client for message exchange. OpenAPI operations and generated HTTP methods describe the neighboring typed HTTP endpoints.
+The manifest lists the endpoint as a raw GET with its access and middleware. Its declared admission errors and details schemas enter the full manifest catalogue. The raw route has no per-operation response table. TypeScript embeds the raw route inventory in its manifest. Callers use their protocol’s WebSocket client for message exchange. OpenAPI operations and generated HTTP methods describe the neighboring typed HTTP endpoints.
 
 Apply trusted-proxy middleware before the host allowlist and IP rate limit. Configure the forwarded address and public scheme/authority sources for the actual proxy. The per-IP connection ceiling applies to the resolved client address. Size it for workers behind one shared address. Reserve headroom for reconnections while older sessions drain, and include ordinary HTTP requests and co-mounted hub connections in the listener’s TCP and request limits.
 

@@ -109,31 +109,42 @@ func TokenCookieResponse[M, K any](cookie RefreshCookie, status int, source cloc
 			return authtransport.AccessTokenResponse{Tokens: authtransport.AccessTokenPair{AccessToken: payload.Tokens.AccessToken, ExpiresIn: payload.Tokens.ExpiresIn, TokenType: payload.Tokens.TokenType}, MFARequired: payload.MFARequired}, nil
 		})
 	response.refreshCookie, response.refreshCookieSets = &cookie, true
-	response.setRefreshCookie = func(_ context.Context, issued token.Issued[M, K]) (string, error) {
+	response.refreshDelivery = func(issued token.Issued[M, K]) (refreshCookieDelivery, error) {
 		refresh, present := issued.RefreshSecret().Get()
 		if !present {
-			return "", nil
-		}
-		now, err := credentialTime(source)
-		if err != nil {
-			return "", err
+			return refreshCookieDelivery{}, nil
 		}
 		info := issued.Info()
 		deadline, present := info.RefreshExpiresAt().Get()
 		if !present {
-			return "", safeerror.NewFault(fault.Invalid, "renewable token has no refresh deadline")
+			return refreshCookieDelivery{}, safeerror.NewFault(fault.Invalid, "renewable token has no refresh deadline")
 		}
 		if info.ExpiresAt().UTC().Before(deadline.UTC()) {
 			deadline = info.ExpiresAt()
 		}
-		// Whole seconds rounded down: the cookie never outlives the credential.
-		maxAge := deadline.UTC().Sub(now.UTC()).Truncate(time.Second)
-		if maxAge < time.Second {
-			return "", safeerror.NewFault(fault.Invalid, "issued refresh credential is missing or expired")
-		}
-		return cookie.set(refresh, maxAge)
+		return refreshCookieDelivery{cookie: &cookie, value: refresh, source: source, deadline: deadline.UTC()}, nil
 	}
 	return response
+}
+
+// refreshCookieDelivery formats Max-Age from the authoritative clock at delivery.
+type refreshCookieDelivery struct {
+	cookie   *RefreshCookie
+	value    secret.String
+	source   clock.Clock
+	deadline time.Time
+}
+
+func (d refreshCookieDelivery) header() (string, error) {
+	now, err := credentialTime(d.source)
+	if err != nil {
+		return "", err
+	}
+	maxAge := d.deadline.Sub(now.UTC()).Truncate(time.Second)
+	if maxAge < time.Second {
+		return "", safeerror.NewFault(fault.Invalid, "issued refresh credential is missing or expired")
+	}
+	return d.cookie.set(d.value, maxAge)
 }
 
 // RefreshTokenCookie reads the refresh credential only from the refresh cookie.

@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.64.0 — 2026-12-02
+
+- HTTP scopes can map framework failures to a generated one-field error DTO while preserving each source status. Opted-in endpoints can enforce `no-store`, and their manifest, OpenAPI responses and TypeScript error unions describe the same status/code pairs.
+- Upgrade notes. Use keyed literals for `http.EndpointInfo` (adds `ErrorPresentation`) and `manifest.Operation` (adds `ErrorPresentation` and `ErrorVariants`). Existing positional literals for either type need updating. The existing opaque structs `manifest.Manifest`, `http.Middleware`, `http.Route`, `http.RouteRegistration`, `http.Router`, `http.Scope` and `idempotency.Result` gained private fields. `http.Response` replaced its private refresh-cookie callback. Framework-classified operation failures now retain their source in the result. For an invalid key, `idempotency.Operation.Run` still returns a `BadKey` error, false from `Committed()` and `Replayed()`, and empty encoded bytes. Its `FailureSource()` method now returns `BadKey, true`, so a reflection zero-value check returns false.
+
 ## v0.63.1 — 2026-12-02
 
 - `testkit/websocket/plain.DialURL` dials a plain WebSocket route at an `http`, `https`, `ws` or `wss` URL, such as an application started by `testkit/application.RunHTTP`, and returns the same peer and first handshake response as `Host.Dial`; `plain.WithHTTPClient` supplies a client for TLS roots.

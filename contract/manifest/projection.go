@@ -90,6 +90,11 @@ func (m *Manifest) Project(selection Selection) (*Manifest, error) {
 	for _, op := range document.HTTP {
 		if selectsRoute(op.Route) {
 			result.HTTP = append(result.HTTP, op)
+			if op.ErrorVariants != nil {
+				for _, variant := range op.ErrorVariants.Variants {
+					selectedErrors[variant.Code] = true
+				}
+			}
 			for _, code := range op.Errors {
 				selectedErrors[code] = true
 			}
@@ -162,6 +167,9 @@ func (m *Manifest) Project(selection Selection) (*Manifest, error) {
 		reach(definition.DetailsType)
 	}
 	for _, op := range result.HTTP {
+		if op.ErrorVariants != nil {
+			reach(op.ErrorVariants.Shape)
+		}
 		for _, parameter := range slices.Concat(op.Path, op.Query, op.Headers) {
 			reach(parameter.Type)
 		}

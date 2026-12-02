@@ -83,6 +83,10 @@ var typedDiagnosticOwners = map[string]int{
 	"http/error_details.go#New#DetailedError": 1,
 	// Concrete diagnostic captured by Owned/Retain at this owner.
 	"http/errors.go#responseFailure#responseError": 1,
+	// The strict outcome carries the canonical declaration for its certified source.
+	"http/idempotency.go#certifiedFailure#ErrorDeclaration": 1,
+	// Public idempotency declarations use the five canonical HTTP definitions.
+	"http/idempotency.go#initializer#ErrorDeclaration": 5,
 	// Concrete diagnostic captured by Owned/Retain at this owner.
 	"http/multipart.go#multipartFailure#MultipartError": 1,
 	// Concrete diagnostic captured by Owned/Retain at this owner.

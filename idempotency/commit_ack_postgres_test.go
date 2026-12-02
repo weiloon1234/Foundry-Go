@@ -145,10 +145,12 @@ func TestUnknownCommitReconcilesPrimaryWithoutRepeatingCallback(t *testing.T) {
 				t.Fatal("unknown commit repeated callback")
 			}
 			if rollback {
+				requireFailureSource(t, result, Unavailable)
 				if result.Committed() || !errors.Is(err, Unavailable) || countEffects(t, assertions, name) != 0 {
 					t.Fatal("unknown rolled-back outcome was claimed successful", err)
 				}
 			} else {
+				requireFailureSource(t, result, "")
 				if !result.Committed() || !result.Replayed() || !errors.Is(err, database.CommitUnknown) || countEffects(t, assertions, name) != 1 {
 					t.Fatal("committed acknowledgment did not reconcile", err)
 				}

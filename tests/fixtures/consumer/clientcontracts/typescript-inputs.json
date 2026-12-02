@@ -1,5 +1,6 @@
 [
   "error-details.ts",
+  "error-shape.ts",
   "types.ts",
   "surfaces.ts",
   "messages.ts",

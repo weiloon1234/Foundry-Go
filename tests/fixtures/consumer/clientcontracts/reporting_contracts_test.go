@@ -131,7 +131,7 @@ func reportingContracts(t *testing.T) (*manifest.Manifest, *foundryhttp.Router) 
 // TestDatatableContractBytes compares generated artifacts against the current
 // unreleased contract cohort (testdata/current-contracts).
 func TestDatatableContractBytes(t *testing.T) {
-	for _, name := range []string{"client", "reporting"} {
+	for _, name := range contractCohorts {
 		t.Run(name, func(t *testing.T) {
 			source, selections := contractBaselineSource(t, name)
 			dir := t.TempDir()
@@ -151,6 +151,18 @@ func TestDatatableContractBytes(t *testing.T) {
 
 func contractBaselineSource(t *testing.T, name string) (*manifest.Manifest, []typescript.Surface) {
 	t.Helper()
+	if name == "work" {
+		_, router := workFixture(t)
+		source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return source, []typescript.Surface{
+			{Name: "service", Routes: []foundryhttp.RouteID{"work.service"}},
+			{Name: "queue", Routes: []foundryhttp.RouteID{"work.queues"}},
+			{Name: "applications", Routes: []foundryhttp.RouteID{"work.applications"}},
+		}
+	}
 	if name == "reporting" {
 		source, _ := reportingContracts(t)
 		return source, reportSurfaces

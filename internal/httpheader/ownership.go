@@ -8,6 +8,12 @@ import (
 )
 
 const (
+	// RateLimit carries the quota of the deciding limiter.
+	RateLimit = "X-RateLimit-Limit"
+	// RateLimitRemaining carries the unused quota after admission.
+	RateLimitRemaining = "X-RateLimit-Remaining"
+	// RateLimitReset carries the seconds until quota resets.
+	RateLimitReset = "X-RateLimit-Reset"
 	IdempotencyKey = "Idempotency-Key"
 	RequestID      = "X-Request-ID"
 	TraceParent    = "traceparent"

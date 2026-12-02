@@ -1,4 +1,4 @@
-# Recorded at release v0.63.1.
+# Recorded at release v0.64.0.
 # Exported API of the framework's importable packages: every non-internal,
 # non-main package of the root module, type-checked for linux/amd64,
 # darwin/arm64 and windows/amd64 with cgo off (the union of the three).
@@ -3888,6 +3888,9 @@ contract/manifest	field	Document.Roots
 contract/manifest	field	Document.Tables
 contract/manifest	field	Document.Types
 contract/manifest	field	Document.Version
+contract/manifest	field	ErrorPresentation.Map
+contract/manifest	field	ErrorPresentation.NoStore
+contract/manifest	field	ErrorPresentation.Shape
 contract/manifest	field	Event.AcceptedAcknowledgement
 contract/manifest	field	Event.Direction
 contract/manifest	field	Event.Dynamic
@@ -3907,6 +3910,8 @@ contract/manifest	field	NotificationChannel.Kind
 contract/manifest	field	NotificationChannel.Payload
 contract/manifest	field	NotificationChannel.Realtime
 contract/manifest	field	Operation.Body
+contract/manifest	field	Operation.ErrorPresentation
+contract/manifest	field	Operation.ErrorVariants
 contract/manifest	field	Operation.Errors
 contract/manifest	field	Operation.FileTransferBytes
 contract/manifest	field	Operation.Headers
@@ -3986,6 +3991,7 @@ contract/manifest	method*	Manifest.Project
 contract/manifest	method*	Manifest.Snapshot
 contract/manifest	type	Channel
 contract/manifest	type	Document
+contract/manifest	type	ErrorPresentation
 contract/manifest	type	Event
 contract/manifest	type	Locales
 contract/manifest	type	Manifest
@@ -8317,6 +8323,7 @@ http	field	ETagConfig.AdmissionWait
 http	field	ETagConfig.MaxBytes
 http	field	ETagConfig.MaxConcurrent
 http	field	EndpointInfo.Body
+http	field	EndpointInfo.ErrorPresentation
 http	field	EndpointInfo.Errors
 http	field	EndpointInfo.Headers
 http	field	EndpointInfo.Idempotency
@@ -8345,12 +8352,21 @@ http	field	ErrorDefinition.Code
 http	field	ErrorDefinition.DetailsType
 http	field	ErrorDefinition.Message
 http	field	ErrorDefinition.Status
+http	field	ErrorPresentationInfo.Map
+http	field	ErrorPresentationInfo.NoStore
+http	field	ErrorPresentationInfo.Shape
+http	field	ErrorPresentationInfo.Targets
+http	field	ErrorProducer.RetryAfterMaximum
+http	field	ErrorProducer.Source
 http	field	ErrorResponse.Code
 http	field	ErrorResponse.Issues
 http	field	ErrorResponse.IssuesTruncated
 http	field	ErrorResponse.Message
 http	field	ErrorResponse.RequestID
 http	field	ErrorResponse.Status
+http	field	ErrorVariant.Code
+http	field	ErrorVariant.Producers
+http	field	ErrorVariant.Status
 http	field	Event.Data
 http	field	Event.ID
 http	field	Event.Name
@@ -8409,6 +8425,10 @@ http	field	MultipartLimits.Readers
 http	field	MultipartPartInfo.Kind
 http	field	MultipartPartInfo.QueryParameterInfo
 http	field	MultipartPartInfo.Schema
+http	field	NormalizedErrorPresentation.Field
+http	field	NormalizedErrorPresentation.NoStore
+http	field	NormalizedErrorPresentation.Shape
+http	field	NormalizedErrorPresentation.Variants
 http	field	PathParameterInfo.CatchAll
 http	field	PathParameterInfo.Name
 http	field	PathParameterInfo.Presentation
@@ -8645,6 +8665,8 @@ http	func	DefineCookie
 http	func	DefineEndpoint
 http	func	DefineError
 http	func	DefineErrorDetails
+http	func	DefineErrorPolicy
+http	func	DefineErrorShape
 http	func	DefineFallback
 http	func	DefineMiddleware
 http	func	DefineMultipart
@@ -8707,6 +8729,7 @@ http	func	HandleSignedAuthenticatedRaw
 http	func	HandleSignedBound
 http	func	HandleSignedRaw
 http	func	HeaderParam
+http	func	IdempotencySource
 http	func	Idempotent
 http	func	IdempotentAuthenticated
 http	func	IdempotentEndpointID
@@ -8745,6 +8768,7 @@ http	func	MFAEnrollmentResponse
 http	func	MFARecoveryBody
 http	func	MFARecoveryResponse
 http	func	MFATOTPBody
+http	func	MapFailures
 http	func	MatchedRoute
 http	func	MergeQueries
 http	func	MessageDefinitions
@@ -8766,6 +8790,7 @@ http	func	NewSigningKeys
 http	func	NewURLSigner
 http	func	NewUploadPool
 http	func	NoStoreCachePolicy
+http	func	NormalizeErrorPresentation
 http	func	OpenAssets
 http	func	OptionalEndpointID
 http	func	OptionalEndpointMethod
@@ -9089,7 +9114,9 @@ http	method	SPAConfig.Validate
 http	method	SPARuntime.Validate
 http	method	SPARuntime.WrapProxy
 http	method	SPARuntimeConfig.Validate
+http	method	Scope.WithErrorPolicy
 http	method	Scope.WithMiddleware
+http	method	Scope.WithNoStore
 http	method	Scope.Within
 http	method	SecurityHeadersConfig.Validate
 http	method	SecurityRequestObserver.ObserveRequest
@@ -9269,11 +9296,19 @@ http	type	ErrorCode
 http	type	ErrorDeclaration
 http	type	ErrorDeclarationOption
 http	type	ErrorDefinition
+http	type	ErrorPolicy
+http	type	ErrorPresentationInfo
+http	type	ErrorProducer
 http	type	ErrorResponse
+http	type	ErrorShape
+http	type	ErrorVariant
 http	type	Event
 http	type	EventSink
 http	type	EventStreamConfig
 http	type	Events
+http	type	FailureMapping
+http	type	FailureSource
+http	type	FailureTarget
 http	type	Fallback
 http	type	FallbackConfig
 http	type	FallbackInfo
@@ -9290,6 +9325,7 @@ http	type	HandlerTransport
 http	type	HeaderName
 http	type	HeaderValue
 http	type	IPRateLimitOptions
+http	type	IdempotencyFailure
 http	type	IdempotencyInfo
 http	type	IdempotentEndpoint
 http	type	Input
@@ -9309,6 +9345,7 @@ http	type	NoBody
 http	type	NoContent
 http	type	NoPath
 http	type	NoQuery
+http	type	NormalizedErrorPresentation
 http	type	OptionalAuthenticationEndpoint
 http	type	OptionalAuthenticationRoute
 http	type	Origin
@@ -10218,6 +10255,7 @@ idempotency	method	Operation.Run
 idempotency	method	Operation.Validate
 idempotency	method	Result.Committed
 idempotency	method	Result.Encoded
+idempotency	method	Result.FailureSource
 idempotency	method	Result.Format
 idempotency	method	Result.Replayed
 idempotency	method	Result.Value

@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "files": {
+    "contracts_applications_foundry.gen.ts": "fa7ff3cd5e1b644f22f6ace418b66b5e5be5a6cd8f4367f8ddd17275803a9ef8",
+    "contracts_foundry.gen.ts": "c759b0489cc7ab0f9882c938d74a3486197ee4062d53a3538f63d30f55447ca4",
+    "contracts_manifest_foundry.gen.json": "9ed80b99edc431a6e8db4b048efbdde4ba44e78fcba25a163dc4ded209f2e6ce",
+    "contracts_openapi_foundry.gen.json": "9e3852fe2efb617ec7865e244efaa669732efc65a7880bce737e94529314f3da",
+    "contracts_queue_foundry.gen.ts": "d6099c3d710c7d35cfa7f31c087969608b27b98d9a1997a6c6575df57eda10df",
+    "contracts_runtime_foundry.gen.ts": "11589dc54e2c1dea15039e13875c953e60b949c79923405a6e6941a5af26fc01",
+    "contracts_runtime_realtime_foundry.gen.ts": "b0f12169869b06ec04911a2a59751dd568654de7f64fe6b89aba3033ba0146c3",
+    "contracts_service_foundry.gen.ts": "c5256967fc08150158374e80bddb2ecb10fbae28a870345927dd23c484106421"
+  }
+}
