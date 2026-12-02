@@ -75,6 +75,8 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                     and digest(Path(archive)) == checksum)
             require(same and not configuration, "operation_identity", "Use a fresh operation UUID for a changed review.")
             return public
+        lifecycle.compact_history(host, entry, {operation_id})
+        lifecycle.refuse_replayed_operation(host, entry, operation_id)
         state = host.load_state(entry)
         release.require_idle(state)
         admission.AdmissionStore(host, profile["instance_id"]).require_cleanup_clear()

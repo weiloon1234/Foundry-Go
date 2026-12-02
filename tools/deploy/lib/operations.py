@@ -2,7 +2,6 @@
 import os
 from pathlib import Path
 import re
-import shutil
 
 import admission
 from contracts import (AdmissionDisposition, Deployment, DeployError, HostTransition, RuntimeResolution,
@@ -13,8 +12,13 @@ import operation_lock
 from topology import parse_profile, parse_topology
 
 
+def root(host):
+    """Host-wide: every feature instance of the host keeps its operation trails here."""
+    return host.paths.state / "feature-operations"
+
+
 def directory(host, operation):
-    return host.paths.state / "feature-operations" / contract_uuid(operation)
+    return root(host) / contract_uuid(operation)
 
 
 def staging(host, entry, operation):
@@ -109,14 +113,7 @@ def completion(host, entry, pin):
 
 
 def clean_staging(host, entry, operation):
-    path = admission.protected_path(host, staging(host, entry, operation), "directory")
-    if path.exists():
-        shutil.rmtree(path)
-        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+    admission.remove_tree(admission.protected_path(host, staging(host, entry, operation), "directory"))
 
 
 def cleanup_reconciled(attempt):

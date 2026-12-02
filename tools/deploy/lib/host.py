@@ -14,7 +14,7 @@ import sys
 import time
 import threading
 
-from contracts import (DeployError, INSTANCE_STATUSES, PREFIX, SCHEMA, HOST_PATHS, atomic_write, atomic_json, check_path,
+from contracts import (ATTEMPT_HISTORY, DeployError, INSTANCE_STATUSES, PREFIX, SCHEMA, HOST_PATHS, atomic_write, atomic_json, check_path,
                        identity, instance_paths, now, parse_json, read_json, require, validate_attempt,
                        validate_registry, valid_timestamp, valid_uuid)
 
@@ -455,7 +455,7 @@ class Host:
                 and type(state["schema"]) is int and state["schema"] == SCHEMA and state["instance_id"] == entry["profile"]["instance_id"]
                 and state["status"] in INSTANCE_STATUSES
                 and type(state["configuration_revision"]) is int and state["configuration_revision"] >= 1
-                and isinstance(state["history"], list) and len(state["history"]) <= 50
+                and isinstance(state["history"], list) and len(state["history"]) <= ATTEMPT_HISTORY
                 and ("updated_at" not in state or valid_timestamp(state["updated_at"])), code, detail)
         for key in ("current", "previous"):
             if state[key] is not None:

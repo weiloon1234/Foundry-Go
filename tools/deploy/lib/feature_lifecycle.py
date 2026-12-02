@@ -101,14 +101,26 @@ def network_report(host, entry, host_claims, host_confinement=None):
                             resolution=inventory.resolution, closure=closure, host_claims=host_claims, host_confinement=host_confinement)
 
 
+MAX_SELECTED_RELEASES = 4096
+
+
+def _selected_releases_path(host, entry):
+    return admission.AdmissionStore(host, entry["profile"]["instance_id"]).durable / "selected-releases.json"
+
+
+def _recorded_versions(host, entry):
+    import release
+    path = _selected_releases_path(host, entry)
+    recorded = admission.read_owned(host, path, lambda v: v) if path.exists() else []
+    require(isinstance(recorded, list) and len(recorded) <= MAX_SELECTED_RELEASES and all(release.valid_version(v) for v in recorded),
+            "release_history", "Invalid retained selection history.")
+    return set(recorded)
+
+
 def selected_releases(host, entry, state):
     import release
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
-    path = store.durable / "selected-releases.json"
-    recorded = admission.read_owned(host, path, lambda v: v) if path.exists() else []
-    require(isinstance(recorded, list) and len(recorded) <= 4096 and all(release.valid_version(v) for v in recorded),
-            "release_history", "Invalid retained selection history.")
-    versions = set(recorded)
+    versions = _recorded_versions(host, entry)
     for manifest in (state.get("current"), state.get("previous")):
         if manifest:
             versions.add(manifest["version"])
@@ -116,17 +128,39 @@ def selected_releases(host, entry, state):
     if (store.durable / "operations").exists():
         attempts.extend(store._operations().values())
     versions.update(a["release"] for a in attempts if a.get("phase") in ("switch", "health") and a.get("release"))
-    require(len(versions) <= 4096 and all(release.valid_version(v) for v in versions),
+    require(len(versions) <= MAX_SELECTED_RELEASES and all(release.valid_version(v) for v in versions),
             "release_history", "Retained selection history exceeds its supported bounds.")
     return versions
 
 
+def record_selection_versions(host, entry, versions):
+    """The one writer of selected-releases.json: unites with the recorded file and refuses above its bound."""
+    import release
+    united = _recorded_versions(host, entry) | set(versions)
+    require(len(united) <= MAX_SELECTED_RELEASES and all(release.valid_version(v) for v in united),
+            "release_history", "Retained selection history exceeds its supported bounds.")
+    path = _selected_releases_path(host, entry)
+    admission.protected_directory(host, path.parent, 0o700)
+    atomic_json(path, sorted(united), mode=0o600)
+
 
 def record_selection(host, entry, state, version):
-    versions = selected_releases(host, entry, state) | {version}
-    path = admission.AdmissionStore(host, entry["profile"]["instance_id"]).durable / "selected-releases.json"
-    admission.protected_directory(host, path.parent, 0o700)
-    atomic_json(path, sorted(versions), mode=0o600)
+    record_selection_versions(host, entry, selected_releases(host, entry, state) | {version})
+
+
+def compact_history(host, entry, keep, *, configuration_intent_ids=()):
+    """The one request-side trigger of operation history cleanup; call under the host lock, first thing.
+
+    `keep` are the operation ids of the request. `configuration_intent_ids` is for the step that keeps staged
+    configuration intents; this step does not read it.
+    """
+    require(host.host_lock_fd is not None, "operation_locked", "History cleanup requires the caller-held host lock.")
+    store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
+    try:
+        pins = admission.history_pins(entry, host.load_state(entry), keep)
+    except (DeployError, OSError):
+        return store.history_failed("evidence_refused")
+    store.compact_history(entry, pins, fold=lambda versions: record_selection_versions(host, entry, versions))
 
 
 def transition_request(entry, inventory, operation, *, names=None, previous=None):
@@ -796,6 +830,7 @@ def configuration_request(host, project, profile, changes):
     import release
     with host.lock("host"), host.lock(profile["instance_id"]):
         registry, entry = host.require_identity(project, profile)
+        compact_history(host, entry, ())
         release.require_idle(host.load_state(entry))
         store, _, inventory, _ = load(host, entry)
         store.require_cleanup_clear()
@@ -1021,12 +1056,21 @@ def execute(host, request, *, pin=None):
                 "retention": helper_bundle_retention_notice()}
 
 
+def refuse_replayed_operation(host, entry, operation_id):
+    """An id whose permanent outcome record exists while its trail is gone belongs to a finished, cleaned-up operation."""
+    import release
+    require(operations.directory(host, operation_id).exists() or not release.operation_record_exists(host, entry, operation_id),
+            "operation_identity", "This operation UUID belongs to a finished operation whose records were cleaned up; use a new operation UUID.")
+
+
 def request_operation(host, action, project, profile, *, operation_id=None, **arguments):
     check_operation(action)
     operation_id = contract_uuid(operation_id or str(uuid.uuid4()))
     with host.lock("host"):
         registry, entry = host.require_identity(project, profile)
+        compact_history(host, entry, {operation_id}, configuration_intent_ids=(arguments["configuration_intent"],) if "configuration_intent" in arguments else ())
         directory = operations.directory(host, operation_id)
+        refuse_replayed_operation(host, entry, operation_id)
         request = {"schema": 1, "action": action, "operation_id": operation_id, "project": project, "profile": profile, **arguments}
         path = directory / "request.json"
         if path.exists():

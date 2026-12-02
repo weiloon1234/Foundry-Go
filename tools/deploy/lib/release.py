@@ -22,7 +22,7 @@ import unicodedata
 import urllib.request
 import uuid
 
-from contracts import (DeployError, HOST_PATHS, LAYOUT_VERSION, MAX_JSON, SCHEMA, VERSION_PATTERN,
+from contracts import (ATTEMPT_HISTORY, DeployError, HOST_PATHS, LAYOUT_VERSION, MAX_JSON, SCHEMA, VERSION_PATTERN,
                        check_path, digest, dump_env, is_feature, now,
                        parse_env, parse_json, read_json, require, valid_timestamp, valid_uuid, instance_paths,
                        reserve_runtime_storage, select_runtime_storage)
@@ -1178,7 +1178,7 @@ def phase(host, entry, state, name):
 
 def finish(host, entry, state, outcome, error=None):
     state["last_attempt"].update(outcome=outcome, finished_at=now(), error=error)
-    state["history"] = [*state["history"], copy.deepcopy(state["last_attempt"])][-50:]
+    state["history"] = [*state["history"], copy.deepcopy(state["last_attempt"])][-ATTEMPT_HISTORY:]
     host.save_state(entry, state)
     attempt = state["last_attempt"]
     if attempt.get("operation_id"):
@@ -1249,6 +1249,11 @@ def _operation_path(host, entry, operation_id):
         require(info.st_mode & 0o777 == 0o600 and (info.st_uid == 0 or host.paths.root != Path("/")),
                 "operation_ownership", "Operation receipts must be root-owned and private.")
     return path
+
+
+def operation_record_exists(host, entry, operation_id):
+    """Whether the permanent private outcome record of this operation exists."""
+    return _operation_path(host, entry, operation_id).exists()
 
 
 def _save_operation(host, entry, attempt):

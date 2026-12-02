@@ -8,6 +8,7 @@ readers hold it shared, then serialize claims with a short per-unit lock.
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import fcntl
+from itertools import islice
 import os
 import re
 import shutil
@@ -16,19 +17,36 @@ import sys
 from pathlib import Path
 import time
 
-from contracts import (AdmissionDisposition, ClosureEvidence, ClosureStage, DeployError,
+from contracts import (ATTEMPT_HISTORY, AdmissionDisposition, ClosureEvidence, ClosureStage, DeployError,
                        DeploymentSelection, HelperInvocation, RuntimeResolution,
                        ValidationPermit, atomic_json, atomic_write, check_path,
-                       contract_uuid, read_json, record_document, require, validate_attempt)
+                       contract_uuid, read_json, record_document, require, valid_uuid, validate_attempt)
 
 VALIDATION_PHASES = frozenset({"health"})
 TERMINAL_OUTCOMES = frozenset({"succeeded", "failed", "failed_applied", "reconciled"})
 MAX_PERMITS = 128
 MAX_ADMITTED_INVOCATIONS = 64
 MAX_ENTRIES = 4096
+MAX_OPERATION_RECORDS = 1024
+# One request-side history pass removes at most this many operations and this many review trails, and starts no
+# new removal after PASS_SECONDS; the next request continues where it stopped.
+MAX_REMOVALS_PER_PASS = 32
+PASS_SECONDS = 15
+OWNER_STATUSES = ("reserved", "armed", "pending", "closed", "complete")
+# Reason codes of a history pass that could not finish; the bound refusals name them (no paths, the client shows no stderr).
+HISTORY_REASONS = {
+    None: "it found nothing it may remove in this request",
+    "unsafe_removal": "this Python cannot remove history safely",
+    "filesystem_error": "a filesystem error stopped it",
+    "coordination_busy": "start coordination was busy",
+    "evidence_refused": "an operation, release or selection record was refused",
+    "pass_limit": f"it removes at most {MAX_REMOVALS_PER_PASS} operations per request",
+}
 # server/runtime_v1.py spells the same path: the trampoline imports nothing before pinning.
 # A unit test keeps the two equal.
 RUNTIME_PINS = "/run/foundry/runtime-pins"
+# The operation pins live in this subdirectory of RUNTIME_PINS; runtime_v1.py spells it too (same unit test).
+OPERATION_PINS = "operations"
 RECEIPT_ENTRY = re.compile(r"[a-f0-9]{32}\.json")
 VIEW_ENTRY = re.compile(r"(\.reaping-)?([a-f0-9]{32})")
 CURRENT_VIEW = re.compile(r"invocations/([a-f0-9]{32})")
@@ -140,6 +158,37 @@ def views_removable():
     return bool(getattr(shutil.rmtree, "avoids_symlink_attacks", False))
 
 
+def remove_tree(path):
+    """Remove one directory tree below a root-owned parent; a path that is already gone is done.
+
+    Staged trees can be sealed read-only, so every real directory is made writable first. A link or a file
+    at the top is never followed or removed.
+    """
+    require(views_removable(), "admission_unsafe_removal", "This Python cannot remove directory trees safely.")
+    try:
+        top = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return
+    require(stat.S_ISDIR(top), "admission_obstructed", "A record path is a link or a file and is left alone.")
+    pending = [path]
+    while pending:
+        directory = pending.pop()
+        os.chmod(directory, 0o700)
+        with os.scandir(directory) as listing:
+            pending.extend(Path(entry.path) for entry in listing if entry.is_dir(follow_symlinks=False))
+    shutil.rmtree(path)
+    _fsync_directory(path.parent)
+
+
+def history_pins(entry, state, keep):
+    """Operation ids history cleanup never removes, besides the selected one: requested, last attempt, recovered-from."""
+    pins = set(keep)
+    for value in ((state.get("last_attempt") or {}).get("operation_id"), (entry.get("recovered_from") or {}).get("operation_id")):
+        if value:
+            pins.add(value)
+    return frozenset(pins)
+
+
 @dataclass(frozen=True)
 class UnitRecords:
     """The one classification of a unit's start records, shared by reaper, preflight and use."""
@@ -154,6 +203,41 @@ class UnitRecords:
 
     def view_paths(self, identifier):
         return self.views.get(identifier, ())
+
+
+@dataclass(frozen=True)
+class HistoryOperation:
+    identifier: str
+    key: tuple
+    attempt: object
+    journal: bool
+    owner: bool
+    pinned: bool
+
+
+@dataclass(frozen=True)
+class HistoryRecords:
+    """The one classification of an instance's operation history, shared by the pass, the bounds and use.
+
+    `operations` holds every operation id found in `operations/` and `cleanup/`. `removable` is the finished
+    ones older than the newest ATTEMPT_HISTORY, oldest first. `review_trails` are this instance's trails that
+    belong to no journal or owner; `removable_trails` the unpinned ones beyond the newest ATTEMPT_HISTORY.
+    `outcomes` gives the permit classifier each journal's outcome (an unreadable journal never reads as terminal).
+    """
+    operations: dict
+    removable: tuple
+    review_trails: tuple
+    removable_trails: tuple
+    outcomes: dict
+    unreadable: int
+    stray: dict
+
+    def counts(self, family):
+        """(used, reclaimable) files of `journal` or `owner` records: what the next pass keeps and what it can remove."""
+        gone = {item.identifier for item in self.removable}
+        files = [item for item in self.operations.values() if (item.journal if family == "journal" else item.owner)]
+        reclaimable = sum(1 for item in files if item.identifier in gone)
+        return len(files) - reclaimable + self.stray[family], reclaimable
 
 
 class AdmissionStore:
@@ -195,24 +279,51 @@ class AdmissionStore:
             protected_directory(self.host, path.parent, 0o700)
             atomic_json(path, attempt, mode=0o600)
 
+    def _read_operation(self, path):
+        """One journal, validated; None when it vanished since it was listed."""
+        operation = contract_uuid(path.stem)
+        try:
+            attempt = read_owned(self.host, path, validate_attempt)
+        except FileNotFoundError:
+            return None
+        except DeployError as error:
+            if error.code == "admission_missing" and not path.exists():
+                return None
+            raise
+        require(attempt.get("operation_id") == operation, "admission_journal", "Operation identity mismatch.")
+        return attempt
+
+    def _read_owner(self, path):
+        """One cleanup owner, validated; None when it vanished since it was listed."""
+        try:
+            value = read_owned(self.host, path, lambda v: v)
+        except FileNotFoundError:
+            return None
+        except DeployError as error:
+            if error.code == "admission_missing" and not path.exists():
+                return None
+            raise
+        require(isinstance(value, dict) and valid_uuid(value.get("operation_id")) and path.name == value["operation_id"] + ".json" and
+                value.get("schema") == 1 and value.get("status") in OWNER_STATUSES and
+                isinstance(value.get("invocation_id"), str) and re.fullmatch(r"[a-f0-9]{32}", value["invocation_id"]),
+                "operation_cleanup", "Invalid cleanup evidence.")
+        return value
+
     def _operations(self):
         directory = protected_path(self.host, self.durable / "operations", "directory")
         require(directory.exists(), "admission_journal", "Admission requires operation evidence.")
         paths = list(directory.iterdir())
-        require(len(paths) <= 1024, "admission_journal",
-                f"The instance has used its lifetime bound of 1024 operation records ({len(paths)} exist); nothing was stopped. "
-                "Only the framework maintainer can clear them.")
+        require(len(paths) <= MAX_OPERATION_RECORDS, "admission_journal", self._bound_refusal("operation records", len(paths)))
         result = {}
         for path in paths:
             require(path.suffix == ".json", "admission_journal", "Unknown operation evidence.")
-            operation = contract_uuid(path.stem)
-            attempt = read_owned(self.host, path, validate_attempt)
-            require(attempt.get("operation_id") == operation, "admission_journal", "Operation identity mismatch.")
-            result[operation] = attempt
+            attempt = self._read_operation(path)
+            if attempt is not None:
+                result[path.stem] = attempt
         return result
 
     def cleanup_status(self, operation, invocation, status):
-        require(status in ("reserved", "armed", "pending", "closed", "complete") and
+        require(status in OWNER_STATUSES and
                 isinstance(invocation, str) and re.fullmatch(r"[a-f0-9]{32}", invocation),
                 "operation_cleanup", "Invalid cleanup owner state.")
         with self._lock():
@@ -229,17 +340,12 @@ class AdmissionStore:
         if not directory.exists():
             return {}
         paths = list(directory.iterdir())
-        require(len(paths) <= 1024, "operation_cleanup",
-                f"The instance has used its lifetime bound of 1024 cleanup owners ({len(paths)} exist); nothing was stopped. "
-                "Only the framework maintainer can clear them.")
+        require(len(paths) <= MAX_OPERATION_RECORDS, "operation_cleanup", self._bound_refusal("cleanup owners", len(paths)))
         records = {}
         for path in paths:
-            value = read_owned(self.host, path, lambda v: v)
-            require(path.name == contract_uuid(value["operation_id"]) + ".json" and value.get("schema") == 1 and
-                    value.get("status") in ("reserved", "armed", "pending", "closed", "complete") and
-                    isinstance(value.get("invocation_id"), str) and re.fullmatch(r"[a-f0-9]{32}", value["invocation_id"]),
-                    "operation_cleanup", "Invalid cleanup evidence.")
-            records[value["operation_id"]] = value
+            value = self._read_owner(path)
+            if value is not None:
+                records[value["operation_id"]] = value
         return records
 
     def require_cleanup_clear(self, validation_operation=None):
@@ -247,6 +353,223 @@ class AdmissionStore:
             require(value["status"] == "complete" or
                     value["status"] in ("reserved", "armed") and value["operation_id"] == validation_operation,
                     "operation_cleanup_pending", "An independent cleanup owner remains unresolved; starts are blocked.")
+
+    # Operation history: journals, cleanup owners, trails, staging and operation pins of THIS instance.
+
+    def _reasons(self):
+        return vars(self.host).setdefault("history_reasons", {})
+
+    def history_reason(self):
+        """Why the last history pass of this instance in this process could not finish; None when it did."""
+        return self._reasons().get(self.instance_id)
+
+    def history_failed(self, reason):
+        self._reasons()[self.instance_id] = reason
+        _warn(f"admission_history_incomplete: {HISTORY_REASONS[reason]}; the bound is checked against what remains")
+
+    def _bound_refusal(self, noun, count):
+        return (f"The instance holds {count} {noun} (bound {MAX_OPERATION_RECORDS}); history cleanup keeps the newest "
+                f"{ATTEMPT_HISTORY} finished operations and could not remove the rest "
+                f"({HISTORY_REASONS.get(self.history_reason(), HISTORY_REASONS[None])}); nothing was stopped.")
+
+    def _listed(self, directory):
+        """At most MAX_ENTRIES entries of a directory that may be absent or change underneath; never refuses."""
+        directory = protected_path(self.host, directory, "directory")
+        try:
+            paths = list(islice(directory.iterdir(), MAX_ENTRIES + 1))
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+        if len(paths) > MAX_ENTRIES:
+            _warn("admission_history_truncated: a history directory exceeds its inventory bound; only part of it was examined")
+        return sorted(paths[:MAX_ENTRIES])
+
+    @staticmethod
+    def _identifier(name, suffix):
+        """The UUID a record name spells, or None for any other name."""
+        if not name.endswith(suffix):
+            return None
+        try:
+            return contract_uuid(name[:len(name) - len(suffix)])
+        except DeployError:
+            return None
+
+    def _history_file(self, path, reader):
+        """(record, mtime) of a regular file; (None, None) when it vanished; (False, None) when it cannot be trusted."""
+        try:
+            info = os.lstat(path)
+            if not stat.S_ISREG(info.st_mode):
+                return False, None
+            value = reader(path)
+        except FileNotFoundError:
+            return None, None
+        except (DeployError, KeyError, TypeError, ValueError, OSError):
+            return False, None
+        return (None, None) if value is None else (value, info.st_mtime)
+
+    def _selected_operation(self):
+        """(operation id or None, readable): a selection that exists but cannot be read pins everything."""
+        try:
+            selection = read_owned(self.host, self.durable / "selection.json", DeploymentSelection.parse)
+        except FileNotFoundError:
+            return None, True
+        except DeployError as error:
+            return None, error.code == "admission_missing" and not (self.durable / "selection.json").exists()
+        except (KeyError, TypeError, ValueError, OSError):
+            return None, False
+        return selection.admission.operation_id, True
+
+    def _attributed(self, entry, identifier, trail):
+        """Whether a trail directory that no journal or owner names belongs to THIS instance.
+
+        feature-operations/ is host-wide. The first of owner.json, request.json and release-plan.json that names
+        an instance decides; a file that fails to parse attributes nothing; a staging directory of this instance
+        is the last evidence. Anything else is not ours.
+        """
+        from operations import staging
+        for name, instance in (("owner.json", lambda v: v["instance_id"]),
+                               ("request.json", lambda v: v["profile"]["instance_id"]),
+                               ("release-plan.json", lambda v: v["launch"]["profile"]["instance_id"])):
+            try:
+                claimed = instance(read_owned(self.host, trail / name, lambda v: v))
+            except (DeployError, KeyError, TypeError, ValueError, OSError):
+                continue
+            if isinstance(claimed, str):
+                return claimed == self.instance_id
+        try:
+            return stat.S_ISDIR(os.lstat(staging(self.host, entry, identifier)).st_mode)
+        except OSError:
+            return False
+
+    def history(self, entry, pins=frozenset(), *, unreadable=False):
+        """Classify every operation of this instance: pinned or finished, ranked newest last.
+
+        Never calls the refusing listings, tolerates entries that vanish, skips links and names outside the
+        grammar, and lists at most MAX_ENTRIES entries per directory. `pins` are the ids that stay besides the
+        selected one (see history_pins); `unreadable` pins everything.
+        """
+        from operations import root as trails, directory as trail
+        selected, readable = self._selected_operation()
+        unreadable = unreadable or not readable
+        journals, owners, stray, bad = {}, {}, {"journal": 0, "owner": 0}, 0
+        for family, directory, store, reader in (("journal", "operations", journals, self._read_operation),
+                                                 ("owner", "cleanup", owners, self._read_owner)):
+            for path in self._listed(self.durable / directory):
+                identifier = self._identifier(path.name, ".json")
+                if identifier is None:
+                    stray[family] += 1
+                    continue
+                value, mtime = self._history_file(path, reader)
+                if value is False:
+                    bad += 1
+                if value is not None:
+                    store[identifier] = (value, mtime)
+        outcomes = {identifier: value if value is not False else {"outcome": "unreadable"}
+                    for identifier, (value, _) in journals.items()}
+        operations = {}
+        for identifier in sorted(journals.keys() | owners.keys()):
+            attempt, started = journals.get(identifier, (None, None))
+            owner, written = owners.get(identifier, (None, None))
+            attempt, owner = attempt or None, owner or None
+            stamp = attempt["started_at"] if attempt else time.strftime(
+                "%Y-%m-%dT%H:%M:%SZ", time.gmtime(written if written is not None else started))
+            operations[identifier] = HistoryOperation(
+                identifier, (stamp, identifier), attempt, identifier in journals, identifier in owners,
+                unreadable or identifier in pins or identifier == selected
+                or (identifier in journals and attempt is None) or (identifier in owners and owner is None)
+                or bool(attempt and attempt["outcome"] not in TERMINAL_OUTCOMES)
+                or bool(owner and owner["status"] != "complete"))
+        finished = sorted((item for item in operations.values() if not item.pinned), key=lambda item: item.key)
+        removable = tuple(finished[:max(len(finished) - ATTEMPT_HISTORY, 0)])
+        reviews = []
+        for path in self._listed(trails(self.host)):
+            identifier = self._identifier(path.name, "")
+            if identifier is None or identifier in operations:
+                continue
+            try:
+                info = os.lstat(path)
+            except OSError:
+                continue
+            if stat.S_ISDIR(info.st_mode) and self._attributed(entry, identifier, trail(self.host, identifier)):
+                reviews.append((info.st_mtime, identifier))
+        reviews = tuple(identifier for _, identifier in sorted(reviews))
+        old = reviews[:max(len(reviews) - ATTEMPT_HISTORY, 0)]
+        return HistoryRecords(operations, removable, reviews,
+                              () if unreadable else tuple(i for i in old if i not in pins and i != selected),
+                              outcomes, bad, stray)
+
+    def compact_history(self, entry, pins, *, fold, clock=time.monotonic):
+        """Remove the history older than the newest ATTEMPT_HISTORY finished operations; never fails the request.
+
+        Call under the host lock. Order per operation (every prefix is readable by every reader): operation pin
+        directory, trail, staging, then the owner and the journal under the exclusive store lock. The record that
+        enumerates the operation goes last. `fold` receives the releases the removed journals evidence and runs
+        before the first removal; when it fails nothing is removed.
+        """
+        from operations import directory as trail, staging
+        self._reasons().pop(self.instance_id, None)
+        try:
+            records = self.history(entry, pins)
+            if records.unreadable:
+                _warn("admission_history_kept: unreadable or foreign operation records are kept")
+            operations = records.removable[:MAX_REMOVALS_PER_PASS]
+            trails = records.removable_trails[:MAX_REMOVALS_PER_PASS]
+            limited = len(operations) < len(records.removable) or len(trails) < len(records.removable_trails)
+            if not operations and not trails:
+                return
+            if not views_removable():
+                return self.history_failed("unsafe_removal")
+            versions = {item.attempt["release"] for item in operations if item.attempt
+                        and item.attempt.get("phase") in ("switch", "health") and item.attempt.get("release")}
+            if versions:
+                fold(versions)
+            started, done, obstructed = clock(), [], 0
+            pin_root = self.host.paths.p(RUNTIME_PINS) / OPERATION_PINS
+            for item in operations:
+                if clock() - started >= PASS_SECONDS:
+                    limited = True
+                    break
+                identifier = item.identifier
+                left = sum(self._remove_tree(path) for path in (
+                    pin_root / identifier, trail(self.host, identifier), staging(self.host, entry, identifier)))
+                obstructed += left
+                if not left:
+                    done.append(item)
+            for identifier in trails:
+                if clock() - started >= PASS_SECONDS:
+                    limited = True
+                    break
+                for path in (trail(self.host, identifier), staging(self.host, entry, identifier)):
+                    obstructed += self._remove_tree(path)
+            if obstructed:
+                _warn("admission_history_kept: a link or file where a record directory belongs was left alone; the operation's journal and owner stay")
+            if done:
+                with self._lock():
+                    parents = set()
+                    for item in done:
+                        for family, present in (("cleanup", item.owner), ("operations", item.journal)):
+                            if present:
+                                path = protected_path(self.host, self.durable / family / (item.identifier + ".json"), "file")
+                                path.unlink(missing_ok=True)
+                                parents.add(path.parent)
+                    for parent in parents:
+                        _fsync_directory(parent)
+            if limited:
+                self.history_failed("pass_limit")
+        except OSError:
+            self.history_failed("filesystem_error")
+        except DeployError as error:
+            self.history_failed("coordination_busy" if error.code == "admission_busy" else "evidence_refused")
+
+    def _remove_tree(self, path):
+        """Remove one record tree; 1 when a link or a file sits where the directory belongs and was left alone."""
+        try:
+            top = os.lstat(path).st_mode
+        except FileNotFoundError:
+            return 0
+        if not stat.S_ISDIR(top):
+            return 1
+        remove_tree(protected_path(self.host, path, "directory"))
+        return 0
 
     def _units(self, resolution):
         from contracts import Deployment, canonical_digest
@@ -693,7 +1016,12 @@ class AdmissionStore:
         return result
 
     def _permit_scan(self, operations):
-        """Permit directories whose operation is terminal (or that hold no evidence) are reapable."""
+        """Permit directories whose operation is terminal or absent (or that hold no evidence) are reapable.
+
+        An absent operation is a removed finished one: issue_permit validates against a running journal that
+        record_operation wrote first, so a permit can never name an operation that never had a journal.
+        A permit whose evidence cannot be read names no operation and is retained.
+        """
         active = self.runtime / "active-permit"
         active = active.read_text() if active.exists() else None
         reapable, retained = [], []
@@ -715,7 +1043,7 @@ class AdmissionStore:
             else:
                 reapable.append(path)
                 continue
-            if operation in operations and operations[operation]["outcome"] in TERMINAL_OUTCOMES:
+            if operation is not None and (operation not in operations or operations[operation]["outcome"] in TERMINAL_OUTCOMES):
                 reapable.append(path)
             else:
                 retained.append(path)
@@ -742,9 +1070,7 @@ class AdmissionStore:
         from topology import ExecutableRole
         if new_cleanup_owner:
             owners = self.cleanup_records()
-            require(len(owners) < 1024, "operation_cleanup",
-                    f"The instance has used its lifetime bound of 1024 cleanup owners ({len(owners)} exist); nothing was stopped. "
-                    "Only the framework maintainer can clear them.")
+            require(len(owners) < MAX_OPERATION_RECORDS, "operation_cleanup", self._bound_refusal("cleanup owners", len(owners)))
         for unit in sorted(starting, key=lambda item: item.record_key):
             records = self._scan(unit, inventory.resolution.id)
             held = [path for identifier, path in records.receipts.items() if identifier not in records.reapable]
@@ -773,7 +1099,12 @@ def use(host, instance_id, inventory):
     """What each start bound holds, by the classifier the reaper and the preflight use."""
     from runtime_config import MAX_SERVICE_VIEWS
     store = AdmissionStore(host, instance_id)
-    operations = store._operations() if (store.durable / "operations").exists() else {}
+    entry = host.read_registry()["instances"][instance_id]
+    try:
+        pins, unreadable = history_pins(entry, host.load_state(entry), ()), False
+    except (DeployError, OSError):
+        pins, unreadable = frozenset(), True
+    history = store.history(entry, pins, unreadable=unreadable)
     units = {}
     for unit in sorted(inventory.units, key=lambda item: item.record_key):
         records = store._scan(unit, inventory.resolution.id, tolerant=True)
@@ -788,10 +1119,10 @@ def use(host, instance_id, inventory):
         units[unit.record_key] = {
             "receipts": _block(len(used), len(records.receipts) - len(used), MAX_ADMITTED_INVOCATIONS),
             "views": _block(max(retained.values(), default=0), reclaimable, MAX_SERVICE_VIEWS)}
-    reapable, retained = store._permit_scan(operations)
-    count = lambda name: len(_entries(store.durable / name))
+    reapable, retained = store._permit_scan(history.outcomes)
     return {"units": units, "permits": _block(len(retained), len(reapable), MAX_PERMITS),
-            "operations": _block(count("operations"), 0, 1024), "cleanup_owners": _block(count("cleanup"), 0, 1024)}
+            "operations": _block(*history.counts("journal"), MAX_OPERATION_RECORDS),
+            "cleanup_owners": _block(*history.counts("owner"), MAX_OPERATION_RECORDS)}
 
 
 def use_high(block):

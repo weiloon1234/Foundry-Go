@@ -728,6 +728,54 @@ def assert_bounded_start_records(host, project, profile, inventory):
     assert len(receipts()) <= 2, receipts()
 
 
+def seed_operation_history(host, profile, entry, count=60):
+    """Well-formed finished operations older than every real one: journal, complete owner, trail naming the instance, pin."""
+    import admission
+    import contracts
+    store = admission.AdmissionStore(host, profile["instance_id"])
+    release = host.load_state(entry)["current"]["version"]
+    seeded = []
+    for number in range(count):
+        identifier = str(uuid.UUID(int=0xacc00000 + number, version=4))
+        store.record_operation({"id": release, "action": "restart", "release": release, "started_at": "2001-01-01T00:%02d:%02dZ" % divmod(number, 60),
+                                "finished_at": "2001-01-01T00:59:59Z", "outcome": "succeeded", "phase": "health", "error": None,
+                                "operation_id": identifier})
+        store.cleanup_status(identifier, format(0xacc00000 + number, "032x"), "complete")
+        trail = admission.protected_directory(host, host.paths.state / "feature-operations" / identifier, 0o700)
+        contracts.atomic_json(trail / "owner.json", {"schema": 1, "operation_id": identifier, "instance_id": profile["instance_id"]}, mode=0o600)
+        pins = admission.protected_directory(host, host.paths.p(admission.RUNTIME_PINS) / admission.OPERATION_PINS / identifier)
+        contracts.atomic_json(pins / (format(number, "032x") + ".json"), {"seeded": True}, mode=0o600)
+        seeded.append(identifier)
+    return seeded
+
+
+def assert_history_compacted(host, project, profile, entry, seeded, selected_operation, real_before):
+    """The restart after the seeding removed the oldest seeded operations, all their records, and nothing else."""
+    import admission
+    store = admission.AdmissionStore(host, profile["instance_id"])
+    journals = {path.stem for path in (store.durable / "operations").iterdir()}
+    cap = admission.MAX_REMOVALS_PER_PASS
+    gone = [identifier for identifier in seeded if identifier not in journals]
+    # Finished operations: the seeded ones and the real ones before the restart (the selected one is pinned).
+    expected = min(max(len(seeded) + real_before - 1 - admission.ATTEMPT_HISTORY, 0), cap)
+    assert len(gone) == expected > 0, (len(gone), expected)
+    assert gone == seeded[:len(gone)], "The pass did not remove the oldest operations first"
+    # The selected operation and the last attempt are intact; what remains is the window plus what is pinned.
+    last = host.load_state(entry)["last_attempt"]["operation_id"]
+    assert selected_operation in journals and last in journals and last != selected_operation
+    assert len(journals) == real_before + 1 + len(seeded) - len(gone), len(journals)
+    trails = {path.name for path in (host.paths.state / "feature-operations").iterdir()}
+    pins = {path.name for path in (host.paths.p(admission.RUNTIME_PINS) / admission.OPERATION_PINS).iterdir()}
+    owners = {path.stem for path in (store.durable / "cleanup").iterdir()}
+    for identifier in gone:
+        assert not {identifier} & (trails | pins | owners), "A removed operation left records behind"
+    for identifier in seeded[len(gone):]:
+        assert {identifier} <= journals & trails & pins & owners, "A kept operation lost a record"
+    usage = json.loads(run([LAUNCHER, "status"], input=json.dumps(request(project, profile))).stdout)["admission_use"]["operations"]
+    assert usage["bound"] == admission.MAX_OPERATION_RECORDS and usage["used"] == len(journals), (usage, len(journals))
+    assert usage["reclaimable"] == max(len(journals) - 2 - admission.ATTEMPT_HISTORY, 0), usage
+
+
 def numbered_count_changes(host, project, profile, inventory, entry, source):
     import admission
     from copy_enablement import removed_enablement
@@ -890,7 +938,11 @@ def main():
         assert_listener_report(reported, entry)
         assert_shared_files(host, inventory, entry, reported)
         first = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
+        import admission
+        real_before = len(list((admission.AdmissionStore(host, profile["instance_id"]).durable / "operations").iterdir()))
+        seeded = seed_operation_history(host, profile, entry)
         assert action("restart", request(project, profile, operation_id=str(uuid.uuid4())))["ok"]
+        assert_history_compacted(host, project, profile, entry, seeded, activation["operation_id"], real_before)
         second = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
         assert first.strip() and second.strip() and first != second
         assert services.wait_ready(host, inventory, inventory.identity("http"), time.monotonic() + 90)

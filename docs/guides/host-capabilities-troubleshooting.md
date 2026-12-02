@@ -116,12 +116,47 @@ two receipts, pins and views, however many deploys change its resolution. A host
 empties `/run` and starts every count at zero.
 
 The bounds are 64 receipts per unit, 32 views per unit and resolution, and 128
-validation permits per instance. Validation permits of finished operations are removed
-when the next permit is issued. At most 1024 operation journals and 1024 cleanup owners
-exist for the life of an instance, and nothing removes them: every operation that
+validation permits per instance. Validation permits of finished operations, and permits
+whose operation journal is gone, are removed when the next permit is issued. At most 1024
+operation journals and 1024 cleanup owners exist at one time: every operation that
 starts on the host uses one of each, whether it succeeds or is refused after it starts.
-A request refused at review, before the operation starts, uses none. An instance that
-has used all 1024 refuses further operations and needs the framework maintainer.
+A request refused at review, before the operation starts, uses none.
+
+The history of an instance is cleaned by the request that follows it. A review, a
+deploy, a rollback, a restart, a stop, a maintenance change or a configuration change
+first removes every operation older than the newest 50 finished ones of the instance, the
+same window as the 50 attempts of `ACTION=status`. An operation is kept whatever its age
+when it is the selected operation, the last attempt, the operation being requested, the
+operation a recovery came from, or when its journal is not finished, its cleanup owner is
+not `complete`, or either file cannot be read. For each operation removed the pass takes
+its operation pin under `/run/foundry/runtime-pins/operations/`, its trail under
+`/var/lib/foundry/feature-operations/`, its staging under `/opt/foundry/<instance>/operations/`,
+then its cleanup owner and its journal; the record that names the operation goes last,
+so an interrupted pass is finished by the next one. Trails that belong to no journal (a
+review that never executed) keep the newest 50 as well. The trail directory is shared by
+every instance on the host; the pass removes a trail only when its own records prove it
+belongs to this instance (a journal or owner here, the instance in `owner.json`,
+`request.json` or `release-plan.json`, or a staging directory here) and leaves every
+other one alone. A pass removes at most 32 operations and 32 review trails, and starts
+no removal after 15 seconds, so each request continues where the last stopped. Before
+it removes a journal it records the releases that journal evidences in the selection
+history, and when that fails it removes nothing. It never fails the request: a pass that
+cannot finish writes `admission_history_incomplete` to the manager's standard error and
+the bound refusals below name the reason. A path that is a link or a file where a record
+directory belongs is never followed and stays.
+
+An instance that holds more than 1024 records refuses the check with `admission_journal`
+(operation journals) or `operation_cleanup` (cleanup owners): the message says how many
+records exist, that history cleanup keeps the newest 50 finished operations and could not
+remove the rest, the reason (this Python cannot remove history safely, a filesystem
+error, busy start coordination, a refused record, or the 32 operations per request), and
+that nothing was stopped. The next requests remove the rest, 32 at a time, as long as the
+reason is not permanent.
+
+An operation UUID resumed after its records were cleaned is refused with
+`operation_identity` and the message to use a new operation UUID: the permanent outcome
+record of the operation in the private instance directory exists while its trail is
+gone, so the request is not a new one and cannot be answered from the trail.
 
 A deploy, rollback, restart, stop, configuration change or recovery activation checks
 these bounds before it stops anything; a stop starts nothing, so no unit bound can
@@ -137,7 +172,10 @@ log (`feature_runtime_refused: admit: <code>`); a refused operation carries the 
 Read the use of each bound with `ACTION=status`, which returns `admission_use` for a
 feature instance: per unit the receipts and views, and per instance the permits,
 operations and cleanup owners, each as `used`, `reclaimable` and `bound`. `used` is what
-the next start cannot remove; `reclaimable` is what it removes. A report run as root adds
+the next start cannot remove; `reclaimable` is what it removes. For operations and cleanup
+owners the next request removes at most 32 of the `reclaimable` records and the following
+requests the rest; `used` counts the records history cleanup keeps, so a `used` count
+near the bound means cleanup cannot remove them. A report run as root adds
 the same block and the problem `admission_use_high` when a `used` count reaches three
 quarters of its bound. An unprivileged report cannot read the private admission files
 and shows neither.

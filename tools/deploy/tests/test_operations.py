@@ -2,6 +2,7 @@
 from contextlib import ExitStack
 from dataclasses import replace
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -301,3 +303,110 @@ class OperationTests(unittest.TestCase):
             opening.assert_not_called()
             self.assertEqual(unit_selection_names(whole.call_args.args[2]), selected.enabled_roles)
             commands.assert_not_called()
+
+
+class HistoryTriggerTests(unittest.TestCase):
+    """The one request-side trigger of operation history cleanup, with the real store and the real fold."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.host = Host(Paths(Path(temporary.name).resolve()))
+        self.inventory, self.entry, _ = inventory_fixture()
+        self.entry["configuration_revision"] = 7
+        self.store = admission.AdmissionStore(self.host, INSTANCE)
+        self.state = {"status": "healthy", "history": [], "last_attempt": None, "current": None, "previous": None}
+        self.registry = {"instances": {INSTANCE: self.entry}}
+        for patcher in (patch.object(self.host, "load_state", return_value=self.state),
+                        patch.object(self.host, "read_registry", return_value=self.registry)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def release_name(self, number):
+        return "20261113T0000%02dZ-abcdef12" % number
+
+    def seed(self, count, started=lambda number: "2027-01-01T00:%02d:%02dZ" % divmod(number, 60)):
+        for number in range(1, count + 1):
+            operation = str(uuid.UUID(int=10_000 + number, version=4))
+            self.store.record_operation({**attempt("succeeded", operation=operation), "started_at": started(number),
+                                         "release": self.release_name(number)})
+            self.store.cleanup_status(operation, format(number, "032x"), "complete")
+            admission.protected_directory(self.host, operations.directory(self.host, operation), 0o700)
+
+    def trigger(self, keep=()):
+        with self.host.lock("host"):
+            capture = io.StringIO()
+            with patch.object(admission.sys, "stderr", capture):
+                lifecycle.compact_history(self.host, self.entry, keep)
+        return capture.getvalue()
+
+    def test_the_trigger_needs_the_caller_held_host_lock(self):
+        with self.assertRaises(c.DeployError) as raised:
+            lifecycle.compact_history(self.host, self.entry, ())
+        self.assertEqual("operation_locked", raised.exception.code)
+
+    def test_the_pass_folds_the_releases_of_removed_journals_into_the_selection_history_first(self):
+        self.seed(60)
+        self.trigger()
+        recorded = json.loads((self.store.durable / "selected-releases.json").read_text())
+        self.assertEqual([self.release_name(n) for n in range(1, 11)], recorded)
+        self.assertEqual(50, len(self.store._operations()))
+
+    def test_the_fold_united_with_the_recorded_file_never_truncates_and_refuses_above_its_bound(self):
+        bound = lifecycle.MAX_SELECTED_RELEASES
+        versions = ["%08dT000000Z-abcdef12" % n for n in range(bound)]
+        lifecycle.record_selection_versions(self.host, self.entry, versions)
+        path = self.store.durable / "selected-releases.json"
+        before = path.read_bytes()
+        lifecycle.record_selection_versions(self.host, self.entry, versions[:5])
+        self.assertEqual(before, path.read_bytes())
+        with self.assertRaises(c.DeployError) as raised:
+            lifecycle.record_selection_versions(self.host, self.entry, ["99999999T000000Z-abcdef12"])
+        self.assertEqual("release_history", raised.exception.code)
+        self.assertEqual(before, path.read_bytes())
+        with self.assertRaises(c.DeployError):
+            lifecycle.record_selection_versions(self.host, self.entry, ["not-a-version"])
+
+    def test_record_selection_writes_through_the_one_owner(self):
+        with patch.object(lifecycle, "record_selection_versions") as owner:
+            lifecycle.record_selection(self.host, self.entry, self.state, self.release_name(1))
+        owner.assert_called_once_with(self.host, self.entry, {self.release_name(1)})
+
+    def test_no_failure_of_the_pass_fails_the_trigger_and_each_leaves_a_fixed_reason(self):
+        for label, reason, patcher in (
+                ("busy lock", "coordination_busy", patch.object(admission.AdmissionStore, "_lock", side_effect=c.DeployError("admission_busy", "x"))),
+                ("disk", "filesystem_error", patch.object(admission, "remove_tree", side_effect=OSError("disk"))),
+                ("fold", "evidence_refused", patch.object(lifecycle, "record_selection_versions", side_effect=c.DeployError("release_history", "x"))),
+                ("state", "evidence_refused", patch.object(self.host, "load_state", side_effect=c.DeployError("invalid_state", "x")))):
+            with self.subTest(label):
+                self.seed(60)
+                with patcher:
+                    written = self.trigger()
+                self.assertEqual(reason, self.store.history_reason())
+                self.assertEqual(1, written.count("admission_history_incomplete"))
+                self.assertNotIn(str(self.host.paths.root), written)
+        self.seed(60)
+        self.assertEqual(60, len(self.store._operations()))
+        self.trigger()
+        self.assertIsNone(self.store.history_reason())
+        self.assertEqual(50, len(self.store._operations()))
+
+    def test_the_requested_id_is_kept_by_the_trigger(self):
+        self.seed(60)
+        requested = str(uuid.UUID(int=10_001, version=4))
+        self.trigger({requested})
+        self.assertIn(requested, self.store._operations())
+        self.assertNotIn(str(uuid.UUID(int=10_002, version=4)), self.store._operations())
+
+    def test_an_operation_id_with_a_permanent_record_and_no_trail_is_refused_and_every_other_case_passes(self):
+        operation = str(uuid.UUID(int=10_001, version=4))
+        refuse = lambda: lifecycle.refuse_replayed_operation(self.host, self.entry, operation)
+        refuse()
+        release._save_operation(self.host, self.entry, {**attempt("succeeded", operation=operation)})
+        with self.assertRaises(c.DeployError) as raised:
+            refuse()
+        self.assertEqual("operation_identity", raised.exception.code)
+        self.assertIn("use a new operation UUID", raised.exception.detail)
+        admission.protected_directory(self.host, operations.directory(self.host, operation), 0o700)
+        refuse()
+        self.assertIsNone(lifecycle.refuse_replayed_operation(self.host, self.entry, str(uuid.UUID(int=10_002, version=4))))

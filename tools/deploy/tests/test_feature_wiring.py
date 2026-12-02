@@ -1155,6 +1155,90 @@ class FeatureWiringTests(FeatureWiringFixture):
         self.assertEqual({"permits", "operations", "cleanup_owners", "units"}, set(block))
         self.assertLessEqual(block["operations"]["used"], block["operations"]["bound"])
 
+    def seed_finished_operations(self, store, count, *, started="2099-01-01T00:00:00Z", first=50_000):
+        """Finished operations with owners, written as files; they rank newer than any real one."""
+        from test_admission import attempt
+        for number in range(first, first + count):
+            operation = str(uuid.UUID(int=number, version=4))
+            store.record_operation({**attempt("succeeded", operation=operation), "started_at": started})
+            store.cleanup_status(operation, format(number, "032x"), "complete")
+
+    def test_every_request_side_entry_compacts_before_its_first_cleanup_check_under_its_locks(self):
+        self.activate_with_independent_relay()
+        events, real_compact = [], lifecycle.compact_history
+        real_clear = admission.AdmissionStore.require_cleanup_clear
+        def compact(host, entry, keep, **kwargs):
+            events.append(("compact", set(keep), host.host_lock_fd is not None, list(held)))
+            return real_compact(host, entry, keep, **kwargs)
+        def clear(store, *args, **kwargs):
+            events.append(("clear",))
+            return real_clear(store, *args, **kwargs)
+        instance = self.profile["instance_id"]
+        restart, review = str(uuid.uuid4()), str(uuid.uuid4())
+        held, real_lock = [], self.host.lock
+        @contextmanager
+        def lock(name, *args, **kwargs):
+            with real_lock(name, *args, **kwargs):
+                held.append(name)
+                try:
+                    yield
+                finally:
+                    held.remove(name)
+        with patch.object(self.host, "lock", lock), patch.object(lifecycle, "compact_history", compact), \
+                patch.object(admission.AdmissionStore, "require_cleanup_clear", clear):
+            for label, expected_keep, expected_locks, call in (
+                    ("restart", {restart}, ["host"], lambda: self.request("restart", operation_id=restart)),
+                    ("release-plan", {review}, ["host", instance], lambda: self.request(
+                        "release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive), operation_id=review)),
+                    ("config-set", set(), ["host", instance], lambda: self.request(
+                        "config-set", secrets={"configuration": {"FOUNDRY_SERVICE_SECRET__RELAY_TOKEN": "wired-canary"}}, confirm=True))):
+                with self.subTest(label):
+                    events.clear()
+                    with patch.object(release.backup, "archive_keys"):
+                        call()
+                    self.assertEqual("compact", events[0][0])
+                    self.assertEqual((expected_keep, True, expected_locks), events[0][1:])
+                    self.assertTrue(any(event[0] == "clear" for event in events))
+
+    def test_an_instance_at_the_bound_recovers_with_the_next_request(self):
+        self.activate_with_independent_relay()
+        _, entry = self.host.require_identity(self.project, self.profile)
+        store, _, _, _ = lifecycle.load(self.host, entry)
+        self.seed_finished_operations(store, 1030)
+        self.assertGreater(len(list((store.durable / "operations").iterdir())), admission.MAX_OPERATION_RECORDS)
+        with self.assertRaises(c.DeployError) as raised:
+            store._operations()
+        self.assertEqual("admission_journal", raised.exception.code)
+        self.assertTrue(self.request("restart", operation_id=str(uuid.uuid4()))["ok"])
+        remaining = len(list((store.durable / "operations").iterdir()))
+        self.assertLessEqual(remaining, admission.MAX_OPERATION_RECORDS)
+        self.assertEqual(remaining, len(store._operations()))
+        # The bound is the bound on what is retained: the pass takes one cap per request until history is at its window.
+        for _ in range(3):
+            self.request("restart", operation_id=str(uuid.uuid4()))
+        self.assertLess(len(store._operations()), remaining)
+
+    def test_a_resumed_operation_older_than_the_window_is_refused_by_identity_and_a_current_one_replays(self):
+        self.activate_with_independent_relay()
+        _, entry = self.host.require_identity(self.project, self.profile)
+        store, _, _, _ = lifecycle.load(self.host, entry)
+        old = str(uuid.uuid4())
+        receipt = self.request("restart", operation_id=old)
+        # A lost response is answered from the trail while the operation is still inside the window.
+        self.assertEqual(receipt, self.request("restart", operation_id=old))
+        self.request("restart", operation_id=str(uuid.uuid4()))
+        self.seed_finished_operations(store, 50)
+        self.request("restart", operation_id=str(uuid.uuid4()))
+        self.assertFalse(operations.directory(self.host, old).exists())
+        self.assertNotIn(old, {path.stem for path in (store.durable / "operations").iterdir()})
+        for call in (lambda: self.request("restart", operation_id=old),
+                     lambda: self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive), operation_id=old)):
+            with self.assertRaises(c.DeployError) as raised:
+                call()
+            self.assertEqual("operation_identity", raised.exception.code)
+            self.assertIn("use a new operation UUID", raised.exception.detail)
+        self.assertFalse(operations.directory(self.host, old).exists())
+
     def seed_live_relay_receipt(self):
         _, entry = self.host.require_identity(self.project, self.profile)
         store, _, inventory, _ = lifecycle.load(self.host, entry)

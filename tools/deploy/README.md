@@ -335,7 +335,10 @@ and a message naming the operation (`UNSUPPORTED` in `lib/feature_lifecycle.py`)
   retains every bundle and upgrade journal (`upgrades.py` `_prune_bundles`). Each
   start removes the receipts, pins and views of earlier starts of its unit whose
   executors are proven gone; a bound held by entries that cannot be proven gone refuses
-  the operation before anything is stopped.
+  the operation before anything is stopped. The request that follows an operation removes
+  the instance's operation journals, cleanup owners, trails, staging and operation pins
+  older than the newest 50 finished operations (`admission.py` `compact_history`, called
+  from `feature_lifecycle.py` `compact_history`).
 - A service bundle whose consuming roles lack matching package-version evidence, and
   activation that would install newly required packages (`feature_lifecycle.py`).
 
@@ -363,7 +366,10 @@ cleanup is reconciled. An ingress-only observation never counts as complete clos
 
 Artifact/release staging lives in `/opt/foundry/<instance>/operations/<operation>`
 outside the release inventory. Verified completion removes only that operation's
-staging. Interrupted operations retain staging under their cleanup owner. All feature tool bundles are retained.
+staging. Interrupted, refused and review-only operations keep their staging with the rest of their
+records until the operation falls out of the newest 50 finished operations of the instance (a review that never
+executed: the newest 50 trails); the history pass then removes the staging, the trail, the operation pin, the cleanup
+owner and the journal together. All feature tool bundles are retained.
 
 The opt-in real-systemd scenario uses a newly built ordinary deploy-acceptance
 archive. It adds one artifact-backed relay and a declared package, verifies the

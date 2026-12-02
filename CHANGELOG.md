@@ -10,6 +10,20 @@
   `minimum_generation` fields of its JSON result. The `hello` response no longer carries
   `supported_protocols`, `archive_schema`, `inspection_schema` or `capabilities`. The container
   acceptance upgrade phase starts from the oldest published release at the floor (v0.56.0).
+- Deploy tools: the operation records of a feature instance clean up after themselves (the generation stays 20).
+  The request that follows an operation (a review, deploy, rollback, restart, stop, maintenance change or
+  configuration change) removes the instance's operation journals, cleanup owners, trails under
+  `/var/lib/foundry/feature-operations`, staging under `/opt/foundry/<instance>/operations` and operation pins under
+  `/run/foundry/runtime-pins/operations` older than its newest 50 finished operations, at most 32 operations and
+  32 review trails per request and 15 seconds per pass. The selected operation, the last attempt, the requested
+  operation, the operation a recovery came from and every unfinished or unreadable record are kept; a trail that
+  the pass cannot prove belongs to the instance (the host's trail directory is shared) is never touched; the
+  releases of removed journals are recorded in the selection history first. Validation permits of removed
+  operations are reaped like those of finished ones. The 1024 bound refusals name how many records exist and why
+  cleanup could not remove them, and `admission_use` reports `used` (kept) and `reclaimable` (removable) records
+  from the same classifier. An operation UUID whose permanent outcome record exists while its trail is gone is
+  refused with `operation_identity`. `operations.clean_staging` removes sealed trees and refuses a link. A host
+  takes this with `ACTION=tools-plan` and `ACTION=tools-apply`.
 - Fix: a completed shutdown that exceeded its budget reports `fault.Timeout` also when a cleanup hook
   returned its own error (for example a database close that observed the expired deadline).
 - Documentation: the deployment and host-capabilities guides are split into task files.
