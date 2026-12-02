@@ -1,4 +1,5 @@
 """Local VM harness contracts; these tests never boot or provision a guest."""
+import contextlib
 import copy
 import io
 import json
@@ -975,6 +976,168 @@ class RecoveryTests(unittest.TestCase):
                     patch.object(vm.time, "sleep"), patch.object(run, "note"):
                 run.launch()
             self.assertEqual(probes, [])
+
+    def boot_harness(self, root, probe):
+        """A Run whose boot() uses scripted ssh probes; returns (run, commands, qemus, notes)."""
+        (root / "key.pub").write_text("ssh-ed25519 AAAA test\n")
+        run = vm.Run(root, root, "operator")
+        run.values = ["super-secret"]
+        commands, qemus, notes = [], [], []
+        def started(*_args, **_kwargs):
+            qemu = Mock()
+            qemu.poll.return_value = None
+            qemus.append(qemu)
+            with (root / "feature" / "serial.log").open("a") as stream:
+                stream.write(f"serial of attempt {len(qemus)}\n")
+            return qemu
+        run.command = lambda name, argv, **_kwargs: commands.append(name) or (0, "")
+        run.note = notes.append
+        patches = [patch.object(vm.subprocess, "Popen", side_effect=started),
+                   patch.object(vm.subprocess, "run", side_effect=probe),
+                   patch.object(vm.time, "sleep")]
+        return run, commands, qemus, notes, patches
+
+    @staticmethod
+    def failing_probe(attempts):
+        import subprocess
+        def probe(*_args, **_kwargs):
+            attempts.append(1)
+            if len(attempts) % 2:
+                return subprocess.CompletedProcess(["ssh"], 255, stderr="debug\nConnection refused super-secret\n")
+            raise subprocess.TimeoutExpired(["ssh"], 10, stderr=b"")
+        return probe
+
+    def run_clock(self):
+        """Fake clock: the patched sleep between probes advances it by 50 s (three probes per 120 s deadline)."""
+        now = [0]
+        def sleep(seconds):
+            now[0] += 50
+        stack = contextlib.ExitStack()
+        stack.enter_context(patch.object(vm.time, "monotonic", side_effect=lambda: now[0]))
+        stack.enter_context(patch.object(vm.time, "sleep", side_effect=sleep))
+        return stack
+
+    def test_first_boot_past_the_deadline_is_recreated_once_and_continues(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            answers = []
+            def probe(*_args, **_kwargs):
+                answers.append(1)
+                if len(answers) <= 3:
+                    return subprocess.CompletedProcess(["ssh"], 255, stderr="")
+                return subprocess.CompletedProcess(["ssh"], 0, stderr="")
+            run, commands, qemus, notes, patches = self.boot_harness(root, probe)
+            with patches[0], patches[1], self.run_clock():
+                run.boot(root / "base.img", root / "key", "feature", port=2222)
+            self.assertEqual(commands[:4], ["seed", "overlay", "seed", "overlay"])
+            self.assertIn("cloud-init", commands)  # the scenario continued after the second attempt answered
+            self.assertEqual(len(qemus), 2)
+            qemus[0].terminate.assert_called_once()
+            retries = [line for line in notes if line.startswith("RETRY")]
+            self.assertEqual(len(retries), 1)
+            self.assertIn("operator/feature", retries[0])
+            self.assertIn("feature", retries[0])
+            self.assertIn("probes=", retries[0])
+            self.assertEqual((root / "feature-attempt1-serial.log").read_text(), "serial of attempt 1\n")
+            self.assertEqual((root / "feature" / "serial.log").read_text(), "serial of attempt 2\n")
+
+    def test_second_readiness_failure_raises_with_the_evidence_of_both_attempts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            attempts = []
+            run, commands, qemus, notes, patches = self.boot_harness(root, self.failing_probe(attempts))
+            with patches[0], patches[1], self.run_clock(), \
+                    self.assertRaisesRegex(vm.Failure, r"^Guest SSH readiness deadline exceeded: probes=") as caught:
+                run.boot(root / "base.img", root / "key", "feature", port=2222)
+            message = str(caught.exception)
+            self.assertEqual(len(qemus), 2)
+            self.assertIn("first attempt: probes=", message)
+            self.assertIn("last stderr: Connection refused [private value withheld]", message)
+            self.assertNotIn("super-secret", message)
+            self.assertEqual(len([line for line in notes if line.startswith("RETRY")]), 1)
+
+    def test_deadline_message_names_probe_count_last_outcome_and_redacted_stderr(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = vm.Run(root, root, "operator")
+            run.values = ["super-secret"]
+            run.active = vm.Guest(root, 2222, root / "ssh_config", "127.0.0.1", ["ssh"])
+            qemu = Mock()
+            qemu.poll.return_value = None
+            outcomes = [subprocess.CompletedProcess(["ssh"], 255, stderr="Connection reset super-secret\n"),
+                        subprocess.TimeoutExpired(["ssh"], 10, stderr=b"")]
+            def probe(*_args, **_kwargs):
+                outcome = outcomes.pop(0)
+                if isinstance(outcome, BaseException):
+                    raise outcome
+                return outcome
+            with patch.object(vm.subprocess, "Popen", return_value=qemu), \
+                    patch.object(vm.subprocess, "run", side_effect=probe), \
+                    patch.object(vm.time, "sleep"), patch.object(run, "note") as note, \
+                    patch.object(vm.time, "monotonic", side_effect=[0, 1, 2, vm.SSH_READINESS_SECONDS]), \
+                    self.assertRaises(vm.ReadinessTimeout) as caught:
+                run.launch()
+            self.assertEqual(str(caught.exception), "Guest SSH readiness deadline exceeded: probes=2, "
+                             "last probe: stalled, last stderr: Connection reset [private value withheld]")
+            note.assert_any_call(str(caught.exception))
+
+    def test_wait_message_prints_the_deadline_constant(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = vm.Run(root, root, "operator")
+            run.active = vm.Guest(root, 2222, root / "ssh_config", "127.0.0.1", ["ssh"])
+            qemu = Mock()
+            qemu.poll.return_value = None
+            with patch.object(vm.subprocess, "Popen", return_value=qemu), \
+                    patch.object(vm.subprocess, "run", return_value=Mock(returncode=0, stderr="")), \
+                    patch.object(run, "note") as note:
+                run.launch()
+            note.assert_called_once_with(f"Waiting up to {vm.SSH_READINESS_SECONDS}s for guest SSH (readiness only)")
+            self.assertEqual(vm.SSH_READINESS_SECONDS, 120)
+
+    def test_qemu_exit_before_ssh_is_not_retried(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run, commands, qemus, notes, patches = self.boot_harness(root, Mock())
+            def exited(*args, **kwargs):
+                qemu = Mock()
+                qemu.poll.return_value = 1
+                qemu.returncode = 1
+                qemus.append(qemu)
+                return qemu
+            with patch.object(vm.subprocess, "Popen", side_effect=exited), patches[1], patches[2], \
+                    self.assertRaisesRegex(vm.Failure, "QEMU exited before SSH"):
+                run.boot(root / "base.img", root / "key", "feature", port=2222)
+            self.assertEqual(len(qemus), 1)
+            self.assertEqual(commands, ["seed", "overlay"])
+            self.assertEqual([line for line in notes if line.startswith("RETRY")], [])
+
+    def test_relaunch_after_reboot_required_is_not_retried(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            attempts = []
+            run, commands, qemus, notes, patches = self.boot_harness(root, self.failing_probe(attempts))
+            first = [True]
+            def probe(*args, **kwargs):
+                import subprocess
+                if first[0]:
+                    first[0] = False
+                    return subprocess.CompletedProcess(["ssh"], 0, stderr="")
+                return self.failing_probe(attempts)(*args, **kwargs)
+            patches[1] = patch.object(vm.subprocess, "run", side_effect=probe)
+            def remote(name, command, **_kwargs):
+                commands.append(name)
+                return (0, "yes" if name == "reboot-required" else "")
+            run.remote = remote
+            with patches[0], patches[1], self.run_clock(), \
+                    self.assertRaisesRegex(vm.ReadinessTimeout, "readiness deadline exceeded"):
+                run.boot(root / "base.img", root / "key", "feature", port=2222)
+            self.assertEqual(len(qemus), 2)
+            self.assertEqual(commands.count("seed"), 1)
+            self.assertEqual(commands.count("overlay"), 1)
+            self.assertEqual([line for line in notes if line.startswith("RETRY")], [])
 
     def test_serial_failure_still_stops_other_guest(self):
         with tempfile.TemporaryDirectory() as directory:
