@@ -1243,6 +1243,11 @@ class AdmissionStore:
         with self._lock():
             self._record_boot_closure_locked(evidence)
 
+    def invalidate_boot_closure_locked(self):
+        path = protected_path(self.host, self.runtime / "boot.json", "file")
+        path.unlink(missing_ok=True)
+        _fsync_directory(path.parent)
+
     def _record_boot_closure_locked(self, evidence):
         evidence = ClosureEvidence.parse(record_document(evidence))
         require(evidence.boot_id == boot_id(self.host) and

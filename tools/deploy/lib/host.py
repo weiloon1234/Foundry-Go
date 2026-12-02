@@ -541,7 +541,7 @@ class Host:
         require(entry["profile"] == profile, "profile_drift", "Shared environment profile differs from the host; run bootstrap check first.")
         return registry, entry
 
-    def load_state(self, entry):
+    def _state_document(self, entry):
         for directory in (self.paths.state, self.paths.state / "instances", self.paths.instance_state(entry["name"])):
             self.check_control_directory(directory)
         path = check_path(self.paths.instance_state(entry["name"]) / "state.json", "file")
@@ -552,7 +552,20 @@ class Host:
         info = path.stat()
         require(stat.S_IMODE(info.st_mode) == 0o644 and (info.st_uid == 0 or self.paths.root != Path("/")),
                 "state_ownership", "Deployment state must be root-owned with mode 0644.")
-        state = self.validate_state(entry, read_json(path))
+        return read_json(path)
+
+    def current_attempt(self, entry):
+        """Current release authority without opening completed configuration receipts."""
+        state = self._state_document(entry)
+        require(isinstance(state, dict) and state.get("schema") == SCHEMA and
+                state.get("instance_id") == entry["profile"]["instance_id"] and "last_attempt" in state,
+                "invalid_state", "Invalid instance release state.")
+        if state["last_attempt"] is not None:
+            validate_attempt(state["last_attempt"])
+        return {"last_attempt": state["last_attempt"]}
+
+    def load_state(self, entry):
+        state = self.validate_state(entry, self._state_document(entry))
         if os.geteuid() == 0 or self.paths.root != Path("/"):
             from release import load_configuration_intents
             state = self.validate_state(entry, load_configuration_intents(self, entry, state))

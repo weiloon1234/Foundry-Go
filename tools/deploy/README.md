@@ -275,7 +275,9 @@ a fresh one must match the pristine conffile from the reviewed nginx-common
 package. Reopening other instances after UFW adoption requires fresh health and
 admission through their own restart. Unchanged selected instances instead validate
 runtime exposure against their committed listener bindings without reloading UFW.
-The shared pre-nginx coordinator preserves initialized same-boot routes. A reviewed
+The shared pre-nginx coordinator preserves complete same-boot routes and otherwise initializes closed.
+At boot the per-instance coordinator checks queued workload starts against systemd ordering,
+prepares every copy and publishes closure before systemd admits the workloads. A reviewed
 tools upgrade advances its verified bundle pin and reinstalls the per-instance boot
 and opener units on ready selected feature instances. Both check the active nginx
 unit. Restarting nginx leaves these per-instance units alone. Bootstrap checks the pinned bundle, fixed

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Feature boot admission refuses live or uncertain workloads before withdrawing traffic. Restarting nginx preserves initialized routes. On hosts with feature instances, run `ACTION=tools-plan` and `ACTION=tools-apply` to install and reload the new units.
+- A feature instance starts its enabled workloads and opens healthy ingress automatically after a reboot. Restarting nginx leaves a serving feature instance and its routes alone. On hosts with feature instances, run `ACTION=tools-plan` and then `ACTION=tools-apply` to install the updated tools and units. Automatic boot startup takes effect at the next boot.
 
 ## v0.63.0 — 2026-12-02
 

@@ -409,12 +409,66 @@ def nginx_restart_while_serving(host, entry, inventory, *, coordinator_active):
     print("PASS nginx restart preserved feature traffic and state; coordinator initially " + expected[0], flush=True)
 
 
+def cold_job_controls(host, entry, inventory, store, boot):
+    """Real runnable and independently blocked start jobs must preserve the old closure."""
+    unit = inventory.units[inventory.identity("relay")]
+    fragment = Path(manager_fields(unit, "FragmentPath")["FragmentPath"])
+    original = fragment.read_bytes()
+    blocker = "foundry-acceptance-delay-" + uuid.uuid4().hex + ".service"
+    barrier = Path("/run/systemd/system", blocker)
+    service = "[Service]\nType=oneshot\nExecStart=/usr/bin/sleep 90\n"
+    network_dir = host.paths.state / "network"
+    files = (store.runtime / "boot.json", store.durable / "selection.json", listeners.feature_site(host, entry),
+             network_dir / store.instance_id / "withdrawal.json", edge._reference_path(host, store.instance_id),
+             network_dir / "nginx-references.json")
+    def snapshot():
+        return ({p: p.read_bytes() for p in files},
+                {p: p.read_bytes() for p in (host.paths.p(edge.RUNTIME) / store.instance_id).iterdir()},
+                [run([tool, "-w", "5", "-S", firewall.chain_name(store.instance_id)]).stdout
+                 for tool in ("iptables", "ip6tables")], edge._worker_identities(host))
+    run(["systemctl", "stop", boot])
+    with barrier.open("x") as stream:
+        stream.write(service)
+    try:
+        for state in ("running", "waiting"):
+            ordering = "[Unit]\nRequires=" + blocker + "\nAfter=" + blocker + "\n" if state == "waiting" else ""
+            fragment.write_text(ordering + service)
+            run(["systemctl", "daemon-reload"])
+            run(["systemctl", "start", "--no-block", unit])
+            def observed():
+                fields = manager_fields(unit, "Job", "After", "ActiveState", "MainPID", "ControlPID")
+                rows = run(["systemctl", "list-jobs", "--full", "--no-pager", "--no-legend", unit]).stdout.splitlines()
+                return fields if [fields["Job"], unit, "start", state] in [r.split() for r in rows] else None
+            fields = wait_for(observed, "Missing negative-control " + state + " start", timeout=15)
+            assert boot not in fields["After"].split()
+            if state == "waiting":
+                assert blocker in fields["After"].split() and fields["ActiveState"] == "inactive"
+                assert fields["MainPID"] == fields["ControlPID"] == "0"
+            before = snapshot()
+            prior_phase = phase_identity(boot)
+            assert run(["systemctl", "start", boot], check=False).returncode != 0
+            attempted = phase_identity(boot)
+            assert attempted["ExecMainStartTimestampMonotonic"] != prior_phase["ExecMainStartTimestampMonotonic"]
+            assert attempted["InvocationID"] != prior_phase["InvocationID"]
+            assert manager_fields(unit, "Job")["Job"] == fields["Job"], "Negative control job disappeared"
+            assert boot_refusal(attempted["InvocationID"]) == "feature_runtime_refused: boot: network_backend_alive"
+            assert snapshot() == before, "Cold negative control changed protected state"
+            print("PASS cold negative control", unit, fields["Job"], "start", state, flush=True)
+            run(["systemctl", "stop", unit, blocker])
+    finally:
+        run(["systemctl", "stop", unit, blocker], check=False)
+        fragment.write_bytes(original)
+        run(["systemctl", "reset-failed", boot], check=False)
+        barrier.unlink()
+        run(["systemctl", "daemon-reload"])
+
+
 def cold_transaction(host, entry, inventory):
     import admission
     import feature_lifecycle
     import feature_network
     import shared_directories
-    from contracts import ClosureEvidence, ClosureStage
+    from contracts import ClosureEvidence, ClosureStage, atomic_json
     instance = inventory.profile.instance_id
     store = admission.AdmissionStore(host, instance)
     boot, opener = services.admission_units(instance)
@@ -422,6 +476,8 @@ def cold_transaction(host, entry, inventory):
     assert set(enabled) == set(inventory.units.values())
     feature_lifecycle.stop_units(host, inventory)
     run(["systemctl", "restart", boot])
+    cold_job_controls(host, entry, inventory, store, boot)
+    prior_closure = admission.read_owned(host, store.runtime / "boot.json", ClosureEvidence.parse)
     run(["systemctl", "stop", opener, boot, feature_network.BOOT_UNIT])
     public_chains = listeners.public_claims(inventory.profile)
     assert firewall.observe(host, instance, public_chains, bindings=inventory.profile.listeners).closed
@@ -435,9 +491,10 @@ def cold_transaction(host, entry, inventory):
                  host.paths.p("/run/foundry/services") / instance, host.paths.p(edge.RUNTIME) / instance)):
         if path.exists():
             path.rename(previous / str(index))
+    previous_boot = str(uuid.uuid4())
     for path in (host.paths.state / "network" / instance / "withdrawal.json", edge._reference_path(host, instance),
                  host.paths.state / "network/nginx-references.json"):
-        path.unlink(missing_ok=True)
+        atomic_json(path, {**read_json(path), "boot_id": previous_boot}, mode=0o600)
     assert not (store.runtime / "boot.json").exists()
     target = "foundry-acceptance-" + uuid.uuid4().hex + ".target"
     path = Path("/run/systemd/system", target)
@@ -445,22 +502,27 @@ def cold_transaction(host, entry, inventory):
         stream.write("[Unit]\nDescription=Feature cold boot acceptance\nRequires=" + " ".join((boot, *enabled, opener)) + "\n")
     try:
         run(["systemctl", "daemon-reload"])
+        prior_open = phase_identity(opener)["ExecMainStartTimestampMonotonic"]
+        print("COLD manager:", run(["systemctl", "--version"]).stdout.splitlines()[0], flush=True)
         with host.lock("host"):
             run(["systemctl", "start", "--no-block", target])
             def boot_started():
-                fields = manager_fields(boot, "ActiveState", "MainPID", "ControlPID", "InvocationID")
+                fields = manager_fields(boot, "ActiveState", "MainPID", "ControlPID", "InvocationID", "Job")
                 return fields if fields["ActiveState"] == "activating" and max(int(fields[p]) for p in ("MainPID", "ControlPID")) else None
             phase = wait_for(boot_started, "Coordinator never started in the cold transaction", timeout=45)
             jobs = run(["systemctl", "list-jobs", "--full", "--no-pager", "--no-legend"]).stdout.splitlines()
+            order = run(["systemctl", "list-jobs", "--after", "--before", "--full", "--no-pager", boot]).stdout
+            print("COLD manager job ordering:", order, flush=True)
             observations = {}
             for unit in enabled:
                 fields = manager_fields(unit, "Job", "ActiveState", "After", "ControlGroup", "MainPID", "ControlPID")
                 fields["after_coordinator"] = boot in fields.pop("After").split()
-                fields["job_rows"] = [line.split()[:4] for line in jobs if line.split()[1:2] == [unit]]
+                fields["job_rows"] = [line.split() for line in jobs if line.split()[1:2] == [unit]]
                 group = fields["ControlGroup"]
                 fields["cgroup_pids"] = sorted({pid for proc in (Path("/sys/fs/cgroup" + group).rglob("cgroup.procs") if group else ())
                                                for pid in proc.read_text().split()})
                 observations[unit] = fields
+            print("COLD coordinator while held:", phase, flush=True)
             print("COLD workload jobs while coordinator held:", json.dumps(observations, sort_keys=True), flush=True)
         wait_for(lambda: manager_fields(target, "Job")["Job"] in ("", "0"), "Cold transaction did not settle", timeout=180)
         result = manager_fields(boot, "Result", "ActiveState", "SubState")
@@ -470,15 +532,16 @@ def cold_transaction(host, entry, inventory):
         print("COLD transaction outcome:", json.dumps({"coordinator": result, "refusal": refusal,
               "closure": closure_path.is_file(), "workloads": outcomes, "opener": manager_fields(opener, "Result")}),
               flush=True)
-        if (refusal == "feature_runtime_refused: boot: network_backend_alive"
-                and all(row["MainPID"] == row["ControlPID"] == "0" and not row["cgroup_pids"]
-                        for row in observations.values())
-                and any(row["Job"] not in ("", "0") and row["after_coordinator"] and
-                        any(job[2:] == ["start", "waiting"] for job in row["job_rows"]) for row in observations.values())):
-            raise AssertionError("Cold boot refused with queued workload jobs under the strict exit rule; see COLD workload jobs")
-        assert all(row["after_coordinator"] for row in observations.values())
-        assert result["SubState"] == "exited" and result["Result"] == "success", "Cold coordinator failed"
+        assert all(row["Job"].isdecimal() and int(row["Job"]) > 0 and
+                   row["job_rows"] == [[row["Job"], unit, "start", "waiting"]] and row["after_coordinator"]
+                   and row["ActiveState"] == "inactive" and row["MainPID"] == row["ControlPID"] == "0"
+                   and not row["cgroup_pids"] for unit, row in observations.items()), "Incomplete cold start job evidence"
+        assert result["SubState"] == "exited" and result["Result"] == "success" and not refusal, "Cold coordinator failed"
+        assert manager_fields(target, "ActiveState")["ActiveState"] == "active"
+        assert manager_fields(opener, "Result")["Result"] == "success"
+        assert int(phase_identity(opener)["ExecMainStartTimestampMonotonic"]) > int(prior_open or "0")
         closure = admission.read_owned(host, closure_path, ClosureEvidence.parse)
+        assert closure.id != prior_closure.id and closure.operation_id == prior_closure.operation_id
         assert closure.stage is ClosureStage.APPLICATION_CLOSED and closure.boot_id == admission.boot_id(host)
         assert closure.candidate_resolution_id == inventory.resolution.id and set(closure.units) == set(inventory.units)
         for identity, unit in inventory.units.items():

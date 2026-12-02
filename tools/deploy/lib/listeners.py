@@ -571,14 +571,14 @@ def feature_allocate(host, entry, topology, profile, operation_id, *, retained=N
     return endpoints, canonical_digest(_feature_projection(entry, topology, profile, endpoints))
 
 
-def _feature_exit(host, inventory, units):
+def _feature_exit(host, inventory, units, *, observe_unit=None):
     """Observe systemd jobs, control processes, the full cgroup and admitted helpers."""
     admission, _ = _feature_owners()
     from contracts import HelperInvocation
     from services import stopped_unit
     def manager(unit):
         try:
-            return stopped_unit(host, unit)
+            return (observe_unit or stopped_unit)(host, unit)
         except DeployError as error:
             if error.code != "feature_stop_unverified":
                 raise
@@ -747,16 +747,55 @@ def feature_withdraw(host, entry, transition, resolution, units):
 
 
 def _require_free_backends(host, inventory, scoped):
+    claims = [c for c in private_claims(inventory.profile.instance_id, inventory.resolution, inventory.topology)
+              if c.identity in scoped]
+    if not claims:
+        return
     sockets = observe_sockets(host)
-    claims = private_claims(inventory.profile.instance_id, inventory.resolution, inventory.topology)
-    require(not any(conflicts(reservation_socket(c), s.socket) for c in claims if c.identity in scoped
+    require(not any(conflicts(reservation_socket(c), s.socket) for c in claims
                     for s in sockets), "network_backend_alive", "An affected candidate endpoint is occupied.")
 
 
-def require_boot_quiescent(host, store, inventory, invocation):
+class BootExit:
+    """Invocation-local observations made under the boot admission interlock."""
+    def __init__(self, store, invocation, eligible, account, deadline):
+        self.store, self.invocation, self.eligible = store, invocation, eligible
+        self.account, self.deadline = account, deadline
+        self.witness = None
+
+    def check(self, host, inventory):
+        from host import ObservationBudget
+        try:
+            with ObservationBudget(self.deadline) as budget:
+                budget.check()
+                return require_boot_quiescent(host, inventory, self)
+        except DeployError as error:
+            if error.code != "feature_stop_unverified":
+                raise
+            raise DeployError("network_backend_alive", "Cannot prove the selected workloads are quiescent.") from None
+        except (KeyError, TypeError, ValueError, IndexError, OSError) as error:
+            raise DeployError("boot_observation_unavailable", "Boot exit observation is incomplete.") from error
+
+
+def require_boot_quiescent(host, inventory, proof):
     from contracts import HelperInvocation
     import admission
-    _feature_exit(host, inventory, inventory.units)
+    import services
+    store, invocation = proof.store, proof.invocation
+    waiting = {}
+    def observe(machine, unit):
+        values = services._unit_exit(machine, unit, proof.deadline)
+        job = values.get("Job")
+        if job not in ("", "0"):
+            require(job and job.isdecimal() and int(job) > 0 and values["LoadState"] == "loaded"
+                    and values["ActiveState"] == "inactive", "feature_stop_unverified", "Unexpected workload job.")
+            waiting[unit] = job
+        return values
+    exits = _feature_exit(host, inventory, inventory.units, observe_unit=observe)
+    witness = services.boot_job_witness(host, invocation, waiting, proof.eligible)
+    if proof.witness is None:
+        proof.witness = witness
+    require(witness == proof.witness, "network_backend_alive", "Workload jobs changed during boot.")
     boot = admission.boot_id(host)
     for unit in inventory.units:
         root = admission.protected_path(host, host.paths.p(admission.RUNTIME_PINS) / store.instance_id /
@@ -768,27 +807,24 @@ def require_boot_quiescent(host, store, inventory, invocation):
             if pin and pin != invocation and pin.boot_id == boot:
                 require(not admission.executor_alive(host, pin.process, strict=True),
                         "network_backend_alive", "A pinned helper remains alive.")
-    unix_paths = {endpoint.path for endpoint in inventory.resolution.unix_endpoints}
-    if unix_paths:
-        rows = host.run(["ss", "-Hxlpn"], timeout=5).stdout
-        for line in rows.splitlines():
-            fields = line.split()
-            require(len(fields) >= 8, "listener_observation", "Incomplete Unix socket observation.")
-            require(fields[4] not in unix_paths, "network_backend_alive", "A selected Unix backend is listening.")
+    import unix_sockets
+    for endpoint in inventory.resolution.unix_endpoints:
+        unix_sockets.require_quiescent(host, endpoint, *proof.account)
     _require_free_backends(host, inventory, inventory.units)
+    return exits
 
 
-def feature_close(host, entry, transition, resolution, units):
+def feature_close(host, entry, transition, resolution, units, *, boot_proof=None):
     """Prove scoped backend exit and reference isolation after withdrawing ingress."""
     import edge
     import recovery_rehearsal
     if recovery_rehearsal.active(entry):
-        return recovery_rehearsal.close(host, entry, transition, resolution, units)
+        return recovery_rehearsal.close(host, entry, transition, resolution, units, boot_proof=boot_proof)
     import time
     evidence = feature_withdraw(host, entry, transition, resolution, units)
     transition, inventory, old, scoped, retained = _transition_scope(host, entry, transition, resolution, units)
     resolution = inventory.resolution
-    exits = _feature_exit(host, inventory, scoped)
+    exits = boot_proof.check(host, inventory) if boot_proof else _feature_exit(host, inventory, scoped)
     admission, _ = _feature_owners()
     path = host.paths.p(f"/var/lib/foundry/network/{transition.instance_id}/withdrawal.json")
     record = admission.read_owned(host, path, lambda value: value)

@@ -270,10 +270,11 @@ def allocate(host, entry, topology, profile, operation_id, *, retained=None):
     return endpoints, contract_digest(projection)
 
 
-def close(host, entry, transition, resolution, units):
+def close(host, entry, transition, resolution, units, *, boot_proof=None):
     """Observe complete application closure for the exact transition's units/addresses."""
     from contracts import record_document, UnitIdentity
-    evidence = capability().feature_close(host, entry, transition, resolution, units)
+    evidence = capability().feature_close(host, entry, transition, resolution, units,
+                                          **({"boot_proof": boot_proof} if boot_proof else {}))
     evidence = ClosureEvidence.parse(record_document(evidence))
     require(evidence.stage is ClosureStage.APPLICATION_CLOSED and evidence.operation_id == transition.operation_id
             and evidence.candidate_resolution_id == resolution.id

@@ -1625,19 +1625,120 @@ class FeatureWiringTests(FeatureWiringFixture):
         store.record_operation(attempt)
         self.assert_boot_refusal(pin, "admission_journal")
 
-    def test_quiescent_boot_excludes_own_pin_and_holds_admit_until_publication(self):
-        from concurrent.futures import ThreadPoolExecutor
-        import fcntl
+    def test_boot_refuses_selected_relative_unix_listener_before_withdrawal(self):
+        import socket
+        import unix_sockets
+        from contextlib import chdir
+        self.test_unix_lifecycle_prepares_descriptors_and_builtin_write_access()
+        _, entry = self.host.require_identity(self.project, self.profile)
+        _, _, inventory, _ = lifecycle.load(self.host, entry)
+        endpoint, = inventory.resolution.unix_endpoints
+        directory = self.host.paths.p(endpoint.directory)
+        with socket.socket(socket.AF_UNIX) as server, chdir(directory):
+            server.bind(endpoint.name)
+            server.listen()
+            identity = Path(endpoint.name).stat()
+            with patch.object(unix_sockets, "_run_probe", return_value=unix_sockets.Result.LIVE) as probe:
+                self.assert_boot_refusal(self.coordinator_pin(inventory), "service_socket_busy")
+            self.assertEqual(probe.call_args.kwargs["expected"], (identity.st_dev, identity.st_ino))
+            self.assertEqual(Path(endpoint.name).stat().st_ino, identity.st_ino)
+
+    def test_live_refusal_preserves_usable_closure(self):
+        self.activate_with_independent_relay()
+        _, entry = self.host.require_identity(self.project, self.profile)
+        store, _, inventory, _ = lifecycle.load(self.host, entry)
+        path = store.runtime / "boot.json"
+        before = path.read_bytes()
+        self.run_coordinator(services.admission_units(store.instance_id)[0], refusal="network_backend_alive")
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(admission.read_owned(self.host, path, c.ClosureEvidence.parse).boot_id, admission.boot_id(self.host))
+
+    def test_quiescent_retry_revokes_usable_closure_before_fallible_work(self):
+        self.test_service_secret_rotation_retains_http_and_private_values()
+        _, entry = self.host.require_identity(self.project, self.profile)
+        store, _, inventory, _ = lifecycle.load(self.host, entry)
+        lifecycle.stop_units(self.host, inventory)
+        self.assertTrue(store._retained_records(inventory.resolution))
+        path = store.runtime / "boot.json"
+        boot = services.admission_units(store.instance_id)[0]
+        evidence = admission.read_owned(self.host, path, c.ClosureEvidence.parse)
+        for boundary, (owner, name, count) in {
+                "withdrawal": (listeners, "feature_withdraw", 1),
+                "last copy preparation": (lifecycle.runtime_config, "prepare_unit_paths", len(inventory.units)),
+                "final exit proof": (listeners, "require_boot_quiescent", 3)}.items():
+            with self.subTest(boundary=boundary):
+                store.record_boot_closure(evidence)
+                original = getattr(owner, name)
+                calls = []
+                def fail(*args, **kwargs):
+                    calls.append(1)
+                    if len(calls) == count:
+                        self.assertFalse(path.exists())
+                        raise c.DeployError("fixture_interrupted", "Injected interruption")
+                    return original(*args, **kwargs)
+                with patch.object(owner, name, side_effect=fail):
+                    self.run_coordinator(boot, refusal="fixture_interrupted")
+                self.assertFalse(path.exists())
+
+    def test_boot_ignores_old_configuration_receipts_and_accepts_missing_state(self):
+        self.test_service_secret_rotation_retains_http_and_private_values()
+        _, entry = self.host.require_identity(self.project, self.profile)
+        old = self.host.load_state(entry)["last_attempt"]["id"]
+        self.request("restart", operation_id=str(uuid.uuid4()))
+        _, entry = self.host.require_identity(self.project, self.profile)
+        store, _, inventory, _ = lifecycle.load(self.host, entry)
+        lifecycle.stop_units(self.host, inventory)
+        release.configuration_intent_path(self.host, entry, old).unlink()
+        boot = services.admission_units(store.instance_id)[0]
+        with patch.object(release, "load_configuration_intents", side_effect=AssertionError("boot hydrated history")):
+            self.run_coordinator(boot)
+            (self.host.paths.instance_state(entry["name"]) / "state.json").unlink()
+            self.run_coordinator(boot)
+
+    def test_boot_wait_rechecks_identity_before_publication(self):
         self.activate_with_independent_relay()
         _, entry = self.host.require_identity(self.project, self.profile)
         store, _, inventory, _ = lifecycle.load(self.host, entry)
         lifecycle.stop_units(self.host, inventory)
+        unit = inventory.units[inventory.identity("relay")]
+        state = services.unit_state
+        boot = services.admission_units(store.instance_id)[0]
+        calls = []
+        for proof_index in (1, 2):
+            for start, changed in (("40", "41"), ("40", ""), ("", "41")):
+                with self.subTest(proof=proof_index, start=start, changed=changed):
+                    calls.clear()
+                    def observe(host, name):
+                        values = state(host, name)
+                        if name == unit:
+                            calls.append(1)
+                            values["Job"] = start if len(calls) <= 2 * proof_index else changed
+                        return values
+                    with patch.object(services, "unit_state", side_effect=observe), patch.object(
+                            services, "boot_job_witness", side_effect=lambda h, pin, jobs, eligible: tuple(jobs.items())):
+                        self.run_coordinator(boot, refusal="network_backend_alive")
+                    self.assertFalse((store.runtime / "boot.json").exists())
+
+    def test_boot_publishes_only_after_last_origin_is_prepared(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import fcntl
+        self.activate_with_independent_relay()
+        self.request("restart", role="relay", operation_id=str(uuid.uuid4()))
+        _, entry = self.host.require_identity(self.project, self.profile)
+        store, _, inventory, _ = lifecycle.load(self.host, entry)
+        lifecycle.stop_units(self.host, inventory)
         pin = self.coordinator_pin(inventory)
-        self.host.proc(pin.process.pid, pin.process.invocation_id)
-        path = self.host.paths.p(admission.RUNTIME_PINS) / store.instance_id / "http" / (pin.process.invocation_id + ".json")
-        c.atomic_json(path, {"helper": c.record_document(pin)})
         incoming = replace(pin, process=self.host.proc(7001, uuid.uuid4().hex))
-        store.runtime.joinpath("boot.json").unlink()
+        self.assertTrue(store.runtime.joinpath("boot.json").exists())
+        origins = store._retained_records(inventory.resolution)
+        self.assertNotEqual(origins[inventory.identity("http")]["resolution_id"], inventory.resolution.id)
+        preparations = {}
+        prepare = lifecycle.runtime_config.prepare_unit_paths
+        def prepare_copy(host, role, spec, resolution, **kwargs):
+            self.assertFalse(store.runtime.joinpath("boot.json").exists())
+            value = prepare(host, role, spec, resolution, **kwargs)
+            preparations[spec.identity] = resolution.id
+            return value
         blocked = threading.Event()
         lock = fcntl.flock
         def observe_lock(fd, flags):
@@ -1649,15 +1750,22 @@ class FeatureWiringTests(FeatureWiringFixture):
                 raise
         quiescent = listeners.require_boot_quiescent
         with ThreadPoolExecutor(max_workers=1) as worker:
-            def decide(*args):
+            def decide(host, selected, proof):
                 nonlocal admitted
-                admitted = worker.submit(store.admit, incoming)
+                if admitted is None:
+                    executor = proof.invocation.process
+                    self.assertEqual(self.host.proc(executor.pid, executor.invocation_id), executor)
+                    self.assertTrue(admission.executor_alive(host, executor, strict=True))
+                    admitted = worker.submit(store.admit, incoming)
                 self.assertTrue(blocked.wait(5), "Concurrent admit did not encounter the exclusive selection lock")
-                quiescent(*args)
+                return quiescent(host, selected, proof)
             admitted = None
             with patch.object(fcntl, "flock", side_effect=observe_lock), \
                     patch.object(listeners, "require_boot_quiescent", side_effect=decide):
-                lifecycle.boot(self.host, pin)
+                with patch.object(lifecycle.runtime_config, "prepare_unit_paths", side_effect=prepare_copy):
+                    self.run_coordinator(services.admission_units(store.instance_id)[0])
+            self.assertEqual(preparations, {u: origins.get(u, {}).get("resolution_id", inventory.resolution.id)
+                                            for u in inventory.units})
             self.assertEqual(admitted.result(timeout=5), inventory.resolution)
         evidence = admission.read_owned(self.host, store.runtime / "boot.json", c.ClosureEvidence.parse)
         self.assertEqual((evidence.stage, set(evidence.units)), (c.ClosureStage.APPLICATION_CLOSED, set(inventory.units)))
@@ -2216,7 +2324,11 @@ class FeatureWiringTests(FeatureWiringFixture):
             self.assertIn("Wants=nginx.service" if unit == boot else "Requires=" + boot, lines)
 
     def test_tools_apply_rewrites_loaded_selected_generation_20_graph_and_resumes_after_publication(self):
-        self.activate_with_independent_relay()
+        self.build_archive(public=True, independent=True)
+        self.configure_firewall()
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
         self.request("restart", role="relay", operation_id=str(uuid.uuid4()))
         registry, entry = self.host.require_identity(self.project, self.profile)
         store, _, inventory, _ = lifecycle.load(self.host, entry)
@@ -2245,6 +2357,12 @@ class FeatureWiringTests(FeatureWiringFixture):
             if args == ["systemctl", "daemon-reload"] and checksum in (directory / opener).read_text():
                 raise RuntimeError("before per-instance reload")
             return run(args, **kwargs)
+        routes = self.host.paths.p(edge.RUNTIME) / store.instance_id
+        (routes / ".http-open.conf.interrupted").write_bytes(b"partial")
+        refs = edge._reference_path(self.host, store.instance_id)
+        prior_routes = {p: p.read_bytes() for p in (*routes.iterdir(), refs)}
+        self.assertIn(routes / "http-open.conf", prior_routes)
+        self.assertIn(routes / "stream-relay.api.conf", prior_routes)
         with patch.object(manager, "__file__", str(candidate / "server/manage.py")):
             plan = self.request("tools-plan")
             arguments = {"plan_token": plan["plan_token"], "operation_id": str(uuid.uuid4())}
@@ -2256,6 +2374,8 @@ class FeatureWiringTests(FeatureWiringFixture):
                 self.assertIn(checksum, (directory / name).read_text())
                 self.assertEqual(before[name], self.host.loaded_units[name])
             self.assertEqual("succeeded", self.request("tools-apply", **arguments)["outcome"])
+        feature_network.prepare_boot(self.host)
+        self.assertEqual(prior_routes, {p: p.read_bytes() for p in (*routes.iterdir(), refs)})
         http = inventory.identity("http")
         origin = store._retained_records(inventory.resolution)[http]["resolution_id"]
         generation = services.UnitGeneration(http, origin, checksum, c.canonical_digest(c.record_document(inventory.specs[http])))

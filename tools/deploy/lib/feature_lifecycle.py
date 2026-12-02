@@ -446,7 +446,7 @@ def install_units(host, registry, entry, inventory, launch, tools_dir):
              "Requires=" + boot_unit, "no")):
         content = template
         for key, value in {"MARKER": marker(entry), "DESCRIPTION": description, "AFTER": after,
-                           "DEPENDENCY": dependency, "REMAIN": remain, "COMMAND": generation.command(phase)}.items():
+                           "TIMEOUT": str(services.BOOT_TIMEOUT), "DEPENDENCY": dependency, "REMAIN": remain, "COMMAND": generation.command(phase)}.items():
             content = content.replace("@" + key + "@", value)
         provision._owned_write(host, host.paths.p("/etc/systemd/system/" + unit), content)
     host.run(["systemctl", "daemon-reload"])
@@ -808,6 +808,7 @@ def boot(host, invocation):
     import listeners
     import release
     instance = invocation.unit.instance_id
+    deadline = time.monotonic() + services.BOOT_TIMEOUT
     store = admission.AdmissionStore(host, instance)
     with host.lock("host"), host.lock(instance), store._lock():
         try:
@@ -817,7 +818,7 @@ def boot(host, invocation):
                     "admission_pending", "Reconcile the pending transition before boot.")
             store.require_cleanup_clear()
             store._completed(selected)
-            release.require_idle(host.load_state(entry))
+            release.require_idle(host.current_attempt(entry))
             inventory, _ = load_resolution(host, entry, resolution.id)
             http = inventory.identity("http")
             origins = store._retained_records(resolution)
@@ -832,15 +833,19 @@ def boot(host, invocation):
                 origin, _ = load_resolution(host, entry, origin_id)
                 require(origin.specs[http] == inventory.specs[http] and store.retained_origin(invocation, resolution),
                         "feature_runtime_selection", "Retained HTTP origin differs from the coordinator pin.")
-            services.require_boot_nginx(host)
-            listeners.require_boot_quiescent(host, store, inventory, invocation)
+            services.require_boot_nginx(host, deadline)
+            eligible = set(inventory.units) - set(
+                unit_selection_identities(instance, selected.maintenance_holds))
+            proof = listeners.BootExit(store, invocation, {inventory.units[u] for u in eligible},
+                                       (entry["allocations"]["uid"], entry["allocations"]["gid"]), deadline)
+            proof.check(host, inventory)
         except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
             raise DeployError("boot_observation_unavailable", "Cannot establish quiescent boot authority.") from error
         request = HostTransition(selected.admission.operation_id, inventory.profile.instance_id, resolution.id, resolution.id,
                                  resolution.private_revision, tuple(s.identity for s in inventory.specs.values()),
                                  canonical_digest(record_document(inventory.deployment)), None)
-        evidence = feature_network.close(host, entry, request, resolution, inventory.units)
-        store._record_boot_closure_locked(evidence)
+        store.invalidate_boot_closure_locked()
+        evidence = feature_network.close(host, entry, request, resolution, inventory.units, boot_proof=proof)
         prepare_shared_directories(host, entry, inventory)
         for name, spec in inventory.specs.items():
             origin = origins.get(name, {}).get("resolution_id", resolution.id)
@@ -852,15 +857,18 @@ def boot(host, invocation):
             views = services.bundle_views(role, paths, source.topology, source.profile.architecture,
                                           launch["artifact_roots"], declaration.artifacts)
             runtime_config.prepare_unit_paths(host, role, spec, source.resolution, views=views,
-                                          socket_account=(entry["allocations"]["uid"], entry["allocations"]["gid"]))
+                                              socket_account=(entry["allocations"]["uid"], entry["allocations"]["gid"]))
+        proof.check(host, inventory)
+        store._record_boot_closure_locked(evidence)
 
 
 def open_boot(host, entry, inventory):
     from contracts import ClosureEvidence
     import release
+    deadline = time.monotonic() + services.BOOT_TIMEOUT
     with host.lock("host"), host.lock(inventory.profile.instance_id):
         store = admission.AdmissionStore(host, inventory.profile.instance_id)
-        services.require_boot_nginx(host)
+        services.require_boot_nginx(host, deadline)
         selection, resolution = store._selection()
         require(selection.admission.disposition is AdmissionDisposition.COMMITTED,
                 "admission_pending", "A pending operation requires reconciliation before boot startup.")

@@ -678,9 +678,12 @@ class NetworkPreviewAcceptance(unittest.TestCase):
         self.expose(self.old)
         self.reachable(True)
         boot = firewall.boot_id(self.host)
+        route, = (Path(edge.RUNTIME) / self.instance_id).glob("stream-*.conf")
+        incomplete = "".join(line for line in route.read_text().splitlines(True) if "listen " not in line)
         edge.withdraw(self.host, self.instance_id, ("relay",))
         self.host.run(["systemctl", "stop", "nginx"], timeout=30)
         old.close()
+        self.host.owned_write(route, incomplete)
         self.host.run(["ufw", "reload"], timeout=30)  # Flush runtime allows via normal persistent restoration.
         edge.prepare_boot(self.host, self.instance_id)
         self.assertEqual(list((Path(edge.RUNTIME) / self.instance_id).glob("*.conf")), [])

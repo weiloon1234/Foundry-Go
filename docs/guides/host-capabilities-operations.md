@@ -124,14 +124,23 @@ coordinator verifies the enabled, unheld set before opening traffic. A declared
 `requires` dependency does not add systemd `Wants=` or `Requires=` links that could
 start a disabled unit.
 
-The per-instance boot coordinator wants nginx and starts after it. It checks that
-`nginx.service` is loaded and active, then holds the admission lock while checking
-every selected copy, including held and disabled copies. A running process, queued
-job, occupied backend, unresolved operation or incomplete observation refuses boot
-before ingress withdrawal. The opener requires the coordinator, runs after the
-workloads and checks nginx again. Restarting nginx does not start either phase.
-The shared pre-nginx prerequisite preserves initialized same-boot routes and
-initializes empty cold state. Ambiguous routes can block nginx startup.
+The per-instance boot coordinator wants nginx and waits for it to become active.
+Under the admission lock it checks every selected copy, including held and disabled
+copies. A live process or helper, occupied backend, unresolved operation or incomplete
+observation prevents withdrawal. At host boot, systemd can queue an enabled workload
+in the same transaction. The coordinator accepts its inactive, process-free copy
+only when the manager shows its start job waiting behind this coordinator. Other
+jobs present at the initial check refuse before withdrawal.
+
+Once the instance is quiescent, the coordinator invalidates the old boot closure,
+withdraws ingress and prepares every copy's paths. It checks the jobs again during
+closure and just before publishing the new admission record. If a job changes or
+preparation fails, workloads cannot use the old record. The opener requires the
+coordinator, runs after the workloads and checks nginx and readiness before opening.
+Restarting nginx leaves the per-instance coordinator and opener alone. The shared
+pre-nginx prerequisite preserves complete same-boot routes with current references.
+Otherwise it initializes closed using the existing path and reference checks.
+Interrupted atomic writes leave hidden staging files outside the nginx includes.
 
 Selective secret rotations preserve unchanged
 units and their exposure. Boot coordinators validate their per-role generation and

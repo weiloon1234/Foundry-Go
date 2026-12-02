@@ -79,11 +79,11 @@ def withdraw(host, entry, transition, resolution, units):
                            None, None, now(), ClosureStage.INGRESS_WITHDRAWN)
 
 
-def close(host, entry, transition, resolution, units):
+def close(host, entry, transition, resolution, units, *, boot_proof=None):
     import listeners
     evidence = withdraw(host, entry, transition, resolution, units)
     inventory = listeners._feature_inventory(host, entry, resolution.id)
-    exits = listeners._feature_exit(host, inventory, units)
+    exits = boot_proof.check(host, inventory) if boot_proof else listeners._feature_exit(host, inventory, units)
     require(not any(listeners.conflicts(listeners.reservation_socket(c), s.socket) for c in
                     listeners.private_claims(inventory.profile.instance_id, resolution, inventory.topology)
                     for s in listeners.observe_sockets(host)), 'network_backend_alive', 'A rehearsal backend is still listening.')
