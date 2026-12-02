@@ -157,6 +157,8 @@ Use `CloseWith` to flush committed output and one terminal reply. Use `Close` to
 
 The test host runs the prepared HTTP server over an in-process pipe with TCP addresses. Dial returns the first handshake response so tests can inspect refusals. Read the terminal reply and then observe the transport close status.
 
+To test an application running on an address, such as one started with `testkit/application.RunHTTP`, call `plain.DialURL(ctx, url, headers)` from `testkit/websocket/plain`. It accepts `http`, `https`, `ws` and `wss` URLs, sends no Origin or subprotocol unless `headers` names one, and returns the same peer and first response. Behind a TLS front proxy with a private CA, pass `plain.WithHTTPClient` with a client that trusts it. The caller closes the peer.
+
 <!-- compiled-source: tests/fixtures/consumer/devicesocket/router_test.go#plain-test-dial -->
 ```go
 host := hostkit.Start(t, router, h.DefaultServerConfig())

@@ -15023,13 +15023,16 @@ testkit/websocket	method*	Client.Send
 testkit/websocket	method*	Client.SendText
 testkit/websocket	type	Client
 testkit/websocket/plain	func	CloseStatus
+testkit/websocket/plain	func	DialURL
 testkit/websocket/plain	func	Start
+testkit/websocket/plain	func	WithHTTPClient
 testkit/websocket/plain	method*	Host.Dial
 testkit/websocket/plain	method*	Host.Done
 testkit/websocket/plain	method*	Host.Stop
 testkit/websocket/plain	method*	Peer.Close
 testkit/websocket/plain	method*	Peer.ReadText
 testkit/websocket/plain	method*	Peer.SendText
+testkit/websocket/plain	type	DialOption
 testkit/websocket/plain	type	Host
 testkit/websocket/plain	type	Peer
 tracing	const	MaxParentBytes
