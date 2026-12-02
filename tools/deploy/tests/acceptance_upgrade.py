@@ -41,7 +41,7 @@ def upgrade(archive, old_tools):
     baseline = host.read_registry()
     assert baseline['tools']['generation'] == protocol(old_tools)['generation']
     assert baseline['tools']['generation'] >= protocol(TOOLS)['minimum_host_generation']
-    assert baseline['tools']['bundle_sha256'] == tool_bundle(old_tools)[2]
+    assert baseline['tools']['bundle_sha256'] == tool_bundle(old_tools, installed=True)[2]
     registration = baseline['instances'][profile['instance_id']]['client_generation']
     prove_running(host, entry)
     current = request(project, profile)
@@ -64,7 +64,7 @@ def upgrade(archive, old_tools):
     assert list(active.parent.iterdir()) == [active]
     repeated = invoke('tools-plan', current, tools=TOOLS)
     assert repeated['upgrade'] is None and repeated['prune_bundles'] == []
-    assert tool_bundle(active)[2] == tool_bundle(TOOLS)[2]
+    assert tool_bundle(active, installed=True)[2] == tool_bundle(TOOLS)[2]
     if changed:
         assert all(not (active / name).exists() for name in plan['upgrade']['removed_paths'])
     else:

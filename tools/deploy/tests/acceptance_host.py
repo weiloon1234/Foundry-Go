@@ -114,10 +114,10 @@ def fixture_topology():
     return read_json(WORK / "topology.json")
 
 
-def prepare(host, fixture, private=None, *, tools=TOOLS):
+def prepare(host, fixture, private=None, *, tools=TOOLS, baseline=False):
     project, profile = fixture
     from upgrades import protocol_metadata
-    payload = {**request(project, profile, topology=fixture_topology()), **protocol_metadata(tools)}
+    payload = {**request(project, profile, topology=fixture_topology()), **protocol_metadata(tools, installed=baseline)}
     plan = json.loads(run([sys.executable, str(tools / "server/manage.py"), "bootstrap-plan"],
                           input=json.dumps(payload), timeout=180).stdout)
     assert plan["ok"], "Bootstrap plan refused"
@@ -432,7 +432,8 @@ def main():
     args = parser.parse_args()
     guard()
     tools = args.tools_root.resolve(strict=True)
-    if tools != TOOLS.resolve() and not args.prepare_upgrade:
+    baseline = tools != TOOLS.resolve()
+    if baseline and not args.prepare_upgrade:
         parser.error("Published baseline tools are restricted to --prepare-upgrade")
     if not (tools / 'server/manage.py').is_file() or not (tools / 'protocol.json').is_file():
         raise RuntimeError('Bootstrap bundle lacks its normal entrypoint or protocol')
@@ -474,7 +475,8 @@ def main():
         for disk in instance_private["app_storage"]["disks"].values():
             disk["cloud"]["bucket"] = bucket
         # The first instance already acknowledged its secrets before the upgrade.
-        prepare(host, fixture, None if args.after_upgrade and number == 1 else instance_private, tools=tools)
+        prepare(host, fixture, None if args.after_upgrade and number == 1 else instance_private, tools=tools,
+                baseline=baseline)
         print("PASS bootstrap " + identity(*fixture)["name"], flush=True)
         if args.prepare_upgrade:
             project, profile = fixture
@@ -482,7 +484,7 @@ def main():
             # Exercise the installed published entrypoint, not the mounted current library.
             from upgrades import protocol_metadata
             action("activate", {**request(project, profile, archive=str(archive), archive_sha256=digest(archive)),
-                                **protocol_metadata(tools)})
+                                **protocol_metadata(tools, installed=baseline)})
             print("PASS upgrade baseline activation; ordinary host exercises deferred until upgrade", flush=True)
             return
     from acceptance_capacity import verify_settings

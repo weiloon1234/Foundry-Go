@@ -158,6 +158,37 @@ class WiringHost(Host):
             result.append("# configuration file " + name + ":\n" + content)
         return "\n".join(result)
 
+    def unit_loaded(self, unit):
+        return (unit in self.running or unit in ("nginx", "nginx.service") and self.nginx
+                or self.paths.p("/etc/systemd/system/" + unit).is_file())
+
+    def show_unit(self, unit):
+        if unit == feature_network.BOOT_UNIT:
+            command = next(line.split("=", 1)[1] for line in self.loaded_boot.splitlines() if line.startswith("ExecStart="))
+            values = {"LoadState": "loaded", "FragmentPath": feature_network.BOOT_PATH, "DropInPaths": "",
+                      "NeedDaemonReload": "no", "ExecStart": "{ argv[]=" + " ".join(shlex.split(command)) + " ; }"}
+        elif unit.startswith("foundry-operation-"):
+            pin = self.operation_pin
+            values = {"Type": "exec", "KillMode": "control-group", "Restart": "no", "Transient": "yes", "DropInPaths": "",
+                      "Id": unit, "LoadState": "not-found", "ActiveState": "inactive", "MainPID": "0",
+                      "ControlPID": "0", "ControlGroup": "", "Job": "0"}
+            for directive, phase in (("ExecStart", "operation"), ("ExecStopPost", "operation-cleanup")):
+                values[directive] = "{ argv[]=" + " ".join(operations.command(phase, pin["operation_id"], pin["bundle_sha256"])) + " ; }"
+        else:
+            current = self.running.get(unit)
+            failed = unit in self.failed
+            values = {"Id": unit, "LoadState": "loaded" if self.unit_loaded(unit) else "not-found", "ActiveState": "active" if current else "failed" if failed else "inactive",
+                      "SubState": "running" if current else "failed" if failed else "dead", "MainPID": str(current[0].pid) if current else "0",
+                      "ControlPID": "0", "Job": "0", "ControlGroup": "/system.slice/" + unit if current else "",
+                      "NRestarts": "0", "InvocationID": current[0].invocation_id if current else "",
+                      "ExecMainStartTimestampMonotonic": self.start_times[unit] if current else "0"}
+            if unit == "nginx.service" and self.nginx:
+                values.update(ActiveState="active", SubState="running")
+            if unit == self.starting:
+                values.update(ActiveState="activating", SubState="start-post")
+        values["Result"] = "exit-code" if unit in self.failed else "success"
+        return values
+
     def run(self, args, **kwargs):
         args = list(map(str, args))
         self.commands.append(args)
@@ -231,8 +262,7 @@ class WiringHost(Host):
         elif args[0] == "systemctl":
             action = args[1]
             unit = next((arg for arg in args[2:] if not arg.startswith("-")), "")
-            loaded = (unit in self.running or unit in ("nginx", "nginx.service") and self.nginx
-                      or self.paths.p("/etc/systemd/system/" + unit).is_file())
+            loaded = self.unit_loaded(unit)
             if action == "is-active":
                 active = self.nginx if unit in ("nginx", "nginx.service") else unit in self.running
                 output, code = ("active", 0) if active else ("failed" if unit in self.failed else "inactive", 3 if loaded else 4)
@@ -288,33 +318,25 @@ class WiringHost(Host):
                         rows.append("\n".join(key + "=" + val for key, val in fields.items()))
                 output = "\n\n".join(rows)
             elif action == "show":
-                if unit == feature_network.BOOT_UNIT:
-                    command = next(line.split("=", 1)[1] for line in self.loaded_boot.splitlines() if line.startswith("ExecStart="))
-                    values = {"LoadState": "loaded", "FragmentPath": feature_network.BOOT_PATH, "DropInPaths": "",
-                              "NeedDaemonReload": "no", "ExecStart": "{ argv[]=" + " ".join(shlex.split(command)) + " ; }"}
-                elif unit.startswith("foundry-operation-"):
-                    pin = self.operation_pin
-                    values = {"Type": "exec", "KillMode": "control-group", "Restart": "no", "Transient": "yes", "DropInPaths": "",
-                              "Id": unit, "LoadState": "not-found", "ActiveState": "inactive", "MainPID": "0",
-                              "ControlPID": "0", "ControlGroup": "", "Job": "0"}
-                    for directive, phase in (("ExecStart", "operation"), ("ExecStopPost", "operation-cleanup")):
-                        values[directive] = "{ argv[]=" + " ".join(operations.command(phase, pin["operation_id"], pin["bundle_sha256"])) + " ; }"
-                else:
-                    current = self.running.get(unit)
-                    failed = unit in self.failed
-                    values = {"Id": unit, "LoadState": "loaded" if loaded else "not-found", "ActiveState": "active" if current else "failed" if failed else "inactive",
-                              "SubState": "running" if current else "failed" if failed else "dead", "MainPID": str(current[0].pid) if current else "0",
-                              "ControlPID": "0", "Job": "0", "ControlGroup": "/system.slice/" + unit if current else "",
-                              "NRestarts": "0", "InvocationID": current[0].invocation_id if current else "",
-                              "ExecMainStartTimestampMonotonic": self.start_times[unit] if current else "0"}
-                    if unit == "nginx.service" and self.nginx:
-                        values.update(ActiveState="active", SubState="running")
-                    if unit == self.starting:
-                        values.update(ActiveState="activating", SubState="start-post")
-                output = "\n".join(k + "=" + v for k, v in values.items())
+                # -p takes a property operand. All other positional operands here are unit names.
+                operands = iter(args[2:])
+                names = []
+                for arg in operands:
+                    if arg in ("-p", "--property"):
+                        next(operands)
+                    elif not arg.startswith("-"):
+                        names.append(arg)
+                rows = [self.show_unit(name) for name in names]
+                if len(names) > 1:
+                    properties = {key for arg in args if arg.startswith("--property=")
+                                  for key in arg.split("=", 1)[1].split(",")}
+                    if properties:
+                        rows = [{k: v for k, v in row.items() if k in properties} for row in rows]
                 if "--value" in args:
                     assert args[-2:] == ["--property=ControlGroup", "--value"]
-                    output = values["ControlGroup"]
+                    output = "\n".join(row["ControlGroup"] for row in rows)
+                else:
+                    output = "\n\n".join("\n".join(k + "=" + v for k, v in row.items()) for row in rows)
             elif action not in ("disable", "daemon-reload", "enable", "reset-failed"):
                 raise AssertionError(args)
         elif args[0] == "ss":
@@ -1894,6 +1916,21 @@ class FeatureWiringTests(FeatureWiringFixture):
                     lifecycle.open_boot(self.host, entry, inventory)
                 self.assertEqual("boot_nginx_unavailable", error.exception.code)
                 opening.assert_not_called()
+
+    def test_runtime_records_current_boot_refusals(self):
+        from boot_admission import failure_path
+        self.activate_with_independent_relay()
+        _, entry = self.host.require_identity(self.project, self.profile)
+        boot, _ = services.admission_units(self.profile["instance_id"])
+        for code, condition in (
+                ("boot_nginx_unavailable", patch.object(self.host, "nginx", False)),
+                ("boot_observation_unavailable", patch.object(feature_runtime, "selected", side_effect=OSError())),
+                ("network_backend_alive", nullcontext())):
+            with self.subTest(code=code), condition:
+                self.run_coordinator(boot, refusal=code)
+                record = c.read_json(failure_path(self.host, entry["name"], self.profile["instance_id"], "boot"))
+                self.assertEqual(record["error_code"], code)
+                self.assertEqual(record["boot_id"], BOOT)
 
     def test_boot_pin_from_the_trampoline_parses_and_never_blocks_an_http_start(self):
         self.test_service_secret_rotation_retains_http_and_private_values()

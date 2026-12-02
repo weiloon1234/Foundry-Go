@@ -926,6 +926,28 @@ def declared_network(host, profile, *, topology, entry=None, resolution=None, cl
             "unexpected_exposure": unexpected}
 
 
+def publish_boot_admission(host, entry, row, problems, deadline=None):
+    """Status owns a short local budget. Report owns its outer inventory alarm."""
+    row["boot_admission"] = {"state": "unknown"}
+    try:
+        if deadline is None:
+            with wall_clock_budget(CHECK_TIMEOUT):
+                from boot_admission import observe
+                observed, codes = observe(host, entry, time.monotonic() + CHECK_TIMEOUT)
+        else:
+            from boot_admission import observe
+            observed, codes = observe(host, entry, deadline)
+    except ReportBudgetExceeded:
+        if deadline is not None:
+            raise
+        return
+    except Exception:
+        return
+    row["boot_admission"] = observed
+    for code in codes:
+        problem(problems, code, entry["profile"]["instance_id"])
+
+
 def collect_report(host):
     """Collect on the main Unix thread, retaining partial results at the deadline."""
     deadline = time.monotonic() + REPORT_BUDGET
@@ -978,6 +1000,7 @@ def collect_inventory(host, result, deadline):
             continue
         result["shared_services"][name] = checked(problems, "shared_service_check_unavailable", None, service, host, unit, deadline)
     projects = {}
+    selected = []
     entries = list(registry["instances"].values())
     if len(entries) > MAX_INSTANCES:
         problem(problems, "instance_limit_exceeded")
@@ -994,3 +1017,8 @@ def collect_inventory(host, result, deadline):
             projects[entry["project_id"]] = project
             result["projects"].append(project)
         project["instances"].append(item)
+        if os.geteuid() == 0 and "deployment_selection" in entry:
+            selected.append((entry, item))
+    for entry, item in selected:
+        remaining(deadline)
+        publish_boot_admission(host, entry, item, problems, deadline)

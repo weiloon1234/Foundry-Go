@@ -250,6 +250,12 @@ def execute(host, action, request):
             except Exception:
                 # Optional observation: whatever fails here must not break the status answer.
                 result["admission_use"] = None
+            if os.geteuid() == 0:
+                from report import publish_boot_admission
+                findings = []
+                publish_boot_admission(host, entry, result, findings)
+                if findings:
+                    result["problems"] = findings
         return result
     if action in ("down", "up"):
         require(request.get("confirm") is True, "confirmation_required", "Confirm the maintenance change.")

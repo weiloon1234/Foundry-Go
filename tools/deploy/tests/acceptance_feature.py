@@ -28,7 +28,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from contracts import unit_selection_names
 import artifacts
-from contracts import DeployError, ReleaseDeclaration, digest, read_json
+from contracts import HOST_PATHS, DeployError, ReleaseDeclaration, digest, read_json, valid_timestamp
 from host import Host
 from topology import parse_topology, parse_profile
 from acceptance_support import LAUNCHER, action, guard, request, run, wait_for
@@ -1234,6 +1234,7 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
             assert Path(old["state"], "identity.json").read_bytes() == old["marker"], "Shrink deleted persistent copy data"
         private_paths = check_copy_consumers(host, entry, inventory, previous_paths=private_paths)
         previous = current
+        return result
 
     for count in (4, 2):
         if count == 2:
@@ -1272,7 +1273,7 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
     # original archive profile to the following recovery phase.
     resize(2)
     retained_enablement = removed_enablement(host, entry)
-    resize(original_count)
+    last_deploy = resize(original_count)
     assert profile == original_profile, "Copies scenario did not restore the original archive profile"
     assert set(inventory.copies(COPIES_ROLE)) <= set(services.enabled_units(host, inventory.units))
     assert removed_enablement(host, entry) == retained_enablement, "Regrowth consumed removed-copy enablement history"
@@ -1281,7 +1282,56 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
             "Regrowth replaced retained copy state"
     assert all(Path(private_paths[name]).read_bytes() == value for name, value in original_secrets.items()), \
         "Regrowth replaced a retained copy secret"
-    return profile, inventory, entry
+    return profile, inventory, entry, last_deploy
+
+
+def boot_report_instance(document, instance):
+    return next(item["boot_admission"] for project in document["projects"] for item in project["instances"]
+                if item["instance_id"] == instance)
+
+
+def assert_refusal_reports(host, project, profile, root_report):
+    import admission
+    instance = profile["instance_id"]
+    status = json.loads(run([LAUNCHER, "status"], input=json.dumps(request(project, profile))).stdout)
+    failure = status["boot_admission"]["boot"]["last_failure"]
+    assert failure.keys() == {"error_code", "failed_at", "boot_id"}
+    assert failure["error_code"] == "network_backend_alive" and failure["boot_id"] == admission.boot_id(host)
+    assert valid_timestamp(failure["failed_at"])
+    finding = {"code": "boot_coordinator_failed", "instance_id": instance}
+    for document, observation in ((status, status["boot_admission"]), (root_report, boot_report_instance(root_report, instance))):
+        boot = observation["boot"]
+        assert (boot["active_state"], boot["result"], boot["last_failure"]) == ("failed", "exit-code", failure)
+        assert int(boot["exec_main_start_timestamp_monotonic"]) > 0 and "invocation_id" in boot
+        assert finding in document["problems"]
+    print("PASS live boot refusal attributed by root status and root report", flush=True)
+    return failure
+
+
+def assert_degraded_deploy(host, entry, result):
+    import operations
+    from contracts import canonical_digest
+    instance = entry["profile"]["instance_id"]
+    operation = host.load_state(entry)["last_attempt"]["operation_id"]
+    trail = operations.directory(host, operation)
+    receipt = read_json(trail / "result.json")
+    assert receipt["ok"] is True and receipt["status"] == "healthy"
+    assert read_json(trail / "complete.json")["result_sha256"] == canonical_digest(receipt)
+    assert result["ok"] is True and result["status"] == "degraded"
+    assert {"code": "boot_coordinator_failed", "instance_id": instance} in result["problems"]
+    print("PASS reviewed deploy committed over a failed coordinator with degraded health", flush=True)
+
+
+def assert_cold_admission_reports(project, profile, failure):
+    instance = profile["instance_id"]
+    status = json.loads(run([LAUNCHER, "status"], input=json.dumps(request(project, profile))).stdout)
+    reported = json.loads(run([HOST_PATHS["report"]]).stdout)
+    for document, observation in ((status, status["boot_admission"]), (reported, boot_report_instance(reported, instance))):
+        boot = observation["boot"]
+        assert (boot["active_state"], boot["result"], boot["last_failure"]) == ("active", "success", failure)
+        assert observation["closure"]["state"] == "current"
+        assert {"code": "boot_coordinator_failed", "instance_id": instance} not in document.get("problems", [])
+    print("PASS cold transaction cleared the active boot problem and retained the last refusal", flush=True)
 
 
 def main():
@@ -1361,6 +1411,7 @@ def main():
         assert_unix_binding(host, inventory, entry)
         reported = json.loads(run([LAUNCHER, "report"], input=json.dumps(request(project, profile))).stdout)
         assert_shared_files(host, inventory, entry, reported)
+        assert boot_report_instance(reported, profile["instance_id"])["boot"]["last_failure"] is None
         assert Path(endpoint.path).stat().st_ino != old_inode, "Restart did not replace the stale provider socket"
         public_observation(host, topology, profile, inventory=inventory, opened=True)
         assert_bounded_start_records(host, project, profile, inventory)
@@ -1383,6 +1434,7 @@ def main():
         nginx_restart_while_serving(host, entry, inventory, coordinator_active=True)
         reported = json.loads(run([LAUNCHER, "report"], input=json.dumps(request(project, profile))).stdout)
         assert_shared_files(host, inventory, entry, reported)
+        failure = assert_refusal_reports(host, project, profile, reported)
         public_observation(host, topology, profile, inventory=inventory, opened=True)
         second = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
         for operation in ("down", "up"):
@@ -1393,7 +1445,8 @@ def main():
                 assert active == ("inactive" if operation == "down" and identity.role == COPIES_ROLE else "active")
             assert run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout == second
         public_observation(host, topology, profile, inventory=inventory, opened=True)
-        profile, inventory, entry = numbered_count_changes(host, project, profile, inventory, entry, args.archive)
+        profile, inventory, entry, last_deploy = numbered_count_changes(host, project, profile, inventory, entry, args.archive)
+        assert_degraded_deploy(host, entry, last_deploy)
         launches, intents, unfinished, generation = runtime_seed[:4]
         store = admission.AdmissionStore(host, profile["instance_id"])
         remaining = store.runtime_resolutions(entry).launches
@@ -1425,6 +1478,7 @@ def main():
             assert len(held) <= 2, (identity.record_key, held)
         public_observation(host, topology, profile, inventory=inventory, opened=True)
         cold_transaction(host, entry, inventory)
+        assert_cold_admission_reports(project, profile, failure)
         held = inventory.identity(COPIES_ROLE, 1)
         feature_lifecycle.stop_units(host, inventory, {held})
         with single_copy_hold(host, entry, inventory, held):

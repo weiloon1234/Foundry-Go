@@ -1,14 +1,14 @@
 """Pinned feature-unit phases. Only runtime-v1 calls this installed module."""
+import atexit
 import os
 from pathlib import Path
 import pwd
-import re
 import sys
 import time
 
 import admission
 from contracts import (Deployment, DeployError, HelperInvocation, RuntimeResolution, canonical_digest,
-                       check_path, digest, read_json, record_document, require)
+                       check_path, digest, read_json, record_document, require, valid_error_code)
 from host import Host
 import runtime_config
 import services
@@ -40,11 +40,30 @@ def run(action, pin, launch):
     try:
         return _run(action, pin, launch)
     except DeployError as error:
-        # Codes are framework identifiers. Details can contain private paths/values.
-        code = error.code if isinstance(error.code, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,127}", error.code) else "invalid_error_code"
+        code = error.code if valid_error_code(error.code) else "invalid_error_code"
         phase = action if action in ("admit", "prepare", "dispatch", "running", "cleanup", "boot", "open") else "unknown"
         sys.stderr.write(f"feature_runtime_refused: {phase}: {code}\n")
+        if phase in ("boot", "open"):
+            _record_refusal(phase, pin, code)
         return 1
+    except Exception:
+        if action in ("boot", "open"):
+            # runtime-v1 owns the generic stderr line and exit status.
+            try:
+                atexit.register(_record_refusal, action, pin, "feature_runtime_failed")
+            except Exception:
+                pass
+        raise
+
+
+def _record_refusal(action, pin, code):
+    try:
+        sys.stderr.flush()
+        if os.geteuid() == 0:
+            from boot_admission import record_failure
+            record_failure(Host(), action, pin["unit"]["instance_id"], pin["boot_id"], code)
+    except Exception:
+        pass
 
 
 def _run(action, pin, launch):

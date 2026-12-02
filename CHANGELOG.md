@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.64.2 — 2026-12-03
+
+- Selected feature instances report boot and opener failures and closure freshness in root `ACTION=report` and `ACTION=status`. After a deploy commits, its response reports degraded health for a currently failed boot unit. Install the updated host tools with `ACTION=tools-plan` and `ACTION=tools-apply`.
+
 ## v0.64.1 — 2026-12-03
 
 - Feature boot admission accepts enabled workload starts queued behind the coordinator after a reboot. Maintenance-held copies stay stopped while continuing copies can start. Restarting nginx leaves a serving feature instance and its routes alone. Before this release a feature instance stayed closed after a host reboot until the next deploy or restart, and an explicit nginx restart could close a serving instance. On hosts with feature instances, run `ACTION=tools-plan` and then `ACTION=tools-apply` to install the updated tools and units. Automatic boot startup takes effect at the next boot.

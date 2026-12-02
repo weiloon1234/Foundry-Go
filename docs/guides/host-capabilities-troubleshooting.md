@@ -2,6 +2,36 @@
 
 Recovering a closed health failure, diagnosing a runtime helper refusal, and the bounds on start receipts. Operators read it when a feature deploy, rollback or restart refuses.
 
+## Diagnose boot admission
+
+As root, read `boot_admission` in the host report or `ACTION=status` for the selected instance.
+`boot` is the coordinator and `open` is the opener. A failed `active_state` is current.
+The manager supplies `result`, `invocation_id` and `exec_main_start_timestamp_monotonic`
+(microseconds since boot, zero for no recorded start). A dependency-blocked opener can
+still show an earlier successful start. These fields alone cannot tie it to this boot transaction.
+The unit reports the failure before attempting its best-effort write, which can delay
+exit until the unit's start timeout if the filesystem stalls.
+A successful retry preserves the record. Power loss can discard a recent write.
+Compare `boot_id` and `failed_at` with the incident. A null `last_failure` means no
+readable runtime refusal is available. If the instance name is reused, the old UUID's
+private file (a few hundred bytes) may remain. The replacement reads only its own UUID's file.
+
+A live invocation can refuse with `network_backend_alive` while an earlier closure
+is still current. The coordinator checks for live workloads before withdrawing ingress.
+`boot_nginx_unavailable` means it could not establish that nginx was loaded and active.
+`boot_observation_unavailable` means a required coordinator observation could not be made.
+On a quiescent boot the old closure is invalidated before withdrawal. The new closure
+becomes visible after path preparation and the final job check.
+
+Closure `current` means the recorded evidence covers the selected copies on this boot.
+`stale` means a scope or boot check failed, `missing` means the record is absent,
+`invalid` means the evidence is malformed or unsafe, and `unknown` means the check
+could not finish. Check workload readiness and ingress separately. After correcting
+the reported cause, try a confirmed whole-instance `ACTION=restart` with no role or
+copy, or a reviewed deploy. A deploy can commit with `ok=true` and still report
+`degraded` for a currently failed coordinator or opener. The caller checks the units after completion.
+An unavailable observation or a replay returns the original success receipt.
+
 ## Recover a closed health failure
 
 An activation failure during `health` can leave every role stopped and the
