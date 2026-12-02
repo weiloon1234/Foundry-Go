@@ -127,7 +127,7 @@ def execute(host, action, request):
                 "client_too_old", "Upgrade the workstation tools for archive restoration.")
         import rollback_import
         return rollback_import.restore(host, project, profile, request)
-    if action == "release-plan" and (request.get("target") is not None or request.get("expected_current") is not None):
+    if action == "release-plan" and request.get("target") is not None:
         require(request.get("archive") is None and request.get("archive_sha256") is None, "invalid_request",
                 "Rollback review accepts no archive. Restore missing payloads separately.")
         if request["client"]["generation"] >= upgrades.ROLLBACK_ARCHIVE_GENERATION and is_feature(entry):

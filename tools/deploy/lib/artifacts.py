@@ -744,6 +744,9 @@ def publication_ancestors(host, base, target, *, create, historical=False):
                 _sync(parent.parent)
             require(stat.S_IMODE(parent.stat().st_mode) == 0o755,
                     "artifact_ownership", "Artifact publication ancestry must be service-readable and root-writable only.")
+            # A prior restore may have created this name and stopped before syncing it.
+            if present and historical and create:
+                _sync(parent.parent)
 
 
 def publish(host, instance: str, prepared: PreparedArtifact, *, history: tuple[ArtifactReference, ...],

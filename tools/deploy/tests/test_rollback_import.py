@@ -265,6 +265,36 @@ class RollbackImportTests(RestoreFixture):
             self.assertEqual(refused.exception.code, "artifact_filesystem")
             self.assertFalse(leaf.exists())
 
+    def test_retry_syncs_recreated_ancestors_before_publishing_leaf(self):
+        self.pair()
+        leaf, = self.peers
+        base = self.host.paths.opt(self.entry["name"]) / "artifacts"
+        self.hide(base)
+        fsync, rename = os.fsync, os.rename
+        def interrupt(fd):
+            if leaf.parent.is_dir() and os.path.samestat(os.fstat(fd), leaf.parent.parent.stat()):
+                raise KeyboardInterrupt
+            fsync(fd)
+        with patch.object(os, "fsync", side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
+            self.restore()
+        self.assertTrue(leaf.parent.is_dir())
+        self.assertFalse(leaf.exists())
+
+        # All these names are already visible on retry, including the artifacts root.
+        containers = [p.parent.stat() for p in leaf.parents if p.is_relative_to(base)]
+        synced = []
+        def record_sync(fd):
+            fsync(fd)
+            synced.append(os.fstat(fd))
+        def publish(source, destination):
+            if destination == leaf:
+                for directory in containers:
+                    self.assertTrue(any(os.path.samestat(directory, seen) for seen in synced))
+            return rename(source, destination)
+        with patch.object(os, "fsync", side_effect=record_sync), patch.object(os, "rename", side_effect=publish):
+            self.assertEqual(self.restore(), {"ok": True})
+        self.assertEqual(leaf.stat().st_mode & 0o777, 0o555)
+
     def test_restore_reobserves_an_already_restored_release_before_using_upload(self):
         self.pair()
         self.hide(self.tree)
