@@ -196,7 +196,11 @@ def operation_id(profile, action, arguments):
     path = ROOT / ".deploy" / "operations" / (operation + ".json")
     intent = {"instance_id": profile["instance_id"], "host_id": profile["host"]["host_id"],
               "action": action, **arguments}
-    if path.exists() and read_json(path) != intent:
+    try:
+        previous = read_json(path)
+    except FileNotFoundError:
+        previous = intent
+    if previous != intent:
         raise LocalError("OPERATION already identifies a different public request")
     atomic_json(path, intent, mode=0o600)
     say("Operation: " + operation + " (OPERATION=" + operation + " resumes this request)")
@@ -516,7 +520,7 @@ class SSH:
             try:
                 self.command(shlex.join([*args, "cleanup", receipt]))
             except LocalError:
-                say("Remote staging cleanup failed; the operator should remove the reported temporary directory after reconciliation.")
+                say(f"Remote rollback upload cleanup is incomplete. Reconcile the reserved directory {directory}.")
 
     @contextmanager
     def staged_tools(self):
@@ -1315,8 +1319,10 @@ def rollback(ssh, request, pin):
     saved = {}
     if pin:
         path = ROOT / ".deploy" / "operations" / (pin["operation_id"] + ".json")
-        if path.exists():
+        try:
             saved = read_json(path)
+        except FileNotFoundError:
+            pass
     target = os.environ.get("TARGET") or saved.get("target")
     if not target:
         say("Observed previous release: " + str(observed["previous"]))

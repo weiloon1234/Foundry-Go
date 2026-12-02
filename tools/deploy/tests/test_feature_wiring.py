@@ -572,7 +572,7 @@ class FeatureWiringFixture(unittest.TestCase):
                            "kind": artifacts.release_member_kind(n, kinds)} for n, v in sorted(files.items())],
             "artifacts": payloads})
         manifest = {"schema": 2, "layout_version": 2, "project_id": self.project["id"], "instance_id": self.profile["instance_id"],
-            "instance": "abc-production", "environment": "production", "architecture": "arm64", "native_imaging": False,
+            "instance": c.instance_name(self.project, self.profile), "environment": "production", "architecture": "arm64", "native_imaging": False,
             "version": self.version, "commit": "abcdef12", "tree_state": "clean", "built_at": c.now(),
             "source_kind": "git_archive", "source_sha256": "a" * 64, "deployment": declaration.projection(),
             "topology_sha256": self.topology.sha256, "files": {n: hashlib.sha256(v).hexdigest() for n, v in files.items()}}

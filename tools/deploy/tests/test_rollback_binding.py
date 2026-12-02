@@ -1,6 +1,8 @@
 """Historical upload ownership, interruption and replay at the feature operation boundary."""
 from contextlib import contextmanager
 from dataclasses import asdict
+import errno
+import os
 import shutil
 import uuid
 from unittest.mock import patch
@@ -98,6 +100,34 @@ class RollbackBindingTests(wiring.FeatureWiringFixture):
         self.assertTrue(self.request("release-plan", operation_id=ordinary, archive=str(self.archive),
                                      archive_sha256=c.digest(self.archive))["ok"])
         self.assertTrue((unrelated / ordinary).is_dir())
+
+    def test_ordinary_review_refuses_io_error_on_foreign_retiring_binding(self):
+        self.setup_target()
+        store = admission.AdmissionStore(self.host, self.profile["instance_id"])
+        with self.locked():
+            binding = self.reserve()
+            pending = admission.rename_for_removal(self.host, self.trail, store.retiring_trails)
+        self.project, self.profile, _ = wiring.fixture(project_slug="second", host_id=self.profile["host"]["host_id"])
+        self.build_archive()
+        self.host.account = None
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+        def review(operation):
+            return self.request("release-plan", operation_id=operation, archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        self.assertTrue(review(str(uuid.uuid4()))["ok"])
+        with self.assertRaises(c.DeployError) as collision:
+            review(self.operation)
+        self.assertEqual(collision.exception.code, "operation_identity")
+        lstat = os.lstat
+        def unreadable(path, *args, **kwargs):
+            if os.fspath(path) == str(pending / archive.RECORD):
+                raise OSError(errno.EIO, "binding inspection failed")
+            return lstat(path, *args, **kwargs)
+        with patch.object(os, "lstat", side_effect=unreadable), self.assertRaises(OSError) as refused:
+            review(self.operation)
+        self.assertEqual(refused.exception.errno, errno.EIO)
+        self.assertFalse(self.trail.exists())
+        self.assertEqual(archive.binding_at(self.host, pending), binding)
 
     def test_owner_without_request_is_never_adopted(self):
         self.setup_target()

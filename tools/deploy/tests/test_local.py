@@ -168,6 +168,8 @@ class LocalDeploymentTests(unittest.TestCase):
                     else:
                         self.assertEqual(member.read_bytes(), b"replacement")
                         warning.assert_called_once()
+                    if fault is not None:
+                        self.assertIn(remote.directory, warning.call_args.args[0])
 
     def test_tool_actions_refuse_old_installed_generation_before_staging(self):
         project, profile = fixture()

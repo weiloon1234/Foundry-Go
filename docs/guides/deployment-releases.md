@@ -8,8 +8,9 @@ How a release activates and rolls back, how configuration and encryption-key cha
 [`tools/deploy/protocol.json`](../../tools/deploy/protocol.json) owns the current protocol and tool generation. The stable
 launcher dispatches to the active immutable bundle. `hello` reports host metadata
 without a mutation. Requests include the client's protocol, framework version,
-generation, and bundle digest. The current tool generation is 21. Hosts and clients
-must run generation 20 or later. Every manager-protocol action except `hello`,
+generation, and bundle digest. `hello` advertises generation 21 with a minimum
+host generation of 20 and a minimum client generation of 20. The CLI preserves
+structured SSH refusal codes when deciding how to handle a host response. Every manager-protocol action except `hello`,
 including reads, negotiates the actual client generation. `ACTION=report` uses the
 standalone report command, and `ACTION=logs FOLLOW=yes` runs `journalctl` directly;
 neither uses manager-protocol negotiation. The generation recorded at bootstrap
@@ -76,6 +77,10 @@ the prior process already wrote the files. The `http`, `scheduler` and `worker` 
 service template has one.
 Tool upgrades preserve unit enablement and do not restart application roles.
 
+A candidate declaring generation 21 or later must include `release_publication.py`,
+`rollback_archive.py`, `rollback_import.py` and `payload_inventory.py` in its
+`lib/` directory.
+
 Tool plans bind the candidate inventory digest to the current host state.
 Application uses the reviewed plan token and durable operation UUID. Upgrades
 move forward only. Interrupted application resumes the recorded operation rather
@@ -135,8 +140,10 @@ does not establish which release is running.
 
 ### Reviewing and retrying a rollback
 
-Use `ACTION=rollback TARGET=V EXPECTED_CURRENT=C make deploy`. With interactive
-input the CLI shows the server's previous version, asks for the exact target and
+Use `ACTION=rollback TARGET=V EXPECTED_CURRENT=C make deploy`. Rollback rejects
+`RELEASE`. Even for a retained target, the workstation negotiates with `hello`
+and requests a strict `sync` observation of the host’s feature classification
+and its current and previous releases. With interactive input the CLI shows the server's previous version, asks for the exact target and
 defaults the expected version to the observed current selection. The host identifies
 feature-managed instances even when their current release has a schema-1 manifest.
 
@@ -151,12 +158,14 @@ A reviewed-only release qualifies if it was published. An identity index alone
 cannot authorize restoration.
 
 For a surviving schema-2 release, review checks the published permissions and the
-instance account's access to the release. This also applies to retained rollback.
+instance account's access to the release and each surviving artifact’s directories
+and members, including its executables. This also applies to retained rollback.
 A non-executable `artisan` or an inaccessible version directory refuses review
 before an upload or unit withdrawal. Restore the published permissions and review again.
 When importing missing payloads, the host checks that the instance account can
 access the staged contents and traverse their destination directories before
-publishing the first payload.
+publishing the first payload. Pending maintenance reconciliation can refuse
+feature rollback review before withdrawal. Standard instances use direct confirmation.
 
 #### Rollback refusals
 
@@ -176,8 +185,9 @@ the intent in `.deploy/operations/`. After a lost response, retry with
 `ACTION=rollback OPERATION=<same-uuid>`. The original target and expected
 current remain bound. An intact matching request and result replay the historical
 success or failure even after the local archive and temporary upload disappear.
-A successful replay refreshes the saved workstation profile and release cache
-from today's selection. A refresh failure identifies the rollback as successful.
+After success, including a replay, the workstation refreshes its saved profile
+and release cache from the current host selection. A refresh failure identifies
+the rollback as successful.
 An unexecuted review can expire. If refusal preceded a durable attempt and every
 operation record has retired, using that UUID starts a new review with fresh
 checks and confirmation. A durable attempt permanently consumes its UUID. After
@@ -185,6 +195,10 @@ its replay pair retires, inspect status and attempt history for its outcome.
 `ACTION=reconcile` inspects interrupted operations and requires process identity
 evidence before adopting a live release. An unproven outcome stays blocked.
 Rolling back code leaves applied database migrations in place.
+
+Feature deploy, restart, stop, maintenance, configuration and recovery look up
+the exact operation UUID when claiming it. A conflicting archive rollback binding
+or an error inspecting it refuses the claim.
 
 Ordinary feature deploy review records publication after verifying the release
 and syncing its parent. Replacement `recover-apply` does the same with the

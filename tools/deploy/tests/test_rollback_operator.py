@@ -1,6 +1,7 @@
 """Single-command rollback using the normal workstation and manager entrypoints."""
 from contextlib import contextmanager
 import copy
+import json
 import os
 from pathlib import Path
 import shutil
@@ -12,6 +13,7 @@ import test_rollback_import as imported
 from test_local import cli
 import contracts as c
 import operations
+import release
 import rollback_archive
 
 
@@ -66,6 +68,54 @@ class OperatorRollbackTests(wiring.FeatureWiringFixture):
 
     def actions(self):
         return [action for action, request in self.calls]
+
+    @contextmanager
+    def deny_peer_execution(self, peer):
+        run = self.host.run
+        def deny(args, **kwargs):
+            result = run(args, **kwargs)
+            if release.ROLLBACK_ACCESS_PROBE in args and args[-1] == str(peer):
+                access = dict(json.loads(kwargs["input"]))
+                if access.get("relay", 0) & os.X_OK:
+                    self.assertEqual(access["."], os.R_OK | os.X_OK)
+                    result.returncode = 1
+            return result
+        with patch.object(self.host, "run", side_effect=deny):
+            yield
+
+    def test_surviving_peer_account_denial_refuses_review_and_import(self):
+        self.pair(two=True)
+        self.local_archive()
+        first, second = self.peers
+        imported.RollbackImportTests.hide(self, second)
+        before = first.stat(), (first / "relay").read_bytes(), dict(self.host.running)
+        for importing in (False, True):
+            if importing:
+                imported.RollbackImportTests.hide(self, self.tree)
+            self.calls.clear()
+            with self.subTest(importing=importing), self.deny_peer_execution(first), self.assertRaises(cli.RemoteError) as failure:
+                self.operate()
+            self.assertEqual(failure.exception.code, "release_conflict" if importing else "rollback_artifacts_required")
+            self.assertEqual(self.actions(), ["hello", "sync", "release-plan"] + (["release-plan"] if importing else []))
+            self.assertEqual(len(self.uploads), int(importing))
+            self.assertEqual(self.tree.exists(), not importing)
+            self.assertFalse(second.exists())
+            self.assertEqual(first.stat().st_ino, before[0].st_ino)
+            self.assertEqual(first.stat().st_mode, before[0].st_mode)
+            self.assertEqual((first / "relay").read_bytes(), before[1])
+            self.assertEqual(self.host.running, before[2])
+
+    def test_cached_unexecuted_review_rechecks_surviving_peer_access(self):
+        self.pair()
+        parameters = dict(operation_id=self.operation, target=self.target, expected_current=self.current)
+        self.assertTrue(self.request("release-plan", **parameters)["ok"])
+        running = dict(self.host.running)
+        with self.deny_peer_execution(self.peers[0]), self.assertRaises(cli.RemoteError) as refused:
+            self.operate()
+        self.assertEqual(refused.exception.code, "rollback_artifacts_required")
+        self.assertEqual(self.actions(), ["hello", "sync", "release-plan"])
+        self.assertFalse(self.uploads)
+        self.assertEqual(self.host.running, running)
 
     def test_explicit_rollback_uploads_only_on_typed_absence(self):
         self.pair()
@@ -130,6 +180,15 @@ class OperatorRollbackTests(wiring.FeatureWiringFixture):
             self.operate()
         inode = first.stat().st_ino
         self.assertEqual(first.stat().st_mode & 0o777, 0o755)
+        self.calls.clear()
+        uploads = len(self.uploads)
+        with self.deny_peer_execution(first), self.assertRaises(cli.RemoteError) as denied:
+            self.operate()
+        self.assertEqual(denied.exception.code, "rollback_artifacts_required")
+        self.assertEqual(self.actions(), ["hello", "sync", "release-plan"])
+        self.assertEqual(len(self.uploads), uploads)
+        self.assertEqual(first.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(self.host.running, before)
         self.operate()
         self.assertEqual(first.stat().st_ino, inode)
         self.assertEqual(first.stat().st_mode & 0o777, 0o555)

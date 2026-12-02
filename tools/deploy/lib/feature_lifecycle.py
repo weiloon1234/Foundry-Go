@@ -962,7 +962,7 @@ def prepare_release(host, entry, request, manifest, declaration, topology, profi
                                     observed_service_abi=abi, uid=os.geteuid())
         roots[prepared_artifact.payload.artifact] = (absolute(host, tree), prepared_artifact.payload.sha256)
     release_path = release.release_path(host, entry, manifest["version"])
-    reused = release_path.exists()
+    reused = admission._mode(release_path) is not None
     if reused:
         release.verified_release(host, entry, manifest, reviewed=True)
     else:
@@ -1085,11 +1085,11 @@ def refuse_replayed_operation(host, entry, operation_id):
     import release
     trail = operations.directory(host, operation_id)
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
-    require(not (store.retiring_trails / operation_id).exists(), "operation_identity", "This operation is retiring; use a new operation UUID.")
-    if trail.exists():
+    require(admission._mode(store.retiring_trails / operation_id) is None, "operation_identity", "This operation is retiring; use a new operation UUID.")
+    if admission._mode(trail) is not None:
         require(store.trail_instance(entry, operation_id, trail) in (None, store.instance_id),
                 "operation_identity", "This operation UUID belongs to another instance; use a new operation UUID.")
-    if (trail / "result.json").exists() or (not (trail / "request.json").exists()
+    if admission._mode(trail / "result.json") is not None or (admission._mode(trail / "request.json") is None
             and release.operation_record_exists(host, entry, operation_id)):
         request = trail / "request.json"
         result = trail / "result.json"
@@ -1102,12 +1102,12 @@ def refuse_replayed_operation(host, entry, operation_id):
                      and isinstance(receipt["error"].get("code"), str) and isinstance(receipt["error"].get("detail"), str))),
                 "operation_identity", "Completed operation receipt is incomplete; use a new operation UUID.")
         owner_path = trail / "owner.json"
-        if owner_path.exists():
+        if admission._mode(owner_path) is not None:
             owner = admission.read_owned(host, owner_path, lambda v: v)
             require(owner.get("request_sha256") == canonical_digest(saved), "operation_identity",
                     "Completed operation request differs from its owner; use a new operation UUID.")
         complete_path = trail / "complete.json"
-        if complete_path.exists():
+        if admission._mode(complete_path) is not None:
             complete = admission.read_owned(host, complete_path, lambda v: v)
             require(complete.get("result_sha256") == canonical_digest(receipt), "operation_identity",
                     "Completed operation result differs from its receipt; use a new operation UUID.")

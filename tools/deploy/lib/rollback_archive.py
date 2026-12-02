@@ -75,9 +75,9 @@ def guard(host, entry, operation, action, *, registry, target=None, expected_cur
     trail = operations.directory(host, operation)
     for instance_id in registry["instances"]:
         pending = admission.AdmissionStore(host, instance_id).retiring_trails / operation
-        if os.path.lexists(pending / RECORD):
+        if admission._mode(pending / RECORD) is not None:
             identity(binding_at(host, pending) is None)
-        elif pending.is_dir():
+        elif stat.S_ISDIR(admission._mode(pending) or 0):
             # This exact UUID exists. A foreign mount could conceal a binding,
             # but an unbound trail on the state mount belongs to ordinary compaction.
             state = host.paths.state
@@ -284,7 +284,7 @@ def scratch(host, entry, binding, *, trail=None, dispose=False):
     owned = private_record(host, receipt, lambda v: v) if admission._mode(receipt) is not None else None
     if admission._mode(stage) is None:
         if dispose:
-            if stage.parent.is_dir():
+            if admission._mode(stage.parent) is not None:
                 admission._fsync_directory(stage.parent)
             return
         identity(owned is None)
@@ -300,7 +300,7 @@ def scratch(host, entry, binding, *, trail=None, dispose=False):
         identity(owned["root"] == _inode(root) and _mount(root, root.lstat()) == mount)
         _check_contents(root, mount)
         for child in root.iterdir():
-            if child.is_dir():
+            if stat.S_ISDIR(child.lstat().st_mode):
                 admission.remove_tree(child)
             else:
                 child.unlink()
@@ -322,6 +322,13 @@ def leaf_progress(host, trail):
     return private_record(host, path, lambda v: v) if admission._mode(path) is not None else {}
 
 
+def verify_peer_access(host, entry, root, members, *, destination_parent=None):
+    directories = {p.as_posix() for member in members for p in Path(member.path).parents}
+    access = [(name, os.R_OK | os.X_OK) for name in directories]
+    access.extend((member.path, os.R_OK | (os.X_OK if member.kind == "application" else 0)) for member in members)
+    release.check_rollback_access(host, entry, root, access, destination_parent=destination_parent)
+
+
 def published_peer(host, entry, ref, payload, progress):
     target = artifacts.published_path(host, entry["name"], ref)
     admission.protected_path(host, target, "directory")
@@ -335,6 +342,7 @@ def published_peer(host, entry, ref, payload, progress):
         else:
             require(mode == 0o555, "artifact_ownership", "Published artifact root has unsafe modes.")
         artifacts.verify_tree(target, payload.members, uid=artifacts.publication_uid(host), root_mode=mode)
+        verify_peer_access(host, entry, target, payload.members)
     return target, mode
 
 

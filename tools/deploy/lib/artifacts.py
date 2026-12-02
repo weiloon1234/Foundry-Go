@@ -615,23 +615,24 @@ def verify_release_members(declaration, root, budget=None, *, exact=False, uid=N
         check_path(path)
         name = path.relative_to(root).as_posix()
         _safe_path(name)
-        require(path.is_file() or path.is_dir(), "artifact_inventory", "Nonregular release member.")
-        info = path.stat()
+        info = path.lstat()
+        directory = stat.S_ISDIR(info.st_mode)
+        require(directory or stat.S_ISREG(info.st_mode), "artifact_inventory", "Nonregular release member.")
         require(not info.st_mode & 0o6000, "artifact_inventory", "Privileged release member.")
         if uid is not None:
             require(info.st_uid == uid and not info.st_mode & 0o022, "release_conflict",
                     "Historical release member has unsafe ownership or modes.")
-        if path.is_dir():
+        if directory:
             require((not exact and (name in ("public", "private-source-maps") or name.startswith(("public/", "private-source-maps/"))))
                     or any(n.startswith(name + "/") for n in expected),
                     "artifact_inventory", "Release contains an undeclared directory.")
         if budget is not None:
-            budget.charge(name, path.stat().st_size if path.is_file() else 0, directory=path.is_dir())
-        if path.is_file() and name != "manifest.json":
+            budget.charge(name, info.st_size if not directory else 0, directory=directory)
+        if not directory and name != "manifest.json":
             actual.add(name)
             member = expected.get(name)
-            require(member is not None and path.stat().st_nlink == 1
-                    and path.stat().st_size == member.size and digest(path) == member.sha256,
+            require(member is not None and info.st_nlink == 1
+                    and info.st_size == member.size and digest(path) == member.sha256,
                     "artifact_inventory", "Release file differs from its explicit inventory.")
             if member.kind == "application":
                 with path.open("rb") as binary:
@@ -690,16 +691,17 @@ def verify_tree(path: Path, members: tuple[PayloadMember, ...], *, uid=0, root_m
     from itertools import chain
     for child in chain((path,), tree_members(path)):
         check_path(child)
-        info = child.stat()
-        require(info.st_uid == uid and (child.is_file() or child.is_dir()),
+        info = child.lstat()
+        directory = stat.S_ISDIR(info.st_mode)
+        require(info.st_uid == uid and (stat.S_ISREG(info.st_mode) or directory),
                 "artifact_ownership", "Immutable artifact tree has unsafe ownership or modes.")
-        if child.is_dir():
+        if directory:
             require(stat.S_IMODE(info.st_mode) == (root_mode if child == path else 0o555),
                     "artifact_ownership", "Immutable artifact directory has unsafe modes.")
-        if child.is_dir() and child != path:
+        if directory and child != path:
             require(any(name.startswith(child.relative_to(path).as_posix() + "/") for name in expected),
                     "artifact_inventory", "Published artifact has an uninventoried directory.")
-        if child.is_file():
+        if not directory:
             name = child.relative_to(path).as_posix()
             member = expected.get(name)
             require(member is not None and info.st_nlink == 1 and info.st_size == member.size
@@ -723,13 +725,16 @@ def publication_ancestors(host, base, target, *, create):
     for parent in reversed([target.parent, *target.parent.parents]):
         if parent == base or base in parent.parents:
             host.check_control_directory(parent)
-            if not parent.exists():
+            try:
+                mode = parent.lstat().st_mode
+            except FileNotFoundError:
                 if not create:
                     continue
                 parent.mkdir(mode=0o755)
                 parent.chmod(0o755)
                 _sync(parent.parent)
-            require(stat.S_IMODE(parent.stat().st_mode) == 0o755,
+                mode = parent.lstat().st_mode
+            require(stat.S_IMODE(mode) == 0o755,
                     "artifact_ownership", "Artifact publication ancestry must be service-readable and root-writable only.")
 
 

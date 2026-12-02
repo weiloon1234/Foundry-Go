@@ -965,16 +965,16 @@ class AdmissionStore:
         from operations import root
         _fsync_directory(root(self.host))
         _fsync_directory(pending.parent)
-        if active_pins.is_dir():
+        if _mode(active_pins) is not None:
             _fsync_directory(active_pins)
         rollback_archive.scratch(self.host, entry, binding, trail=pending, dispose=True)
         self._remove_tree(pin)
-        if pin.parent.is_dir():
+        if _mode(pin.parent) is not None:
             _fsync_directory(pin.parent)
         for child in pending.iterdir():
             if child.name == rollback_archive.RECORD:
                 continue
-            if child.is_dir():
+            if stat.S_ISDIR(child.lstat().st_mode):
                 self._remove_tree(child)
             else:
                 self._unlink_record(child)
@@ -982,7 +982,7 @@ class AdmissionStore:
             self._remove_operation_records(item)
         for path in operation_records:
             require(_mode(path) is None, "admission_obstructed", "Operation record disposal is unfinished.")
-            if path.parent.is_dir():
+            if _mode(path.parent) is not None:
                 _fsync_directory(path.parent)
         _fsync_directory(pending)
         self._unlink_record(pending / rollback_archive.RECORD)

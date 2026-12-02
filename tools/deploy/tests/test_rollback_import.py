@@ -363,7 +363,7 @@ class RollbackImportTests(wiring.FeatureWiringFixture):
         before = dict(self.host.running)
         def deny_pinned(args, **kwargs):
             result = run(args, **kwargs)
-            if release.ROLLBACK_ACCESS_PROBE in args:
+            if release.ROLLBACK_ACCESS_PROBE in args and args[-1] == str(self.tree):
                 checks.append(args)
                 if len(checks) == 2:
                     result.returncode = 1

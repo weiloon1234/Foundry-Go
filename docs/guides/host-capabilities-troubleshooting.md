@@ -183,7 +183,9 @@ For an interrupted archive rollback, repeat `ACTION=rollback OPERATION=<uuid>`.
 If preparation asks for bytes again, supply the identical archive at the recorded
 version's local release directory. If the result is already durable, replay needs
 only the intact request and result. Check status after any workstation refresh
-failure. [Rollback recovery and refusals](deployment-releases.md#reviewing-and-retrying-a-rollback).
+failure. If cleanup leaves an interrupted upload, reconcile the exact reserved path
+in the warning as the login account’s sole writer, since a concurrent replacement
+can race the final removal. [Rollback recovery and refusals](deployment-releases.md#reviewing-and-retrying-a-rollback).
 
 A start that exceeds its receipt or view bound refuses with `admission_retained` or
 `service_preparation_retained` and identifies the unit and bound. A receipt or pin that matches its file name but cannot be read, or that names
@@ -207,7 +209,7 @@ quarters of its bound. An unprivileged report cannot read the private admission 
 and shows neither.
 
 Feature status and the root report also count physical version directories
-(`admission_use.releases`) and published tuple leaves (`artifact_trees`), including
+(`admission_use.releases`) and published tuple leaves (`admission_use.artifact_trees`), including
 before the first selection. A leaf shared by several releases counts once.
 `observed` and `used` are the enumerated counts. `metadata_eligible` counts objects
 passing cheap metadata filters. `unknown` includes unwitnessed orphans.
@@ -215,7 +217,7 @@ passing cheap metadata filters. `unknown` includes unwitnessed orphans.
 `oversized_count` and `oversized_declared_bytes` describe objects known to exceed
 4,096 entries or 256 MiB from their declarations. `size_incomplete` marks missing
 size evidence. Both families have `reclaimable: 0`, `detached: 0` and `bound: null`.
-The separate `server_releases` value is the configured retention window. These
+The separate `admission_use.server_releases` value is the configured retention window. These
 counts have no numeric high-water alert. The unprivileged report omits this
 inventory. Counts use bounded namespace listings and protected metadata reads.
 

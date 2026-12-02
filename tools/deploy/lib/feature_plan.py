@@ -119,7 +119,7 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                     "maintenance_changed", "Run ACTION=status to reconcile maintenance, then review rollback again.")
         runtime_config.validate_configuration_inputs(host, entry, configuration, archive=archive, checksum=checksum)
         path = operations.directory(host, operation_id) / "release-plan.json"
-        if path.exists():
+        if admission._mode(path) is not None:
             store = admission.AdmissionStore(host, profile["instance_id"])
             require(store.trail_instance(entry, operation_id, path.parent) == store.instance_id,
                     "operation_identity", "This cached review belongs to another instance.")
@@ -131,7 +131,10 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                     and digest(Path(archive)) == checksum)
             require(same and not configuration, "operation_identity", "Use a fresh operation UUID for a changed review.")
             if target is not None and saved["manifest"]["schema"] == 2:
-                release.verify_rollback_access(host, entry, release.release_path(host, entry, target), saved["manifest"])
+                manifest = saved["manifest"]
+                release.verify_rollback_access(host, entry, release.release_path(host, entry, target), manifest)
+                _, missing = retained_artifacts(host, entry, ReleaseDeclaration.parse(manifest["deployment"]), {})
+                require(not missing, "rollback_artifacts_required", "The reviewed artifact tree is no longer present.")
             return public
         lifecycle.compact_history(host, entry, {operation_id})
         lifecycle.refuse_replayed_operation(host, entry, operation_id)

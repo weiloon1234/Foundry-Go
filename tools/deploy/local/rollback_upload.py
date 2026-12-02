@@ -33,6 +33,8 @@ def main(path, reserved, action, *args):
             return 0
         if action != "cleanup" or len(args) != 1:
             return 1
+        # The 0700 directory has one writer. Receipts catch earlier replacements,
+        # but checking a name and removing it are separate filesystem operations.
         if args[0]:
             info = os.stat(name, dir_fd=directory, follow_symlinks=False)
             if not stat.S_ISREG(info.st_mode) or receipt(info) != args[0]:

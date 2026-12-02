@@ -176,7 +176,7 @@ def pending_reconciliation(host, entry, *, allow_start):
     if "deployment_selection" not in entry:
         return
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
-    if (store.durable / "configuration-hold.json").exists():
+    if admission._mode(store.durable / "configuration-hold.json") is not None:
         return
     observed = live(host, entry)
     if observed is None:

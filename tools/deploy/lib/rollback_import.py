@@ -97,11 +97,8 @@ def restore(host, registry, entry, operation, target, expected_current, archive,
     for peer in peers:
         if peer.mode is None:
             artifacts.publication_ancestors(host, base, peer.target, create=True)
-            members = peer.prepared.payload.members
-            directories = {p.as_posix() for member in members for p in Path(member.path).parents}
-            access = [(name, os.R_OK | os.X_OK) for name in directories]
-            access.extend((member.path, os.R_OK | (os.X_OK if member.kind == "application" else 0)) for member in members)
-            release.check_rollback_access(host, entry, peer.prepared.tree, access, destination_parent=peer.target.parent)
+            rollback_archive.verify_peer_access(host, entry, peer.prepared.tree, peer.prepared.payload.members,
+                                                destination_parent=peer.target.parent)
     for peer in peers:
         if peer.mode is None:
             progress[peer.reference.relative_path()] = rollback_archive._inode(peer.prepared.tree)
