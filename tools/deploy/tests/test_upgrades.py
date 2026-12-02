@@ -56,9 +56,13 @@ class UpgradeTests(unittest.TestCase):
             path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("# test bundle\n")
-        self.metadata = {"protocol": {"major": 2, "minor": 0}, "generation": 19,
-                         "minimum_host_generation": 19, "minimum_client_generation": 19,
-                         "framework_version": "v0.42.1"}
+        current = upgrades.protocol()
+        # The floor and generation come from the bundle's own authority: moving the floor edits protocol.json only.
+        self.generation = current["generation"]
+        self.floor = current["minimum_host_generation"]
+        self.metadata = {"protocol": {"major": 2, "minor": 0}, "generation": self.generation,
+                         "minimum_host_generation": self.floor, "minimum_client_generation": current["minimum_client_generation"],
+                         "framework_version": "development"}
         (self.source / "protocol.json").write_text(json.dumps(self.metadata))
         (self.source / "server/launcher.py").write_text(
             (Path(__file__).resolve().parents[1] / "server/launcher.py").read_text())
@@ -74,7 +78,6 @@ class UpgradeTests(unittest.TestCase):
     def same_generation_runtime(self):
         import services
         runtime_bytes = (Path(__file__).resolve().parents[1] / "server/runtime_v1.py").read_bytes()
-        self.metadata["generation"] = 19
         (self.source / "protocol.json").write_text(json.dumps(self.metadata))
         (self.source / "server/runtime_v1.py").write_bytes(runtime_bytes)
         self.host.registry["tools"] = upgrades._active_record(self.source, upgrades.tool_bundle(self.source)[2], None)
@@ -116,7 +119,6 @@ class UpgradeTests(unittest.TestCase):
     def test_same_generation_updates_advance_boot_before_selection(self):
         import feature_network
         import services
-        self.metadata["generation"] = 19
         (self.source / "protocol.json").write_text(json.dumps(self.metadata))
         self.host.registry["tools"] = upgrades._active_record(self.source, upgrades.tool_bundle(self.source)[2], None)
         self.install()
@@ -125,9 +127,9 @@ class UpgradeTests(unittest.TestCase):
             self.host.owned_write(self.host.paths.p(name), content)
         self.host.owned_write(self.host.paths.p(services.RUNTIME_ENTRY), (self.source / "server/runtime_v1.py").read_bytes())
         select = upgrades._select
-        for revision, generation in enumerate((19, 19, 19)):
-            with self.subTest(generation=generation, revision=revision):
-                (self.source / "protocol.json").write_text(json.dumps({**self.metadata, "generation": generation,
+        for revision in range(3):
+            with self.subTest(revision=revision):
+                (self.source / "protocol.json").write_text(json.dumps({**self.metadata,
                     "framework_version": f"integration-{revision}"}))
                 target = upgrades.tool_bundle(self.source)[2]
                 plan = upgrades.plan_upgrade(self.host, self.source)
@@ -213,7 +215,7 @@ class UpgradeTests(unittest.TestCase):
     def test_check_client_accepts_registered_and_unregistered_feature_topologies(self):
         from test_host_capabilities import declaration
         from topology import validate_topology
-        self.host.registry["tools"]["generation"] = 19
+        self.host.registry["tools"]["generation"] = self.generation
         for templates, public_listeners in ((False, False), (True, False), (False, True), (True, True)):
             raw = declaration()
             if templates:
@@ -223,7 +225,7 @@ class UpgradeTests(unittest.TestCase):
                 raw["roles"][0]["bindings"] = {
                     "public": {"public_listener": {"role": "relay", "listener": "ingress"}}}
             for topology in (raw, validate_topology(raw)):
-                request = {"protocol": self.metadata["protocol"], "client": {"generation": 19},
+                request = {"protocol": self.metadata["protocol"], "client": {"generation": self.generation},
                            "topology": topology}
                 for action in ("bootstrap-plan", "release-plan", "activate"):
                     with self.subTest(templates=templates, public_listeners=public_listeners,
@@ -239,8 +241,8 @@ class UpgradeTests(unittest.TestCase):
         topology = validate_topology(raw)
         for action in ("bootstrap-plan", "release-plan", "activate"):
             for host_generation, client_generation, digest, code in (
-                    (19, 19, "0" * 64, "invalid_topology"),
-                    (19, 18, topology["sha256"], "client_too_old")):
+                    (self.generation, self.generation, "0" * 64, "invalid_topology"),
+                    (self.generation, self.floor - 1, topology["sha256"], "client_too_old")):
                 self.host.registry["tools"]["generation"] = host_generation
                 request = {"protocol": self.metadata["protocol"], "client": {"generation": client_generation},
                            "topology": {**topology, "sha256": digest}}
@@ -249,20 +251,19 @@ class UpgradeTests(unittest.TestCase):
                         upgrades.check_client(self.host, request, action)
                     self.assertEqual(caught.exception.code, code)
 
-    def test_new_selections_use_protocol_floor_and_preserve_higher_stored_values(self):
-        for stored in (0, *range(12, 21)):
-            entry = {"deployment_selection": {"minimum_generation": stored}} if stored else {}
-            for archived in (0, 13, 18, 19, 20):
-                with self.subTest(stored=stored, archived=archived):
-                    self.assertEqual(max(19, stored, archived), upgrades.check_selection_generation(
-                        {"tools": {"generation": 20}}, entry, archived_minimum=archived))
-                    if max(stored, archived) > 19:
-                        with self.assertRaises(DeployError) as caught:
-                            upgrades.check_selection_generation({"tools": {"generation": 19}}, entry,
-                                                                archived_minimum=archived)
-                        self.assertEqual("host_upgrade_required", caught.exception.code)
+    def test_new_selections_carry_the_protocol_client_floor(self):
+        self.assertEqual(json.loads((Path(__file__).resolve().parents[1] / "protocol.json").read_text())["minimum_client_generation"],
+                         upgrades.selection_minimum_generation())
 
-    def test_boot_writer_checks_stored_floor_against_selected_bundle(self):
+    def test_recovery_archive_written_by_newer_tools_than_the_host_is_refused(self):
+        for archived in (0, 13, self.floor - 1, self.floor, self.generation):
+            with self.subTest(archived=archived):
+                upgrades.check_archived_generation({"tools": {"generation": self.generation}}, archived)
+        with self.assertRaises(DeployError) as caught:
+            upgrades.check_archived_generation({"tools": {"generation": self.generation}}, self.generation + 1)
+        self.assertEqual("host_upgrade_required", caught.exception.code)
+
+    def test_boot_writer_and_clients_ignore_the_stored_instance_minimum(self):
         import feature_network
         from test_host_capabilities import declaration, selection
         from topology import validate_topology
@@ -270,16 +271,13 @@ class UpgradeTests(unittest.TestCase):
         current = self.host.registry["tools"]
         for name, content in feature_network.boot_files(self.source, current["bundle_sha256"]).items():
             self.host.owned_write(self.host.paths.p(name), content)
-        for minimum in (13, 18, 19, 20):
+        for minimum in (13, self.floor - 1, self.floor, self.generation):
             self.host.registry["instances"] = {"feature": {"topology": validate_topology(declaration()),
                 "deployment_selection": {**selection(), "minimum_generation": minimum}}}
             with self.subTest(minimum=minimum):
-                if minimum <= 19:
-                    feature_network.check_registry_writer(self.host, self.host.registry)
-                else:
-                    with self.assertRaises(DeployError) as caught:
-                        feature_network.check_registry_writer(self.host, self.host.registry)
-                    self.assertEqual("boot_coordinator_upgrade_required", caught.exception.code)
+                feature_network.check_registry_writer(self.host, self.host.registry)
+                upgrades.check_client(self.host, {"protocol": self.metadata["protocol"],
+                                                  "client": {"generation": self.generation}}, "status")
 
     def test_fresh_install_is_immutable_and_unchanged_retry_keeps_revision(self):
         self.assertEqual("succeeded", self.install()["outcome"])
@@ -372,7 +370,7 @@ class UpgradeTests(unittest.TestCase):
         with patch.object(upgrades, "_select", side_effect=OSError("injected interruption")):
             with self.assertRaises(OSError):
                 upgrades.apply_upgrade(self.host, self.source, plan["plan_token"], operation)
-        request = {"protocol": self.metadata["protocol"], "client": {"generation": 19}}
+        request = {"protocol": self.metadata["protocol"], "client": {"generation": self.generation}}
         with self.assertRaises(DeployError) as caught:
             upgrades.check_client(self.host, request, "activate")
         self.assertEqual("tools_upgrade_pending", caught.exception.code)
@@ -491,18 +489,22 @@ class UpgradeTests(unittest.TestCase):
 
     def test_newer_client_refuses_host_but_allows_hello(self):
         self.install()
-        for generation, code in [(20, "host_upgrade_required"), (18, "client_too_old")]:
+        for generation, code in [(self.generation + 1, "host_upgrade_required"), (self.floor - 1, "client_too_old")]:
             request = {"protocol": {"major": 2, "minor": 0}, "client": {"generation": generation}}
             with self.assertRaises(DeployError) as caught:
                 upgrades.check_client(self.host, request, "activate")
             self.assertEqual(code, caught.exception.code)
             upgrades.check_client(self.host, request, "hello")
-        self.assertEqual({"minimum": 19, "maximum": 19}, upgrades.hello(self.host)["client_generation"])
+        self.assertEqual({"minimum": self.floor, "maximum": self.generation}, upgrades.hello(self.host)["client_generation"])
+
+    def test_hello_reports_only_what_an_unsupported_client_needs_to_refuse(self):
+        self.install()
+        self.assertEqual({"host_id", "tools", "protocol", "client_generation"}, set(upgrades.hello(self.host)))
 
     def test_reads_reject_below_floor_clients_and_incompatible_protocol_major(self):
         self.install()
         for action in ("status", "tools-plan"):
-            for generation, major in ((18, 2), (20, 3)):
+            for generation, major in ((self.floor - 1, 2), (self.generation, 3)):
                 request = {"protocol": {"major": major, "minor": 0}, "client": {"generation": generation}}
                 with self.subTest(action=action, generation=generation, major=major), self.assertRaises(DeployError) as caught:
                     upgrades.check_client(self.host, request, action)
@@ -512,23 +514,23 @@ class UpgradeTests(unittest.TestCase):
         self.install()
         for action in upgrades.READ_ACTIONS - {"hello"}:
             for minor in (0, 1):
-                request = {"protocol": {"major": 2, "minor": minor}, "client": {"generation": 20}}
+                request = {"protocol": {"major": 2, "minor": minor}, "client": {"generation": self.generation}}
                 with self.subTest(action=action, minor=minor):
                     upgrades.check_client(self.host, request, action)
 
     def test_mutations_still_reject_higher_protocol_minor(self):
         self.install()
-        request = {"protocol": {"major": 2, "minor": 1}, "client": {"generation": 19}}
+        request = {"protocol": {"major": 2, "minor": 1}, "client": {"generation": self.generation}}
         with self.assertRaises(DeployError) as caught:
             upgrades.check_client(self.host, request, "activate")
         self.assertEqual("client_too_old", caught.exception.code)
 
     def test_installed_bundle_cannot_lower_the_running_tools_client_floor(self):
-        self.metadata.update(minimum_host_generation=18, minimum_client_generation=18)
+        self.metadata.update(minimum_host_generation=self.floor - 1, minimum_client_generation=self.floor - 1)
         (self.source / "protocol.json").write_text(json.dumps(self.metadata))
         self.host.registry["tools"] = upgrades._active_record(self.source, upgrades.tool_bundle(self.source)[2], None)
         self.install()
-        request = {"protocol": self.metadata["protocol"], "client": {"generation": 18}}
+        request = {"protocol": self.metadata["protocol"], "client": {"generation": self.floor - 1}}
         for action in (upgrades.READ_ACTIONS - {"hello"}) | {"activate", "tools-apply", "upgrade-resume"}:
             with self.subTest(action=action), self.assertRaises(DeployError) as caught:
                 upgrades.check_client(self.host, request, action)
@@ -537,45 +539,43 @@ class UpgradeTests(unittest.TestCase):
     def test_supported_reads_remain_available_during_pending_mutations(self):
         self.install()
         self.host.registry["tools"]["upgrade_operation"] = str(uuid.uuid4())
-        request = {"protocol": self.metadata["protocol"], "client": {"generation": 19}}
+        request = {"protocol": self.metadata["protocol"], "client": {"generation": self.generation}}
         with patch("capacity.require_idle", side_effect=AssertionError("mutation guard")):
             for action in upgrades.READ_ACTIONS:
                 with self.subTest(action=action):
                     upgrades.check_client(self.host, request, action)
 
-    def test_generation_nineteen_upgrades_to_current(self):
-        self.assert_upgrade_to_current()
-
-    def assert_upgrade_to_current(self):
+    def test_same_generation_bundle_with_a_different_digest_upgrades_to_the_candidate(self):
         actual = Path(__file__).resolve().parents[1]
         metadata = upgrades.protocol(actual)
-        self.assertEqual(metadata["generation"], 20)
-        self.assertEqual(19, metadata["minimum_host_generation"])
-        self.assertEqual(19, metadata["minimum_client_generation"])
+        self.assertEqual(metadata["generation"], self.generation)
+        self.assertLessEqual(metadata["minimum_host_generation"], metadata["generation"])
         _, files, _ = upgrades.tool_bundle(actual)
         self.assertIn(actual / "lib/maintenance.py", files)
         self.assertIn(actual / "lib/uploads.py", files)
         self.assertIn(actual / "server/templates/nginx-upload.conf", files)
         self.install()
-        self.metadata['generation'] = metadata['generation']
-        (self.source / 'protocol.json').write_text(json.dumps(self.metadata))
         (self.source / "lib/maintenance.py").write_text("# current module\n")
+        candidate = upgrades.tool_bundle(self.source)[2]
+        self.assertNotEqual(self.digest, candidate)
         plan = upgrades.plan_upgrade(self.host, self.source)
+        self.assertEqual(self.digest, plan["upgrade"]["from_digest"])
+        self.assertEqual(self.generation, plan["upgrade"]["generation"])
+        self.assertIn(self.digest, plan["prune_bundles"])
         result = upgrades.apply_upgrade(self.host, self.source, plan["plan_token"], str(uuid.uuid4()))
         self.assertEqual("succeeded", result["outcome"])
-        self.assertEqual(metadata["generation"], self.host.read_registry()["tools"]["generation"])
-        self.assertEqual({"minimum": 19, "maximum": metadata["generation"]}, upgrades.hello(self.host)["client_generation"])
-        for old_generation in (18,):
-            self.metadata["generation"] = old_generation
-            (self.source / "protocol.json").write_text(json.dumps({**self.metadata, "minimum_host_generation": 18,
-                "minimum_client_generation": 18}))
-            with self.assertRaises(DeployError) as caught:
-                upgrades.plan_upgrade(self.host, self.source)
-            self.assertEqual(caught.exception.code, "tools_upgrade_floor")
-
+        self.assertEqual(plan["prune_bundles"], result["removed_bundles"])
+        self.assertEqual(plan["prune_upgrade_journals"], result["removed_upgrade_journals"])
+        registered = self.host.read_registry()["tools"]
+        self.assertEqual((self.generation, candidate), (registered["generation"], registered["bundle_sha256"]))
+        self.assertIsNone(registered["upgrade_operation"])
+        self.assertEqual(self.host.paths.tools / "tools" / candidate, (self.host.paths.tools / "current").resolve())
+        self.assertEqual({"minimum": self.floor, "maximum": self.generation}, upgrades.hello(self.host)["client_generation"])
+        self.assertEqual("unchanged", upgrades.apply_upgrade(self.host, self.source, plan["plan_token"],
+                                                             result["operation_id"])["outcome"])
 
     def test_supported_bundle_requires_upload_files(self):
-        (self.source / "protocol.json").write_text(json.dumps({**self.metadata, "generation": 19}))
+        (self.source / "protocol.json").write_text(json.dumps(self.metadata))
         for name in ("lib/uploads.py", "server/templates/nginx-upload.conf"):
             with self.subTest(name=name):
                 path = self.source / name
@@ -590,14 +590,14 @@ class UpgradeTests(unittest.TestCase):
 
     def test_below_floor_refuses_planning_and_installation_before_writes(self):
         self.install()
-        self.host.registry['tools']['generation'] = 18
+        self.host.registry['tools']['generation'] = self.floor - 1
         before = self.host.read_registry()
         for action in (lambda: upgrades.plan_upgrade(self.host, self.source),
                        lambda: self.install(allow_upgrade=True)):
             with self.assertRaises(DeployError) as caught:
                 action()
             self.assertEqual('tools_upgrade_floor', caught.exception.code)
-            self.assertIn('must already run generation 19 tools', caught.exception.detail)
+            self.assertIn(f'must already run generation {self.floor} tools', caught.exception.detail)
             self.assertEqual(before, self.host.read_registry())
 
     def test_candidate_python_inventory_contains_only_runtime_and_shipped_rehearsal_modules(self):
@@ -609,24 +609,22 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(expected, {path.relative_to(source).as_posix() for path in files if path.suffix == '.py'})
 
     def test_supported_bundles_require_the_complete_inventory(self):
-        for generation in (19, 20):
-            with self.subTest(generation=generation):
-                (self.source / "protocol.json").write_text(json.dumps({**self.metadata, "generation": generation}))
-                _, files, _ = upgrades.tool_bundle(self.source)
-                self.assertEqual({p.relative_to(self.source).as_posix() for p in files}, upgrades.REQUIRED_FILES)
-                for name in upgrades.REQUIRED_FILES - {"protocol.json"}:
-                    path = self.source / name
-                    data = path.read_bytes()
-                    path.unlink()
-                    try:
-                        with self.assertRaises(DeployError) as error:
-                            upgrades.tool_bundle(self.source)
-                        self.assertEqual(error.exception.code, "tools_incomplete")
-                    finally:
-                        path.write_bytes(data)
+        (self.source / "protocol.json").write_text(json.dumps(self.metadata))
+        _, files, _ = upgrades.tool_bundle(self.source)
+        self.assertEqual({p.relative_to(self.source).as_posix() for p in files}, upgrades.REQUIRED_FILES)
+        for name in upgrades.REQUIRED_FILES - {"protocol.json"}:
+            path = self.source / name
+            data = path.read_bytes()
+            path.unlink()
+            try:
+                with self.assertRaises(DeployError) as error:
+                    upgrades.tool_bundle(self.source)
+                self.assertEqual(error.exception.code, "tools_incomplete")
+            finally:
+                path.write_bytes(data)
 
     def test_below_floor_bundle_is_rejected(self):
-        for generation in range(1, 19):
+        for generation in range(1, self.floor):
             (self.source / "protocol.json").write_text(json.dumps({**self.metadata, "generation": generation,
                 "minimum_host_generation": 1, "minimum_client_generation": 1}))
             with self.assertRaises(DeployError) as caught:
@@ -1092,13 +1090,13 @@ class UpgradeTests(unittest.TestCase):
                             child.unlink()
                         path.rmdir()
 
-    def test_generation_eighteen_candidate_is_rejected_before_history_reads(self):
+    def test_below_floor_candidate_is_rejected_before_history_reads(self):
         self.install()
         baseline = self.root / 'baseline'
         import shutil
         shutil.copytree(self.source, baseline)
-        (baseline / 'protocol.json').write_text(json.dumps({**self.metadata, 'generation': 18,
-            'minimum_host_generation': 18, 'minimum_client_generation': 18}))
+        (baseline / 'protocol.json').write_text(json.dumps({**self.metadata, 'generation': self.floor - 1,
+            'minimum_host_generation': self.floor - 1, 'minimum_client_generation': self.floor - 1}))
         before = self.host.read_registry()
         with patch.object(upgrades, '_retired_bundles', side_effect=AssertionError('history read')), \
                 patch.object(upgrades, '_upgrade_journals', side_effect=AssertionError('history read')):
@@ -1109,7 +1107,7 @@ class UpgradeTests(unittest.TestCase):
                 self.assertEqual('tools_upgrade_floor', caught.exception.code)
         self.assertEqual(before, self.host.read_registry())
 
-    def test_upgrade_preserves_old_registration_and_reloads_units_for_current_clients(self):
+    def test_upgrade_preserves_bootstrap_registration_and_reloads_units_for_current_clients(self):
         import provision
         from test_contracts import fixture
         self.install()
@@ -1118,8 +1116,6 @@ class UpgradeTests(unittest.TestCase):
         entry['provisioning']['state'] = 'ready'
         self.host.registry['instances'][profile['instance_id']] = entry
         (self.source / 'lib/new_module.py').write_text('# candidate change\n')
-        self.metadata["generation"] = 20
-        (self.source / "protocol.json").write_text(json.dumps(self.metadata))
         plan = upgrades.plan_upgrade(self.host, self.source)
         original_run = self.host.run
         def command(args, **kwargs):
@@ -1135,10 +1131,9 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.host.paths.tools / 'tools' / result['bundle_sha256'], reinstall.call_args.args[3])
         self.assertIn(['systemctl', 'daemon-reload'], [call.args[0] for call in run.call_args_list])
         self.assertEqual(3, self.host.read_registry()['instances'][profile['instance_id']]['client_generation'])
-        for generation in (19, 20):
-            upgrades.check_client(self.host, {"protocol": self.metadata["protocol"], "client": {"generation": generation}}, "activate")
+        upgrades.check_client(self.host, {"protocol": self.metadata["protocol"], "client": {"generation": self.generation}}, "activate")
         with self.assertRaises(DeployError) as caught:
-            upgrades.check_client(self.host, {"protocol": self.metadata["protocol"], "client": {"generation": 18}}, "activate")
+            upgrades.check_client(self.host, {"protocol": self.metadata["protocol"], "client": {"generation": self.floor - 1}}, "activate")
         self.assertEqual(caught.exception.code, "client_too_old")
 
 

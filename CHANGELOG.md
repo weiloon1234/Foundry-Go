@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Deploy tools: the floor for hosts and clients is generation 20 (the generation stays 20).
+  A host below generation 20 is recreated and recovered from its backups; a client below generation 20
+  pins a current framework release. The per-instance minimum-generation checks are removed (the
+  stored `minimum_generation` field is kept, a new selection stores the protocol client floor, and only recovery compares the stored value, refusing an archive above the host tools generation with `host_upgrade_required`), and
+  so is the `Minimum deploy-tool generation` line of `ACTION=validate` together with the
+  `minimum_generation` fields of its JSON result. The `hello` response no longer carries
+  `supported_protocols`, `archive_schema`, `inspection_schema` or `capabilities`. The container
+  acceptance upgrade phase starts from the oldest published release at the floor (v0.56.0).
+
 ## v0.61.0 — 2026-12-02
 
 - Breaking: the built-in validation message `validation.after_or_equal_now` is removed. The rule

@@ -1,7 +1,7 @@
 # Host capabilities
 
 Foundry-Go deploys an application and custom services, single-instance or in numbered
-copies. Hosts and clients run generation 19 or later. The framework
+copies. Hosts and clients run generation 20 or later. The framework
 installs declared distribution packages, verifies
 pinned artifacts, prepares service-local configuration and bundle views, and
 starts roles through admission in readiness order. Applications receive typed
@@ -11,12 +11,12 @@ boot admission, reports, logs and whole-instance stop are integrated.
 
 This guide describes topology schema 2 and profile schema 3. Topology schema 1
 remains supported for ordinary applications. Current tools are generation 20;
-hosts and deploy clients must both be generation 19 or later. Systemd enablement
+hosts and deploy clients must both be generation 20 or later. Systemd enablement
 is authoritative. The application declarations and binding API are compatible.
-Every feature in this guide is available from generation 19 on, including outbound PROXY
-protocol, managed Cloudflare DNS, numbered copies, copy-scoped secrets, and config
-trees. Stored instance generation floors remain readable. Selections carry
-forward the higher of the stored floor and the protocol client floor.
+Every feature in this guide is available to hosts and clients at the floor, including
+outbound PROXY protocol, managed Cloudflare DNS, numbered copies, copy-scoped secrets,
+and config trees. A deployment selection stores the protocol client floor as its
+`minimum_generation`; only recovery compares that stored value with a generation: it refuses, with `host_upgrade_required`, an archive whose stored value is above the host tools generation.
 Tools upgrades advance and verify the boot coordinator before publishing any of
 these registry or profile shapes. A stale pin refuses application-state writes.
 See the [deployment guide](deployment.md) for SSH setup, credentials, project
@@ -247,8 +247,8 @@ reconciliation. A known published revision whose startup fails is `failed_applie
 After independent cleanup proves closure, a corrective revision can proceed;
 ordinary starts remain held meanwhile. Unknown publication or cleanup outcomes
 still require reconciliation. Rollback to legacy uses its schema-1 runtime
-descriptor and current credentials while retaining sticky feature admission and
-capable-client requirements. Service secrets remain private for later roll-forward.
+descriptor and current credentials while retaining sticky feature admission.
+Service secrets remain private for later roll-forward.
 
 Current tools keep feature workload units enabled after startup and read systemd
 enablement for committed admission, restart selection, and reporting. Systemd
@@ -886,7 +886,7 @@ Release review includes every member's declaration and source digest. Rollback
 prepares the target release's tree. Backup retains the selected release and private
 secret snapshots; recovery renders a fresh tree. Runtime edits and local seed state
 remain outside backup coverage. Config trees and single-file declarations share
-the generation-19 host and client floor.
+the protocol host and client floor.
 
 Placeholders have these forms:
 
@@ -1153,8 +1153,7 @@ Every tools upgrade also advances an installed network-boot coordinator to the
 candidate bundle. Its pin change is recorded in the upgrade journal, atomically
 published, reloaded and checked against systemd's loaded command before tools
 selection. Resume repeats the reload and verification even if the file already
-has the new pin. Application registry writes refuse a stale coordinator or a
-stored instance floor above its parser generation. Tools-upgrade intent writes may
+has the new pin. Application registry writes refuse a stale coordinator. Tools-upgrade intent writes may
 precede the advance only while application state remains unchanged.
 
 A count of zero means unplaced. Wrappers are unsupported.
@@ -1351,7 +1350,7 @@ role descriptor. Neither loader downloads artifacts nor replaces host verificati
 
 Use the application's pinned framework tool and the thin Make targets from the
 [deployment invocation guide](deployment.md#recipe-deploy). Feature topology
-requires a generation-19 or later host and client, including for config trees.
+requires a host and client at the protocol floor, including for config trees.
 Use a Foundry-Go pin containing the required tool generation and the host's
 existing profile to review and apply the forward-only tool upgrade. A fresh host
 gets the pinned tools during bootstrap.
@@ -1968,7 +1967,7 @@ the current checkout on a native arm64 Docker engine.
 Some daemons accept a control port without accepting a listen address; obs-websocket
 is one example. Declare `"network": {"confinement": "loopback"}` on the role and
 `"wildcard": true` on each such private TCP listener. These declarations are
-available with generation-19 or later clients and hosts.
+available with clients and hosts at the protocol floor.
 
 The following complete role is a small worked example of the same binding behavior.
 Add it alongside the required built-in `http` role in topology schema 2, and add

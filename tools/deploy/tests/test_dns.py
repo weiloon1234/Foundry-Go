@@ -807,7 +807,7 @@ class DNSLifecycleTests(FeatureWiringFixture):
         self.profile = result["profile_update"]
         self.assertFalse(self.provider.records)
         _, entry = self.host.require_identity(self.project, self.profile)
-        self.assertEqual(feature_lifecycle.load(self.host, entry)[1].minimum_generation, 19)
+        self.assertEqual(feature_lifecycle.load(self.host, entry)[1].minimum_generation, upgrades.selection_minimum_generation())
         self.assertEqual({item["public_admission"] for item in dns.load(self.host, entry)["operations"].values()}, {"committed"})
 
     def test_provider_drift_refuses_before_closure(self):

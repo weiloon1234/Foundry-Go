@@ -2,7 +2,7 @@
 
 Backup and recovery use the existing typed deployment records. Integration now
 provides the three callbacks in `feature_lifecycle`, backed by `feature_recovery`,
-with generation-19 hosts and clients. The runner hooks
+with hosts and clients at the protocol floor. The runner hooks
 below are installed. Native tests cover archived configuration,
 coverage, plan binding and orchestration with simulated lifecycle callbacks;
 they do not establish real-host recovery or network isolation.

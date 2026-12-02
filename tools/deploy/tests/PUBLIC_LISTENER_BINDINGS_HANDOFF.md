@@ -1,8 +1,7 @@
 # v0.33.0 public listener bindings: lane T merge handoff
 
-Public listener bindings and secret templates are available with generation-19
-hosts and clients. New selections carry forward the higher of the stored floor
-and the protocol client floor. The acceptance scenario includes both features.
+Public listener bindings and secret templates are available with hosts and clients
+at the protocol floor. New selections store the protocol client floor. The acceptance scenario includes both features.
 
 The existing `FEATURE_CAPABILITIES` set is validated as an exact historical set by
 `DeploymentSelection.parse`. Do not append a capability to that set without a

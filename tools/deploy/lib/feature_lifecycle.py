@@ -540,8 +540,7 @@ def named_selection(host, entry, inventory, selection, action, request):
 def transition(host, registry, entry, inventory, state, attempt, *, stop_only=False,
                names=None, configuration=None, launch=None, review=None, maintenance_request=None):
     import release
-    from upgrades import check_selection_generation
-    minimum_generation = check_selection_generation(registry, entry)
+    from upgrades import selection_minimum_generation
     store = admission.AdmissionStore(host, inventory.profile.instance_id)
     old = entry.get("deployment_selection", {}).get("selected_resolution_id", inventory.resolution.id)
     previous = load(host, entry)[2] if "deployment_selection" in entry else inventory
@@ -594,7 +593,7 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
     # Every start bound is checked before the first state write and stop: a refusal later would leave the site down.
     store.require_start_capacity(inventory, set() if stop_only else running & names)
     host.save_state(entry, state)
-    selected = DeploymentSelection(inventory.profile.instance_id, minimum_generation, tuple(sorted(FEATURE_CAPABILITIES)),
+    selected = DeploymentSelection(inventory.profile.instance_id, selection_minimum_generation(), tuple(sorted(FEATURE_CAPABILITIES)),
                  inventory.resolution.id, None if old == inventory.resolution.id else old,
                  AdmissionRecord(inventory.profile.instance_id, inventory.resolution.id, inventory.resolution.deployment_sha256,
                                  inventory.resolution.private_revision, attempt["operation_id"], AdmissionDisposition.PENDING),

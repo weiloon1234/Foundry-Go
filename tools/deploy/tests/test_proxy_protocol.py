@@ -142,7 +142,7 @@ class ProxyProtocolDeliveryTests(wiring.FeatureWiringFixture):
         self.build_archive(public=True, proxy_protocol=True, independent=True, maintenance="continue",
                            version="20261115T020000Z-abcdef19")
         before = self.host.read_registry()
-        with patch.dict(self.envelope, client={**self.envelope["client"], "generation": 17}), \
+        with patch.dict(self.envelope, client={**self.envelope["client"], "generation": upgrades.protocol()["minimum_client_generation"] - 1}), \
                 self.assertRaises(c.DeployError) as caught:
             self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
                          operation_id=str(uuid.uuid4()))
@@ -150,12 +150,10 @@ class ProxyProtocolDeliveryTests(wiring.FeatureWiringFixture):
         self.assertEqual(self.host.read_registry(), before)
         self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
         registry, entry = self.host.require_identity(self.project, self.profile)
-        self.assertEqual(entry["deployment_selection"]["minimum_generation"], 19)
+        self.assertEqual(entry["deployment_selection"]["minimum_generation"], upgrades.selection_minimum_generation())
         wiring.FeatureWiringTests.rollback_target(self, old_version)
         _, entry = self.host.require_identity(self.project, self.profile)
-        self.assertEqual(entry["deployment_selection"]["minimum_generation"], 19)
-        with self.assertRaisesRegex(c.DeployError, "generation 19"):
-            upgrades.check_instance_capabilities(entry, 17)
+        self.assertEqual(entry["deployment_selection"]["minimum_generation"], upgrades.selection_minimum_generation())
 
 
 if __name__ == "__main__":
