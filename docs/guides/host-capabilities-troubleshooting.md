@@ -112,8 +112,11 @@ The admission of the next start of the same unit removes the receipt, pin and vi
 every earlier start whose executor is proven gone, so a healthy host keeps at most two
 receipts per unit however many times the unit restarts. A view stays only while the
 `current` link of the resolution the start runs under selects it, so a unit holds at most
-two receipts, pins and views, however many deploys change its resolution. A host boot
-empties `/run` and starts every count at zero.
+two receipts, pins and views, however many deploys change its resolution. The same
+admission removes the `/run/foundry/services/<instance>/<resolution>/<unit>/` base of every older
+resolution that is not the start's own, not the selected one, not an origin of the unit in
+the retained records of the selected or previous resolution, and that no kept receipt, pin or
+view names; at most 64 bases per start. A host boot empties `/run` and starts every count at zero.
 
 The bounds are 64 receipts per unit, 32 views per unit and resolution, and 128
 validation permits per instance. Validation permits of finished operations are removed
