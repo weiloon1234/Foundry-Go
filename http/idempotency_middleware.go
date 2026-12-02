@@ -4,6 +4,7 @@ import (
 	stdhttp "net/http"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/routecontract"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -15,8 +16,14 @@ import (
 // wrappers outside Foundry's assembly remain their caller's responsibility.
 func (m Middleware) PreservesIdempotentResponses() Middleware { m.idempotent = true; return m }
 func defineReplayMiddleware(id MiddlewareID, construct func(stdhttp.Handler) (stdhttp.Handler, error)) Middleware {
-	return DefineMiddleware(id, construct).PreservesIdempotentResponses()
+	return auditedMiddleware(id, construct).PreservesIdempotentResponses()
 }
+
+// A route or global chain can choose its ordinary request path once at assembly.
+func presentationAwareMiddleware(id MiddlewareID, construct func(stdhttp.Handler, bool) (stdhttp.Handler, error)) Middleware {
+	return routecontract.Audited(Middleware{id: id, construct: construct}).PreservesIdempotentResponses()
+}
+
 func validateIdempotentMiddlewares(items []Middleware) error {
 	for _, item := range items {
 		if !item.idempotent {

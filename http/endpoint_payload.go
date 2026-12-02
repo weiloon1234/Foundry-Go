@@ -132,12 +132,13 @@ type Response[R any] struct {
 	validateEvents func() error
 	prepareEvents  func(R, contract.JSONLimits) (func(stdhttp.ResponseWriter, *stdhttp.Request) error, error)
 	// refreshCookie is set by TokenCookieResponse (sets) or ClearRefreshCookie
-	// (clears); setRefreshCookie formats the cookie for a prepared result.
+	// (clears). A strict response rechecks expiry when it publishes the cookie.
 	refreshCookie       *RefreshCookie
 	refreshCookieSets   bool
 	refreshCookieClears bool
 	refreshCookieErr    error
-	setRefreshCookie    func(context.Context, R) (string, error)
+	refreshDelivery     func(R) (refreshCookieDelivery, error)
+	stageRefresh        bool
 }
 
 // JSONResponse declares a success status with a schema-checked JSON payload.

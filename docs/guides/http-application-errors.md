@@ -3,8 +3,170 @@
 <a id="agent-entry"></a>
 ## Agent entry
 
+- Configure: [Scope error presentation](#recipe-strict-error-policy)
 - Declare: [Public structured failures](#recipe-error-details)
 - Handle: [Client error narrowing](#recipe-client-narrowing)
+
+## Declare a scope error DTO
+
+Declare one exported field of type `http.ErrorCode` with an explicit JSON name.
+The generator emits the ordinary JSON descriptor and a typed error-shape helper.
+The helper keeps the concrete DTO type when passed to `http.DefineErrorPolicy`.
+The field name becomes the property clients receive.
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/error_shapes.go#strict-error-dtos -->
+
+```go
+//foundry:dto http=error
+type ServiceFailure struct {
+	Code foundryhttp.ErrorCode `json:"code"`
+}
+
+//foundry:dto http=error
+type QueueFailure struct {
+	Reason foundryhttp.ErrorCode `json:"reason"`
+}
+```
+
+<a id="recipe-strict-error-policy"></a>
+## Apply an error policy to a scope
+
+A scope can specify the complete JSON failure body for its typed operations.
+Declare each source once in `MapFailures(target, firstSource, ...)`. Map all 17
+built-in HTTP codes and the five idempotency codes, even if this scope currently
+has no idempotent endpoint. Use `IdempotencySource` for a canonical idempotency
+code on either side of a mapping. The target may also be a built-in HTTP code or
+a plain application declaration. Built-in and idempotency spellings are reserved.
+
+The service policy below uses the same wire code for quota denial, internal
+failure and service unavailability. In each case the client receives exactly
+`{"code":"temporarily_unavailable"}`, without a trailing newline. The HTTP
+statuses remain 429, 500 and 503 respectively. The original failure
+continues to determine diagnostics, challenges and retry headers.
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/work_requests.go#strict-service-policy -->
+```go
+var notAuthorized = foundryhttp.DefineError("not_authorized", 403, "Not authorized.")
+var approvalDenied = foundryhttp.DefineError("approval_denied", 403, "An external reviewer owns this approval.")
+var alreadyApproved = foundryhttp.DefineError("already_approved", 409, "Reservation already approved.")
+var purposeMismatch = foundryhttp.DefineError("purpose_mismatch", 409, "The work belongs to a different purpose.")
+var unknownReservation = foundryhttp.DefineError("reservation_unknown", 409, "Unknown reservation.")
+var reservationConflict = foundryhttp.DefineError("reservation_conflict", 409, "Reservation conflict.")
+var approvalRequired = foundryhttp.DefineError("approval_required", 409, "Approval required.")
+var temporarilyUnavailable = foundryhttp.DefineError("temporarily_unavailable", 429, "Temporarily unavailable.")
+var requestTooLarge = foundryhttp.DefineError("too_large", 413, "Request too large.")
+var unsupportedContent = foundryhttp.DefineError("content_type", 415, "Unsupported content type.")
+
+func workServiceScope(parent foundryhttp.Scope) foundryhttp.Scope {
+	id := foundryhttp.IdempotencySource
+	return foundryhttp.DefineScope("/service", "service").Within(parent).WithNoStore().WithErrorPolicy(
+		foundryhttp.DefineErrorPolicy(ServiceFailureErrorShape(),
+			foundryhttp.MapFailures(invalidInput, foundryhttp.BadRequest, foundryhttp.ValidationFailed, id(idem.BadKey)),
+			foundryhttp.MapFailures(requestTooLarge, foundryhttp.PayloadTooLarge),
+			foundryhttp.MapFailures(unsupportedContent, foundryhttp.UnsupportedMediaType),
+			foundryhttp.MapFailures(temporarilyUnavailable, foundryhttp.RateLimited, foundryhttp.InternalError, foundryhttp.Unavailable,
+				id(idem.Capacity), id(idem.Unavailable)),
+			foundryhttp.MapFailures(notAuthorized, foundryhttp.Unauthenticated, foundryhttp.Forbidden, foundryhttp.MFARequired),
+			foundryhttp.MapFailures(invalidInput, foundryhttp.NotFound, foundryhttp.MethodNotAllowed, foundryhttp.NotAcceptable,
+				foundryhttp.RequestTimeout, foundryhttp.PreconditionFailed, foundryhttp.RangeNotSatisfiable),
+			foundryhttp.MapFailures(reservationConflict, foundryhttp.Conflict, id(idem.Mismatch), id(idem.InProgress)),
+		))
+}
+```
+
+Declare each directly returnable application failure with `Errors(...)` on the
+endpoint that admits it. Returning that declaration preserves its status and
+code. Framework input validation keeps status 422 even when it maps to
+`invalid_request` alongside malformed-input 400. Returning a mapping-only target,
+an undeclared application error, or the same code with different metadata produces the mapped internal 500. This also
+applies to errors returned by an early locale or rate-key callback. A returned
+declaration may retain a private cause. For instance, an admitted business 409
+with `idempotency.Capacity` as its cause remains that 409. The store's own quota
+decision produces a 429.
+
+The queue scope uses a different one-field DTO. Its probe declares `queue_busy`
+as a direct 409. The policy uses `invalid_request` only as a mapping target.
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/error_shapes.go#strict-queue-policy -->
+```go
+var queueBusy = foundryhttp.DefineError("queue_busy", 409, "Queue is busy.")
+var invalidInput = foundryhttp.DefineError("invalid_request", 400, "Invalid request.")
+
+func queueScope(parent foundryhttp.Scope) foundryhttp.Scope {
+	id := foundryhttp.IdempotencySource
+	return foundryhttp.DefineScope("/queues", "queues").Within(parent).WithErrorPolicy(
+		foundryhttp.DefineErrorPolicy(QueueFailureErrorShape(),
+			foundryhttp.MapFailures(invalidInput, foundryhttp.BadRequest, foundryhttp.Conflict,
+				foundryhttp.Forbidden, foundryhttp.MethodNotAllowed, foundryhttp.MFARequired,
+				foundryhttp.NotAcceptable, foundryhttp.NotFound, foundryhttp.PayloadTooLarge,
+				foundryhttp.PreconditionFailed, foundryhttp.RangeNotSatisfiable, foundryhttp.RequestTimeout,
+				foundryhttp.Unauthenticated, foundryhttp.UnsupportedMediaType, foundryhttp.ValidationFailed,
+				id(idempotency.BadKey), id(idempotency.Mismatch)),
+			foundryhttp.MapFailures(foundryhttp.RateLimited, foundryhttp.RateLimited, id(idempotency.Capacity)),
+			foundryhttp.MapFailures(foundryhttp.Unavailable, foundryhttp.InternalError, foundryhttp.Unavailable, id(idempotency.Unavailable)),
+			foundryhttp.MapFailures(id(idempotency.InProgress), id(idempotency.InProgress)),
+		))
+}
+
+func queueRegistration(parent foundryhttp.Scope) foundryhttp.RouteRegistration {
+	route := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "probe", Method: foundryhttp.GET, Access: foundryhttp.Public}, foundryhttp.StaticPath("/probe"))
+	endpoint := foundryhttp.DefineEndpoint(route, foundryhttp.EmptyQuery(), foundryhttp.EmptyBody(), QueueStatusResponse(200),
+		foundryhttp.Within(queueScope(parent)), foundryhttp.Errors(queueBusy))
+	return endpoint.Handle(func(context.Context, foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody]) (QueueStatus, error) {
+		return QueueStatus{}, queueBusy
+	})
+}
+```
+
+A child inherits its parent's policy and can replace it once with a complete
+policy of its own. Inherited `WithNoStore()` survives replacement. It requires
+an effective policy on the concrete operation and can be specified before or
+after the policy. It pins `Cache-Control: no-store` on success, errors, HEAD
+and idempotent replays. A public cache header supplied by the endpoint cannot
+make a conditional GET eligible for 304.
+
+Apply per-operation authorization, direct declarations, quotas and input limits
+alongside the scope. These remain properties of each concrete route. The example
+also tightens its success-response budget. Registration validates every distinct
+mapped and directly declared error against that operation's response limits.
+Keep endpoints that transmit typed details or use the shared envelope on an
+ordinary scope. Routes outside the configured scopes retain their existing
+presentation.
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/work_requests.go#work-request-options -->
+```go
+type workRoute struct {
+	name    foundryhttp.RouteID
+	query   foundryhttp.Query[workHeaders]
+	path    string
+	bodyMax int64
+	ip      ratelimit.Declaration[netip.Addr]
+}
+
+func defineWorkRoute(name foundryhttp.RouteID, query foundryhttp.Query[workHeaders], path string, bodyMax int64) workRoute {
+	return workRoute{name, query, path, bodyMax, ratelimit.Define(ratelimit.Name("work-"+string(name)), keyspace.TextKeys[netip.Addr](), ratelimit.PerMinute(32))}
+}
+
+func (r workRoute) register(scope foundryhttp.Scope, store *ratelimit.Store, limits foundryhttp.EndpointLimits,
+	handle workHandler, direct ...foundryhttp.ErrorDeclarationOption) foundryhttp.RouteRegistration {
+	limiter, err := r.ip.Bind(store)
+	if err != nil {
+		return foundryhttp.InvalidRouteRegistration(err)
+	}
+	route := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: r.name, Method: foundryhttp.POST, Access: foundryhttp.Public}, foundryhttp.StaticPath(r.path))
+	endpoint := foundryhttp.DefineEndpoint(route, r.query, foundryhttp.JSONBody(contract.StringJSON[string]()), QueueStatusResponse(200),
+		foundryhttp.Within(scope), foundryhttp.Use(foundryhttp.RateLimitByIP(limiter)), foundryhttp.BodyLimit(r.bodyMax), foundryhttp.Limits(limits), foundryhttp.Errors(direct...))
+	return foundryhttp.ValidateBody(endpoint, validation.NonBlank[string]()).Handle(handle)
+}
+```
+
+Each complete, body-bearing failure Foundry writes for a selected strict
+operation uses the declared JSON shape and identity encoding. HEAD sends only
+headers. A disconnect, hijack or write failure can leave the body incomplete.
+After a commitment attempt Foundry ends a failed response without appending a
+second document. Logs and observers retain their existing source and route
+attribution. When the kernel has assigned a request ID it remains available
+in the usual header.
 
 ## Overview
 
@@ -48,7 +210,8 @@ middleware registered on that route. Built-in errors remain available through
 
 `foundryhttp.InspectEndpoint(endpoint)` and `Router.Endpoints()` include application error
 metadata. `Router.ErrorDefinitions()` returns a deterministic catalog containing
-built-in and endpoint-declared errors. Returned metadata is owned; editing a
+built-in and endpoint-declared errors, plus the applicable targets of strict
+policies. Returned metadata is owned; editing a
 snapshot cannot change runtime behavior. Duplicate codes in one endpoint and
 conflicting definitions across endpoints reject router assembly. Multiple
 endpoints can reuse the same declaration. [OpenAPI and TypeScript exporters](client-contracts.md) publish these registered error contracts.
@@ -68,9 +231,10 @@ is appropriate to expose, including for explicitly declared 5xx failures.
 Arbitrary internal Go errors still use the generic internal-error response.
 [Localized error messages](localization.md) resolve declared message keys through the request locale and shared catalog.
 
-Raw handlers may call `WriteError` explicitly with a valid **plain** declaration. Global
-wrappers outside `Router` and raw handlers have no typed endpoint contract;
-their responses do not acquire inferred endpoint error metadata. Model and
+Raw handlers may call `WriteError` explicitly with a valid **plain** declaration.
+Raw handlers and external native wrappers own their responses. Foundry selects
+strict presentation before a supported global middleware chain on a matched
+typed operation. Model and
 private-cause values never become fields in the public failure envelope.
 
 The ordinary HTTP adapter preserves HEAD behavior, correlation and policy
@@ -188,7 +352,7 @@ A client whose manifest includes detailed errors exports correlated unions at
 membership, status and code; narrowing the code then selects the payload.
 Plain variants have no `details` property. Full and portal entries use the same
 `APIError` class and their own projected operations and codes. A portal with no
-detailed errors generates no `isOperationError`, so code shared across portals
+detailed errors or strict operations generates no `isOperationError`, so code shared across portals
 cannot assume that export exists.
 
 <!-- compiled-source: tests/fixtures/consumer/clientcontracts/testdata/error-details.ts#http-application-errors-example-2 -->

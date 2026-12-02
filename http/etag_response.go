@@ -17,6 +17,7 @@ import (
 )
 
 type etagResponse struct {
+	strict                        *strictResponse
 	native                        stdhttp.ResponseWriter
 	request                       *stdhttp.Request
 	header, final                 stdhttp.Header
@@ -69,7 +70,7 @@ func (w *etagResponse) WriteHeader(status int) {
 		}
 		w.declared = length
 	}
-	if w.passthrough || !automaticETagAllowed(status, w.final) || w.declared > w.buffer.limit {
+	if w.passthrough || w.strict != nil && (w.strict.failure || w.strict.credentials.pending()) || !automaticETagAllowed(status, w.final) || w.declared > w.buffer.limit {
 		_ = w.commit()
 	}
 }

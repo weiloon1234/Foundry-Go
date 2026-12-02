@@ -61,5 +61,5 @@ func RateLimitByActorWith[M model.Identifiable](limiter ratelimit.Limiter[ActorK
 			return "", err
 		}
 		return ActorKey("ip:" + masked.String()), nil
-	}, err)
+	}, (*stdhttp.Request).WithContext, err)
 }

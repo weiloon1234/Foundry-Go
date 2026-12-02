@@ -13,6 +13,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/enum"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/i18n"
+	"github.com/weiloon1234/Foundry-Go/internal/contractmeta"
 	"github.com/weiloon1234/Foundry-Go/notifications"
 	"github.com/weiloon1234/Foundry-Go/validation"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -23,8 +24,8 @@ import (
 // resync response). Earlier formats must be regenerated; older readers reject
 // unsupported versions.
 const Version = 14
-const MaxBytes = 16 << 20
-const MaxOperations = 4096
+const MaxBytes = contractmeta.MaxDocumentBytes
+const MaxOperations = contractmeta.MaxDeclarations
 
 // Sources contains actual registered descriptors. Schemas adds explicitly
 // public DTOs with no operation; persistence models are never inspected.
@@ -84,9 +85,21 @@ type Operation struct {
 	Preparation       bool                            `json:"preparation,omitempty"`
 	Validation        *validation.Description         `json:"validation,omitempty"`
 	Errors            []foundryhttp.ErrorCode         `json:"errors,omitempty"`
+	// ErrorPresentation is present on operations with a strict error policy.
+	ErrorPresentation *ErrorPresentation `json:"error_presentation,omitempty"`
+	// ErrorVariants contains the validated status/code pairs and their producers.
+	ErrorVariants *foundryhttp.NormalizedErrorPresentation `json:"-"`
 	// RefreshCookie marks a browser refresh-token cookie the operation reads,
 	// sets or clears; clients send it with same-origin or include credentials.
 	RefreshCookie *foundryhttp.RefreshCookieInfo `json:"refresh_cookie,omitempty"`
+}
+
+// ErrorPresentation declares the closed failure shape and the applicable
+// framework source-to-wire-code mappings for one operation.
+type ErrorPresentation struct {
+	Shape   contract.TypeID                                 `json:"shape"`
+	Map     map[foundryhttp.ErrorCode]foundryhttp.ErrorCode `json:"map"`
+	NoStore bool                                            `json:"no_store,omitempty"`
 }
 
 // Parameter describes a typed transport parameter and its encoding requirements.
@@ -211,4 +224,7 @@ type PublicSetting = config.PublicSetting
 
 // Manifest owns its canonical serialized document. Neither source mutation nor
 // mutation of a Snapshot can change another exporter or a concurrent reader.
-type Manifest struct{ data []byte }
+type Manifest struct {
+	data          []byte
+	presentations map[foundryhttp.RouteID]*foundryhttp.NormalizedErrorPresentation
+}

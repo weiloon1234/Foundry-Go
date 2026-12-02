@@ -22,6 +22,7 @@ const (
 )
 
 type compressionResponse struct {
+	strict         *strictResponse
 	underlying     stdhttp.ResponseWriter
 	request        *stdhttp.Request
 	header         stdhttp.Header
@@ -68,6 +69,24 @@ func (w *compressionResponse) WriteHeader(status int) {
 	if text := w.final.Get("Content-Length"); text != "" {
 		if n, err := strconv.ParseInt(text, 10, 64); err == nil && n >= 0 {
 			w.declaredLength = n
+		}
+	}
+	if w.strict != nil {
+		if w.strict.noStore {
+			w.final.Set("Cache-Control", w.strict.cache)
+		}
+		if w.strict.failure {
+			// This is already the selected failure. Its JSON never negotiates.
+			w.mode = compressionIdentity
+			copyResponseHeaders(w.underlying.Header(), w.final)
+			w.underlying.WriteHeader(status)
+			return
+		}
+		if w.strict.credentials.pending() {
+			// Resolve identity (or a negotiation rejection) while the credential
+			// owner's context is live, before adding the secret to any header.
+			w.commit(false)
+			return
 		}
 	}
 	if bodylessCompressionStatus(status) || status == 101 {
@@ -186,7 +205,7 @@ func (w *compressionResponse) commit(compress bool) {
 	if w.status == 0 {
 		w.WriteHeader(200)
 	}
-	if w.status == stdhttp.StatusNotModified {
+	if w.status == stdhttp.StatusNotModified && (w.strict == nil || !w.strict.noStore) {
 		w.adjustUnwrittenRepresentation(stdhttp.StatusOK)
 	}
 	appendVary(w.final, "Accept-Encoding")

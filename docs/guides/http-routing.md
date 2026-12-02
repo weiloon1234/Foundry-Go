@@ -133,7 +133,7 @@ CONNECT tunneling is outside this origin-form route API. The legacy
 `GODEBUG=httpmuxgo121=1` router mode is rejected because it disables these method
 and wildcard contracts.
 
-Missing routes and disallowed methods use Foundry's shared JSON error envelope.
+Outside a fallback, unmatched paths and methods use Foundry's shared JSON error envelope.
 A 405 retains the native `Allow` header. Malformed path input returns 400, while
 a broken field selector returns a private 500. When run through the kernel, its
 safe diagnostic retains the injected logger, route ID and request ID. Panic
@@ -141,6 +141,69 @@ payloads are scrubbed before logging. The kernel adds the same request
 identity described in [HTTP request handling](http-requests.md). HEAD error
 responses omit their bodies. Native relative redirects retain their method and
 query semantics.
+
+### Strict operation selection
+
+A router with strict operations looks up the native match using the request's
+actual method, host and URL before Foundry admission. An implicit HEAD follows
+GET and an explicit HEAD route takes precedence. Only an actual OPTIONS route
+can select its own policy during a CORS preflight. The requested method in a
+preflight header does not select an operation. A native redirect keeps its
+original owner. A slash-only escaped segment is ambiguous, while an encoded
+slash inside a parameter can be a valid match.
+
+A strict scope makes no claim on every URL under its prefix. A typed binding
+can return a shaped 404 on a matched operation. An unknown path still reaches
+the existing fallback, SPA or shared 404, and a wrong method retains the shared
+405 and native `Allow`. An ordinary upload whose redirect destination is full
+can receive the existing shared 503. A redirect to a strict upload does not
+reserve its capacity. The canonical strict upload receives that operation's
+presentation if admission rejects it.
+
+Selection makes the policy available for early responses. Dispatch publishes
+`MatchedRoute`, actor and audit attribution at their usual stages. For a
+standalone server, retain the router for `manifest.Sources.HTTP`, serve the
+wrapped handler, and pass the same trusted-proxy declaration to
+`WithAdmissionProxy` during server preparation. The configured builder does
+this when global `TrustedProxy` middleware is installed.
+
+The example places four work-service operations under a strict policy. The
+three application operations keep the shared body and their scope-local
+cache middleware. The queue probe has its own strict policy. Each work route
+keeps its typed header, direct errors, limiter and 4 KiB or 64 KiB request
+ceiling. The service's typed JSON successes use at most 16 KiB and 31 child
+levels, preserving any tighter limits. The middle application operation uses
+an empty relative path so it matches the scope root exactly.
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/work_requests.go#configured-work-requests -->
+```go
+// WorkApplication assembles public work reservations and their client contracts.
+func WorkApplication(ctx context.Context, settings application.Settings, proxy foundryhttp.TrustedProxyConfig, store *ratelimit.Store, verify WorkInvitation) (*application.App, error) {
+	if verify == nil {
+		return nil, errors.New("work application requires an invitation verifier")
+	}
+	parent := foundryhttp.DefineScope("/api/work/v1", "work")
+	service := workServiceScope(parent)
+	applications := foundryhttp.DefineScope("/applications", "applications").Within(parent).WithMiddleware(workApplicationNoStore)
+	reservations := &workReservations{byPurpose: map[string]map[string]bool{"build": {}, "review": {}, "external-review": {}}}
+	ordinary := foundryhttp.DefaultEndpointLimits()
+	strict := ordinary
+	strict.Response.Bytes = min(strict.Response.Bytes, 16_384)
+	strict.Response.Depth = min(strict.Response.Depth, 31)
+	return application.New(settings).Use(foundryhttp.TrustedProxy(proxy)).HTTP(func(application.Services) ([]foundryhttp.RouteRegistration, error) {
+		return []foundryhttp.RouteRegistration{
+			reserveWork.register(service, store, strict, reservations.reserve, notAuthorized, reservationConflict, purposeMismatch, temporarilyUnavailable),
+			approveWork.register(service, store, strict, reservations.approve, unknownReservation, approvalDenied, alreadyApproved),
+			inspectWork.register(service, store, strict, reservations.status, unknownReservation),
+			releaseWork.register(service, store, strict, reservations.release, unknownReservation, approvalRequired),
+			startWork.register(applications, store, ordinary, verify.application(reservations.reserve), invitationRequired, invitationInvalid, purposeUnavailable, nameTooLong, nameInvalid, applicationExists),
+			submitWork.register(applications, store, ordinary, verify.application(reservations.approve), invitationRequired, invitationInvalid, purposeUnavailable, nameTooLong, nameInvalid, applicationExists, unknownReservation),
+			statusWork.register(applications, store, ordinary, verify.application(reservations.status), invitationRequired, invitationInvalid, purposeUnavailable, nameTooLong, nameInvalid, unknownReservation),
+			queueRegistration(parent),
+		}, nil
+	}).Build(ctx)
+}
+```
 
 `router.WithFallbacks(declarations...)` returns an independent router view with
 unmatched-request owners. Use `DefineFallback` for a native `net/http.Handler`,
@@ -209,6 +272,76 @@ snapshots, including parameter-name slices. Route metadata comes from the same
 declaration used by runtime matching and URL generation. `Router.Endpoints()` exposes the registered typed payload, validation and error
 metadata; see [endpoint inspection](http-endpoints.md). [OpenAPI and TypeScript exporters](client-contracts.md) consume the registered metadata.
 
+
+## Direct router embedding
+
+A configured server bounds the request line and headers with the native
+`MaxHeaderBytes` setting, which defaults to 32 KiB plus Go's native framing
+allowance. If you construct requests yourself and call a router or an
+`ApplyMiddleware` handler directly, apply a finite ingress limit before
+dispatch. Bound every representation before escaping or splitting a path or
+cloning headers. This example uses a combined 32 KiB budget. The embedding
+handler owns the 431 response.
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/direct_router.go#bounded-direct-router -->
+```go
+// serveDirect accepts a caller-constructed request before it reaches the router
+// or an ApplyMiddleware handler. Account for every stored representation of the
+// target, since synthetic requests can supply inconsistent ones.
+func serveDirect(next stdhttp.Handler, w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	if !fitsDirectIngress(r) {
+		w.WriteHeader(stdhttp.StatusRequestHeaderFieldsTooLarge)
+		return
+	}
+	next.ServeHTTP(w, r)
+}
+
+func fitsDirectIngress(r *stdhttp.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	remaining := 32 << 10
+	charge := func(text string) bool {
+		// Charge a separator even for an empty header field or value.
+		if len(text) >= remaining {
+			return false
+		}
+		remaining -= len(text) + 1
+		return true
+	}
+	u := r.URL
+	for _, text := range []string{r.Method, r.Host, r.Proto, r.RequestURI, r.RemoteAddr,
+		u.Scheme, u.Opaque, u.Host, u.Path, u.RawPath, u.RawQuery, u.Fragment, u.RawFragment} {
+		if !charge(text) {
+			return false
+		}
+	}
+	if u.User != nil {
+		password, _ := u.User.Password()
+		if !charge(u.User.Username()) || !charge(password) {
+			return false
+		}
+	}
+	for _, fields := range []stdhttp.Header{r.Header, r.Trailer} {
+		for name, values := range fields {
+			if !charge(name) {
+				return false
+			}
+			for _, value := range values {
+				if !charge(value) {
+					return false
+				}
+			}
+		}
+	}
+	for _, coding := range r.TransferEncoding {
+		if !charge(coding) {
+			return false
+		}
+	}
+	return true
+}
+```
 
 ## Foundation contributions
 

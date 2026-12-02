@@ -19,16 +19,17 @@ import (
 // validation completes before it is returned; startup never partially registers
 // into a shared/global ServeMux. Registration order does not resolve ambiguity.
 type Router struct {
-	uploads        map[string]uploadRoute
-	pools          []*UploadPool
-	spas           []*spaFallback
-	fallbacks      []*routeFallback
-	mux            *stdhttp.ServeMux
-	routes         []RouteInfo
-	endpoints      map[RouteID]func() EndpointInfo
-	errors         []ErrorDefinition
-	errorDetails   map[ErrorCode]*errorDetails
-	ticketPatterns map[string]bool
+	strictOperation RouteID
+	uploads         map[string]uploadRoute
+	pools           []*UploadPool
+	spas            []*spaFallback
+	fallbacks       []*routeFallback
+	mux             *stdhttp.ServeMux
+	routes          []RouteInfo
+	endpoints       map[RouteID]func() EndpointInfo
+	errors          []ErrorDefinition
+	errorDetails    map[ErrorCode]*errorDetails
+	ticketPatterns  map[string]bool
 	// bodyCeiling is the largest declared route body limit; see BodyLimit.
 	bodyCeiling int64
 }
@@ -72,6 +73,7 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 	for _, definition := range ErrorDefinitions() {
 		errorCatalog[definition.Code] = definition
 	}
+	var bodyPool errorBodyPool
 	for _, registration := range registrations {
 		if registration.err != nil {
 			return nil, registration.err
@@ -83,7 +85,16 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 			return nil, safeerror.NewFault(fault.Duplicate, "route ID is already registered: "+string(registration.info.ID))
 		}
 		ids[registration.info.ID] = true
-		handler, err := ApplyMiddleware(registration.handler, registration.middlewares...)
+		presentation, err := bodyPool.prepare(registration, errorCatalog)
+		if err != nil {
+			return nil, err
+		}
+		if presentation != nil {
+			if err := validatePresentationMiddleware(registration.info.ID, registration.middlewares); err != nil {
+				return nil, err
+			}
+		}
+		handler, err := applyMiddleware(registration.handler, presentation != nil, registration.middlewares...)
 		if err != nil {
 			return nil, err
 		}
@@ -141,12 +152,20 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 			handler.ServeHTTP(w, request)
 		})
 		if err := callback.Invoke("HTTP route registration", func() error {
-			router.mux.Handle(registration.pattern, matched)
+			var h stdhttp.Handler = matched
+			if presentation != nil {
+				h = strictRouteHandler{matched, presentation}
+				if router.strictOperation == "" {
+					router.strictOperation = info.ID
+				}
+			}
+			router.mux.Handle(registration.pattern, h)
 			return nil
 		}); err != nil {
 			return nil, safeerror.WrapFault(fault.Conflict, "route conflicts with an existing pattern: "+string(registration.info.ID), err)
 		}
 		if registration.upload.pool != nil {
+			registration.upload.strict = presentation != nil
 			router.uploads[registration.pattern] = registration.upload
 			if !slices.Contains(router.pools, registration.upload.pool) {
 				router.pools = append(router.pools, registration.upload.pool)
@@ -183,9 +202,10 @@ func (r *Router) Routes() []RouteInfo {
 // ServeHTTP dispatches registered routes, rejects ambiguous encoded paths and applies
 // framework errors and configured fallbacks to unmatched requests.
 func (r *Router) ServeHTTP(w stdhttp.ResponseWriter, request *stdhttp.Request) {
+	w, request = r.withPresentation(w, request)
 	admitted, release, err := beginUpload(request, r.uploadRoute)
 	if err != nil {
-		rejectUpload(w, request, err)
+		rejectUpload(w, request, err, r != nil && r.strictOperation != "")
 		return
 	}
 	defer release()

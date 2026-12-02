@@ -8,6 +8,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
+	"github.com/weiloon1234/Foundry-Go/internal/routecontract"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -15,13 +16,16 @@ import (
 // distinct from route IDs and retained in route inspection metadata.
 type MiddlewareID string
 
+type presentationMiddleware = routecontract.PresentationMiddleware
+
 // Middleware is an immutable native HTTP wrapper declaration. Its factory runs
 // once during assembly and must not start I/O or goroutines. Request handling
 // remains synchronous; wrappers must not retain a writer after ServeHTTP ends.
 type Middleware struct {
+	presentationMiddleware
 	id         MiddlewareID
 	idempotent bool
-	construct  func(stdhttp.Handler) (stdhttp.Handler, error)
+	construct  func(stdhttp.Handler, bool) (stdhttp.Handler, error)
 	// proxy is the compiled TrustedProxy policy, reused by server admission.
 	proxy *proxyPolicy
 }
@@ -30,7 +34,23 @@ type Middleware struct {
 // The constructor may return a configuration error. It is not invoked until
 // ApplyMiddleware or NewRouter assembles the handler chain.
 func DefineMiddleware(id MiddlewareID, construct func(stdhttp.Handler) (stdhttp.Handler, error)) Middleware {
-	return Middleware{id: id, construct: construct}
+	if construct == nil {
+		return Middleware{id: id}
+	}
+	return Middleware{id: id, construct: func(next stdhttp.Handler, _ bool) (stdhttp.Handler, error) { return construct(next) }}
+}
+
+func auditedMiddleware(id MiddlewareID, construct func(stdhttp.Handler) (stdhttp.Handler, error)) Middleware {
+	return routecontract.Audited(DefineMiddleware(id, construct))
+}
+
+func validatePresentationMiddleware(operation RouteID, chain []Middleware) error {
+	for _, item := range chain {
+		if !routecontract.PreservesPresentation(item) {
+			return safeerror.NewFault(fault.Invalid, "operation "+string(operation)+": incompatible middleware "+string(item.ID()))
+		}
+	}
+	return nil
 }
 
 // ID returns the middleware's declared identifier.
@@ -93,12 +113,22 @@ func middlewareIDs(middlewares []Middleware) []MiddlewareID {
 // The original native ResponseWriter is preserved unless a supplied wrapper
 // explicitly replaces it. Optional writer capabilities remain its responsibility.
 func ApplyMiddleware(handler stdhttp.Handler, middlewares ...Middleware) (stdhttp.Handler, error) {
+	return applyMiddleware(handler, false, middlewares...)
+}
+
+func applyMiddleware(handler stdhttp.Handler, strictEndpoint bool, middlewares ...Middleware) (stdhttp.Handler, error) {
 	if nilHTTPHandler(handler) {
 		return nil, safeerror.NewFault(fault.Invalid, "HTTP middleware requires a handler")
 	}
 	owned, err := appendMiddlewares(nil, middlewares)
 	if err != nil {
 		return nil, err
+	}
+	router := routerForPresentation(handler)
+	if router != nil {
+		if err := validatePresentationMiddleware(router.strictOperation, owned); err != nil {
+			return nil, err
+		}
 	}
 	if err := validateRequestEdgePolicies(handler, owned); err != nil {
 		return nil, err
@@ -115,7 +145,7 @@ func ApplyMiddleware(handler stdhttp.Handler, middlewares ...Middleware) (stdhtt
 		var wrapped stdhttp.Handler
 		err := callback.Isolated("HTTP middleware constructor", func() error {
 			var err error
-			wrapped, err = item.construct(current)
+			wrapped, err = item.construct(current, strictEndpoint || router != nil)
 			return err
 		})
 		if err != nil {
@@ -129,8 +159,16 @@ func ApplyMiddleware(handler stdhttp.Handler, middlewares ...Middleware) (stdhtt
 	if protected {
 		current = idempotentHTTPHandler{current}
 	}
-	if ceiling, inventory := routeBodyCeiling(handler), captureRouteInventory(handler); ceiling > 0 || len(inventory) > 0 {
-		current = routedHandler{pools: uploadPools(handler), uploads: selectUpload(handler), Handler: wrapUploadAdmission(current, selectUpload(handler)), ceiling: ceiling, captureInventory: inventory}
+	if ceiling, inventory := routeBodyCeiling(handler), captureRouteInventory(handler); ceiling > 0 || len(inventory) > 0 || router != nil {
+		admitted := wrapUploadAdmission(current, selectUpload(handler), router != nil)
+		if router != nil {
+			inner := admitted
+			admitted = stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+				w, r = router.withPresentation(w, r)
+				inner.ServeHTTP(w, r)
+			})
+		}
+		current = routedHandler{strictRouter: router, pools: uploadPools(handler), uploads: selectUpload(handler), Handler: admitted, ceiling: ceiling, captureInventory: inventory}
 	}
 	return current, nil
 }

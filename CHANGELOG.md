@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- HTTP scopes can map framework failures to a generated one-field error DTO while preserving each source status. Opted-in endpoints can enforce `no-store`, and their manifest, OpenAPI responses and TypeScript error unions describe the same status/code pairs.
+
 - Deploy tools: the admission of a unit's start also removes the `/run` base (`/run/foundry/services/<instance>/<resolution>/<unit>`)
   of every older resolution that nothing names, at most 64 per start, so a unit that starts no longer
   keeps one base per deploy until the next boot. Only a unit's own start removes that unit's older bases;

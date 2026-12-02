@@ -31,7 +31,9 @@ const maxLocaleSelectorBytes = 64
 // for concurrent use; its panics are contained and its errors are written as the
 // shared error response. An authenticated preference needs the actor, so install
 // LocaleWith on the authenticated route or scope, inside its authentication
-// middleware, where it overrides a global Locale's selection.
+// middleware, where it overrides a global Locale's selection. On strict
+// operations Preferred receives independent request metadata and verified
+// attribution, including actor identity when authentication has run.
 type LocaleNegotiation struct {
 	QueryParameter string
 	Cookie         CookieName
@@ -64,14 +66,14 @@ func Locale(catalog *i18n.Catalog) Middleware {
 // Responses selected by a query, cookie or user preference also depend on those
 // inputs; keep such responses private or declare their cache variation.
 func LocaleWith(catalog *i18n.Catalog, negotiation LocaleNegotiation) Middleware {
-	return defineReplayMiddleware(LocaleMiddlewareID, func(next stdhttp.Handler) (stdhttp.Handler, error) {
+	return presentationAwareMiddleware(LocaleMiddlewareID, func(next stdhttp.Handler, hasStrict bool) (stdhttp.Handler, error) {
 		if err := catalog.Validate(); err != nil {
 			return nil, err
 		}
 		if err := negotiation.Validate(); err != nil {
 			return nil, err
 		}
-		resolver, err := i18n.NewLocaleResolver(catalog, localeSteps(negotiation)...)
+		resolver, err := i18n.NewLocaleResolver(catalog, localeSteps(negotiation, hasStrict)...)
 		if err != nil {
 			return nil, err
 		}
@@ -91,6 +93,10 @@ func LocaleWith(catalog *i18n.Catalog, negotiation LocaleNegotiation) Middleware
 					writeRoutingError(w, r, err)
 					return
 				}
+				if hasStrict && selectedPresentation(r.Context()) != nil {
+					writeRoutingError(w, r, InternalError.WithCause(err))
+					return
+				}
 				stdhttp.Error(w, "locale resolution failed", stdhttp.StatusInternalServerError)
 				return
 			}
@@ -105,7 +111,7 @@ func LocaleWith(catalog *i18n.Catalog, negotiation LocaleNegotiation) Middleware
 	})
 }
 
-func localeSteps(negotiation LocaleNegotiation) []i18n.Preference[*stdhttp.Request] {
+func localeSteps(negotiation LocaleNegotiation, hasStrict bool) []i18n.Preference[*stdhttp.Request] {
 	var steps []i18n.Preference[*stdhttp.Request]
 	if name := negotiation.QueryParameter; name != "" {
 		steps = append(steps, i18n.Preferred("query", func(_ context.Context, r *stdhttp.Request) (i18n.LocaleID, bool, error) {
@@ -125,8 +131,12 @@ func localeSteps(negotiation LocaleNegotiation) []i18n.Preference[*stdhttp.Reque
 		}))
 	}
 	if preferred := negotiation.Preferred; preferred != nil {
+		view := (*stdhttp.Request).WithContext
+		if hasStrict {
+			view = callbackRequest
+		}
 		steps = append(steps, i18n.Preferred("preference", func(ctx context.Context, r *stdhttp.Request) (i18n.LocaleID, bool, error) {
-			return preferred(r.WithContext(ctx))
+			return preferred(view(r, ctx))
 		}))
 	}
 	return append(steps,

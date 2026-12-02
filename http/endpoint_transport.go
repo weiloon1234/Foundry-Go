@@ -1,12 +1,14 @@
 package http
 
 import (
+	"context"
 	stdhttp "net/http"
 
 	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
 )
 
 type endpointTransport struct {
+	strict              bool
 	responseKind        payloadKind
 	responseStatus      int
 	credentials         bool
@@ -39,7 +41,13 @@ func (t endpointTransport) preflight(w stdhttp.ResponseWriter, r *stdhttp.Reques
 				writeRoutingError(w, r, InternalError.WithCause(err))
 				return w, r, false
 			}
-			w = &refreshClearingWriter{ResponseWriter: w, clear: clear}
+			if t.strict {
+				cookies := &selectedPresentation(ctx).credentials
+				cookies.request = r
+				cookies.clearOnUnauthorized = clear
+			} else {
+				w = &refreshClearingWriter{ResponseWriter: w, clear: clear}
+			}
 		}
 	}
 	if err := bindBrowserResponse(ctx, t.browserResponse); err != nil {
@@ -77,20 +85,16 @@ func (t endpointTransport) publish(w stdhttp.ResponseWriter, r *stdhttp.Request,
 	// browser-session credential is never published after the request ended.
 	// Wrappers outside the router now deliver it unless the client left.
 	completeRoute(ctx)
-	if err := publishBrowserSession(ctx, w, data.statusOr(t.responseStatus)); err != nil {
-		writeRoutingError(w, r, authenticationError(err))
-		return
-	}
-	if data.setCookie != "" {
-		w.Header().Add("Set-Cookie", data.setCookie)
-	}
-	if t.clearsRefreshCookie {
-		clear, err := t.cookie.clear()
-		if err != nil {
-			writeRoutingError(w, r, InternalError.WithCause(err))
+	if t.strict {
+		cookies := &selectedPresentation(ctx).credentials
+		cookies.request = r
+		if err := cookies.stage(ctx, data.refresh, t.clearsRefreshCookie); err != nil {
+			writeRoutingError(w, r, err)
 			return
 		}
-		w.Header().Add("Set-Cookie", clear)
+	} else if err := t.publishCookies(ctx, w, data); err != nil {
+		writeRoutingError(w, r, err)
+		return
 	}
 	if err := writePreparedResponse(w, r, data, t.responseKind, t.responseStatus); err != nil {
 		// The response is committed, so no error document can replace it. The
@@ -99,4 +103,21 @@ func (t endpointTransport) publish(w stdhttp.ResponseWriter, r *stdhttp.Request,
 		logRouteFailure(r, "HTTP endpoint response failed", err)
 		panic(stdhttp.ErrAbortHandler)
 	}
+}
+
+func (t endpointTransport) publishCookies(ctx context.Context, w stdhttp.ResponseWriter, data preparedResponse) error {
+	if err := publishBrowserSession(ctx, w, data.statusOr(t.responseStatus)); err != nil {
+		return authenticationError(err)
+	}
+	if data.setCookie != "" {
+		w.Header().Add("Set-Cookie", data.setCookie)
+	}
+	if t.clearsRefreshCookie {
+		clear, err := t.cookie.clear()
+		if err != nil {
+			return InternalError.WithCause(err)
+		}
+		w.Header().Add("Set-Cookie", clear)
+	}
+	return nil
 }

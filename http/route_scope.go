@@ -13,6 +13,9 @@ import (
 // explicit on each route. Paths containing parameters belong in the typed Path
 // declaration so their bindings stay attached to their concrete parameter type.
 type Scope struct {
+	policy      *ErrorPolicy
+	localPolicy bool
+	noStore     bool
 	prefix      string
 	name        RouteID
 	err         error
@@ -56,6 +59,29 @@ func scopedName(prefix, name RouteID) RouteID {
 	return prefix + "." + name
 }
 
+// WithErrorPolicy declares the error presentation inherited by operations in this scope.
+func (s Scope) WithErrorPolicy(policy ErrorPolicy) Scope {
+	if s.err == nil {
+		switch {
+		case s.localPolicy:
+			s.err = safeerror.NewFault(fault.Duplicate, "scope "+string(s.name)+": duplicate HTTP error policy")
+		case policy.err != nil:
+			s.err = safeerror.WrapFault(fault.Invalid, "scope "+string(s.name)+": "+policy.err.Error(), policy.err)
+		case policy.encode == nil:
+			s.err = safeerror.NewFault(fault.Invalid, "scope requires a constructed HTTP error policy")
+		default:
+			s.policy, s.localPolicy = &policy, true
+		}
+	}
+	return s
+}
+
+// WithNoStore pins Cache-Control to no-store for operations with an effective error policy.
+func (s Scope) WithNoStore() Scope {
+	s.noStore = true
+	return s
+}
+
 // Within nests this scope under its parent without modifying either descriptor.
 func (s Scope) Within(parent Scope) Scope {
 	if s.err != nil {
@@ -65,6 +91,11 @@ func (s Scope) Within(parent Scope) Scope {
 		return parent
 	}
 	nested := DefineScope(parent.prefix+s.prefix, scopedName(parent.name, s.name))
+	nested.noStore = parent.noStore || s.noStore
+	nested.policy, nested.localPolicy = s.policy, s.localPolicy
+	if nested.policy == nil {
+		nested.policy = parent.policy
+	}
 	if nested.err == nil {
 		nested.middlewares, nested.err = appendMiddlewares(parent.middlewares, s.middlewares)
 	}
@@ -92,6 +123,10 @@ func routeWithin[P any](r Route[P], scope Scope) Route[P] {
 		return r
 	}
 	r.spec.ID = scopedName(scope.name, r.spec.ID)
+	if r.policy == nil {
+		r.policy = scope.policy
+	}
+	r.noStore = r.noStore || scope.noStore
 	r.path = pathPrefixed(r.path, scope.prefix)
 	r.middlewares, r.err = appendMiddlewares(scope.middlewares, r.middlewares)
 	if r.err == nil && root {

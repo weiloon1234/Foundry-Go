@@ -65,13 +65,19 @@ func (i *IdempotencyInfo) clone() *IdempotencyInfo {
 
 type idempotencyKeyContext struct{}
 
-func requestIdempotencyKey(r *stdhttp.Request, maximum int) (idempotency.Key, error) {
+func requestIdempotencyKey(r *stdhttp.Request, maximum int, strict bool) (idempotency.Key, error) {
 	values := r.Header.Values(string(IdempotencyKeyHeader))
 	if len(values) != 1 || len(values[0]) > maximum {
+		if strict {
+			return idempotency.Key{}, certifiedFailure(r.Context(), idempotency.BadKey, nil, 0)
+		}
 		return idempotency.Key{}, IdempotencyBadKey
 	}
 	key, err := idempotency.ParseKey(values[0])
 	if err != nil {
+		if strict {
+			return idempotency.Key{}, certifiedFailure(r.Context(), idempotency.BadKey, err, 0)
+		}
 		return idempotency.Key{}, IdempotencyBadKey.WithCause(err)
 	}
 	return key, nil

@@ -44,9 +44,15 @@ func prepareJSONResponse[R any](r Response[R], ctx context.Context, input R, lim
 		return preparedResponse{}, InternalError.WithCause(safeerror.WrapFailure(fault.Internal, "typed JSON response failed its contract or EndpointLimits.Response bounds", err))
 	}
 	prepared := preparedResponse{data: data, status: status}
-	if r.setRefreshCookie != nil {
-		// Formatted with the same live context as the credential body.
-		prepared.setCookie, err = r.setRefreshCookie(encoding, input)
+	if r.refreshDelivery != nil {
+		delivery, err := r.refreshDelivery(input)
+		if err == nil && delivery.cookie != nil {
+			prepared.setCookie, err = delivery.header()
+			if err == nil && r.stageRefresh {
+				prepared.refresh = &delivery
+				prepared.setCookie = ""
+			}
+		}
 		if err != nil {
 			return preparedResponse{}, InternalError.WithCause(safeerror.WrapFault(fault.Internal, "refresh cookie could not be prepared", err))
 		}

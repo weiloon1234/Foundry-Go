@@ -200,6 +200,7 @@ func HandleBound[P, Q, B, R any](e Endpoint[P, Q, B, R], bind Binding[P, Q, B, R
 
 // complete runs a typed handler and prepares its response.
 func endpointComplete[P, Q, B, R any](e Endpoint[P, Q, B, R], handler Handler[P, Q, B, R]) func(context.Context, Input[P, Q, B]) (preparedResponse, error) {
+	e.response.stageRefresh = e.route.policy != nil
 	return func(ctx context.Context, input Input[P, Q, B]) (preparedResponse, error) {
 		result, err := handler(ctx, input)
 		if err != nil {
@@ -237,6 +238,7 @@ func endpointRegister[P, Q, B, R any](e Endpoint[P, Q, B, R], stage preparedStag
 		return InvalidRouteRegistration(err)
 	}
 	transport := endpointTransport{
+		strict:              e.route.policy != nil,
 		responseKind:        e.response.kind,
 		responseStatus:      e.response.status,
 		credentials:         e.response.credentials,
@@ -378,7 +380,7 @@ func endpointServe[P, Q, B any](e requestEndpoint[P, Q, B], w stdhttp.ResponseWr
 		}
 	}
 	if e.idempotency != nil {
-		key, err := requestIdempotencyKey(r, e.idempotency.MaxKeyBytes)
+		key, err := requestIdempotencyKey(r, e.idempotency.MaxKeyBytes, transport.strict)
 		if err != nil {
 			writeRoutingError(w, r, err)
 			return

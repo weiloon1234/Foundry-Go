@@ -46,7 +46,8 @@ type EndpointInfo struct {
 	Errors      []ErrorDefinition       `json:"errors,omitempty"`
 	// RefreshCookie describes a browser refresh-token cookie the endpoint
 	// reads, sets or clears; it never contains a credential value.
-	RefreshCookie *RefreshCookieInfo `json:"refresh_cookie,omitempty"`
+	ErrorPresentation *ErrorPresentationInfo `json:"error_presentation,omitempty"`
+	RefreshCookie     *RefreshCookieInfo     `json:"refresh_cookie,omitempty"`
 }
 
 // InspectEndpoint validates before returning owned metadata for inspection.
@@ -74,6 +75,12 @@ func endpointSnapshot[P, Q, B, R any](e Endpoint[P, Q, B, R], route RouteInfo) E
 	info.RefreshCookie = endpointRefreshCookieInfo(e)
 	info.Preparation = e.preparation != nil
 	info.Errors, _ = endpointErrorDefinitions(e)
+	if e.route.policy != nil {
+		info.ErrorPresentation = e.route.policy.inspection(e.idempotency != nil, e.route.noStore)
+	}
+	if e.idempotency != nil && e.route.policy != nil {
+		info.Errors = append(info.Errors, idempotencyDefinitions[:]...)
+	}
 	if e.validation != nil {
 		description, _ := validation.DescribeRule(*e.validation)
 		info.Validation = &description

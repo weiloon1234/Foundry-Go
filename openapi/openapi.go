@@ -284,7 +284,12 @@ func Render(source *manifest.Manifest, options Options) ([]byte, error) {
 			}
 			operation["security"] = requirements
 		}
-		responses := r.errors(op.Errors)
+		var responses object
+		if op.ErrorVariants != nil {
+			responses = r.presentationErrors(op)
+		} else {
+			responses = r.errors(op.Errors)
+		}
 		success := object{"description": "Successful response"}
 		if op.Response != nil && op.Route.Method != foundryhttp.HEAD {
 			success["content"] = r.content(*op.Response)
@@ -298,7 +303,7 @@ func Render(source *manifest.Manifest, options Options) ([]byte, error) {
 				success["headers"] = headers
 			}
 			for _, status := range []string{"409", "429", "503"} {
-				if response, ok := responses[status].(object); ok {
+				if response, ok := responses[status].(object); ok && op.ErrorVariants == nil {
 					response["headers"] = object{"Retry-After": object{"schema": object{"type": "integer", "minimum": 1, "maximum": 300}, "description": "Bounded retry delay for in-progress or unavailable outcomes; reuse the same key"}}
 				}
 			}
@@ -314,7 +319,7 @@ func Render(source *manifest.Manifest, options Options) ([]byte, error) {
 					// A guarded logout's authentication 401 precedes its cookie handling.
 					clears += " when the handler rejects the request; an authentication failure keeps it"
 				}
-				response["headers"] = object{"Set-Cookie": object{"schema": object{"type": "string"}, "description": clears}}
+				setResponseHeader(response, "Set-Cookie", object{"schema": object{"type": "string"}, "description": clears})
 			}
 		}
 		responses[strconv.Itoa(op.Status)] = success
@@ -335,6 +340,11 @@ func Render(source *manifest.Manifest, options Options) ([]byte, error) {
 			partial["multipart/byteranges"] = object{"schema": object{"type": "string", "format": "binary"}}
 			responses["206"] = object{"description": "Partial representation", "content": partial}
 			responses["304"] = object{"description": "Representation has not changed"}
+		}
+		if op.ErrorVariants != nil && op.ErrorVariants.NoStore {
+			for _, response := range responses {
+				setResponseHeader(response.(object), "Cache-Control", noStoreHeader())
+			}
 		}
 		if op.Route.Method == foundryhttp.HEAD {
 			for _, response := range responses {

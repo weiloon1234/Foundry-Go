@@ -182,14 +182,64 @@ Every admitted or denied response gets `X-RateLimit-Limit`,
 `X-RateLimit-Remaining`, and `X-RateLimit-Reset`. Reset is seconds until the window
 ends, rounded up. These X headers are
 Foundry compatibility metadata, not a claim of standardized rate-limit headers.
-Confirmed denial returns the existing JSON `rate_limited` error (429) plus
+With the shared presentation, confirmed denial returns the JSON `rate_limited` error (429) plus
 `Retry-After` in rounded-up whole seconds, as defined by
 [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3).
 
 Backend failure, local operation saturation, canceled admission and callback
-panic/Goexit return the existing `unavailable` response (503). Explicit
+panic/Goexit select the `unavailable` source (503). Explicit
 key-resolver errors use Foundry's normal error mapping, so an authentication error
 can remain 401. Errors never execute the downstream handler or imply quota denial.
+
+A strict scope maps the `rate_limited` source to its public wire code. Confirmed
+denial keeps the 429 status, quota headers and retry delay. A backend failure
+keeps its own 503 status. The code in the single-field JSON body may be the
+same for both outcomes. Use the operator or limiter's `Retry-After` when present.
+
+The sample admits at most eight outstanding reservations per purpose in one
+process. The mutex covers the count and insertion. The operation declares its
+own direct `temporarily_unavailable` 429. A configured IP limiter can produce
+the same status and body before reaching the reservation. Its rate headers
+describe the IP quota.
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/work_requests.go#work-request-quota -->
+```go
+type workReservations struct {
+	mu sync.Mutex
+
+	// A reservation is either awaiting approval (false) or approved (true).
+	byPurpose map[string]map[string]bool
+}
+
+func (r *workReservations) reserve(_ context.Context, in workInput) (QueueStatus, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	open, ok := r.byPurpose[in.Query.Purpose]
+	if !ok {
+		return QueueStatus{}, notAuthorized
+	}
+	if _, exists := open[in.Body]; exists {
+		return QueueStatus{}, reservationConflict
+	}
+	for purpose, reservations := range r.byPurpose {
+		if purpose != in.Query.Purpose {
+			if _, exists := reservations[in.Body]; exists {
+				return QueueStatus{}, purposeMismatch
+			}
+		}
+	}
+	if len(open) >= 8 {
+		return QueueStatus{}, temporarilyUnavailable
+	}
+	open[in.Body] = false
+	return QueueStatus{Ready: true}, nil
+}
+```
+
+A strict rate-key callback receives a metadata-only request view. Read the
+attributed IP or copied headers within the callback. Move keys derived from a
+decoded payload into the endpoint's own bounded processing.
+[Strict middleware](http-middleware.md#migrate-global-middleware-to-strict-scopes)
 
 Reusing a declaration across routes intentionally shares quota. Use distinct names
 for independent route quotas. Middleware IDs are bounded deterministic hashes of

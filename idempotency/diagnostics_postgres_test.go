@@ -57,6 +57,11 @@ func TestOperationDiagnosticsAcrossContainment(t *testing.T) {
 				handler = func(context.Context, *database.Tx, testInput) (testOutput, error) { return testOutput{}, Capacity }
 			}
 			result, source := op.Run(t.Context(), scope, key, input, handler)
+			want := test.code
+			if test.name == "application-code" {
+				want = ""
+			}
+			requireFailureSource(t, result, want)
 			got := callback.Isolated("consumer", func() error { return source })
 			if got == nil || got.Error() != test.message || !errors.Is(got, source) {
 				t.Fatal("operation diagnostic or identity was lost")

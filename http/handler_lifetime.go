@@ -67,6 +67,10 @@ func (o *handlerLifetime) seal() {
 }
 
 func (o *handlerLifetime) wrap(handler stdhttp.Handler, logger *slog.Logger, config ServerConfig, observers ...RequestObserver) stdhttp.Handler {
+	return o.wrapWithPreparation(handler, logger, config, prepareRequest, observers...)
+}
+
+func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *slog.Logger, config ServerConfig, prepareStrict func(*stdhttp.Request) (*stdhttp.Request, error), observers ...RequestObserver) stdhttp.Handler {
 	config = config.Snapshot()
 	limit := config.MaxConcurrentRequests
 	if limit == 0 {
@@ -76,9 +80,14 @@ func (o *handlerLifetime) wrap(handler stdhttp.Handler, logger *slog.Logger, con
 	wait := admission.Wait(config.RequestTimeout)
 	// A router that declares larger per-route body limits raises only the early
 	// declared-length ceiling; the router applies each matched route's own limit.
+	router := routerForPresentation(handler)
 	ceiling := max(config.MaxBodyBytes, routeBodyCeiling(handler))
 	return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		if !o.begin() {
+			if p := router.selectPresentation(r); p != nil {
+				p.reject(w, r, Unavailable)
+				return
+			}
 			writeRequestError(w, r, Unavailable, logger)
 			return
 		}
@@ -90,7 +99,15 @@ func (o *handlerLifetime) wrap(handler stdhttp.Handler, logger *slog.Logger, con
 			}
 			o.release()
 		}()
-		r, err := prepareRequest(r)
+		var strict *strictResponse
+		var err error
+		if router != nil {
+			w, r = router.withPresentation(w, r)
+			strict = selectedPresentation(r.Context())
+			r, err = prepareStrict(r)
+		} else {
+			r, err = prepareRequest(r)
+		}
 		captured := o.capture.begin(r, o.proxy, started)
 		scope := &requestScope{base: logger, requestID: RequestID(r.Context())}
 		ctx, observation := beginRequestObservation(r, config.TrustTraceContext)
@@ -112,11 +129,15 @@ func (o *handlerLifetime) wrap(handler stdhttp.Handler, logger *slog.Logger, con
 				}
 			}
 			scope.observation = observation
-			capture = &observedResponse{native: w}
+			if strict != nil {
+				capture = strict.observedResponse
+			} else {
+				capture = &observedResponse{native: w}
+				w = responseCapabilities(capture)
+			}
 			if captured != nil {
 				capture.head = captured.head
 			}
-			w = responseCapabilities(capture)
 		}
 		// One request copy carries the logger, observation and budget.
 		r = r.WithContext(context.WithValue(ctx, requestScopeKey{}, scope))
@@ -130,6 +151,10 @@ func (o *handlerLifetime) wrap(handler stdhttp.Handler, logger *slog.Logger, con
 		}()
 		w.Header().Set(RequestIDHeader, string(scope.requestID))
 		if err != nil {
+			if strict != nil {
+				strict.reject(w, r, InternalError)
+				return
+			}
 			writeRequestError(w, r, err, scope.log())
 			return
 		}
@@ -137,12 +162,16 @@ func (o *handlerLifetime) wrap(handler stdhttp.Handler, logger *slog.Logger, con
 			if observation != nil {
 				observation.outcome = observability.Rejected
 			}
-			decision.reject(w, r, scope.log())
+			var rejectionLog *slog.Logger
+			if strict == nil {
+				rejectionLog = scope.log()
+			}
+			decision.reject(w, r, rejectionLog, strict)
 			return
 		}
 		uploadRequest, releaseUpload, uploadErr := beginUpload(r, selectUpload(handler))
 		if uploadErr != nil {
-			rejectUpload(w, r, uploadErr)
+			rejectUpload(w, r, uploadErr, strict != nil)
 			return
 		}
 		defer releaseUpload()
@@ -155,7 +184,11 @@ func (o *handlerLifetime) wrap(handler stdhttp.Handler, logger *slog.Logger, con
 				if observation != nil {
 					observation.outcome = observability.Rejected
 				}
-				writeRequestError(w, r, capacityError(err), scope.log())
+				if strict != nil {
+					rejectStrictCapacity(w, r, strict, err)
+				} else {
+					writeRequestError(w, r, capacityError(err), scope.log())
+				}
 				return
 			}
 			admitted = true
@@ -175,7 +208,12 @@ func (o *handlerLifetime) wrap(handler stdhttp.Handler, logger *slog.Logger, con
 		}
 		r = r.WithContext(deadline)
 		if r.ContentLength > ceiling {
-			writeRequestError(w, r, PayloadTooLarge, scope.log())
+			if strict != nil {
+				rejectUnreadBody(w, r)
+				strict.reject(w, r, PayloadTooLarge)
+			} else {
+				writeRequestError(w, r, PayloadTooLarge, scope.log())
+			}
 			return
 		}
 		if r.Body != nil {

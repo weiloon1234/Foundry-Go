@@ -114,7 +114,7 @@ func TestRealGoplsConsumer(t *testing.T) {
 		})
 	}
 	type probeChunk struct {
-		probes    []consumerEditorProbe
+		probes    []consumerEditorInspection
 		once      sync.Once
 		results   []Result
 		err       error
@@ -147,11 +147,12 @@ func TestRealGoplsConsumer(t *testing.T) {
 				}
 				for _, operation := range []string{"complete", "hover", "definition"} {
 					offset := start + len(prefix)
-					if operation != "complete" {
+					if operation != "complete" && probe.insert == "" {
 						offset++
 					}
 					operations = append(operations, Options{
 						Workspace: workspace,
+						Insert:    probe.insert,
 						File:      path,
 						Operation: operation,
 						Gopls:     executable,
@@ -269,8 +270,13 @@ type consumerEditorProbe struct {
 	definition                 string
 }
 
-func consumerEditorProbes() []consumerEditorProbe {
-	return []consumerEditorProbe{
+type consumerEditorInspection struct {
+	consumerEditorProbe
+	insert string
+}
+
+func consumerEditorProbes() []consumerEditorInspection {
+	existing := []consumerEditorProbe{
 		{"ticket-http-endpoint", "reporting/ticket_route.go", "return foundryhttp.", "TicketAuthenticated", []string{"TicketAuthenticated", "ValidateTicketAuthenticated", "InspectTicketAuthenticated"}, []string{"GuardBinding", "TicketRedeemer", "TicketEndpoint"}, "/http/ticket_endpoint.go"},
 		{"ticket-http-url", "reporting/ticket_route.go", "endpoint.", "URL", []string{"URL", "Handle"}, []string{"secret.String", "NoPath", "NoQuery"}, "/http/ticket_endpoint.go"},
 		{"ticket-datatable-model", "reporting/table_routes.go", "return datatable.", "TokenTickets", []string{"TokenTickets", "Routes"}, []string{"Identifiable", "Tokens", "Tickets"}, "/datatable/routes.go"},
@@ -790,4 +796,23 @@ func consumerEditorProbes() []consumerEditorProbe {
 		{"typed-model-upsert-batch", "upsertqueries/upserts_postgres_test.go", "orm.", "UpsertMany", []string{"Upsert", "UpsertMany", "ConflictIncoming"}, []string{"[][]orm.Assignment[", "Conflict[", "WriteRecord"}, "/database/orm/conflict_write.go"},
 		{"typed-nullable-conflict-assignment", "upsertqueries/upserts_postgres_test.go", "orm.", "ConflictNull", []string{"ConflictIncoming", "ConflictSet", "ConflictNull"}, []string{"ColumnHandle[", "ConflictUpdate[", "WriteRecord"}, "/database/orm/conflict.go"},
 	}
+	editable := []consumerEditorProbe{
+		{"strict-error-shape-helper", "idempotenthttp/error_shape_replay_test.go", "clientcontracts.", "ServiceFailureErrorShape", []string{"ServiceFailureErrorShape", "QueueFailureErrorShape"}, []string{"ErrorShape[", "ServiceFailure"}, "/clientcontracts/service_failure_foundry.gen.go"},
+		{"strict-error-mapping", "clientcontracts/error_shapes.go", "foundryhttp.", "MapFailures", []string{"MapFailures"}, []string{"FailureTarget", "FailureSource", "FailureMapping"}, "/http/error_policy.go"},
+		{"strict-error-target", "clientcontracts/error_shapes.go", "foundryhttp.MapFailures(", "invalidInput", []string{"invalidInput", "queueBusy"}, []string{"invalidInput", "ErrorDeclaration"}, "/clientcontracts/error_shapes.go"},
+		{"strict-error-http-source", "clientcontracts/error_shapes.go", "foundryhttp.MapFailures(invalidInput, foundryhttp.", "BadRequest", []string{"BadRequest", "RateLimited"}, []string{"ErrorCode", "bad_request"}, "/http/errors.go"},
+		{"strict-error-idempotency-source", "clientcontracts/error_shapes.go", "id := foundryhttp.", "IdempotencySource", []string{"IdempotencySource"}, []string{"idempotency.Code", "IdempotencyFailure"}, "/http/error_policy.go"},
+		{"strict-error-scope-policy", "clientcontracts/error_shapes.go", ".Within(parent).", "WithErrorPolicy", []string{"WithErrorPolicy", "WithNoStore", "Within"}, []string{"Scope", "ErrorPolicy"}, "/http/route_scope.go"},
+		{"strict-error-scope-no-store", "idempotenthttp/error_shape_replay_test.go", "mappings...)).", "WithNoStore", []string{"WithNoStore", "WithErrorPolicy", "Within"}, []string{"WithNoStore", "Scope"}, "/http/route_scope.go"},
+	}
+	all := make([]consumerEditorInspection, 0, len(existing)+len(editable))
+	for _, probe := range existing {
+		all = append(all, consumerEditorInspection{consumerEditorProbe: probe})
+	}
+	for _, probe := range editable {
+		// Insert legal whitespace in the unsaved buffer. Its cursor is at the
+		// first byte of the selected identifier for all three operations.
+		all = append(all, consumerEditorInspection{consumerEditorProbe: probe, insert: " "})
+	}
+	return all
 }

@@ -316,15 +316,31 @@ func (a *Authentication) writeFailure(w stdhttp.ResponseWriter, r *stdhttp.Reque
 }
 
 func (a *Authentication) writeCredentialFailure(w stdhttp.ResponseWriter, r *stdhttp.Request, source auth.CredentialName, err error, challenge bool) {
+	if strict := selectedPresentation(r.Context()); strict != nil {
+		hint := ""
+		if challenge {
+			hint = a.sourceChallenge(source)
+		}
+		if err := writeError(w, r, err, hint, strict); err != nil {
+			panic(stdhttp.ErrAbortHandler)
+		}
+		return
+	}
 	mapped := authenticationError(err)
 	failure, _ := errorResponse(r.Context(), mapped)
 	if challenge && failure.Code == Unauthenticated {
-		for _, input := range a.sources {
-			if input.name == source && input.challenge != "" {
-				w.Header().Set("WWW-Authenticate", input.challenge)
-				break
-			}
+		if hint := a.sourceChallenge(source); hint != "" {
+			w.Header().Set("WWW-Authenticate", hint)
 		}
 	}
-	_ = WriteError(w, r, mapped)
+	_ = writeError(w, r, mapped, "", nil)
+}
+
+func (a *Authentication) sourceChallenge(source auth.CredentialName) string {
+	for _, input := range a.sources {
+		if input.name == source {
+			return input.challenge
+		}
+	}
+	return ""
 }

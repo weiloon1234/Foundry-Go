@@ -123,7 +123,7 @@ func admitMaintenance(r *stdhttp.Request, config ServerConfig, proxy *proxyPolic
 // reject writes the maintenance response, the bypass exchange, or the ordinary
 // unavailable response for draining and capacity rejection. Maintenance is an
 // operator decision rather than a server failure, so it is not logged per request.
-func (d maintenanceDecision) reject(w stdhttp.ResponseWriter, r *stdhttp.Request, logger *slog.Logger) {
+func (d maintenanceDecision) reject(w stdhttp.ResponseWriter, r *stdhttp.Request, logger *slog.Logger, strict *strictResponse) {
 	header := w.Header()
 	if d.bypass != "" {
 		stdhttp.SetCookie(w, &stdhttp.Cookie{Name: maintenance.BypassCookie, Value: d.bypass, Path: "/", Expires: d.expires, MaxAge: int(time.Until(d.expires) / time.Second), HttpOnly: true, Secure: d.secure, SameSite: stdhttp.SameSiteLaxMode})
@@ -133,12 +133,20 @@ func (d maintenanceDecision) reject(w stdhttp.ResponseWriter, r *stdhttp.Request
 		return
 	}
 	if !d.paused {
+		if strict != nil {
+			strict.reject(w, r, Unavailable)
+			return
+		}
 		writeRequestError(w, r, Unavailable, logger)
 		return
 	}
 	appendVary(header, "Accept")
 	if d.state.RetryAfter > 0 {
 		header.Set("Retry-After", strconv.FormatInt(int64(d.state.RetryAfter/time.Second), 10))
+	}
+	if strict != nil {
+		strict.reject(w, r, Unavailable)
+		return
 	}
 	if IsHTMLNavigation(r, r.URL.Path) {
 		if err := writeMaintenancePage(w, r, d.state.Message); err == nil {
