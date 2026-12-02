@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A feature instance starts its enabled workloads and opens healthy ingress automatically after a reboot. Restarting nginx leaves a serving feature instance and its routes alone. On hosts with feature instances, run `ACTION=tools-plan` and then `ACTION=tools-apply` to install the updated tools and units. Automatic boot startup takes effect at the next boot.
+- Feature boot admission accepts enabled workload starts queued behind the coordinator after a reboot. Maintenance-held copies stay stopped while continuing copies can start. Restarting nginx leaves a serving feature instance and its routes alone. On hosts with feature instances, run `ACTION=tools-plan` and then `ACTION=tools-apply` to install the updated tools and units. Automatic boot startup takes effect at the next boot.
 
 ## v0.63.0 — 2026-12-02
 

@@ -806,7 +806,6 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
 def boot(host, invocation):
     """Hold off new admits from the first selection read through closure and preparation."""
     import listeners
-    import release
     instance = invocation.unit.instance_id
     deadline = time.monotonic() + services.BOOT_TIMEOUT
     store = admission.AdmissionStore(host, instance)
@@ -814,29 +813,18 @@ def boot(host, invocation):
         try:
             entry = host.read_registry()["instances"][instance]
             selected, resolution = store._selection()
-            require(selected.admission.disposition is AdmissionDisposition.COMMITTED,
-                    "admission_pending", "Reconcile the pending transition before boot.")
-            store.require_cleanup_clear()
-            store._completed(selected)
-            release.require_idle(host.current_attempt(entry))
             inventory, _ = load_resolution(host, entry, resolution.id)
             http = inventory.identity("http")
             origins = store._retained_records(resolution)
-            origin_id = origins.get(http, {}).get("resolution_id", resolution.id)
             require(inventory.resolution == resolution and inventory.profile.instance_id == instance
-                    and entry.get("deployment_selection") == record_document(selected)
-                    and invocation.unit == http and invocation.resolution_id == origin_id
+                    and invocation.unit == http and invocation.boot_id == admission.boot_id(host)
                     and invocation.unit_spec_sha256 == canonical_digest(record_document(inventory.specs[http]))
-                    and invocation.boot_id == admission.boot_id(host),
+                    and (invocation.resolution_id == resolution.id or store.retained_origin(invocation, resolution)),
                     "feature_runtime_selection", "Coordinator pin differs from the selected HTTP origin.")
-            if origin_id != resolution.id:
-                origin, _ = load_resolution(host, entry, origin_id)
-                require(origin.specs[http] == inventory.specs[http] and store.retained_origin(invocation, resolution),
-                        "feature_runtime_selection", "Retained HTTP origin differs from the coordinator pin.")
             services.require_boot_nginx(host, deadline)
-            eligible = set(inventory.units) - set(
-                unit_selection_identities(instance, selected.maintenance_holds))
-            proof = listeners.BootExit(store, invocation, {inventory.units[u] for u in eligible},
+            previous = (listeners._feature_inventory(host, entry, selected.previous_resolution_id)
+                        if selected.previous_resolution_id else None)
+            proof = listeners.BootExit(store, invocation, previous,
                                        (entry["allocations"]["uid"], entry["allocations"]["gid"]), deadline)
             proof.check(host, inventory)
         except (OSError, ValueError, KeyError, TypeError, IndexError) as error:

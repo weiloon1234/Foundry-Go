@@ -6,7 +6,7 @@ of that fixture's Linux artisan binary; no artifact network download is needed.
 The archive verification and publication remain production code paths.
 """
 from contextlib import ExitStack, closing, contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import argparse
 import copy
 import hashlib
@@ -416,7 +416,7 @@ def cold_job_controls(host, entry, inventory, store, boot):
     original = fragment.read_bytes()
     blocker = "foundry-acceptance-delay-" + uuid.uuid4().hex + ".service"
     barrier = Path("/run/systemd/system", blocker)
-    service = "[Service]\nType=oneshot\nExecStart=/usr/bin/sleep 90\n"
+    service = "[Service]\nType=oneshot\nExecStart=/usr/bin/sleep 90\nSuccessExitStatus=SIGTERM\n"
     network_dir = host.paths.state / "network"
     files = (store.runtime / "boot.json", store.durable / "selection.json", listeners.feature_site(host, entry),
              network_dir / store.instance_id / "withdrawal.json", edge._reference_path(host, store.instance_id),
@@ -434,16 +434,21 @@ def cold_job_controls(host, entry, inventory, store, boot):
             ordering = "[Unit]\nRequires=" + blocker + "\nAfter=" + blocker + "\n" if state == "waiting" else ""
             fragment.write_text(ordering + service)
             run(["systemctl", "daemon-reload"])
+            run(["systemctl", "reset-failed", unit])
+            prior = manager_fields(unit, "ActiveState", "SubState", "After", "Job")
+            assert prior["ActiveState"] == "inactive" and prior["Job"] in ("", "0"), prior
+            if state == "waiting":
+                assert blocker in prior["After"].split(), prior
             run(["systemctl", "start", "--no-block", unit])
             def observed():
                 fields = manager_fields(unit, "Job", "After", "ActiveState", "MainPID", "ControlPID")
                 rows = run(["systemctl", "list-jobs", "--full", "--no-pager", "--no-legend", unit]).stdout.splitlines()
                 return fields if [fields["Job"], unit, "start", state] in [r.split() for r in rows] else None
             fields = wait_for(observed, "Missing negative-control " + state + " start", timeout=15)
-            assert boot not in fields["After"].split()
+            assert boot not in fields["After"].split(), fields
             if state == "waiting":
-                assert blocker in fields["After"].split() and fields["ActiveState"] == "inactive"
-                assert fields["MainPID"] == fields["ControlPID"] == "0"
+                assert blocker in fields["After"].split() and fields["ActiveState"] == "inactive", fields
+                assert fields["MainPID"] == fields["ControlPID"] == "0", fields
             before = snapshot()
             prior_phase = phase_identity(boot)
             assert run(["systemctl", "start", boot], check=False).returncode != 0
@@ -463,7 +468,7 @@ def cold_job_controls(host, entry, inventory, store, boot):
         run(["systemctl", "daemon-reload"])
 
 
-def cold_transaction(host, entry, inventory):
+def cold_transaction(host, entry, inventory, *, held=None):
     import admission
     import feature_lifecycle
     import feature_network
@@ -476,7 +481,10 @@ def cold_transaction(host, entry, inventory):
     assert set(enabled) == set(inventory.units.values())
     feature_lifecycle.stop_units(host, inventory)
     run(["systemctl", "restart", boot])
-    cold_job_controls(host, entry, inventory, store, boot)
+    if held:
+        from feature_maintenance import marker_path
+        marker = host.paths.p(marker_path(held))
+        marker_bytes = marker.read_bytes()
     prior_closure = admission.read_owned(host, store.runtime / "boot.json", ClosureEvidence.parse)
     run(["systemctl", "stop", opener, boot, feature_network.BOOT_UNIT])
     public_chains = listeners.public_claims(inventory.profile)
@@ -507,12 +515,12 @@ def cold_transaction(host, entry, inventory):
         with host.lock("host"):
             run(["systemctl", "start", "--no-block", target])
             def boot_started():
-                fields = manager_fields(boot, "ActiveState", "MainPID", "ControlPID", "InvocationID", "Job")
+                fields = manager_fields(boot, "ActiveState", "MainPID", "ControlPID", "InvocationID", "Job", "Before")
                 return fields if fields["ActiveState"] == "activating" and max(int(fields[p]) for p in ("MainPID", "ControlPID")) else None
             phase = wait_for(boot_started, "Coordinator never started in the cold transaction", timeout=45)
             jobs = run(["systemctl", "list-jobs", "--full", "--no-pager", "--no-legend"]).stdout.splitlines()
-            order = run(["systemctl", "list-jobs", "--after", "--before", "--full", "--no-pager", boot]).stdout
-            print("COLD manager job ordering:", order, flush=True)
+            typed = [row for row in services._manager_jobs(host) if row[1] in {boot, *enabled}]
+            print("COLD manager ListJobs:", json.dumps(typed), flush=True)
             observations = {}
             for unit in enabled:
                 fields = manager_fields(unit, "Job", "ActiveState", "After", "ControlGroup", "MainPID", "ControlPID")
@@ -534,7 +542,7 @@ def cold_transaction(host, entry, inventory):
               flush=True)
         assert all(row["Job"].isdecimal() and int(row["Job"]) > 0 and
                    row["job_rows"] == [[row["Job"], unit, "start", "waiting"]] and row["after_coordinator"]
-                   and row["ActiveState"] == "inactive" and row["MainPID"] == row["ControlPID"] == "0"
+                   and unit in phase["Before"].split() and row["ActiveState"] == "inactive" and row["MainPID"] == row["ControlPID"] == "0"
                    and not row["cgroup_pids"] for unit, row in observations.items()), "Incomplete cold start job evidence"
         assert result["SubState"] == "exited" and result["Result"] == "success" and not refusal, "Cold coordinator failed"
         assert manager_fields(target, "ActiveState")["ActiveState"] == "active"
@@ -545,14 +553,50 @@ def cold_transaction(host, entry, inventory):
         assert closure.stage is ClosureStage.APPLICATION_CLOSED and closure.boot_id == admission.boot_id(host)
         assert closure.candidate_resolution_id == inventory.resolution.id and set(closure.units) == set(inventory.units)
         for identity, unit in inventory.units.items():
-            assert outcomes[unit]["ActiveState"] == "active"
+            if identity == held:
+                condition = manager_fields(unit, "ConditionResult", "ActiveState", "MainPID")
+                assert condition == {"ConditionResult": "no", "ActiveState": "inactive", "MainPID": "0"}, condition
+                assert not list((store.runtime / "admitted" / identity.record_key).glob("*.json"))
+                assert marker.read_bytes() == marker_bytes
+                continue
+            assert outcomes[unit]["ActiveState"] == "active", outcomes[unit]
             receipt = store.runtime / "admitted" / identity.record_key / (outcomes[unit]["InvocationID"] + ".json")
             assert admission.read_owned(host, receipt, lambda value: value)["unit"] == asdict(identity)
         assert_serving(host, entry, inventory)
-        print("PASS cold transaction published closure, admitted every enabled copy and opened public ingress", flush=True)
+        if held:
+            print("PASS mixed-maintenance cold transaction preserved hold", held.record_key,
+                  "and admitted the continuing copies with public ingress", flush=True)
+        else:
+            print("PASS cold transaction published closure, admitted every enabled copy and opened public ingress", flush=True)
     finally:
         path.unlink()
         run(["systemctl", "daemon-reload"])
+
+
+@contextmanager
+def single_copy_hold(host, entry, inventory, held):
+    """Seed the persistent single-copy hold on this disposable fixture without pausing the application."""
+    import admission
+    import feature_maintenance
+    from contracts import record_document
+    store = admission.AdmissionStore(host, held.instance_id)
+    marker = host.paths.p(feature_maintenance.marker_path(held))
+    def publish(selection):
+        store._write(store.durable / "selection.json", selection)
+        registry = host.read_registry()
+        entry["deployment_selection"] = record_document(selection)
+        host.journal(registry, entry)
+    with host.lock("host"), host.lock(held.instance_id), store._lock():
+        original, _ = store._selection()
+        assert not original.maintenance_holds and not marker.exists()
+        feature_maintenance.publish_markers(host, inventory, {held})
+        publish(replace(original, maintenance_holds=(held.record_key,)))
+    try:
+        yield
+    finally:
+        with host.lock("host"), host.lock(held.instance_id), store._lock():
+            publish(original)
+            marker.unlink()
 
 
 def assert_listener_report(result, entry):
@@ -1381,6 +1425,13 @@ def main():
             assert len(held) <= 2, (identity.record_key, held)
         public_observation(host, topology, profile, inventory=inventory, opened=True)
         cold_transaction(host, entry, inventory)
+        held = inventory.identity(COPIES_ROLE, 1)
+        feature_lifecycle.stop_units(host, inventory, {held})
+        with single_copy_hold(host, entry, inventory, held):
+            cold_transaction(host, entry, inventory, held=held)
+        feature_lifecycle.stop_units(host, inventory)
+        run(["systemctl", "restart", boot])
+        cold_job_controls(host, entry, inventory, store, boot)
         assert action("stop", request(project, profile, operation_id=str(uuid.uuid4())))["status"] == "stopped"
         assert not services.enabled_units(host, inventory.units)
         public_observation(host, topology, profile)

@@ -125,12 +125,15 @@ coordinator verifies the enabled, unheld set before opening traffic. A declared
 start a disabled unit.
 
 The per-instance boot coordinator wants nginx and waits for it to become active.
-Under the admission lock it checks every selected copy, including held and disabled
-copies. A live process or helper, occupied backend, unresolved operation or incomplete
-observation prevents withdrawal. At host boot, systemd can queue an enabled workload
-in the same transaction. The coordinator accepts its inactive, process-free copy
-only when the manager shows its start job waiting behind this coordinator. Other
-jobs present at the initial check refuse before withdrawal.
+Under the admission lock it checks every copy and backend in the previous and
+selected inventories. A live process or helper, an occupied backend or an
+unreadable liveness observation prevents withdrawal. At host boot, an enabled
+copy can have an inactive, process-free start job waiting behind the executing
+coordinator. Boot verifies the exact manager jobs and their loaded ordering.
+This includes enabled maintenance-held copies. Systemd evaluates their hold
+markers after the coordinator finishes. An unexpected start of a disabled copy
+refuses boot. Workload admission and the opener enforce their normal operation
+and selection checks after closure.
 
 Once the instance is quiescent, the coordinator invalidates the old boot closure,
 withdraws ingress and prepares every copy's paths. It checks the jobs again during
@@ -138,9 +141,9 @@ closure and just before publishing the new admission record. If a job changes or
 preparation fails, workloads cannot use the old record. The opener requires the
 coordinator, runs after the workloads and checks nginx and readiness before opening.
 Restarting nginx leaves the per-instance coordinator and opener alone. The shared
-pre-nginx prerequisite preserves complete same-boot routes with current references.
-Otherwise it initializes closed using the existing path and reference checks.
-Interrupted atomic writes leave hidden staging files outside the nginx includes.
+pre-nginx prerequisite leaves the entire instance route directory untouched when
+its reference record names the current boot. This also preserves staging residue
+and invalid route files. With a missing or prior-boot record it initializes closed.
 
 Selective secret rotations preserve unchanged
 units and their exposure. Boot coordinators validate their per-role generation and

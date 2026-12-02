@@ -312,67 +312,79 @@ class NetworkHostTests(unittest.TestCase):
                 self.assertFalse((directory.parent / legacy).exists())
                 self.assertFalse(edge._reference_path(self.host, legacy).exists())
 
-    def test_base_closed_initialization_for_unprovable_routes(self):
+    def test_same_boot_never_inspects_routes_even_during_scoped_withdrawal(self):
+        directory = edge._runtime(self.host, INSTANCE)
+        edge.retain_references(self.host, INSTANCE, runtime())
+        refs = edge._reference_path(self.host, INSTANCE)
+        removed = directory / "stream-relay.ingress.conf"
+        removed.write_text("being withdrawn")
+        files = {directory / "http-open.conf": edge.HTTP_GATE.encode(),
+                 directory / "stream-bad.conf": b"invalid nginx input",
+                 directory / ".http-open.conf.interrupted": b"writer residue", refs: refs.read_bytes()}
+        for path, data in files.items():
+            path.write_bytes(data)
+        read = edge.read_json
+        def withdraw(path):
+            value = read(path)
+            self.assertEqual(path, refs)
+            removed.unlink()
+            return value
+        with patch.object(edge, "read_json", side_effect=withdraw), patch.object(
+                Path, "glob", side_effect=AssertionError("listed routes")), patch.object(
+                Path, "iterdir", side_effect=AssertionError("listed routes")), patch.object(self.host, "owned_write") as write:
+            edge.prepare_boot(self.host, INSTANCE)
+            write.assert_not_called()
+        self.assertFalse(removed.exists())
+        self.assertEqual(files, {p: p.read_bytes() for p in files})
+
+    def test_other_boot_uses_base_cleanup_and_errors(self):
         directory = edge._runtime(self.host, INSTANCE)
         ref = edge._reference_path(self.host, INSTANCE)
-        stream, = edge.stream_projection(network_profile(), runtime(), "web.example.org", topology=network_topology()).items()
-        stream_name, rendered = stream
-        valid = {"boot_id": BOOT, "endpoints": c.record_document(runtime())["endpoints"]}
-        for label, record, name, content in (
-                ("missing record", None, "http-open.conf", edge.HTTP_GATE),
-                ("stale record", {**valid, "boot_id": OLD}, stream_name, rendered),
-                ("obsolete invalid endpoints", {"boot_id": OLD, "endpoints": [{}]}, stream_name, rendered),
-                ("bad current endpoints", {"boot_id": BOOT, "endpoints": [{}]}, stream_name, rendered),
-                ("missing backend", {"boot_id": BOOT, "endpoints": []}, stream_name, rendered),
-                ("missing listen", valid, stream_name, "".join(l for l in rendered.splitlines(True) if "listen " not in l)),
-                ("partial TLS", valid, stream_name, "".join(l for l in rendered.splitlines(True) if "ssl_protocols" not in l)),
-                ("duplicate listen", valid, stream_name, rendered.replace("    listen ", "    listen 203.0.113.7:8554;\n    listen ")),
-                ("extra directive", valid, stream_name, rendered.replace("deny all;", "allow all;")),
-                ("foreign file", valid, "http-open-foreign.conf", edge.HTTP_GATE)):
-            with self.subTest(label=label):
+        prior = json.dumps({"boot_id": OLD, "endpoints": []})
+        for label, record, name, error in (
+                ("virgin", None, None, None), ("missing record", None, "http-open.conf", None),
+                ("empty previous boot", prior, None, None), ("previous stream", prior, "stream-relay.conf", None),
+                ("foreign conf", prior, "unknown.conf", None), ("hidden conf", prior, ".old.conf", None),
+                ("obsolete payload", json.dumps({"boot_id": OLD, "endpoints": [{}]}), "http-open.conf", None),
+                ("invalid JSON", "{", "http-open.conf", "invalid_json"),
+                ("missing boot id", "{}", "http-open.conf", "KeyError"),
+                ("invalid boot id", '{"boot_id":"bad"}', "http-open.conf", "invalid_contract"),
+                ("unsafe route", prior, "stream-symlink.conf", "unsafe_path"),
+                ("unsafe route and invalid JSON", "{", "stream-symlink.conf", "unsafe_path")):
+            with self.subTest(state=label):
                 ref.unlink(missing_ok=True)
                 if record is not None:
-                    self.host.owned_write(ref, json.dumps(record))
-                before = ref.read_bytes() if ref.exists() else None
-                (directory / name).write_text(content)
-                residue = directory / ".http-open.conf.interrupted"
-                residue.write_bytes(b"partial")
-                edge.prepare_boot(self.host, INSTANCE)
-                self.assertEqual(list(directory.glob("*.conf")), [])
-                self.assertEqual(residue.read_bytes(), b"partial")
-                if record is not None and record["boot_id"] == BOOT:
-                    self.assertEqual(ref.read_bytes(), before)
+                    self.host.owned_write(ref, record)
+                gate = directory / name if name else None
+                residue = directory / ".http-open.conf.partial"
+                residue.write_bytes(b"inert")
+                if error == "unsafe_path":
+                    gate.symlink_to(residue)
+                elif gate:
+                    gate.write_text("fixture")
+                if error:
+                    with self.assertRaises((c.DeployError, KeyError)) as caught:
+                        edge.prepare_boot(self.host, INSTANCE)
+                    self.assertEqual(getattr(caught.exception, "code", "KeyError"), error)
+                    self.assertTrue(gate.exists())
+                    self.assertEqual(ref.read_text(), record)
+                    gate.unlink()
                 else:
-                    self.assertEqual(c.read_json(ref), {"boot_id": BOOT, "endpoints": []})
-
-    def test_base_reference_and_path_errors_precede_route_cleanup(self):
-        directory = edge._runtime(self.host, INSTANCE)
-        gate = directory / "http-open.conf"
-        gate.write_text(edge.HTTP_GATE)
-        ref = edge._reference_path(self.host, INSTANCE)
-        for data, error in (('{"boot_id":"invalid"}', c.DeployError), ("{", c.DeployError), ("{}", KeyError)):
-            with self.subTest(data=data):
-                self.host.owned_write(ref, data)
-                with self.assertRaises(error):
                     edge.prepare_boot(self.host, INSTANCE)
-                self.assertEqual(gate.read_text(), edge.HTTP_GATE)
-                self.assertEqual(ref.read_text(), data)
-        ref.unlink()
-        (directory / "stream-link.conf").symlink_to(gate)
-        with self.assertRaises(c.DeployError) as error:
-            edge.prepare_boot(self.host, INSTANCE)
-        self.assertEqual(error.exception.code, "unsafe_path")
-        self.assertEqual(gate.read_text(), edge.HTTP_GATE)
+                    self.assertEqual(c.read_json(ref), {"boot_id": BOOT, "endpoints": []})
+                    self.assertEqual(list(directory.glob("*.conf")), [])
+                self.assertEqual(residue.read_bytes(), b"inert")
 
     def test_concurrent_reference_publication_survives_cold_init(self):
         directory = edge._runtime(self.host, INSTANCE)
-        inspect = edge._initialized_routes
-        def publish(*args):
-            self.assertFalse(inspect(*args))
-            edge.retain_references(self.host, INSTANCE, runtime())
-            (directory / "http-open.conf").write_text(edge.HTTP_GATE)
-            return False
-        with patch.object(edge, "_initialized_routes", side_effect=publish):
+        glob = Path.glob
+        def publish(path, pattern):
+            yield from glob(path, pattern)
+            if not edge._reference_path(self.host, INSTANCE).exists():
+                edge.retain_references(self.host, INSTANCE, runtime())
+                (directory / "http-open.conf").write_text(edge.HTTP_GATE)
+        # Publish after the cleanup listing. Main re-reads the record before writing.
+        with patch.object(Path, "glob", autospec=True, side_effect=[iter(()), publish(directory, "*.conf")]):
             edge.prepare_boot(self.host, INSTANCE)
         self.assertEqual(edge.retained_references(self.host, INSTANCE), runtime().endpoints)
         self.assertEqual((directory / "http-open.conf").read_text(), edge.HTTP_GATE)

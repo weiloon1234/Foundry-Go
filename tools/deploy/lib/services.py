@@ -157,10 +157,6 @@ def boot_job_witness(host, invocation, waiting, eligible):
     rows = [line.split() for line in listing.stdout.splitlines() if line.strip()]
     expected = [[identifier, boot, "start", "running"], *([job, unit, "start", "waiting"] for unit, job in waiting.items())]
     require(sorted(rows) == sorted(expected), "feature_stop_unverified", "Selected manager jobs are not stable ordered starts.")
-    # --after on list-jobs names jobs waiting for the printed job. Filter to the
-    # coordinator so dependency lines cannot belong to another printed unit.
-    order = host.run(["systemctl", "list-jobs", "--after", "--full", "--no-pager", "--no-legend", boot], timeout=5)
-    order_names = set(re.findall(r"[a-zA-Z0-9_.@:-]+\.service", order.stdout))
     typed = _manager_jobs(host)
     for job, unit, kind, state in expected:
         escaped = "".join(c if c.isalnum() else f"_{ord(c):02x}" for c in unit)
@@ -169,7 +165,7 @@ def boot_job_witness(host, invocation, waiting, eligible):
         require(row in typed, "feature_stop_unverified", "Manager job or unit object path changed.")
     for unit, job in waiting.items():
         state = _job_unit(host, unit, "Id,LoadState,ActiveState,After,Job")
-        require(unit in eligible and unit in order_names and unit in coordinator.get("Before", "").split()
+        require(unit in eligible and unit in coordinator.get("Before", "").split()
                 and state.get("Id") == unit and state.get("LoadState") == "loaded" and state.get("ActiveState") == "inactive"
                 and state.get("Job") == job and boot in state.get("After", "").split()
                 and enabled_units(host, {unit: unit}) == (unit,),

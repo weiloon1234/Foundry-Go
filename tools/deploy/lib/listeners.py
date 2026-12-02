@@ -746,9 +746,9 @@ def feature_withdraw(host, entry, transition, resolution, units):
                             transition.affected_units, canonical_digest(before), fw, ng, claims=claims)
 
 
-def _require_free_backends(host, inventory, scoped):
-    claims = [c for c in private_claims(inventory.profile.instance_id, inventory.resolution, inventory.topology)
-              if c.identity in scoped]
+def _require_free_backends(host, scoped, *inventories):
+    claims = {c for inv in inventories for c in private_claims(inv.profile.instance_id, inv.resolution, inv.topology)
+              if c.identity in scoped}
     if not claims:
         return
     sockets = observe_sockets(host)
@@ -758,8 +758,8 @@ def _require_free_backends(host, inventory, scoped):
 
 class BootExit:
     """Invocation-local observations made under the boot admission interlock."""
-    def __init__(self, store, invocation, eligible, account, deadline):
-        self.store, self.invocation, self.eligible = store, invocation, eligible
+    def __init__(self, store, invocation, previous, account, deadline):
+        self.store, self.invocation, self.previous = store, invocation, previous
         self.account, self.deadline = account, deadline
         self.witness = None
 
@@ -791,13 +791,15 @@ def require_boot_quiescent(host, inventory, proof):
                     and values["ActiveState"] == "inactive", "feature_stop_unverified", "Unexpected workload job.")
             waiting[unit] = job
         return values
-    exits = _feature_exit(host, inventory, inventory.units, observe_unit=observe)
-    witness = services.boot_job_witness(host, invocation, waiting, proof.eligible)
+    inventories = (proof.previous, inventory) if proof.previous else (inventory,)
+    units = {name: unit for inv in inventories for name, unit in inv.units.items()}
+    exits = _feature_exit(host, inventory, units, observe_unit=observe)
+    witness = services.boot_job_witness(host, invocation, waiting, inventory.units.values())
     if proof.witness is None:
         proof.witness = witness
     require(witness == proof.witness, "network_backend_alive", "Workload jobs changed during boot.")
     boot = admission.boot_id(host)
-    for unit in inventory.units:
+    for unit in units:
         root = admission.protected_path(host, host.paths.p(admission.RUNTIME_PINS) / store.instance_id /
                                         unit.record_key, "directory")
         for path in admission._entries(root):
@@ -808,9 +810,9 @@ def require_boot_quiescent(host, inventory, proof):
                 require(not admission.executor_alive(host, pin.process, strict=True),
                         "network_backend_alive", "A pinned helper remains alive.")
     import unix_sockets
-    for endpoint in inventory.resolution.unix_endpoints:
+    for endpoint in {ep for inv in inventories for ep in inv.resolution.unix_endpoints}:
         unix_sockets.require_quiescent(host, endpoint, *proof.account)
-    _require_free_backends(host, inventory, inventory.units)
+    _require_free_backends(host, units, *inventories)
     return exits
 
 
@@ -844,7 +846,7 @@ def feature_close(host, entry, transition, resolution, units, *, boot_proof=None
         # Old workers may keep serving retained roles. Their affected old addresses
         # stay reserved and cannot reach any freshly allocated candidate backend.
         references = (*references, *historical, *edge.retained_references(host, transition.instance_id))
-    _require_free_backends(host, inventory, scoped)
+    _require_free_backends(host, scoped, inventory)
     require(canonical_digest(_retained_state(host, inventory, retained)) == evidence.retained_units_sha256,
             "network_retained_changed", "Retained workloads changed before complete closure.")
     proof = canonical_digest({"transition": record_document(replace(transition, closure_id=None)), "boot_id": evidence.boot_id,

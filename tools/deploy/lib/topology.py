@@ -893,22 +893,6 @@ def parse_topology(document, *, registered=False) -> Topology:
                     json.dumps(projection, sort_keys=True, separators=(",", ":")), shared)
 
 
-def public_listener_networks(public_addresses, source_cidrs):
-    def cidr(item):
-        try:
-            network = ipaddress.ip_network(item, strict=True) if isinstance(item, str) else None
-        except ValueError:
-            network = None
-        require(network is not None and str(network) == item, "invalid_profile", "Source CIDRs must be canonical.")
-        return item
-    cidrs = contract_list(source_cidrs, cidr, minimum=1, maximum=64)
-    addresses = contract_list(public_addresses, public_address, minimum=1, maximum=16)
-    require(len(set(cidrs)) == len(cidrs) and len(set(addresses)) == len(addresses), "invalid_profile", "Duplicate network bindings.")
-    require({ipaddress.ip_network(c).version for c in cidrs} <= {ipaddress.ip_address(a).version for a in addresses},
-            "invalid_profile", "Source CIDRs require a bound address family.")
-    return addresses, cidrs
-
-
 @dataclass(frozen=True)
 class PublicListenerBinding:
     ports: tuple[int, ...]
@@ -926,10 +910,21 @@ class PublicListenerBinding:
         contract_object(value, ("ports", "source_cidrs", "dns"))
         ports = contract_list(value["ports"], lambda p: contract_int(p, 1, 65535), minimum=1, maximum=MAX_ROLE_COPIES)
         require(len(set(ports)) == len(ports), "invalid_profile", "Public ports must be unique.")
+        def cidr(item):
+            try:
+                network = ipaddress.ip_network(item, strict=True) if isinstance(item, str) else None
+            except ValueError:
+                network = None
+            require(network is not None and str(network) == item, "invalid_profile", "Source CIDRs must be canonical.")
+            return item
+        cidrs = contract_list(value["source_cidrs"], cidr, minimum=1, maximum=64)
         dns = contract_object(value["dns"], ("mode", "hostname", "public_addresses", "proxied"), ("zone_id", "records"))
         require(dns["mode"] in ("external", "managed") and dns["proxied"] is False,
                 "unsupported_capability", "Public TCP requires DNS-only records.")
-        addresses, cidrs = public_listener_networks(dns["public_addresses"], value["source_cidrs"])
+        addresses = contract_list(dns["public_addresses"], public_address, minimum=1, maximum=16)
+        require(len(set(cidrs)) == len(cidrs) and len(set(addresses)) == len(addresses), "invalid_profile", "Duplicate network bindings.")
+        require({ipaddress.ip_network(c).version for c in cidrs} <= {ipaddress.ip_address(a).version for a in addresses},
+                "invalid_profile", "Source CIDRs require a bound address family.")
         records, zone = (), None
         if dns["mode"] == "managed":
             from dns import Record, provider_id

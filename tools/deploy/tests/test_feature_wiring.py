@@ -1616,14 +1616,88 @@ class FeatureWiringTests(FeatureWiringFixture):
         with patch.object(listeners, "observe_sockets", side_effect=PermissionError()):
             self.assert_boot_refusal(pin, "boot_observation_unavailable")
         self.assert_boot_refusal(replace(pin, resolution_id=str(uuid.uuid4())), "feature_runtime_selection")
+
+    def test_quiescent_boot_matches_base_for_five_durable_states(self):
+        self.activate_with_independent_relay()
+        registry, entry = self.host.require_identity(self.project, self.profile)
+        store, selection, inventory, _ = lifecycle.load(self.host, entry)
+        lifecycle.stop_units(self.host, inventory)
+        pin = self.coordinator_pin(inventory)
         pending = replace(selection, admission=replace(selection.admission, disposition=c.AdmissionDisposition.PENDING))
-        store._write(store.durable / "selection.json", pending)
-        self.assert_boot_refusal(pin, "admission_pending")
-        store._write(store.durable / "selection.json", selection)
-        attempt = dict(store._operations()[selection.admission.operation_id], operation_id=str(uuid.uuid4()),
+        operation = str(uuid.uuid4())
+        attempt = dict(store._operations()[selection.admission.operation_id], operation_id=operation,
                        outcome="running", finished_at=None)
-        store.record_operation(attempt)
-        self.assert_boot_refusal(pin, "admission_journal")
+        release_state = self.host.paths.instance_state(entry["name"]) / "state.json"
+        for case in ("pending", "running release", "unresolved operation", "armed cleanup", "stale registry"):
+            with self.subTest(state=case), ExitStack() as restore:
+                if case == "pending":
+                    store._write(store.durable / "selection.json", pending)
+                    restore.callback(store._write, store.durable / "selection.json", selection)
+                if case in ("pending", "stale registry"):
+                    entry["deployment_selection"] = c.record_document(pending)
+                    self.host.journal(registry, entry)
+                    restore.callback(self.host.journal, registry, entry)
+                    restore.callback(entry.update, deployment_selection=c.record_document(selection))
+                elif case == "running release":
+                    restore.callback(release_state.write_bytes, release_state.read_bytes())
+                    c.atomic_json(release_state, {**c.read_json(release_state), "last_attempt": attempt})
+                elif case == "unresolved operation":
+                    store.record_operation(attempt)
+                    restore.callback((store.durable / "operations" / (operation + ".json")).unlink)
+                elif case == "armed cleanup":
+                    store.cleanup_status(operation, uuid.uuid4().hex, "armed")
+                    restore.callback((store.durable / "cleanup" / (operation + ".json")).unlink)
+                before = admission.read_owned(self.host, store.runtime / "boot.json", c.ClosureEvidence.parse)
+                lifecycle.boot(self.host, pin)
+                after = admission.read_owned(self.host, store.runtime / "boot.json", c.ClosureEvidence.parse)
+                self.assertNotEqual(before.id, after.id)
+                self.assertEqual(after.stage, c.ClosureStage.APPLICATION_CLOSED)
+                self.assertEqual(set(after.units), set(inventory.units))
+
+    def test_pending_boot_checks_prior_only_copy_helpers_and_endpoints_before_withdrawal(self):
+        import unix_sockets
+        self.build_archive(worker=True, unix=True)
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        _, entry = self.host.require_identity(self.project, self.profile)
+        _, _, prior, _ = lifecycle.load(self.host, entry)
+        original_profile = dict(self.profile)
+        self.build_archive(independent=True, version="20261115T000000Z-abcdef12")
+        self.profile = original_profile
+        self.profile = self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))["profile_update"]
+        _, entry = self.host.require_identity(self.project, self.profile)
+        store, selected, inventory, _ = lifecycle.load(self.host, entry)
+        self.assertEqual(selected.previous_resolution_id, prior.resolution.id)
+        lifecycle.stop_units(self.host, inventory)
+        pending = replace(selected, admission=replace(selected.admission, disposition=c.AdmissionDisposition.PENDING))
+        store._write(store.durable / "selection.json", pending)
+        pin = self.coordinator_pin(inventory)
+        worker = prior.identity("worker")
+        self.assertNotIn(worker, inventory.units)
+        state = services.unit_state
+        def observe(host, unit):
+            values = state(host, unit)
+            return {**values, "MainPID": "123"} if unit == prior.units[worker] else values
+        with patch.object(services, "unit_state", side_effect=observe):
+            self.assert_boot_refusal(pin, "network_backend_alive")
+        executor = replace(pin, unit=worker, resolution_id=prior.resolution.id, process=self.host.proc(7001, uuid.uuid4().hex))
+        store._write(store._receipt(executor), executor)
+        self.assert_boot_refusal(pin, "network_backend_alive")
+        store._receipt(executor).unlink()
+        path = self.host.paths.p(admission.RUNTIME_PINS) / store.instance_id / worker.record_key / (executor.process.invocation_id + ".json")
+        c.atomic_json(path, {"helper": c.record_document(executor)})
+        self.assert_boot_refusal(pin, "network_backend_alive")
+        path.unlink()
+        old, = set(prior.resolution.endpoints) - set(inventory.resolution.endpoints)
+        occupied = listeners.ObservedSocket(listeners.SocketIdentity("tcp", 4, old.address, old.port), (123,))
+        with patch.object(listeners, "observe_sockets", return_value=[occupied]):
+            self.assert_boot_refusal(pin, "network_backend_alive")
+        self.assertFalse(inventory.resolution.unix_endpoints)
+        with patch.object(unix_sockets, "require_quiescent", side_effect=PermissionError()) as unix:
+            self.assert_boot_refusal(pin, "boot_observation_unavailable")
+            self.assertEqual(unix.call_args.args[1], prior.resolution.unix_endpoints[0])
+        lifecycle.boot(self.host, pin)
 
     def test_boot_refuses_selected_relative_unix_listener_before_withdrawal(self):
         import socket
@@ -1694,6 +1768,38 @@ class FeatureWiringTests(FeatureWiringFixture):
             self.run_coordinator(boot)
             (self.host.paths.instance_state(entry["name"]) / "state.json").unlink()
             self.run_coordinator(boot)
+
+    def test_ordered_start_of_enabled_held_copy_preserves_marker_and_denial(self):
+        import feature_maintenance
+        self.activate_with_independent_relay()
+        self.request("down", confirm=True)
+        _, entry = self.host.require_identity(self.project, self.profile)
+        store, selected, inventory, _ = lifecycle.load(self.host, entry)
+        relay = inventory.identity("relay")
+        unit = inventory.units[relay]
+        self.assertEqual(selected.maintenance_holds, (relay.record_key,))
+        self.assertIn(relay, services.enabled_units(self.host, inventory.units))
+        marker = self.host.paths.p(feature_maintenance.marker_path(relay))
+        before = marker.read_bytes()
+        lifecycle.stop_units(self.host, inventory)
+        state = services.unit_state
+        def observe(host, name):
+            values = state(host, name)
+            return {**values, "Job": "34"} if name == unit else values
+        def ordered(host, pin, waiting, eligible):
+            self.assertEqual(waiting, {unit: "34"})
+            self.assertIn(unit, eligible)
+            return "12", tuple(waiting.items())
+        with patch.object(services, "unit_state", side_effect=observe), patch.object(
+                services, "boot_job_witness", side_effect=ordered) as witness:
+            self.run_coordinator(services.admission_units(store.instance_id)[0])
+        self.assertEqual(witness.call_count, 3)
+        self.assertEqual(marker.read_bytes(), before)
+        incoming = replace(self.coordinator_pin(inventory), unit=relay, resolution_id=inventory.resolution.id,
+                           unit_spec_sha256=c.canonical_digest(c.record_document(inventory.specs[relay])))
+        with self.assertRaises(c.DeployError) as denied:
+            store.admit(incoming)
+        self.assertEqual(denied.exception.code, "maintenance_held")
 
     def test_boot_wait_rechecks_identity_before_publication(self):
         self.activate_with_independent_relay()

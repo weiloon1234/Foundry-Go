@@ -80,7 +80,7 @@ class ServiceInventoryTests(unittest.TestCase):
         row = [34, unit, "start", "waiting", "/org/freedesktop/systemd1/job/34",
                "/org/freedesktop/systemd1/unit/" + unit.replace("-", "_2d").replace("@", "_40").replace(".", "_2e")]
         for case in ("valid", "unit", "id", "job path", "unit path", "restart", "stop", "running",
-                     "after", "before", "invocation", "cgroup", "manager pid", "disabled", "held", "unrelated job", "read error"):
+                     "after", "before", "invocation", "cgroup", "manager pid", "disabled", "prior-only", "read error"):
             with self.subTest(case=case):
                 leader, copy = dict(coord), dict(workload)
                 neighbor = list(row)
@@ -100,11 +100,6 @@ class ServiceInventoryTests(unittest.TestCase):
                         main_row = [12, boot, "start", "running", "/org/freedesktop/systemd1/job/12",
                                     "/org/freedesktop/systemd1/unit/" + boot.replace("-", "_2d").replace(".", "_2e")]
                         output = json.dumps({"type": "a(usssoo)", "data": [[main_row, neighbor]]})
-                    elif "--after" in args:
-                        self.assertEqual(args[-1], boot)
-                        output = f"12 {boot} start running\n"
-                        if case != "unrelated job":
-                            output += f"        34 ({unit}/start)"
                     elif args[1] == "show":
                         values = leader if args[2] == boot else copy
                         output = "\n".join(k + "=" + v for k, v in values.items())
@@ -123,7 +118,7 @@ class ServiceInventoryTests(unittest.TestCase):
                     self.assertEqual(("12", ((unit, "34"),)), services.boot_job_witness(host, invocation, {unit: "34"}, {unit}))
                 else:
                     with self.assertRaises(c.DeployError):
-                        services.boot_job_witness(host, invocation, {unit: "34"}, set() if case == "held" else {unit})
+                        services.boot_job_witness(host, invocation, {unit: "34"}, set() if case == "prior-only" else {unit})
 
     def test_nginx_activation_and_reload_settle_within_deadline(self):
         from timing_support import SteppingClock
@@ -171,7 +166,7 @@ class ServiceInventoryTests(unittest.TestCase):
     def test_scoped_exit_without_tcp_claim_skips_socket_scan(self):
         import listeners
         with patch.object(listeners, "observe_sockets", side_effect=AssertionError("unexpected socket scan")):
-            listeners._require_free_backends(None, self.inventory, {self.inventory.identity("worker")})
+            listeners._require_free_backends(None, {self.inventory.identity("worker")}, self.inventory)
 
     def test_readiness_refuses_empty_selection_without_weakening_unit_guard(self):
         identity = self.inventory.identity("http")
