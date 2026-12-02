@@ -10,6 +10,7 @@ type Challenge struct {
 
 //foundry:dto
 type Proof struct {
+	Challenge  string `json:"challenge"`
 	Credential string `json:"credential"`
 	Signature  string `json:"signature"`
 }
@@ -23,7 +24,10 @@ type SignedBody struct {
 
 //foundry:dto
 type Accepted struct {
-	Connection string `json:"connection"`
+	Worker         string `json:"worker"`
+	SessionExpires string `json:"session_expires"`
+	LicenseExpires string `json:"license_expires"`
+	Connection     string `json:"connection"`
 }
 
 //foundry:dto
@@ -76,7 +80,7 @@ type SampleRequest struct {
 
 //foundry:union name=WorkerFrame discriminator=type
 type WorkerVariants struct {
-	Proof   Proof      `union:"worker.proof"`
+	Proof   Proof      `union:"auth.prove"`
 	Report  SignedBody `union:"worker.report"`
 	Result  SignedBody `union:"worker.result"`
 	Receipt Receipt    `union:"work.receipt"`
@@ -84,13 +88,13 @@ type WorkerVariants struct {
 
 //foundry:union name=CoordinatorFrame discriminator=type
 type CoordinatorVariants struct {
-	Challenge Challenge     `union:"worker.challenge"`
-	Accepted  Accepted      `union:"worker.accepted"`
+	Challenge Challenge     `union:"auth.renew"`
+	Accepted  Accepted      `union:"auth.ok"`
 	Ack       Ack           `union:"worker.ack"`
 	Request   SampleRequest `union:"sample.request"`
 	Offer     WorkOrder     `union:"work.offer"`
 	Confirm   Receipt       `union:"work.confirm"`
-	Update    Revocation    `union:"worker.revoked"`
+	Update    Revocation    `union:"authorization.update"`
 	Result    Ack           `union:"result.ack"`
 	Error     ErrorFrame    `union:"error"`
 }

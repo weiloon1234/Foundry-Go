@@ -19,7 +19,7 @@ import (
 
 func TestPlainPreparedInventoryAndNeighbors(t *testing.T) {
 	l := plain.DefaultLimits()
-	l.MaxConnections, l.MaxConnectionsPerIP, l.MaxUnauthenticated = 1, 1, 1
+	l.MaxConnections, l.MaxConnectionsPerIP = 1, 1
 	opened := make(chan struct{}, 2)
 	socket := socketRoute(l, func(ctx context.Context, _ plainTestSocket) error { opened <- struct{}{}; <-ctx.Done(); return nil }, BodyLimit(4))
 	head := HandleRaw(DefineRoute(RouteSpec{ID: "workers.head", Method: HEAD, Access: Public}, StaticPath("/workers/connect")), func(w stdhttp.ResponseWriter, _ *stdhttp.Request, _ NoPath) { w.WriteHeader(204) })

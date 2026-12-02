@@ -22,6 +22,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/internal/httplisten"
 	"github.com/weiloon1234/Foundry-Go/maintenance"
+	"github.com/weiloon1234/Foundry-Go/observability"
 	"github.com/weiloon1234/Foundry-Go/websocket/plain"
 )
 
@@ -30,7 +31,7 @@ type plainTestSocket = plain.Conn[StreamEventPayload, StreamEventPayload]
 func socketRoute(limits plain.Limits, handle func(context.Context, plainTestSocket) error, options ...RouteOption) RouteRegistration {
 	route := DefineRoute(RouteSpec{ID: "workers.connect", Access: Public, Method: GET}, StaticPath("/workers/connect"), options...)
 	desc := streamEventPayloadJSON()
-	return HandlePlainWebSocket(route, limits, desc, desc, StreamEventPayload{"invalid"}, handle)
+	return HandlePlainWebSocket(route, guestAdmission(), limits, desc, desc, StreamEventPayload{"invalid"}, func(ctx context.Context, _ NoQuery, c plainTestSocket) error { return handle(ctx, c) })
 }
 func runPipeServer(t *testing.T, ctx context.Context, handler stdhttp.Handler, options ...ServerOption) (*httplisten.Pipe, context.CancelFunc) {
 	t.Helper()
@@ -119,15 +120,17 @@ func (p *wirePeer) closed(t *testing.T, code uint16) {
 }
 
 func TestPlainMessageAndControlBounds(t *testing.T) {
-	for _, tc := range []string{"exact", "oversize", "assembly", "partial header", "old timer", "rate", "capacity", "ping echo", "pong timeout", "binary", "utf8"} {
+	for _, tc := range []string{"exact", "oversize", "assembly", "partial header", "old timer", "rate", "capacity", "ping echo", "pong timeout", "private pong timeout", "binary", "utf8"} {
 		t.Run(tc, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				l := plain.DefaultLimits()
 				l.MaxMessageBytes = 64
-				l.ProofTimeout = 10 * time.Second
 				l.AssemblyTimeout = 50 * time.Millisecond
 				l.PingInterval = time.Second
 				l.PongTimeout = 100 * time.Millisecond
+				if tc == "private pong timeout" {
+					l.PongTimeoutCode = 4009
+				}
 				if tc == "rate" {
 					l.MessagesPerSecond = 1
 				}
@@ -136,13 +139,9 @@ func TestPlainMessageAndControlBounds(t *testing.T) {
 				}
 				entered := make(chan struct{})
 				router, err := NewRouter(socketRoute(l, func(ctx context.Context, c plainTestSocket) error {
-					if tc != "partial header" {
-						if err := c.MarkAuthenticated(); err != nil {
-							return err
-						}
-					}
+
 					close(entered)
-					if tc == "capacity" || tc == "ping echo" || tc == "pong timeout" || tc == "partial header" {
+					if tc == "capacity" || tc == "ping echo" || tc == "pong timeout" || tc == "private pong timeout" || tc == "partial header" {
 						<-ctx.Done()
 						return nil
 					}
@@ -230,7 +229,7 @@ func TestPlainMessageAndControlBounds(t *testing.T) {
 					if op != 10 || string(b) != "echo" {
 						t.Fatal("ping payload lost")
 					}
-				case "pong timeout":
+				case "pong timeout", "private pong timeout":
 					time.Sleep(l.PingInterval)
 					op, b := p.next(t)
 					if op != 9 {
@@ -239,7 +238,9 @@ func TestPlainMessageAndControlBounds(t *testing.T) {
 					p.frame(t, 10, true, append(b, 'x'))
 					time.Sleep(l.PongTimeout)
 					synctest.Wait()
-					if _, err := p.Reader.ReadByte(); err == nil {
+					if tc == "private pong timeout" {
+						p.closed(t, 4009)
+					} else if _, err := p.Reader.ReadByte(); err == nil {
 						t.Fatal("unmatched pong kept transport open")
 					}
 				case "binary":
@@ -471,27 +472,37 @@ func TestPlainAcceptErrorPreservesHTTPResponse(t *testing.T) {
 		{"compression", "HTTP/1.0", "Accept-Encoding: gzip\r\n", Compression(DefaultCompressionConfig()), 426, "WebSocket protocol violation: handshake request must be at least HTTP/1.1: \"HTTP/1.0\"\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			router, err := NewRouter(socketRoute(plain.DefaultLimits(), func(context.Context, plainTestSocket) error {
-				t.Error("HTTP refusal started a socket handler")
-				return nil
-			}, Use(tc.middleware)))
-			if err != nil {
-				t.Fatal(err)
-			}
-			pipe, _ := runPipeServer(t, t.Context(), router)
-			p := openWire(t, pipe)
-			if _, err := fmt.Fprintf(p.Conn, "GET /workers/connect %s\r\nHost: worker.test\r\n%s\r\n", tc.version, tc.headers); err != nil {
-				t.Fatal(err)
-			}
-			res, err := stdhttp.ReadResponse(p.Reader, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer res.Body.Close()
-			body, err := io.ReadAll(res.Body)
-			if err != nil || res.StatusCode != tc.status || string(body) != tc.body {
-				t.Fatalf("status %d, body %q, read error %v", res.StatusCode, body, err)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				var calls atomic.Int32
+				a := proofAdmission(func(string) { calls.Add(1) }, func(context.Context, proofHeader) (int, error) { return 1, nil })
+				route := DefineRoute(RouteSpec{ID: "workers.connect", Method: GET, Access: Public}, StaticPath("/workers/connect"), Use(tc.middleware))
+				router, err := NewRouter(admissionOn(route, a))
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec := observationRecorder(t)
+				pipe, _ := runPipeServer(t, observability.WithContext(t.Context(), rec), router)
+				p := openWire(t, pipe)
+				if _, err := fmt.Fprintf(p.Conn, "GET /workers/connect %s\r\nHost: worker.test\r\nX-Serial: 1\r\n%s\r\n", tc.version, tc.headers); err != nil {
+					t.Fatal(err)
+				}
+				res, err := stdhttp.ReadResponse(p.Reader, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer res.Body.Close()
+				body, err := io.ReadAll(res.Body)
+				if tc.name != "compression" {
+					if calls.Load() != 0 || strings.Contains(res.Header.Get("Vary"), "X-Serial") {
+						t.Fatal("ineligible writer entered admission")
+					}
+					assertPlainSample(t, rec, "owners", "", 0)
+					assertPlainSample(t, rec, "reserved_bytes", "", 0)
+				}
+				if err != nil || res.StatusCode != tc.status || string(body) != tc.body {
+					t.Fatalf("status %d, body %q, read error %v", res.StatusCode, body, err)
+				}
+			})
 		})
 	}
 }
@@ -601,4 +612,8 @@ func TestPlainBufferedUpgradeAbortsHandoff(t *testing.T) {
 			})
 		})
 	}
+}
+
+func guestAdmission() PlainAdmission[NoQuery, NoQuery] {
+	return PlainAdmission[NoQuery, NoQuery]{Headers: EmptyQuery(), Admit: func(context.Context, NoQuery) (NoQuery, error) { return NoQuery{}, nil }}
 }

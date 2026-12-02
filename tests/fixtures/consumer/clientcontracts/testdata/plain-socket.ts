@@ -5,6 +5,8 @@ declare const client: Client;
 declare const selected: Workers;
 void client.workersStatus;
 void selected.workersStatus;
+void client.workersChallenge;
+void selected.workersChallenge;
 // @ts-expect-error The raw WebSocket upgrade has no HTTP operation.
 void client.workersConnect;
 // @ts-expect-error Selecting the workers surface preserves the raw route.

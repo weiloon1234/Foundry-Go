@@ -66,7 +66,7 @@ func TestEscapedDecoderRetainsOwnerUntilExit(t *testing.T) {
 		type socket = plain.Conn[HeldDTO, HeldDTO]
 		entered := make(chan socket, 1)
 		read := make(chan error, 1)
-		reg := h.HandlePlainWebSocket(route, limits, desc, desc, HeldDTO{Label: "invalid"}, func(ctx context.Context, c socket) error {
+		reg := h.HandlePlainWebSocket(route, guestAdmission(), limits, desc, desc, HeldDTO{Label: "invalid"}, func(ctx context.Context, _ h.NoQuery, c socket) error {
 			entered <- c
 			go func() { _, err := c.Read(); read <- err }()
 			<-ctx.Done()
@@ -99,8 +99,8 @@ func TestEscapedDecoderRetainsOwnerUntilExit(t *testing.T) {
 			t.Fatal("server released a blocked decoder")
 		default:
 		}
-		if owners, proof, bytes := plainsocket.Ownership(c); owners != 1 || proof != 1 || bytes != limits.MaxMessageBytes+len(data) {
-			t.Fatalf("lost decoder ownership: owners=%d provisional=%d bytes=%d", owners, proof, bytes)
+		if owners, bytes := plainsocket.Ownership(c); owners != 1 || bytes != limits.MaxMessageBytes+len(data) {
+			t.Fatalf("lost decoder ownership: owners=%d bytes=%d", owners, bytes)
 		}
 		release()
 		if err := <-read; !errors.Is(err, fault.Closed) {
@@ -108,7 +108,7 @@ func TestEscapedDecoderRetainsOwnerUntilExit(t *testing.T) {
 		}
 		<-host.Done()
 		<-released
-		if owners, proof, bytes := plainsocket.Ownership(c); owners != 0 || proof != 0 || bytes != 0 {
+		if owners, bytes := plainsocket.Ownership(c); owners != 0 || bytes != 0 {
 			t.Fatal("server returned with outstanding ownership")
 		}
 

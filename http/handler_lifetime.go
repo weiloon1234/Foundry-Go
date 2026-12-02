@@ -100,8 +100,8 @@ func (o *handlerLifetime) wrap(handler stdhttp.Handler, logger *slog.Logger, con
 		}
 		var capture *observedResponse
 		var eligible bool
-		if o.plain != nil && r.URL != nil && r.Method == stdhttp.MethodGet {
-			_, eligible = o.plain.paths[r.URL.EscapedPath()]
+		if o.plain != nil && r.URL != nil && (r.Method == stdhttp.MethodGet || r.Method == stdhttp.MethodHead) {
+			_, eligible = o.plain.paths[r.URL.Path]
 		}
 		if observation != nil {
 			observation.started = time.Now()

@@ -2,6 +2,8 @@ package idempotenthttp
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -66,10 +68,15 @@ func TestIdempotentRequestLifecycleAndReplayResponse(t *testing.T) {
 		}
 		return in.Body, nil
 	})
-	socket, err := devicesocket.Registration(func(context.Context, devicesocket.Socket) error {
-		t.Error("idempotent request reached the socket handler")
-		return nil
-	})
+	_, signer, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workers, err := devicesocket.NewWorkers(signer, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket, err := devicesocket.Registration(workers)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -31,13 +31,10 @@ func Serve[In, Out any](p *Peer, in contract.JSON[In], out contract.JSON[Out], i
 	err := callback.Isolated("plain WebSocket handler", func() error { return handler(p.domain, c) })
 	p.listener.mu.Lock()
 	p.checkDeadline()
-	switch {
-	case err != nil:
+	if err != nil {
 		p.seal(internalFailure, ws.StatusInternalError, "", false)
-	case p.authenticated:
+	} else {
 		p.seal(normal, ws.StatusNormalClosure, "", true)
-	default:
-		p.seal(unproved, ws.StatusPolicyViolation, "", true)
 	}
 	p.listener.mu.Unlock()
 	p.work.Wait()
@@ -133,7 +130,7 @@ func (c *connection[In, Out]) Send(ctx context.Context, value Out) error {
 	p.encoding = true
 	p.outCount++
 	l.mu.Unlock()
-	data, err := c.out.Encode(ctx, value, c.codecLimits)
+	data, err := Encode(ctx, c.out, value, c.codecLimits)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	p.encoding = false
@@ -146,7 +143,7 @@ func (c *connection[In, Out]) Send(ctx context.Context, value Out) error {
 	case err != nil:
 		// EncodeError also covers ordinary invalid output. Only inspect the
 		// descriptor's owned cause for an isolated internal codec failure.
-		if failure, ok := safeerror.UnwrapOwned(err).(*contract.EncodeError); ok && safeerror.HasCode(failure.Unwrap(), fault.Internal) {
+		if internalEncodeFailure(err) {
 			p.seal(internalFailure, ws.StatusInternalError, "", false)
 		}
 	}
@@ -162,29 +159,12 @@ func (c *connection[In, Out]) Send(ctx context.Context, value Out) error {
 	return nil
 }
 
-func (c *connection[In, Out]) MarkAuthenticated() error {
-	p := c.peer
-	p.listener.mu.Lock()
-	defer p.listener.mu.Unlock()
-	p.checkDeadline()
-	if p.sealed {
-		return closed()
-	}
-	if !p.authenticated {
-		p.authenticated = true
-		p.provisional.Release()
-		p.proofTimer.stop()
-	}
-	return nil
-}
-
-func validCode(code plain.CloseCode) bool {
-	return code == plain.NormalClosure || code == plain.PolicyViolation
-}
-
 func (c *connection[In, Out]) Close(code plain.CloseCode, reason string) error {
 	p := c.peer
-	if !validCode(code) || !utf8.ValidString(reason) || len(reason) > 123 {
+	if err := code.Validate(); err != nil {
+		return err
+	}
+	if !utf8.ValidString(reason) || len(reason) > 123 {
 		return safeerror.NewFault(fault.Invalid, "invalid plain WebSocket close status or reason")
 	}
 	p.listener.mu.Lock()
@@ -196,8 +176,8 @@ func (c *connection[In, Out]) Close(code plain.CloseCode, reason string) error {
 
 func (c *connection[In, Out]) CloseWith(final Out, code plain.CloseCode) error {
 	p := c.peer
-	if !validCode(code) {
-		return safeerror.NewFault(fault.Invalid, "invalid plain WebSocket close status")
+	if err := code.Validate(); err != nil {
+		return err
 	}
 	l := p.listener
 	l.mu.Lock()
@@ -212,7 +192,7 @@ func (c *connection[In, Out]) CloseWith(final Out, code plain.CloseCode) error {
 	ctx, cancel := context.WithDeadline(context.WithoutCancel(p.domain), p.cutoff)
 	defer cancel()
 	l.mu.Unlock()
-	data, err := c.out.Encode(ctx, final, c.codecLimits)
+	data, err := Encode(ctx, c.out, final, c.codecLimits)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	p.preparingFinal = false
@@ -229,7 +209,10 @@ func (c *connection[In, Out]) CloseWith(final Out, code plain.CloseCode) error {
 	return err
 }
 
-func (c *connection[In, Out]) SetDeadline(at time.Time, final Out) error {
+func (c *connection[In, Out]) SetDeadline(at time.Time, final Out, code plain.CloseCode) error {
+	if err := code.Validate(); err != nil {
+		return err
+	}
 	p := c.peer
 	if at.IsZero() {
 		return safeerror.NewFault(fault.Invalid, "plain WebSocket deadline is zero")
@@ -241,38 +224,29 @@ func (c *connection[In, Out]) SetDeadline(at time.Time, final Out) error {
 		l.mu.Unlock()
 		return closed()
 	}
-	if !p.authenticated {
+	if at.Equal(p.expires) {
+		installed := p.expiryFinal != nil
 		l.mu.Unlock()
-		return safeerror.NewFault(fault.Invalid, "plain WebSocket deadline requires authentication")
-	}
-	if !p.expires.IsZero() && !at.Before(p.expires) {
-		preparing := p.preparingExpiry
-		l.mu.Unlock()
-		if preparing {
-			return busy()
+		if installed {
+			return nil
 		}
-		return nil
+		return busy()
 	}
-	p.expiryTimer.stop()
-	p.expires = at
-	p.expiryFinal = nil
-	p.deadlineGeneration++
+	extension := !p.expires.IsZero() && at.After(p.expires)
+	if !extension {
+		p.installDeadline(at, nil, ws.StatusCode(code))
+		p.checkDeadline()
+		if p.sealed {
+			l.mu.Unlock()
+			return closed()
+		}
+	}
 	generation := p.deadlineGeneration
-	p.expiryTimer = p.after(at, func() {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		if p.deadlineGeneration == generation {
-			p.checkDeadline()
-		}
-	})
-	p.checkDeadline()
-	if p.sealed {
-		l.mu.Unlock()
-		return closed()
-	}
 	credit := p.limits.MaxMessageBytes
 	if p.preparingExpiry || !p.take(credit) {
-		p.seal(capacityExceeded, ws.StatusPolicyViolation, "", false)
+		if !extension {
+			p.seal(capacityExceeded, ws.StatusPolicyViolation, "", false)
+		}
 		l.mu.Unlock()
 		return busy()
 	}
@@ -280,7 +254,7 @@ func (c *connection[In, Out]) SetDeadline(at time.Time, final Out) error {
 	defer p.work.Done()
 	p.preparingExpiry = true
 	l.mu.Unlock()
-	data, err := c.out.Encode(p.domain, final, c.codecLimits)
+	data, err := Encode(p.domain, c.out, final, c.codecLimits)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	p.refund(credit)
@@ -290,9 +264,37 @@ func (c *connection[In, Out]) SetDeadline(at time.Time, final Out) error {
 		return closed()
 	}
 	if err != nil {
-		p.seal(internalFailure, ws.StatusInternalError, "", false)
+		if !extension || internalEncodeFailure(err) {
+			p.seal(internalFailure, ws.StatusInternalError, "", false)
+		}
 		return err
 	}
-	p.expiryFinal = data
+	if extension {
+		p.installDeadline(at, data, ws.StatusCode(code))
+	} else {
+		p.expiryFinal = data
+	}
 	return nil
+}
+
+func internalEncodeFailure(err error) bool {
+	if failure, ok := safeerror.UnwrapOwned(err).(*contract.EncodeError); ok {
+		return safeerror.HasCode(failure.Unwrap(), fault.Internal)
+	}
+	return safeerror.HasCode(err, fault.Internal)
+}
+
+// installDeadline replaces the cutoff, code, final and timer under the listener lock.
+func (p *Peer) installDeadline(at time.Time, final []byte, code ws.StatusCode) {
+	p.expiryTimer.stop()
+	p.expires, p.expiryFinal, p.expiryCode = at, final, code
+	p.deadlineGeneration++
+	generation := p.deadlineGeneration
+	p.expiryTimer = p.after(at, func() {
+		p.listener.mu.Lock()
+		defer p.listener.mu.Unlock()
+		if p.deadlineGeneration == generation {
+			p.checkDeadline()
+		}
+	})
 }

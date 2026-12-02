@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- HTTP supports [typed plain WebSocket endpoints](docs/guides/websocket-plain.md) with application proof and per-listener connection ownership. Consumers that import only HTTP gain an indirect requirement on `github.com/coder/websocket` when they upgrade with `go get github.com/weiloon1234/Foundry-Go@latest`.
+- HTTP supports [typed plain WebSocket endpoints](docs/guides/websocket-plain.md) with typed HTTP admission before upgrade, renewable session deadlines, application-selected private close codes and per-listener connection ownership. Consumers that import only HTTP gain an indirect requirement on `github.com/coder/websocket` when they upgrade with `go get github.com/weiloon1234/Foundry-Go@latest`.
 
 - Deploy tools: the admission of a unit's start also removes the `/run` base (`/run/foundry/services/<instance>/<resolution>/<unit>`)
   of every older resolution that nothing names, at most 64 per start, so a unit that starts no longer

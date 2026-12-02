@@ -27,55 +27,61 @@ type Listener struct {
 func NewListener() *Listener { return &Listener{peers: make(map[*Peer]struct{})} }
 
 type Endpoint struct {
-	listener           *Listener
-	limits             plain.Limits
-	total, provisional *admission.Semaphore
-	ips                map[netip.Addr]int
-	bytes              int
+	listener *Listener
+	limits   plain.Limits
+	total    *admission.Semaphore
+	ips      map[netip.Addr]int
+	bytes    int
 }
 
 func (l *Listener) Endpoint(limits plain.Limits) *Endpoint {
 	return &Endpoint{listener: l, limits: limits, total: admission.New(limits.MaxConnections),
-		provisional: admission.New(limits.MaxUnauthenticated), ips: make(map[netip.Addr]int)}
+		ips: make(map[netip.Addr]int)}
 }
 
 type Peer struct {
 	*Endpoint
-	ip                                        netip.Addr
-	physical                                  net.Conn
-	work                                      sync.WaitGroup
-	started, committed, authenticated, sealed bool
-	wireDone                                  bool
-	handoffDone                               bool
-	bucket                                    tokenbucket.Bucket
-	lastMessage                               time.Time
-	assembling                                *ownedTimer
-	assemblyUntil                             time.Time
-	charge, retained                          int
-	class                                     closeClass
-	domain                                    context.Context
-	cancel                                    context.CancelFunc
-	wire                                      *ws.Conn
-	proofAt, expires, cutoff                  time.Time
-	proofTimer, expiryTimer, closeTimer       *ownedTimer
-	closeCode                                 ws.StatusCode
-	reason                                    string
-	terminal                                  []byte
-	preparingFinal                            bool
-	deadlineGeneration                        uint64
-	preparingExpiry                           bool
-	expiryFinal                               []byte
-	input, output                             [][]byte
-	inCount, outCount                         int
-	reading, encoding                         bool
-	readable, writable                        chan struct{}
+	ip                         netip.Addr
+	physical                   net.Conn
+	work                       sync.WaitGroup
+	started, committed, sealed bool
+	wireDone                   bool
+	handoffDone                bool
+	bucket                     tokenbucket.Bucket
+	lastMessage                time.Time
+	assembling                 *ownedTimer
+	assemblyUntil              time.Time
+	charge, retained           int
+	class                      closeClass
+	domain                     context.Context
+	cancel                     context.CancelFunc
+	wire                       *ws.Conn
+	expires, cutoff            time.Time
+	expiryTimer, closeTimer    *ownedTimer
+	closeCode                  ws.StatusCode
+	reason                     string
+	terminal                   []byte
+	preparingFinal             bool
+	deadlineGeneration         uint64
+	preparingExpiry            bool
+	expiryCode                 ws.StatusCode
+	expiryFinal                []byte
+	input, output              [][]byte
+	inCount, outCount          int
+	reading, encoding          bool
+	readable, writable         chan struct{}
+}
+
+func requestExpired(ctx context.Context) bool {
+	at, ok := ctx.Deadline()
+	return ctx.Err() != nil || ok && !time.Now().Before(at)
 }
 
 func (e *Endpoint) Reserve(ctx context.Context, ip netip.Addr, physical net.Conn) *Peer {
 	l := e.listener
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if physical == nil || !ip.IsValid() || ctx.Err() != nil || !l.deadline.IsZero() {
+	if physical == nil || !ip.IsValid() || requestExpired(ctx) || !l.deadline.IsZero() {
 		l.refusals[Unavailable]++
 		return nil
 	}
@@ -83,16 +89,10 @@ func (e *Endpoint) Reserve(ctx context.Context, ip netip.Addr, physical net.Conn
 		l.refusals[Capacity]++
 		return nil
 	}
-	if !e.provisional.TryAcquire() {
-		l.refusals[Capacity]++
-		e.total.Release()
-		return nil
-	}
 	p := &Peer{Endpoint: e, ip: ip, physical: physical, readable: make(chan struct{}, 1), writable: make(chan struct{}, 1)}
 	if !p.take(e.limits.MaxMessageBytes) {
 		l.refusals[Capacity]++
 		e.total.Release()
-		e.provisional.Release()
 		return nil
 	}
 	e.ips[ip]++
@@ -125,9 +125,6 @@ func (p *Peer) Release() {
 	p.ips[p.ip]--
 	if p.ips[p.ip] == 0 {
 		delete(p.ips, p.ip)
-	}
-	if !p.authenticated {
-		p.provisional.Release()
 	}
 	p.total.Release()
 }
@@ -177,10 +174,7 @@ func (t *ownedTimer) stop() {
 func (p *Peer) Commit(ctx context.Context, admitted func() bool) bool {
 	p.listener.mu.Lock()
 	defer p.listener.mu.Unlock()
-	if ctx.Err() != nil || !p.listener.deadline.IsZero() || !admitted() {
-		return false
-	}
-	if at, ok := ctx.Deadline(); ok && !time.Now().Before(at) {
+	if requestExpired(ctx) || !p.listener.deadline.IsZero() || !admitted() {
 		return false
 	}
 	p.committed = true
@@ -191,10 +185,7 @@ func (p *Peer) Start(ctx, domain context.Context, wire *ws.Conn) bool {
 	l := p.listener
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !p.committed || !l.deadline.IsZero() || ctx.Err() != nil {
-		return false
-	}
-	if at, ok := ctx.Deadline(); ok && !time.Now().Before(at) {
+	if !p.committed || !l.deadline.IsZero() || requestExpired(ctx) {
 		return false
 	}
 	p.domain, p.cancel = context.WithCancel(domain)
@@ -202,8 +193,6 @@ func (p *Peer) Start(ctx, domain context.Context, wire *ws.Conn) bool {
 	p.started = true
 	p.bucket = tokenbucket.Full(p.limits.MessagesPerSecond)
 	p.lastMessage = time.Now()
-	p.proofAt = time.Now().Add(p.limits.ProofTimeout)
-	p.proofTimer = p.after(p.proofAt, func() { l.mu.Lock(); defer l.mu.Unlock(); p.checkDeadline() })
 	return true
 }
 
@@ -257,7 +246,6 @@ func (p *Peer) seal(class closeClass, code ws.StatusCode, reason string, flush b
 	p.cancel()
 	p.endAssembly()
 	p.armCutoff(time.Now().Add(p.limits.CloseTimeout))
-	p.proofTimer.stop()
 	p.expiryTimer.stop()
 	for _, data := range p.input {
 		p.inCount--
@@ -282,11 +270,9 @@ func (p *Peer) discardOutput() {
 
 func (p *Peer) checkDeadline() {
 	now := time.Now()
-	if !p.authenticated && !now.Before(p.proofAt) {
-		p.seal(proofTimeout, ws.StatusPolicyViolation, "", false)
-	} else if !p.expires.IsZero() && !now.Before(p.expires) {
+	if !p.expires.IsZero() && !now.Before(p.expires) {
 		final := p.expiryFinal
-		if p.seal(sessionExpiry, ws.StatusPolicyViolation, "", true) {
+		if p.seal(sessionExpiry, p.expiryCode, "", true) {
 			p.terminal = final
 		}
 	}

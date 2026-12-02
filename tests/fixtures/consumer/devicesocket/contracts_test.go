@@ -18,13 +18,12 @@ import (
 	"github.com/weiloon1234/Foundry-Go/websocket/plain"
 )
 
-var _ func(h.Route[h.NoPath], plain.Limits, contract.JSON[wire.WorkerFrame], contract.JSON[wire.CoordinatorFrame], wire.CoordinatorFrame, func(context.Context, devicesocket.Socket) error) h.RouteRegistration = h.HandlePlainWebSocket[wire.WorkerFrame, wire.CoordinatorFrame]
+var _ func(h.Route[h.NoPath], h.PlainAdmission[devicesocket.WorkerHeaders, devicesocket.WorkerIdentity], plain.Limits, contract.JSON[wire.WorkerFrame], contract.JSON[wire.CoordinatorFrame], wire.CoordinatorFrame, func(context.Context, devicesocket.WorkerIdentity, devicesocket.Socket) error, ...h.EndpointOption) h.RouteRegistration = h.HandlePlainWebSocket[devicesocket.WorkerHeaders, devicesocket.WorkerIdentity, wire.WorkerFrame, wire.CoordinatorFrame]
 
 type expectedSocket interface {
 	Read() (wire.WorkerFrame, error)
 	Send(context.Context, wire.CoordinatorFrame) error
-	MarkAuthenticated() error
-	SetDeadline(time.Time, wire.CoordinatorFrame) error
+	SetDeadline(time.Time, wire.CoordinatorFrame, plain.CloseCode) error
 	CloseWith(wire.CoordinatorFrame, plain.CloseCode) error
 	Close(plain.CloseCode, string) error
 }
@@ -38,12 +37,12 @@ func TestDeclarationValueChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := func(context.Context, devicesocket.Socket) error { return nil }
+	handler := func(context.Context, h.NoQuery, devicesocket.Socket) error { return nil }
 	spec := h.RouteSpec{ID: "workers.connect", Method: h.GET, Access: h.Public}
 	path := h.StaticPath("/workers/connect")
 	route := h.DefineRoute(spec, path)
 	bind := func(r h.Route[h.NoPath], l plain.Limits, f wire.CoordinatorFrame) h.RouteRegistration {
-		return h.HandlePlainWebSocket(r, l, wire.WorkerFrameJSON(), wire.CoordinatorFrameJSON(), f, handler)
+		return h.HandlePlainWebSocket(r, guestAdmission(), l, wire.WorkerFrameJSON(), wire.CoordinatorFrameJSON(), f, handler)
 	}
 	invalid := func(t *testing.T, reg h.RouteRegistration) {
 		t.Helper()
@@ -69,27 +68,27 @@ func TestDeclarationValueChecks(t *testing.T) {
 		invalid(t, bind(r, limits, final))
 	})
 	t.Run("dynamic", func(t *testing.T) {
-		invalid(t, h.HandlePlainWebSocket(route, limits, contract.DynamicJSON(), wire.CoordinatorFrameJSON(), final, func(context.Context, plain.Conn[json.RawMessage, wire.CoordinatorFrame]) error { return nil }))
+		invalid(t, h.HandlePlainWebSocket(route, guestAdmission(), limits, contract.DynamicJSON(), wire.CoordinatorFrameJSON(), final, func(context.Context, h.NoQuery, plain.Conn[json.RawMessage, wire.CoordinatorFrame]) error { return nil }))
 	})
 	t.Run("invalid descriptor", func(t *testing.T) {
-		invalid(t, h.HandlePlainWebSocket(route, limits, contract.JSON[wire.WorkerFrame]{}, wire.CoordinatorFrameJSON(), final, handler))
+		invalid(t, h.HandlePlainWebSocket(route, guestAdmission(), limits, contract.JSON[wire.WorkerFrame]{}, wire.CoordinatorFrameJSON(), final, handler))
 	})
 	t.Run("scalar output", func(t *testing.T) {
-		invalid(t, h.HandlePlainWebSocket(route, limits, wire.WorkerFrameJSON(), contract.StringJSON[string](), "failure", func(context.Context, plain.Conn[wire.WorkerFrame, string]) error { return nil }))
+		invalid(t, h.HandlePlainWebSocket(route, guestAdmission(), limits, wire.WorkerFrameJSON(), contract.StringJSON[string](), "failure", func(context.Context, h.NoQuery, plain.Conn[wire.WorkerFrame, string]) error { return nil }))
 	})
 	t.Run("zero final", func(t *testing.T) { invalid(t, bind(route, limits, wire.CoordinatorFrame{})) })
 	t.Run("oversized final", func(t *testing.T) { l := limits; l.MaxMessageBytes = 1; invalid(t, bind(route, l, final)) })
 	t.Run("nil handler", func(t *testing.T) {
-		invalid(t, h.HandlePlainWebSocket(route, limits, wire.WorkerFrameJSON(), wire.CoordinatorFrameJSON(), final, nil))
+		invalid(t, h.HandlePlainWebSocket(route, guestAdmission(), limits, wire.WorkerFrameJSON(), wire.CoordinatorFrameJSON(), final, nil))
 	})
 	t.Run("limits", func(t *testing.T) {
 		for _, mutate := range []func(*plain.Limits){
 			func(l *plain.Limits) { l.MaxMessageBytes = 0 }, func(l *plain.Limits) { l.MaxMessageBytes = 1<<20 + 1 },
 			func(l *plain.Limits) { l.InboundQueue = 65 }, func(l *plain.Limits) { l.OutboundQueue = 257 },
 			func(l *plain.Limits) { l.MaxQueuedBytes = 2*l.MaxMessageBytes - 1 }, func(l *plain.Limits) { l.MaxTotalQueuedBytes = l.MaxQueuedBytes - 1 },
-			func(l *plain.Limits) { l.MaxConnections = 65537 }, func(l *plain.Limits) { l.MaxUnauthenticated = l.MaxConnections + 1 },
+			func(l *plain.Limits) { l.MaxConnections = 65537 },
 			func(l *plain.Limits) { l.MaxConnectionsPerIP = l.MaxConnections + 1 }, func(l *plain.Limits) { l.MessagesPerSecond = 257 },
-			func(l *plain.Limits) { l.AssemblyTimeout = time.Millisecond }, func(l *plain.Limits) { l.ProofTimeout = time.Minute + 1 },
+			func(l *plain.Limits) { l.AssemblyTimeout = time.Millisecond },
 			func(l *plain.Limits) { l.PingInterval = 6 * time.Minute }, func(l *plain.Limits) { l.PongTimeout = 0 },
 			func(l *plain.Limits) { l.WriteTimeout = time.Minute + 1 }, func(l *plain.Limits) { l.CloseTimeout = 0 },
 		} {
@@ -111,7 +110,9 @@ func TestDeclarationValueChecks(t *testing.T) {
 
 func TestInvalidCloseValuesLeaveSocketOpen(t *testing.T) {
 	result := make(chan error, 1)
-	router, err := devicesocket.Router(func(_ context.Context, c devicesocket.Socket) error {
+	route := h.DefineRoute(h.RouteSpec{ID: "workers.connect", Method: h.GET, Access: h.Public}, h.StaticPath("/workers/connect"))
+	final, _ := wire.CoordinatorFrameFromError(wire.ErrorFrame{Code: wire.InvalidMessage})
+	router, err := h.NewRouter(h.HandlePlainWebSocket(route, guestAdmission(), plain.DefaultLimits(), wire.WorkerFrameJSON(), wire.CoordinatorFrameJSON(), final, func(_ context.Context, _ h.NoQuery, c devicesocket.Socket) error {
 		if _, exposed := c.(interface{ Release() }); exposed {
 			result <- errors.New("session exposes listener ownership")
 			return nil
@@ -125,9 +126,17 @@ func TestInvalidCloseValuesLeaveSocketOpen(t *testing.T) {
 				return nil
 			}
 		}
-		result <- c.MarkAuthenticated()
+		for _, code := range []plain.CloseCode{999, 1001, 1003, 1006, 1007, 1009, 1011, 1013, 3000, 3999, 5000, 65535} {
+			for _, err := range []error{c.Close(code, ""), c.CloseWith(final, code), c.SetDeadline(time.Now().Add(time.Minute), final, code)} {
+				if !errors.Is(err, fault.Invalid) {
+					result <- errors.New("reserved close code accepted")
+					return nil
+				}
+			}
+		}
+		result <- nil
 		return nil
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,5 +151,27 @@ func TestInvalidCloseValuesLeaveSocketOpen(t *testing.T) {
 	_, err = p.ReadText(t.Context())
 	if hostkit.CloseStatus(err) != 1000 {
 		t.Fatal("invalid argument sealed the socket", err)
+	}
+}
+
+func guestAdmission() h.PlainAdmission[h.NoQuery, h.NoQuery] {
+	return h.PlainAdmission[h.NoQuery, h.NoQuery]{Headers: h.EmptyQuery(), Admit: func(context.Context, h.NoQuery) (h.NoQuery, error) { return h.NoQuery{}, nil }}
+}
+
+func TestApplicationCloseCodeVocabulary(t *testing.T) {
+	l := plain.DefaultLimits()
+	if l.PongTimeoutCode != 1006 {
+		t.Fatal("unexpected default pong timeout code", l.PongTimeoutCode)
+	}
+	for n := 0; n < 1<<16; n++ {
+		c := plain.CloseCode(n)
+		private := n >= 4000 && n <= 4999
+		if (c.Validate() == nil) != (n == 1000 || n == 1008 || private) {
+			t.Fatal("invalid application code classification", n)
+		}
+		l.PongTimeoutCode = c
+		if (l.Validate() == nil) != (n == 1006 || private) {
+			t.Fatal("invalid heartbeat code classification", n)
+		}
 	}
 }

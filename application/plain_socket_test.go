@@ -31,12 +31,9 @@ func TestPlainSocketsCoexistWithSharedAndDedicatedHub(t *testing.T) {
 		app, err := application.New(s, quiet()).HTTP(func(application.Services) ([]h.RouteRegistration, error) {
 			route := h.DefineRoute(h.RouteSpec{ID: "workers.connect", Method: h.GET, Access: h.Public}, h.StaticPath("/workers/connect"))
 			desc := sharedNoteJSON()
-			return []h.RouteRegistration{h.HandlePlainWebSocket(route, plain.DefaultLimits(), desc, desc, SharedNote{"invalid"}, func(ctx context.Context, c plain.Conn[SharedNote, SharedNote]) error {
+			return []h.RouteRegistration{h.HandlePlainWebSocket(route, guestAdmission(), plain.DefaultLimits(), desc, desc, SharedNote{"invalid"}, func(ctx context.Context, _ h.NoQuery, c plain.Conn[SharedNote, SharedNote]) error {
 				in, err := c.Read()
 				if err != nil {
-					return err
-				}
-				if err := c.MarkAuthenticated(); err != nil {
 					return err
 				}
 				if err := c.Send(ctx, in); err != nil {
@@ -126,7 +123,7 @@ func TestConfiguredPlainCaptureOverlap(t *testing.T) {
 	routes := func(application.Services) ([]h.RouteRegistration, error) {
 		route := h.DefineRoute(h.RouteSpec{ID: "workers.connect", Method: h.GET, Access: h.Public}, h.StaticPath("/workers/connect"))
 		desc := sharedNoteJSON()
-		return []h.RouteRegistration{h.HandlePlainWebSocket(route, plain.DefaultLimits(), desc, desc, SharedNote{"invalid"}, func(context.Context, plain.Conn[SharedNote, SharedNote]) error { return nil })}, nil
+		return []h.RouteRegistration{h.HandlePlainWebSocket(route, guestAdmission(), plain.DefaultLimits(), desc, desc, SharedNote{"invalid"}, func(context.Context, h.NoQuery, plain.Conn[SharedNote, SharedNote]) error { return nil })}, nil
 	}
 	for _, prefix := range []string{"/workers", "/callbacks"} {
 		app, err := application.New(captureSettings(), quiet()).HTTP(routes).CaptureWebhooks(capturePrefix(t, prefix)).Build(t.Context())
@@ -137,4 +134,8 @@ func TestConfiguredPlainCaptureOverlap(t *testing.T) {
 			t.Fatal("incorrect capture overlap decision", prefix, err)
 		}
 	}
+}
+
+func guestAdmission() h.PlainAdmission[h.NoQuery, h.NoQuery] {
+	return h.PlainAdmission[h.NoQuery, h.NoQuery]{Headers: h.EmptyQuery(), Admit: func(context.Context, h.NoQuery) (h.NoQuery, error) { return h.NoQuery{}, nil }}
 }

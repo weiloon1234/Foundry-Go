@@ -12,15 +12,12 @@ import (
 // Export builds the worker surface with its typed status operation. Both the
 // complete client and the workers projection include the raw route inventory.
 func Export(ctx context.Context, dir string) error {
-	reg, err := Registration(func(context.Context, Socket) error { return nil }, h.Use(h.SecurityHeaders(h.DefaultSecurityHeadersConfig())))
+	w := &Workers{failures: workerFailures()}
+	reg, err := Registration(w, h.Use(h.SecurityHeaders(h.DefaultSecurityHeadersConfig())))
 	if err != nil {
 		return err
 	}
-	statusRoute := h.DefineRoute(h.RouteSpec{ID: "workers.status", Method: h.GET, Access: h.Public}, h.StaticPath("/workers/status"))
-	status := h.DefineEndpoint(statusRoute, h.EmptyQuery(), h.EmptyBody(), h.EmptyResponse(204))
-	router, err := h.NewRouter(reg, status.Handle(func(context.Context, h.Input[h.NoPath, h.NoQuery, h.NoBody]) (h.NoContent, error) {
-		return h.NoContent{}, nil
-	}))
+	router, err := h.NewRouter(reg, w.challengeRoute(), statusRoute())
 	if err != nil {
 		return err
 	}

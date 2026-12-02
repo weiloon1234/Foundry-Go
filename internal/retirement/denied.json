@@ -3104,5 +3104,19 @@
       "name": "ClusterConfig.ExcludeRemoteConnections",
       "noReplacement": true
     }
+  ],
+  "websocket/plain": [
+    {
+      "name": "Conn.MarkAuthenticated",
+      "replacement": "http.PlainAdmission.Admit"
+    },
+    {
+      "name": "Limits.MaxUnauthenticated",
+      "noReplacement": true
+    },
+    {
+      "name": "Limits.ProofTimeout",
+      "replacement": "http.Timeout"
+    }
   ]
 }

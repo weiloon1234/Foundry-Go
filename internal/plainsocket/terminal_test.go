@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -30,7 +31,9 @@ func (v HeldDTO) MarshalJSON() ([]byte, error) {
 		gate := b.(*barrier)
 		close(gate.entered)
 		<-gate.release
-		return nil, errors.New("obsolete encoder failed")
+		if v.Label != "new" {
+			return nil, errors.New("obsolete encoder failed")
+		}
 	}
 	type fields HeldDTO
 	return json.Marshal(fields(v))
@@ -47,7 +50,7 @@ func terminalHost(t *testing.T, handle func(context.Context, terminalSocket) err
 	desc := heldDescriptor()
 	route := h.DefineRoute(h.RouteSpec{ID: "workers.connect", Method: h.GET, Access: h.Public}, h.StaticPath("/workers"))
 	socket := make(chan terminalSocket, 1)
-	reg := h.HandlePlainWebSocket(route, limits, desc, desc, HeldDTO{"invalid"}, func(ctx context.Context, c terminalSocket) error { socket <- c; return handle(ctx, c) })
+	reg := h.HandlePlainWebSocket(route, guestAdmission(), limits, desc, desc, HeldDTO{"invalid"}, func(ctx context.Context, _ h.NoQuery, c terminalSocket) error { socket <- c; return handle(ctx, c) })
 	router, err := h.NewRouter(reg)
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +77,7 @@ func expectFrames(t *testing.T, p *hostkit.Peer, code int, want ...string) {
 	}
 }
 func TestTerminalQueueOrder(t *testing.T) {
-	for _, event := range []string{"final", "failed final", "discard", "provisional return", "authenticated return", "error", "panic", "Goexit", "expiry", "drain"} {
+	for _, event := range []string{"final", "failed final", "discard", "open return", "error", "panic", "Goexit", "expiry", "drain"} {
 		t.Run(event, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				end := make(chan struct{})
@@ -93,11 +96,7 @@ func TestTerminalQueueOrder(t *testing.T) {
 					}
 					return nil
 				})
-				if event == "authenticated return" || event == "expiry" {
-					if err := c.MarkAuthenticated(); err != nil {
-						t.Fatal(err)
-					}
-				}
+
 				if err := c.Send(t.Context(), HeldDTO{"first"}); err != nil {
 					t.Fatal(err)
 				}
@@ -124,7 +123,7 @@ func TestTerminalQueueOrder(t *testing.T) {
 					if err := c.CloseWith(HeldDTO{"panic"}, plain.NormalClosure); err == nil {
 						t.Fatal("failed terminal encoder reported success")
 					}
-					_, _, credit := plainsocket.Ownership(c)
+					_, credit := plainsocket.Ownership(c)
 					if want := 512 + len(`{"label":"first"}`); credit != want {
 						t.Fatalf("failed final retained %d bytes, want %d", credit, want)
 					}
@@ -135,21 +134,18 @@ func TestTerminalQueueOrder(t *testing.T) {
 					}
 					expectFrames(t, p, 1000, "first")
 				case "expiry":
-					if err := c.SetDeadline(time.Now().Add(time.Second), HeldDTO{"expiry"}); err != nil {
+					if err := c.SetDeadline(time.Now().Add(time.Second), HeldDTO{"expiry"}, 4999); err != nil {
 						t.Fatal(err)
 					}
 					time.Sleep(time.Second)
-					expectFrames(t, p, 1008, "first", "second", "expiry")
+					expectFrames(t, p, 4999, "first", "second", "expiry")
 				case "error", "panic", "Goexit":
 					close(end)
 					synctest.Wait()
 					expectFrames(t, p, 1011, "first")
-				case "authenticated return":
+				case "open return":
 					close(end)
 					expectFrames(t, p, 1000, "first", "second")
-				case "provisional return":
-					close(end)
-					expectFrames(t, p, 1008, "first", "second")
 				case "drain":
 					host.Stop()
 					expectFrames(t, p, 1001, "first", "second")
@@ -164,9 +160,6 @@ func TestDeadlinePreparationOwnsPermitAndCredit(t *testing.T) {
 		t.Run(winner, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				_, p, c := terminalHost(t, func(ctx context.Context, _ terminalSocket) error { <-ctx.Done(); return nil })
-				if err := c.MarkAuthenticated(); err != nil {
-					t.Fatal(err)
-				}
 				gate := &barrier{make(chan struct{}), make(chan struct{})}
 				encoderBarriers.Store("slow", gate)
 				defer encoderBarriers.Delete("slow")
@@ -174,14 +167,14 @@ func TestDeadlinePreparationOwnsPermitAndCredit(t *testing.T) {
 				defer release()
 				until := time.Now().Add(time.Second)
 				res := make(chan error, 1)
-				go func() { res <- c.SetDeadline(until, HeldDTO{"slow"}) }()
+				go func() { res <- c.SetDeadline(until, HeldDTO{"slow"}, plain.PolicyViolation) }()
 				<-gate.entered
-				if err := c.SetDeadline(until, HeldDTO{"equal"}); !errors.Is(err, fault.Overloaded) {
+				if err := c.SetDeadline(until, HeldDTO{"equal"}, plain.PolicyViolation); !errors.Is(err, fault.Overloaded) {
 					t.Fatal("unfinished equal deadline", err)
 				}
 				switch winner {
 				case "shorter":
-					if err := c.SetDeadline(until.Add(-time.Millisecond), HeldDTO{"shorter"}); !errors.Is(err, fault.Overloaded) {
+					if err := c.SetDeadline(until.Add(-time.Millisecond), HeldDTO{"shorter"}, plain.PolicyViolation); !errors.Is(err, fault.Overloaded) {
 						t.Fatal("shorter deadline did not fail closed", err)
 					}
 					expectFrames(t, p, 1008)
@@ -195,7 +188,7 @@ func TestDeadlinePreparationOwnsPermitAndCredit(t *testing.T) {
 					expectFrames(t, p, 1000, "new")
 				}
 				synctest.Wait()
-				if owners, _, credit := plainsocket.Ownership(c); owners != 1 || credit != 1024 {
+				if owners, credit := plainsocket.Ownership(c); owners != 1 || credit != 1024 {
 					t.Fatalf("lost superseded encoder: %d owners, %d credit", owners, credit)
 				}
 				release()
@@ -203,7 +196,7 @@ func TestDeadlinePreparationOwnsPermitAndCredit(t *testing.T) {
 					t.Fatal("obsolete encoder published", err)
 				}
 				synctest.Wait()
-				if owners, _, credit := plainsocket.Ownership(c); owners != 0 || credit != 0 {
+				if owners, credit := plainsocket.Ownership(c); owners != 0 || credit != 0 {
 					t.Fatalf("leaked encoder: %d owners, %d credit", owners, credit)
 				}
 			})
@@ -231,7 +224,7 @@ func TestEscapedSendOwnsItsReservationThroughClose(t *testing.T) {
 		expectFrames(t, p, 1000, "final")
 		host.Stop()
 		synctest.Wait()
-		if owners, _, credit := plainsocket.Ownership(c); owners != 1 || credit != 1024 {
+		if owners, credit := plainsocket.Ownership(c); owners != 1 || credit != 1024 {
 			t.Fatal("physical close released an active encoder", owners, credit)
 		}
 		release()
@@ -239,7 +232,7 @@ func TestEscapedSendOwnsItsReservationThroughClose(t *testing.T) {
 			t.Fatal("pending send published after seal", err)
 		}
 		<-host.Done()
-		if owners, _, credit := plainsocket.Ownership(c); owners != 0 || credit != 0 {
+		if owners, credit := plainsocket.Ownership(c); owners != 0 || credit != 0 {
 			t.Fatal("leaked ordinary encoder", owners, credit)
 		}
 	})
@@ -291,4 +284,124 @@ func TestCompetingReadAndPostSealCancellation(t *testing.T) {
 		}
 		expectFrames(t, p, 1000)
 	})
+}
+
+func guestAdmission() h.PlainAdmission[h.NoQuery, h.NoQuery] {
+	return h.PlainAdmission[h.NoQuery, h.NoQuery]{Headers: h.EmptyQuery(), Admit: func(context.Context, h.NoQuery) (h.NoQuery, error) { return h.NoQuery{}, nil }}
+}
+
+func TestDeadlineExtensionKeepsInstalledPairUntilPublication(t *testing.T) {
+	for _, event := range []string{"published", "old expires", "invalid", "internal", "explicit close", "drain", "shortening"} {
+		t.Run(event, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				host, p, c := terminalHost(t, func(ctx context.Context, _ terminalSocket) error { <-ctx.Done(); return nil })
+				old := time.Now().Add(time.Second)
+				if err := c.SetDeadline(old, HeldDTO{"old"}, 4001); err != nil {
+					t.Fatal(err)
+				}
+				next := old.Add(time.Second)
+				switch event {
+				case "invalid":
+					if err := c.SetDeadline(next, HeldDTO{strings.Repeat("x", 513)}, 4002); err == nil {
+						t.Fatal("invalid extension admitted")
+					}
+					time.Sleep(time.Second)
+					expectFrames(t, p, 4001, "old")
+					return
+				case "internal":
+					if err := c.SetDeadline(next, HeldDTO{"exit"}, 4002); err == nil {
+						t.Fatal("failed extension admitted")
+					}
+					expectFrames(t, p, 1011)
+					return
+				}
+				block := &barrier{make(chan struct{}), make(chan struct{})}
+				encoderBarriers.Store("new", block)
+				defer encoderBarriers.Delete("new")
+				release := sync.OnceFunc(func() { close(block.release) })
+				defer release()
+				done := make(chan error, 1)
+				go func() { done <- c.SetDeadline(next, HeldDTO{"new"}, 4002) }()
+				<-block.entered
+				if err := c.SetDeadline(old, HeldDTO{"equal"}, 4004); err != nil {
+					t.Fatal("installed equal deadline failed", err)
+				}
+				if err := c.SetDeadline(next.Add(time.Second), HeldDTO{"other"}, 4005); !errors.Is(err, fault.Overloaded) {
+					t.Fatal("competing extension", err)
+				}
+				switch event {
+				case "published":
+					release()
+					if err := <-done; err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(2 * time.Second)
+					expectFrames(t, p, 4002, "new")
+					return
+				case "old expires":
+					time.Sleep(time.Second)
+					expectFrames(t, p, 4001, "old")
+				case "explicit close":
+					if err := c.CloseWith(HeldDTO{"explicit"}, 4003); err != nil {
+						t.Fatal(err)
+					}
+					expectFrames(t, p, 4003, "explicit")
+				case "drain":
+					host.Stop()
+					expectFrames(t, p, 1001)
+				case "shortening":
+					if err := c.SetDeadline(old.Add(-time.Millisecond), HeldDTO{"short"}, 4008); !errors.Is(err, fault.Overloaded) {
+						t.Fatal(err)
+					}
+					expectFrames(t, p, 1008)
+				}
+				if owners, credit := plainsocket.Ownership(c); owners != 1 || credit != 1024 {
+					t.Fatal("obsolete encoder lost ownership", owners, credit)
+				}
+				release()
+				if err := <-done; !errors.Is(err, fault.Closed) {
+					t.Fatal("obsolete extension published", err)
+				}
+			})
+		})
+	}
+}
+
+func TestInvalidNewCutoffAndStaleExtensionFailure(t *testing.T) {
+	for _, mode := range []string{"invalid first", "invalid shortening", "prompt close"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				_, p, c := terminalHost(t, func(ctx context.Context, _ terminalSocket) error { <-ctx.Done(); return nil })
+				now := time.Now()
+				if mode != "invalid first" {
+					if err := c.SetDeadline(now.Add(time.Minute), HeldDTO{"old"}, 4001); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if mode != "prompt close" {
+					if err := c.SetDeadline(now.Add(time.Second), HeldDTO{strings.Repeat("x", 513)}, 4002); err == nil {
+						t.Fatal("accepted invalid expiry final")
+					}
+					expectFrames(t, p, 1011)
+					return
+				}
+				gate := &barrier{make(chan struct{}), make(chan struct{})}
+				encoderBarriers.Store("obsolete", gate)
+				defer encoderBarriers.Delete("obsolete")
+				release := sync.OnceFunc(func() { close(gate.release) })
+				defer release()
+				done := make(chan error, 1)
+				go func() { done <- c.SetDeadline(now.Add(2*time.Minute), HeldDTO{"obsolete"}, 4002) }()
+				<-gate.entered
+				if err := c.Close(4003, "retired"); err != nil {
+					t.Fatal(err)
+				}
+				expectFrames(t, p, 4003)
+				release()
+				if err := <-done; !errors.Is(err, fault.Closed) {
+					t.Fatal("late codec failure replaced winning close", err)
+				}
+			})
+		})
+	}
 }

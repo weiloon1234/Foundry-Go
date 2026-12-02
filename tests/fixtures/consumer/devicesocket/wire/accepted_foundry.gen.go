@@ -20,6 +20,9 @@ var foundryAcceptedJSON = sync.OnceValue(func() foundrycontract.JSON[Accepted] {
 		{ID: "foundry.test/consumer/devicesocket/wire.Accepted", Kind: foundrycontract.Kind("object"), Nullable: false,
 			Properties: []foundrycontract.Property{
 				{Name: "connection", Type: "string", Required: true},
+				{Name: "license_expires", Type: "string", Required: true},
+				{Name: "session_expires", Type: "string", Required: true},
+				{Name: "worker", Type: "string", Required: true},
 			},
 		},
 		{ID: "string", Kind: foundrycontract.Kind("string"), Nullable: false},
@@ -31,6 +34,12 @@ var foundryAcceptedJSON = sync.OnceValue(func() foundrycontract.JSON[Accepted] {
 type AcceptedValidationFieldSet struct {
 	// Connection validates the declared JSON property "connection".
 	Connection foundryvalidation.Field[Accepted, string]
+	// LicenseExpires validates the declared JSON property "license_expires".
+	LicenseExpires foundryvalidation.Field[Accepted, string]
+	// SessionExpires validates the declared JSON property "session_expires".
+	SessionExpires foundryvalidation.Field[Accepted, string]
+	// Worker validates the declared JSON property "worker".
+	Worker foundryvalidation.Field[Accepted, string]
 }
 
 // AcceptedValidationFields returns typed field descriptors.
@@ -42,6 +51,15 @@ var foundryAcceptedValidationFields = sync.OnceValue(func() *AcceptedValidationF
 	return &AcceptedValidationFieldSet{
 		Connection: foundryvalidation.DefineField("connection", func(input Accepted) string {
 			return input.Connection
+		}),
+		LicenseExpires: foundryvalidation.DefineField("license_expires", func(input Accepted) string {
+			return input.LicenseExpires
+		}),
+		SessionExpires: foundryvalidation.DefineField("session_expires", func(input Accepted) string {
+			return input.SessionExpires
+		}),
+		Worker: foundryvalidation.DefineField("worker", func(input Accepted) string {
+			return input.Worker
 		}),
 	}
 })

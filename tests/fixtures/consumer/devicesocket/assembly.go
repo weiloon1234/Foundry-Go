@@ -15,11 +15,12 @@ func Build(ctx context.Context, settings application.Settings, proxy h.TrustedPr
 	builder := application.New(settings).Use(h.TrustedProxy(proxy))
 	builder.HTTP(func(application.Services) ([]h.RouteRegistration, error) {
 		host := h.PublicURLs(h.PublicURLConfig{AllowedOrigins: []h.Origin{"https://workers.example.test"}})
-		reg, err := Registration(workers.Serve, h.Use(host, h.RateLimitByIP(limiter)))
+		edge := h.Use(host, h.RateLimitByIP(limiter))
+		reg, err := Registration(workers, edge)
 		if err != nil {
 			return nil, err
 		}
-		return []h.RouteRegistration{reg}, nil
+		return []h.RouteRegistration{reg, workers.challengeRoute(edge), statusRoute(edge)}, nil
 	})
 	return builder.Build(ctx)
 	// doc-example:end plain-assembly

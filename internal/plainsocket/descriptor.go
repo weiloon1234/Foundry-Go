@@ -2,10 +2,12 @@
 package plainsocket
 
 import (
+	"context"
 	"reflect"
 
 	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonwire"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
@@ -28,4 +30,18 @@ func ValidateDescriptor[T any](d contract.JSON[T]) error {
 		}
 	}
 	return safeerror.NewFault(fault.Invalid, "plain WebSocket requires a named DTO or union descriptor")
+}
+
+// Encode joins the full outbound codec, including application methods used by
+// input inspection before marshaling starts.
+func Encode[T any](ctx context.Context, d contract.JSON[T], value T, limits contract.JSONLimits) ([]byte, error) {
+	var data []byte
+	var returned error
+	if failure := callback.Isolated("plain WebSocket encode", func() error {
+		data, returned = d.Encode(ctx, value, limits)
+		return nil
+	}); failure != nil {
+		return nil, safeerror.WrapFault(fault.Internal, "plain WebSocket encoder failed", failure)
+	}
+	return data, returned
 }

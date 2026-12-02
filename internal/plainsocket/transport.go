@@ -25,9 +25,16 @@ func (p *Peer) heartbeat(ctx context.Context) {
 		case <-ticks.C:
 			ctx, cancel := context.WithTimeout(ctx, p.limits.PongTimeout)
 			err := p.wire.Ping(ctx)
+			timedOut := ctx.Err() == context.DeadlineExceeded
 			cancel()
 			if err != nil {
-				p.lost(heartbeatTimeout)
+				code := ws.StatusAbnormalClosure
+				if timedOut {
+					code = ws.StatusCode(p.limits.PongTimeoutCode)
+				}
+				p.listener.mu.Lock()
+				p.seal(heartbeatTimeout, code, "", false)
+				p.listener.mu.Unlock()
 				return
 			}
 		}

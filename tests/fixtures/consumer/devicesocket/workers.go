@@ -2,7 +2,9 @@ package devicesocket
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -26,18 +28,21 @@ type SessionKey struct {
 type Reply func(context.Context, wire.CoordinatorFrame) error
 
 type Enrollment struct {
-	Credential WorkerID
+	Worker     WorkerID
+	Credential CredentialID
+	ConnectKey *ecdsa.PublicKey
 	Public     ed25519.PublicKey
 	Expires    time.Time
 }
 
-type grant struct {
-	key      SessionKey
-	revision uint64
-	until    time.Time
-}
-
 type session struct {
+	timerMu      sync.Mutex
+	retired      bool
+	stopTimer    func()
+	deadlineMu   sync.Mutex
+	approval     uint64
+	credential   CredentialID
+	renew        wire.Challenge
 	key          SessionKey
 	socket       Socket
 	until        time.Time
@@ -49,6 +54,8 @@ type session struct {
 
 type enrollment struct {
 	Enrollment
+	window           time.Time
+	attempts         int
 	allowed          bool
 	completed        uint64
 	revision, next   uint64
@@ -57,10 +64,13 @@ type enrollment struct {
 
 // Workers owns enrollment revisions and active sessions for one application.
 type Workers struct {
-	mu     sync.Mutex
-	rows   map[WorkerID]*enrollment
-	signer ed25519.PrivateKey
-	orders map[string]*order
+	mu          sync.Mutex
+	failures    failures
+	credentials map[CredentialID]*enrollment
+	challenges  map[ChallengeID]challengeRecord
+	rows        map[WorkerID]*enrollment
+	signer      ed25519.PrivateKey
+	orders      map[string]*order
 }
 
 type order struct {
@@ -74,13 +84,22 @@ func NewWorkers(signer ed25519.PrivateKey, roster []Enrollment, jobs map[string]
 	if len(signer) != ed25519.PrivateKeySize {
 		return nil, errors.New("invalid coordinator key")
 	}
-	w := &Workers{rows: make(map[WorkerID]*enrollment), signer: slices.Clone(signer), orders: make(map[string]*order)}
+	w := &Workers{failures: workerFailures(), credentials: make(map[CredentialID]*enrollment), challenges: make(map[ChallengeID]challengeRecord), rows: make(map[WorkerID]*enrollment), signer: slices.Clone(signer), orders: make(map[string]*order)}
 	for _, e := range roster {
-		if e.Credential == "" || len(e.Public) != ed25519.PublicKeySize || e.Expires.IsZero() || w.rows[e.Credential] != nil {
+		if e.Worker == "" || e.ConnectKey == nil || e.ConnectKey.Curve != elliptic.P256() || e.Credential == "" || len(e.Public) != ed25519.PublicKeySize || e.Expires.IsZero() || w.rows[e.Worker] != nil || w.credentials[e.Credential] != nil {
 			return nil, errors.New("invalid worker enrollment")
 		}
 		e.Public = slices.Clone(e.Public)
-		w.rows[e.Credential] = &enrollment{Enrollment: e, allowed: true, revision: 1}
+		key, err := e.ConnectKey.Bytes()
+		if err != nil {
+			return nil, err
+		}
+		e.ConnectKey, err = ecdsa.ParseUncompressedPublicKey(elliptic.P256(), key)
+		if err != nil {
+			return nil, err
+		}
+		w.rows[e.Worker] = &enrollment{Enrollment: e, allowed: true, revision: 1}
+		w.credentials[e.Credential] = w.rows[e.Worker]
 	}
 	for id, worker := range jobs {
 		if id == "" || w.rows[worker] == nil {
@@ -112,32 +131,6 @@ func (w *Workers) sign(data []byte) string {
 	return base64.RawURLEncoding.EncodeToString(ed25519.Sign(w.signer, data))
 }
 
-func (w *Workers) verifyProof(challenge wire.Challenge, issued time.Time, proof wire.Proof) (grant, wire.ErrorCode) {
-	// doc-example:begin plain-proof
-	id := WorkerID(proof.Credential)
-	w.mu.Lock()
-	row := w.rows[id]
-	if row == nil {
-		w.mu.Unlock()
-		return grant{}, wire.AuthFailed
-	}
-	public, allowed, revision, expires := row.Public, row.allowed, row.revision, row.Expires
-	w.mu.Unlock()
-	domain := strings.Join([]string{"worker/proof", challenge.Connection, challenge.Challenge, string(id), challenge.Nonce}, "\n")
-	if !verify(public, []byte(domain), proof.Signature) {
-		return grant{}, wire.AuthFailed
-	}
-	// doc-example:end plain-proof
-	now := time.Now()
-	if !now.Before(issued.Add(10 * time.Second)) {
-		return grant{}, wire.ChallengeConflict
-	}
-	if !allowed || !now.Before(expires) {
-		return grant{}, wire.ApprovalChanged
-	}
-	return grant{SessionKey{Worker: id, Connection: challenge.Connection}, revision, earlier(now.Add(15*time.Minute), expires)}, ""
-}
-
 func earlier(a, b time.Time) time.Time {
 	if a.Before(b) {
 		return a
@@ -145,29 +138,32 @@ func earlier(a, b time.Time) time.Time {
 	return b
 }
 
-func (w *Workers) reserve(g grant, c Socket) (*session, wire.ErrorCode) {
+func (w *Workers) reserve(id WorkerIdentity, c Socket) (*session, wire.ErrorCode) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	r := w.rows[g.key.Worker]
-	if r == nil || !r.allowed || r.revision != g.revision {
+	r := w.rows[id.Worker]
+	if r == nil || !r.allowed || r.revision != id.Approval || r.Credential != id.Credential {
 		return nil, wire.ApprovalChanged
+	}
+	if !time.Now().Before(earlier(id.SessionExpires, r.Expires)) {
+		return nil, wire.SessionExpired
 	}
 	if r.pending != nil {
 		return nil, wire.TemporarilyUnavailable
 	}
 	r.next++
-	g.key.Generation = r.next
-	p := &session{key: g.key, socket: c, until: g.until}
+	key := SessionKey{id.Worker, id.Connection, r.next}
+	p := &session{key: key, socket: c, until: earlier(id.SessionExpires, r.Expires), approval: id.Approval, credential: id.Credential}
 	r.pending = p
 	return p, ""
 }
 
 // doc-example:begin plain-publish
-func (w *Workers) publish(ctx context.Context, g grant, p *session) (*session, bool) {
+func (w *Workers) publish(ctx context.Context, id WorkerIdentity, p *session) (*session, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	r := w.rows[p.key.Worker]
-	if !r.allowed || r.revision != g.revision || r.pending != p || ctx.Err() != nil || !time.Now().Before(p.until) {
+	if !r.allowed || r.revision != id.Approval || r.Credential != id.Credential || r.pending != p || ctx.Err() != nil || !time.Now().Before(p.until) {
 		return nil, false
 	}
 	old := r.current
@@ -181,6 +177,7 @@ func (w *Workers) publish(ctx context.Context, g grant, p *session) (*session, b
 // doc-example:end plain-publish
 
 func (w *Workers) leave(ctx context.Context, p *session) {
+	p.retire()
 	w.mu.Lock()
 	r := w.rows[p.key.Worker]
 	if r.pending == p {
@@ -199,29 +196,8 @@ func (w *Workers) leave(ctx context.Context, p *session) {
 	}
 }
 
-func (w *Workers) Serve(ctx context.Context, c Socket) error {
-	issued := time.Now()
-	challenge := wire.Challenge{Connection: token(), Challenge: token(), Nonce: token()}
-	first, err := wire.CoordinatorFrameFromChallenge(challenge)
-	if err != nil {
-		return err
-	}
-	if err = c.Send(ctx, first); err != nil {
-		return err
-	}
-	in, err := c.Read()
-	if err != nil {
-		return err
-	}
-	proof, ok := in.Proof()
-	if !ok {
-		return reject(c, wire.InvalidMessage)
-	}
-	g, code := w.verifyProof(challenge, issued, proof)
-	if code != "" {
-		return reject(c, code)
-	}
-	p, code := w.reserve(g, c)
+func (w *Workers) Serve(ctx context.Context, id WorkerIdentity, c Socket) error {
+	p, code := w.reserve(id, c)
 	if code != "" {
 		return reject(c, code)
 	}
@@ -230,32 +206,43 @@ func (w *Workers) Serve(ctx context.Context, c Socket) error {
 	if err != nil {
 		return err
 	}
-	if err = c.MarkAuthenticated(); err != nil {
+	p.deadlineMu.Lock()
+	w.mu.Lock()
+	until, license := p.until, w.rows[id.Worker].Expires
+	w.mu.Unlock()
+	err = c.SetDeadline(until, expiry, plain.PolicyViolation)
+	p.deadlineMu.Unlock()
+	if err != nil {
 		return err
 	}
-	if err = c.SetDeadline(g.until, expiry); err != nil {
-		return err
-	}
-	accepted, err := wire.CoordinatorFrameFromAccepted(wire.Accepted{Connection: p.key.Connection})
+	accepted, err := wire.CoordinatorFrameFromAccepted(wire.Accepted{Worker: string(id.Worker), Connection: id.Connection, SessionExpires: until.Format(time.RFC3339Nano), LicenseExpires: license.Format(time.RFC3339Nano)})
 	if err != nil {
 		return err
 	}
 	if err = c.Send(ctx, accepted); err != nil {
 		return err
 	}
-	old, ok := w.publish(ctx, g, p)
+	old, ok := w.publish(ctx, id, p)
 	if !ok {
 		return nil
 	}
 	if old != nil {
-		func() { defer close(old.retiring); _ = reject(old.socket, wire.Superseded) }()
+		func() { defer close(old.retiring); defer old.retire(); _ = reject(old.socket, wire.Superseded) }()
 	}
+	w.arm(ctx, p)
 	for {
-		in, err = c.Read()
+		in, err := c.Read()
 		if err != nil {
 			return err
 		}
-		code, err = w.handle(ctx, p.key, in, c.Send)
+		if proof, ok := in.Proof(); ok {
+			code, err = w.renew(ctx, p, proof, expiry)
+			if code == "" && err == nil {
+				w.arm(ctx, p)
+			}
+		} else {
+			code, err = w.handle(ctx, p.key, in, c.Send)
+		}
 		if err == errRetired {
 			return nil
 		}
@@ -294,13 +281,14 @@ func (w *Workers) Revoke(id WorkerID) error {
 		}
 		err := func() error {
 			defer close(p.retiring)
+			defer p.retire()
 			message := wire.Revocation{Connection: p.key.Connection, Signature: w.sign([]byte("worker/revoke\n" + p.key.Connection))}
 			frame, err := wire.CoordinatorFrameFromUpdate(message)
 			if err != nil {
 				_ = p.socket.Close(plain.PolicyViolation, "")
 				return err
 			}
-			return p.socket.CloseWith(frame, plain.PolicyViolation)
+			return p.socket.CloseWith(frame, revokedClose)
 		}()
 		result = errors.Join(result, err)
 	}

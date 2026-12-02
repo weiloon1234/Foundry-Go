@@ -18,7 +18,7 @@ type WorkerFrame struct {
 type WorkerFrameKind string
 
 const (
-	WorkerFrameProofKind   WorkerFrameKind = "worker.proof"
+	WorkerFrameProofKind   WorkerFrameKind = "auth.prove"
 	WorkerFrameReportKind  WorkerFrameKind = "worker.report"
 	WorkerFrameResultKind  WorkerFrameKind = "worker.result"
 	WorkerFrameReceiptKind WorkerFrameKind = "work.receipt"
@@ -38,6 +38,7 @@ func buildWorkerFrameContract() foundrycontract.JSON[WorkerFrame] {
 	return foundrycontract.DefineJSONValue[WorkerFrame](foundrycontract.Schema{Root: "foundry.test/consumer/devicesocket/wire.WorkerFrame", Types: []foundrycontract.Type{
 		{ID: "foundry.test/consumer/devicesocket/wire.Proof", Kind: foundrycontract.Kind("object"), Nullable: false,
 			Properties: []foundrycontract.Property{
+				{Name: "challenge", Type: "string", Required: true},
 				{Name: "credential", Type: "string", Required: true},
 				{Name: "signature", Type: "string", Required: true},
 			},
@@ -57,7 +58,7 @@ func buildWorkerFrameContract() foundrycontract.JSON[WorkerFrame] {
 		},
 		{ID: "foundry.test/consumer/devicesocket/wire.WorkerFrame", Kind: foundrycontract.Kind("union"), Nullable: false,
 			Discriminator: "type", Variants: []foundrycontract.Variant{
-				{Tag: "worker.proof", Type: "foundry.test/consumer/devicesocket/wire.Proof"},
+				{Tag: "auth.prove", Type: "foundry.test/consumer/devicesocket/wire.Proof"},
 				{Tag: "worker.report", Type: "foundry.test/consumer/devicesocket/wire.SignedBody"},
 				{Tag: "worker.result", Type: "foundry.test/consumer/devicesocket/wire.SignedBody"},
 				{Tag: "work.receipt", Type: "foundry.test/consumer/devicesocket/wire.Receipt"},
@@ -69,11 +70,11 @@ func buildWorkerFrameContract() foundrycontract.JSON[WorkerFrame] {
 
 // WorkerFrameFromProof validates and captures an owned Proof payload.
 func WorkerFrameFromProof(input Proof) (WorkerFrame, error) {
-	stored, err := foundrycontract.EncodeUnion(WorkerFrameJSON(), "worker.proof", input)
+	stored, err := foundrycontract.EncodeUnion(WorkerFrameJSON(), "auth.prove", input)
 	if err != nil {
 		return WorkerFrame{}, err
 	}
-	if _, err := foundrycontract.UnionVariant[WorkerFrame, Proof](stored, "worker.proof"); err != nil {
+	if _, err := foundrycontract.UnionVariant[WorkerFrame, Proof](stored, "auth.prove"); err != nil {
 		return WorkerFrame{}, err
 	}
 	return WorkerFrame{value: stored}, nil
@@ -81,7 +82,7 @@ func WorkerFrameFromProof(input Proof) (WorkerFrame, error) {
 
 // Proof returns a fresh typed payload when this variant is selected.
 func (v WorkerFrame) Proof() (Proof, bool) {
-	payload, err := foundrycontract.UnionVariant[WorkerFrame, Proof](v.value, "worker.proof")
+	payload, err := foundrycontract.UnionVariant[WorkerFrame, Proof](v.value, "auth.prove")
 	return payload, err == nil
 }
 
@@ -147,8 +148,8 @@ func (v *WorkerFrame) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	switch stored.Tag() {
-	case "worker.proof":
-		_, err = foundrycontract.UnionVariant[WorkerFrame, Proof](stored, "worker.proof")
+	case "auth.prove":
+		_, err = foundrycontract.UnionVariant[WorkerFrame, Proof](stored, "auth.prove")
 	case "worker.report":
 		_, err = foundrycontract.UnionVariant[WorkerFrame, SignedBody](stored, "worker.report")
 	case "worker.result":
@@ -170,7 +171,7 @@ func MatchWorkerFrame[R any](input WorkerFrame, onProof func(Proof) (R, error), 
 	}
 	switch input.Kind() {
 	case WorkerFrameProofKind:
-		payload, err := foundrycontract.UnionVariant[WorkerFrame, Proof](input.value, "worker.proof")
+		payload, err := foundrycontract.UnionVariant[WorkerFrame, Proof](input.value, "auth.prove")
 		if err != nil {
 			return *new(R), err
 		}

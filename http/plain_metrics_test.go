@@ -95,7 +95,7 @@ func TestPlainCollectorChargesAndClassifications(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				rec := observationRecorder(t)
 				limits := plain.DefaultLimits()
-				limits.MaxConnections, limits.MaxConnectionsPerIP, limits.MaxUnauthenticated = 1, 1, 1
+				limits.MaxConnections, limits.MaxConnectionsPerIP = 1, 1
 				limits.InboundQueue = 1
 				limits.AssemblyTimeout = time.Second
 				if cause == "rate" {
@@ -123,14 +123,12 @@ func TestPlainCollectorChargesAndClassifications(t *testing.T) {
 					t.Fatal("missing capacity refusal")
 				}
 				assertPlainSample(t, rec, "owners", "", 1)
-				assertPlainSample(t, rec, "provisional", "", 1)
 				assertPlainSample(t, rec, "refusals_total", "capacity", 1)
 				assertPlainSample(t, rec, "reserved_bytes", "", limits.MaxMessageBytes)
 				data := []byte(`{"unknown":true}`)
 				if cause == "assembly_timeout" {
 					p.frame(t, 1, false, data)
 					synctest.Wait()
-					// Keep assembly distinct from the absolute proof timeout.
 					time.Sleep(limits.AssemblyTimeout)
 				} else {
 					p.frame(t, 1, true, data)
@@ -341,11 +339,11 @@ func TestPlainListenerByteCapacityAcrossEndpoints(t *testing.T) {
 		limits.MaxMessageBytes = 1 << 20
 		limits.MaxQueuedBytes = 2 << 20
 		limits.MaxTotalQueuedBytes = 192 << 20
-		limits.MaxConnections, limits.MaxUnauthenticated, limits.MaxConnectionsPerIP = 192, 192, 192
+		limits.MaxConnections, limits.MaxConnectionsPerIP = 192, 192
 		handle := func(ctx context.Context, _ plainTestSocket) error { <-ctx.Done(); return nil }
 		other := DefineRoute(RouteSpec{ID: "workers.secondary", Access: Public, Method: GET}, StaticPath("/workers/secondary"))
 		desc := streamEventPayloadJSON()
-		router, err := NewRouter(socketRoute(limits, handle), HandlePlainWebSocket(other, limits, desc, desc, StreamEventPayload{"invalid"}, handle))
+		router, err := NewRouter(socketRoute(limits, handle), HandlePlainWebSocket(other, guestAdmission(), limits, desc, desc, StreamEventPayload{"invalid"}, func(ctx context.Context, _ NoQuery, c plainTestSocket) error { return handle(ctx, c) }))
 		if err != nil {
 			t.Fatal(err)
 		}

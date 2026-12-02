@@ -230,6 +230,8 @@ func compilerCases() []compilerCase {
 		{"plain_socket_invalid_message", "cannot use"},
 		{"plain_socket_descriptors", "cannot use"},
 		{"plain_socket_handler", "cannot use"},
+		{"plain_socket_header", "cannot use"},
+		{"plain_socket_identity", "cannot use"},
 		{"plain_socket_guarded", "cannot use"},
 		{"websocket_disconnect_model", "does not match inferred type"},
 		{"websocket_disconnect_raw", "does not match inferred type"},

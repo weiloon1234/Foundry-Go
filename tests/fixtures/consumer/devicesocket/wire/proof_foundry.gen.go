@@ -19,6 +19,7 @@ var foundryProofJSON = sync.OnceValue(func() foundrycontract.JSON[Proof] {
 	return foundrycontract.DefineJSON[Proof](foundrycontract.Schema{Root: "foundry.test/consumer/devicesocket/wire.Proof", Types: []foundrycontract.Type{
 		{ID: "foundry.test/consumer/devicesocket/wire.Proof", Kind: foundrycontract.Kind("object"), Nullable: false,
 			Properties: []foundrycontract.Property{
+				{Name: "challenge", Type: "string", Required: true},
 				{Name: "credential", Type: "string", Required: true},
 				{Name: "signature", Type: "string", Required: true},
 			},
@@ -30,6 +31,8 @@ var foundryProofJSON = sync.OnceValue(func() foundrycontract.JSON[Proof] {
 // ProofValidationFieldSet retains concrete DTO and value types for validation.
 // Example: ProofValidationFields()
 type ProofValidationFieldSet struct {
+	// Challenge validates the declared JSON property "challenge".
+	Challenge foundryvalidation.Field[Proof, string]
 	// Credential validates the declared JSON property "credential".
 	Credential foundryvalidation.Field[Proof, string]
 	// Signature validates the declared JSON property "signature".
@@ -43,6 +46,9 @@ func ProofValidationFields() ProofValidationFieldSet { return *foundryProofValid
 
 var foundryProofValidationFields = sync.OnceValue(func() *ProofValidationFieldSet {
 	return &ProofValidationFieldSet{
+		Challenge: foundryvalidation.DefineField("challenge", func(input Proof) string {
+			return input.Challenge
+		}),
 		Credential: foundryvalidation.DefineField("credential", func(input Proof) string {
 			return input.Credential
 		}),

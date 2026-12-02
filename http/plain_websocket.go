@@ -3,10 +3,12 @@ package http
 import (
 	"bufio"
 	"context"
+	"io"
 	"net"
 	stdhttp "net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ws "github.com/coder/websocket"
@@ -50,14 +52,14 @@ func bindPlainSockets(handler stdhttp.Handler, grace time.Duration) (*plainBindi
 			b = &plainBindings{plainsocket.NewListener(), make(map[*plainDeclaration]*plainsocket.Endpoint), make(map[string]struct{})}
 		}
 		b.endpoints[d] = b.listener.Endpoint(d.limits)
-		b.paths[d.path] = struct{}{}
+		b.paths[route.Path] = struct{}{}
 	}
 	return b, nil
 }
 
-// HandlePlainWebSocket binds a static public GET to a provisional, typed
+// HandlePlainWebSocket binds a static public GET to a typed, admitted
 // connection on the serving HTTP listener. invalidMessage is encoded once.
-func HandlePlainWebSocket[In, Out any](route Route[NoPath], limits plain.Limits, in contract.JSON[In], out contract.JSON[Out], invalidMessage Out, handle func(context.Context, plain.Conn[In, Out]) error) RouteRegistration {
+func HandlePlainWebSocket[H, Identity, In, Out any](route Route[NoPath], admission PlainAdmission[H, Identity], limits plain.Limits, in contract.JSON[In], out contract.JSON[Out], invalidMessage Out, handle func(context.Context, Identity, plain.Conn[In, Out]) error, options ...EndpointOption) RouteRegistration {
 	segments, err := routeValidate(route)
 	if err != nil {
 		return RouteRegistration{err: err}
@@ -83,31 +85,64 @@ func HandlePlainWebSocket[In, Out any](route Route[NoPath], limits plain.Limits,
 	if err := plainsocket.ValidateDescriptor(out); err != nil {
 		return RouteRegistration{err: err}
 	}
-	invalid, err := out.Encode(context.Background(), invalidMessage, plainsocket.JSONLimits(limits.MaxMessageBytes))
+	budgets := DefaultEndpointLimits()
+	verify, err := admission.compile(budgets)
+	if err != nil {
+		return RouteRegistration{err: err}
+	}
+	var declarations []errorDeclaration
+	for _, option := range options {
+		v, ok := option.(endpointOptionValue)
+		if !ok || v.kind != optionErrors {
+			return RouteRegistration{err: safeerror.NewFault(fault.Invalid, "HandlePlainWebSocket accepts only Errors options")}
+		}
+		declarations = append(declarations, v.errors...)
+	}
+	invalid, err := plainsocket.Encode(context.Background(), out, invalidMessage, plainsocket.JSONLimits(limits.MaxMessageBytes))
 	if err != nil {
 		return RouteRegistration{err: safeerror.WrapFault(fault.Invalid, "invalid plain WebSocket rejection frame", err)}
 	}
 	d := &plainDeclaration{path, limits}
+	admit := func(request *stdhttp.Request) (func(*plainsocket.Peer), plainsocket.Refusal, error) {
+		id, reason, err := verify(request)
+		if err != nil {
+			return nil, reason, err
+		}
+		return func(p *plainsocket.Peer) {
+			plainsocket.Serve(p, in, out, invalid, func(ctx context.Context, c plain.Conn[In, Out]) error { return handle(ctx, id, c) })
+		}, reason, nil
+	}
 	reg := HandleRaw(route, func(w stdhttp.ResponseWriter, r *stdhttp.Request, _ NoPath) {
-		d.upgrade(w, r, func(p *plainsocket.Peer) { plainsocket.Serve(p, in, out, invalid, handle) })
+		d.upgrade(w, r, admission.Headers.headerFields, admit)
 	})
+	raw := reg.handler
+	reg.handler = stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+		// Even static path decoding may refuse an expired request.
+		final, _ := r.Context().Value(plainWriterKey{}).(*plainResponse)
+		if final != nil && final.finished.Load() {
+			return
+		}
+		raw.ServeHTTP(w, r)
+	})
+	reg.attachErrors(declarations, GET, budgets.Response)
 	reg.info.plainSocket = d
 	return reg
 }
 
-func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request, serve func(*plainsocket.Peer)) {
+func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request, fields []requestHeaderField, admit plainAdmit) {
 	ctx := r.Context()
 	bindings, _ := ctx.Value(plainBindingsKey{}).(*plainBindings)
 	var endpoint *plainsocket.Endpoint
 	if bindings != nil {
 		endpoint = bindings.endpoints[d]
 	}
-	refuse := func(reason plainsocket.Refusal, status ErrorCode) {
+	refuse := func(reason plainsocket.Refusal, status error) {
 		if endpoint != nil {
 			bindings.listener.Refused(reason)
 		}
 		writeRoutingError(w, r, status)
 	}
+	final, _ := ctx.Value(plainWriterKey{}).(*plainResponse)
 	if r.Method == stdhttp.MethodHead {
 		w.Header().Set("Allow", "GET")
 		refuse(plainsocket.InvalidRequest, MethodNotAllowed)
@@ -125,7 +160,6 @@ func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request,
 		refuse(plainsocket.InvalidRequest, BadRequest)
 		return
 	}
-	final, _ := ctx.Value(plainWriterKey{}).(*plainResponse)
 	if endpoint == nil || final == nil {
 		refuse(plainsocket.Unavailable, Unavailable)
 		return
@@ -155,6 +189,26 @@ func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request,
 	if parent := tracing.FromContext(ctx); !parent.IsZero() {
 		base, _ = tracing.WithContext(base, parent)
 	}
+	if !plainHijackAvailable(w) {
+		_, _ = ws.Accept(struct{ stdhttp.ResponseWriter }{w}, r, nil)
+		bindings.listener.Refused(plainsocket.Transport)
+		return
+	}
+	if final.finished.Load() {
+		return
+	}
+	for _, field := range fields {
+		appendVary(w.Header(), field.name)
+	}
+	serve, reason, err := admit(r)
+	if err != nil {
+		refuse(reason, err)
+		return
+	}
+	if gate.Admit() != nil {
+		refuse(plainsocket.Unavailable, Unavailable)
+		return
+	}
 	p := endpoint.Reserve(ctx, metadata.IP, physical)
 	if p == nil {
 		writeRoutingError(w, r, Unavailable)
@@ -176,11 +230,7 @@ func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request,
 	})
 	defer joinWatchdog()
 	h := &plainHandshake{ResponseWriter: w, request: r, final: final, decide: func() bool { return p.Commit(ctx, func() bool { return gate.Admit() == nil }) }}
-	var handshake stdhttp.ResponseWriter = h
-	if plainHijackAvailable(w) {
-		handshake = plainHijacker{h}
-	}
-	wire, err := ws.Accept(handshake, r, nil)
+	wire, err := ws.Accept(plainHijacker{h}, r, nil)
 	joinWatchdog()
 	if err != nil {
 		// HTTP keeps ordinary refusals. Once we write 101 toward middleware,
@@ -213,13 +263,48 @@ func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request,
 type plainResponse struct {
 	observedResponse
 	committed101 bool
+	finished     atomic.Bool
 }
+
+func (w *plainResponse) Unwrap() stdhttp.ResponseWriter { return responseController{w} }
 
 func (w *plainResponse) WriteHeader(code int) {
 	if code == stdhttp.StatusSwitchingProtocols && w.status == 0 && !w.hijacked {
 		w.committed101 = true
 	}
 	w.observedResponse.WriteHeader(code)
+	if code >= 200 || code == stdhttp.StatusSwitchingProtocols {
+		w.finished.Store(true)
+	}
+}
+
+func (w *plainResponse) Write(data []byte) (int, error) {
+	w.finished.Store(true)
+	return w.observedResponse.Write(data)
+}
+
+func (w *plainResponse) ReadFrom(r io.Reader) (int64, error) {
+	n, err := w.observedResponse.ReadFrom(r)
+	if w.status != 0 {
+		w.finished.Store(true)
+	}
+	return n, err
+}
+
+func (w *plainResponse) FlushError() error {
+	err := w.observedResponse.FlushError()
+	if err == nil {
+		w.finished.Store(true)
+	}
+	return err
+}
+
+func (w *plainResponse) hijackResponse() (net.Conn, *bufio.ReadWriter, error) {
+	c, rw, err := w.observedResponse.hijackResponse()
+	if err == nil {
+		w.finished.Store(true)
+	}
+	return c, rw, err
 }
 
 type plainHandshake struct {

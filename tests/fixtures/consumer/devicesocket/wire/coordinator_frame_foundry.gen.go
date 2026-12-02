@@ -18,13 +18,13 @@ type CoordinatorFrame struct {
 type CoordinatorFrameKind string
 
 const (
-	CoordinatorFrameChallengeKind CoordinatorFrameKind = "worker.challenge"
-	CoordinatorFrameAcceptedKind  CoordinatorFrameKind = "worker.accepted"
+	CoordinatorFrameChallengeKind CoordinatorFrameKind = "auth.renew"
+	CoordinatorFrameAcceptedKind  CoordinatorFrameKind = "auth.ok"
 	CoordinatorFrameAckKind       CoordinatorFrameKind = "worker.ack"
 	CoordinatorFrameRequestKind   CoordinatorFrameKind = "sample.request"
 	CoordinatorFrameOfferKind     CoordinatorFrameKind = "work.offer"
 	CoordinatorFrameConfirmKind   CoordinatorFrameKind = "work.confirm"
-	CoordinatorFrameUpdateKind    CoordinatorFrameKind = "worker.revoked"
+	CoordinatorFrameUpdateKind    CoordinatorFrameKind = "authorization.update"
 	CoordinatorFrameResultKind    CoordinatorFrameKind = "result.ack"
 	CoordinatorFrameErrorKind     CoordinatorFrameKind = "error"
 )
@@ -48,6 +48,9 @@ func buildCoordinatorFrameContract() foundrycontract.JSON[CoordinatorFrame] {
 		{ID: "foundry.test/consumer/devicesocket/wire.Accepted", Kind: foundrycontract.Kind("object"), Nullable: false,
 			Properties: []foundrycontract.Property{
 				{Name: "connection", Type: "string", Required: true},
+				{Name: "license_expires", Type: "string", Required: true},
+				{Name: "session_expires", Type: "string", Required: true},
+				{Name: "worker", Type: "string", Required: true},
 			},
 		},
 		{ID: "foundry.test/consumer/devicesocket/wire.Ack", Kind: foundrycontract.Kind("object"), Nullable: false,
@@ -64,13 +67,13 @@ func buildCoordinatorFrameContract() foundrycontract.JSON[CoordinatorFrame] {
 		},
 		{ID: "foundry.test/consumer/devicesocket/wire.CoordinatorFrame", Kind: foundrycontract.Kind("union"), Nullable: false,
 			Discriminator: "type", Variants: []foundrycontract.Variant{
-				{Tag: "worker.challenge", Type: "foundry.test/consumer/devicesocket/wire.Challenge"},
-				{Tag: "worker.accepted", Type: "foundry.test/consumer/devicesocket/wire.Accepted"},
+				{Tag: "auth.renew", Type: "foundry.test/consumer/devicesocket/wire.Challenge"},
+				{Tag: "auth.ok", Type: "foundry.test/consumer/devicesocket/wire.Accepted"},
 				{Tag: "worker.ack", Type: "foundry.test/consumer/devicesocket/wire.Ack"},
 				{Tag: "sample.request", Type: "foundry.test/consumer/devicesocket/wire.SampleRequest"},
 				{Tag: "work.offer", Type: "foundry.test/consumer/devicesocket/wire.WorkOrder"},
 				{Tag: "work.confirm", Type: "foundry.test/consumer/devicesocket/wire.Receipt"},
-				{Tag: "worker.revoked", Type: "foundry.test/consumer/devicesocket/wire.Revocation"},
+				{Tag: "authorization.update", Type: "foundry.test/consumer/devicesocket/wire.Revocation"},
 				{Tag: "result.ack", Type: "foundry.test/consumer/devicesocket/wire.Ack"},
 				{Tag: "error", Type: "foundry.test/consumer/devicesocket/wire.ErrorFrame"},
 			},
@@ -109,11 +112,11 @@ func buildCoordinatorFrameContract() foundrycontract.JSON[CoordinatorFrame] {
 
 // CoordinatorFrameFromChallenge validates and captures an owned Challenge payload.
 func CoordinatorFrameFromChallenge(input Challenge) (CoordinatorFrame, error) {
-	stored, err := foundrycontract.EncodeUnion(CoordinatorFrameJSON(), "worker.challenge", input)
+	stored, err := foundrycontract.EncodeUnion(CoordinatorFrameJSON(), "auth.renew", input)
 	if err != nil {
 		return CoordinatorFrame{}, err
 	}
-	if _, err := foundrycontract.UnionVariant[CoordinatorFrame, Challenge](stored, "worker.challenge"); err != nil {
+	if _, err := foundrycontract.UnionVariant[CoordinatorFrame, Challenge](stored, "auth.renew"); err != nil {
 		return CoordinatorFrame{}, err
 	}
 	return CoordinatorFrame{value: stored}, nil
@@ -121,17 +124,17 @@ func CoordinatorFrameFromChallenge(input Challenge) (CoordinatorFrame, error) {
 
 // Challenge returns a fresh typed payload when this variant is selected.
 func (v CoordinatorFrame) Challenge() (Challenge, bool) {
-	payload, err := foundrycontract.UnionVariant[CoordinatorFrame, Challenge](v.value, "worker.challenge")
+	payload, err := foundrycontract.UnionVariant[CoordinatorFrame, Challenge](v.value, "auth.renew")
 	return payload, err == nil
 }
 
 // CoordinatorFrameFromAccepted validates and captures an owned Accepted payload.
 func CoordinatorFrameFromAccepted(input Accepted) (CoordinatorFrame, error) {
-	stored, err := foundrycontract.EncodeUnion(CoordinatorFrameJSON(), "worker.accepted", input)
+	stored, err := foundrycontract.EncodeUnion(CoordinatorFrameJSON(), "auth.ok", input)
 	if err != nil {
 		return CoordinatorFrame{}, err
 	}
-	if _, err := foundrycontract.UnionVariant[CoordinatorFrame, Accepted](stored, "worker.accepted"); err != nil {
+	if _, err := foundrycontract.UnionVariant[CoordinatorFrame, Accepted](stored, "auth.ok"); err != nil {
 		return CoordinatorFrame{}, err
 	}
 	return CoordinatorFrame{value: stored}, nil
@@ -139,7 +142,7 @@ func CoordinatorFrameFromAccepted(input Accepted) (CoordinatorFrame, error) {
 
 // Accepted returns a fresh typed payload when this variant is selected.
 func (v CoordinatorFrame) Accepted() (Accepted, bool) {
-	payload, err := foundrycontract.UnionVariant[CoordinatorFrame, Accepted](v.value, "worker.accepted")
+	payload, err := foundrycontract.UnionVariant[CoordinatorFrame, Accepted](v.value, "auth.ok")
 	return payload, err == nil
 }
 
@@ -217,11 +220,11 @@ func (v CoordinatorFrame) Confirm() (Receipt, bool) {
 
 // CoordinatorFrameFromUpdate validates and captures an owned Revocation payload.
 func CoordinatorFrameFromUpdate(input Revocation) (CoordinatorFrame, error) {
-	stored, err := foundrycontract.EncodeUnion(CoordinatorFrameJSON(), "worker.revoked", input)
+	stored, err := foundrycontract.EncodeUnion(CoordinatorFrameJSON(), "authorization.update", input)
 	if err != nil {
 		return CoordinatorFrame{}, err
 	}
-	if _, err := foundrycontract.UnionVariant[CoordinatorFrame, Revocation](stored, "worker.revoked"); err != nil {
+	if _, err := foundrycontract.UnionVariant[CoordinatorFrame, Revocation](stored, "authorization.update"); err != nil {
 		return CoordinatorFrame{}, err
 	}
 	return CoordinatorFrame{value: stored}, nil
@@ -229,7 +232,7 @@ func CoordinatorFrameFromUpdate(input Revocation) (CoordinatorFrame, error) {
 
 // Update returns a fresh typed payload when this variant is selected.
 func (v CoordinatorFrame) Update() (Revocation, bool) {
-	payload, err := foundrycontract.UnionVariant[CoordinatorFrame, Revocation](v.value, "worker.revoked")
+	payload, err := foundrycontract.UnionVariant[CoordinatorFrame, Revocation](v.value, "authorization.update")
 	return payload, err == nil
 }
 
@@ -277,10 +280,10 @@ func (v *CoordinatorFrame) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	switch stored.Tag() {
-	case "worker.challenge":
-		_, err = foundrycontract.UnionVariant[CoordinatorFrame, Challenge](stored, "worker.challenge")
-	case "worker.accepted":
-		_, err = foundrycontract.UnionVariant[CoordinatorFrame, Accepted](stored, "worker.accepted")
+	case "auth.renew":
+		_, err = foundrycontract.UnionVariant[CoordinatorFrame, Challenge](stored, "auth.renew")
+	case "auth.ok":
+		_, err = foundrycontract.UnionVariant[CoordinatorFrame, Accepted](stored, "auth.ok")
 	case "worker.ack":
 		_, err = foundrycontract.UnionVariant[CoordinatorFrame, Ack](stored, "worker.ack")
 	case "sample.request":
@@ -289,8 +292,8 @@ func (v *CoordinatorFrame) UnmarshalJSON(data []byte) error {
 		_, err = foundrycontract.UnionVariant[CoordinatorFrame, WorkOrder](stored, "work.offer")
 	case "work.confirm":
 		_, err = foundrycontract.UnionVariant[CoordinatorFrame, Receipt](stored, "work.confirm")
-	case "worker.revoked":
-		_, err = foundrycontract.UnionVariant[CoordinatorFrame, Revocation](stored, "worker.revoked")
+	case "authorization.update":
+		_, err = foundrycontract.UnionVariant[CoordinatorFrame, Revocation](stored, "authorization.update")
 	case "result.ack":
 		_, err = foundrycontract.UnionVariant[CoordinatorFrame, Ack](stored, "result.ack")
 	case "error":
@@ -310,13 +313,13 @@ func MatchCoordinatorFrame[R any](input CoordinatorFrame, onChallenge func(Chall
 	}
 	switch input.Kind() {
 	case CoordinatorFrameChallengeKind:
-		payload, err := foundrycontract.UnionVariant[CoordinatorFrame, Challenge](input.value, "worker.challenge")
+		payload, err := foundrycontract.UnionVariant[CoordinatorFrame, Challenge](input.value, "auth.renew")
 		if err != nil {
 			return *new(R), err
 		}
 		return onChallenge(payload)
 	case CoordinatorFrameAcceptedKind:
-		payload, err := foundrycontract.UnionVariant[CoordinatorFrame, Accepted](input.value, "worker.accepted")
+		payload, err := foundrycontract.UnionVariant[CoordinatorFrame, Accepted](input.value, "auth.ok")
 		if err != nil {
 			return *new(R), err
 		}
@@ -346,7 +349,7 @@ func MatchCoordinatorFrame[R any](input CoordinatorFrame, onChallenge func(Chall
 		}
 		return onConfirm(payload)
 	case CoordinatorFrameUpdateKind:
-		payload, err := foundrycontract.UnionVariant[CoordinatorFrame, Revocation](input.value, "worker.revoked")
+		payload, err := foundrycontract.UnionVariant[CoordinatorFrame, Revocation](input.value, "authorization.update")
 		if err != nil {
 			return *new(R), err
 		}

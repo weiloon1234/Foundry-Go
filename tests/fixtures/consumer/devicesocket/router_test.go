@@ -1,9 +1,11 @@
-package devicesocket_test
+package devicesocket
 
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -13,7 +15,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"foundry.test/consumer/devicesocket"
 	"foundry.test/consumer/devicesocket/wire"
 	h "github.com/weiloon1234/Foundry-Go/http"
 	hostkit "github.com/weiloon1234/Foundry-Go/testkit/websocket/plain"
@@ -33,19 +34,32 @@ func signedWorkerExchange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	credential := "  Lab_e\u0301-ß  "
-	workers, err := devicesocket.NewWorkers(signer, []devicesocket.Enrollment{{Credential: devicesocket.WorkerID(credential), Public: public, Expires: time.Now().Add(time.Hour)}}, nil)
+	connect, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	connected := make(chan devicesocket.Socket, 1)
-	router, err := devicesocket.Router(func(ctx context.Context, c devicesocket.Socket) error { connected <- c; return workers.Serve(ctx, c) })
+	workers, err := NewWorkers(signer, []Enrollment{{Worker: "worker-7", Credential: "lab-42", Public: public, ConnectKey: &connect.PublicKey, Expires: time.Now().Add(time.Hour)}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connected := make(chan Socket, 1)
+	reg, err := workers.registration(func(ctx context.Context, id WorkerIdentity, c Socket) error {
+		connected <- c
+		return workers.Serve(ctx, id, c)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := h.NewRouter(reg, workers.challengeRoute())
 	if err != nil {
 		t.Fatal(err)
 	}
 	// doc-example:begin plain-test-dial
 	host := hostkit.Start(t, router, h.DefaultServerConfig())
-	peer, res, err := host.Dial(t.Context(), "/workers/connect", nil)
+	challenge := fetchChallenge(t, router, "lab-42")
+	time.Sleep(9 * time.Second)
+	headers := signedHeaders(t, connect, "lab-42", challenge)
+	peer, res, err := host.Dial(t.Context(), "/workers/connect", headers)
 	if err != nil || res.StatusCode != 101 {
 		t.Fatal("upgrade failed", err)
 	}
@@ -62,20 +76,9 @@ func signedWorkerExchange(t *testing.T) {
 		}
 		return frame
 	}
-	challenge, ok := receive().Challenge()
-	if !ok {
-		t.Fatal("missing challenge")
-	}
-	time.Sleep(9 * time.Second) // Inside the ten-second proof window on the test clock.
-	proofBytes := bytes.Join([][]byte{[]byte("worker/proof"), []byte(challenge.Connection), []byte(challenge.Challenge), []byte(credential), []byte(challenge.Nonce)}, []byte{'\n'})
 	sign := func(data []byte) string { return base64.RawURLEncoding.EncodeToString(ed25519.Sign(worker, data)) }
-	escaped := func(text string) string { return strconv.QuoteToASCII(text) }
-	proof := `{"type":"worker.proof","credential":` + escaped(credential) + `,"signature":"` + sign(proofBytes) + `"}`
-	if err := peer.SendText(t.Context(), []byte(proof)); err != nil {
-		t.Fatal(err)
-	}
 	accepted, ok := receive().Accepted()
-	if !ok || accepted.Connection != challenge.Connection {
+	if !ok || accepted.Worker != "worker-7" || accepted.Connection != challenge.Connection {
 		t.Fatal("signed proof was rejected")
 	}
 	barrier, err := wire.WorkerFrameFromResult(wire.SignedBody{Signature: sign([]byte("worker/result\n" + challenge.Connection + "\n"))})
@@ -92,7 +95,7 @@ func signedWorkerExchange(t *testing.T) {
 	if _, ok := receive().Result(); !ok {
 		t.Fatal("session failed to publish")
 	}
-	if err := workers.RequestSample(t.Context(), devicesocket.WorkerID(credential)); err != nil {
+	if err := workers.RequestSample(t.Context(), "worker-7"); err != nil {
 		t.Fatal(err)
 	}
 	request, ok := receive().Request()
@@ -104,7 +107,7 @@ func signedWorkerExchange(t *testing.T) {
 		data                               []byte
 	}{
 		{"worker.report", "worker/report", "coordinator/report-ack", challenge.Connection + "\n" + request.Challenge, []byte{0xfb, 0xff, 0, 10, 0x80}},
-		{"worker.result", "worker/result", "coordinator/result-ack", challenge.Connection, []byte(" {\n \"text\" : \"e\\u0301\" }\n")},
+		{"worker.result", "worker/result", "coordinator/result-ack", challenge.Connection, []byte("  Lab_e\u0301-ß  ")},
 	} {
 		body := base64.RawURLEncoding.EncodeToString(msg.data)
 		// Escape the first base64url character in the outer JSON.
