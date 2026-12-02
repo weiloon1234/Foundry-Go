@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real operator CLI acceptance on a checksum-pinned, disposable KVM guest."""
 import argparse
+import base64
 from contextlib import contextmanager
 from dataclasses import dataclass
 import errno
@@ -38,6 +39,97 @@ from topology import instance_units, parse_profile, parse_topology, validate_top
 SSH_READINESS_SECONDS = 120
 SSH_PROBE_TIMEOUT_SECONDS = 10
 SSH_READINESS_FAILURE = "Guest SSH readiness deadline exceeded"
+# Guest-side evidence on the serial console, at these seconds of guest uptime (see BOOT_DIAGNOSTIC).
+BOOT_DIAGNOSTIC_MARK = "FOUNDRY-BOOT-DIAG"
+BOOT_DIAGNOSTIC_UPTIMES = (20, 60, 100)
+BOOT_DIAGNOSTIC_MAX_LINES = 700
+MANAGER_DROP_IN = "/etc/systemd/system.conf.d/foundry-acceptance.conf"
+MANAGER_DROP_IN_CONTENT = "[Manager]\nDefaultEnvironment=FOUNDRY_DISPOSABLE_HOST=1\n"
+
+# Read-only guest script: no restart, no config edit, no secrets (names, counts and journal text,
+# never key or environment contents). It runs niced under systemd-run from cloud-init's bootcmd,
+# writes every section to the serial console on its own (short sections first, each with its own
+# line cap, so a long journal cannot starve the others) and ends after the last sample.
+BOOT_DIAGNOSTIC = """#!/bin/sh
+MARK=__MARK__
+out=/dev/ttyS0
+[ -w "$out" ] || out=/dev/console
+q() { timeout 8 "$@" 2>&1 || true; }
+blk() { awk -v t="$t" -v m="$MARK" -v s="$1" '{print m " t=" t " " s ": " substr($0,1,200)}' > "$out"; }
+sample() {
+  t=$(cut -d' ' -f1 /proc/uptime)
+  {
+    echo "account: $(getent passwd acceptance-operator | cut -d: -f1,3,7)"
+    echo "authorized_keys lines: $(wc -l < /home/acceptance-operator/.ssh/authorized_keys 2>/dev/null)"
+    q cloud-init status
+    echo "system: $(q systemctl is-system-running)"
+    echo "logind/dbus/resolved: $(q systemctl is-active systemd-logind dbus systemd-resolved | tr '\n' ' ')"
+    q systemctl --failed --no-legend --plain
+    echo "loadavg: $(cat /proc/loadavg)"
+    grep -E '^(MemTotal|MemAvailable):' /proc/meminfo
+    echo "entropy_avail: $(cat /proc/sys/kernel/random/entropy_avail 2>/dev/null)"
+    echo "sshd processes: $(pgrep -c -x 'sshd|sshd-session|sshd-auth')"
+    q systemctl --version | head -n 1
+  } | head -n 24 | blk system
+  {
+    q systemctl list-jobs --no-legend
+  } | head -n 12 | blk jobs
+  {
+    q loginctl list-sessions --no-legend
+    q loginctl list-users --no-legend
+  } | head -n 12 | blk logind-sessions
+  {
+    for unit in user@1000.service user-runtime-dir@1000.service; do
+      echo "$unit"
+      q systemctl show "$unit" -p ActiveState -p SubState -p Job -p ActiveEnterTimestampMonotonic -p InactiveExitTimestampMonotonic
+    done
+  } | head -n 16 | blk user-manager
+  {
+    q journalctl -b --no-pager -o short-monotonic _PID=1 | grep -E 'Reexecut|Reloading|Reload requested' | tail -n 6
+  } | blk manager-reexec
+  {
+    echo "ssh.socket/ssh.service active: $(q systemctl is-active ssh.socket ssh.service | tr '\n' ' ')"
+    q systemctl show ssh.socket -p Accept -p ActiveState -p NConnections -p NAccepted -p NRefused
+    q systemctl show ssh.service -p ActiveState -p SubState -p MainPID -p TriggeredBy -p ExecMainStartTimestampMonotonic
+    q ss -ltn 'sport = :22'
+    q ss -tn 'sport = :22'
+  } | head -n 20 | blk sshd-socket
+  if [ -n "$first" ]; then
+    q sshd -T | grep -E '^(persourcepenalties|persourcemaxstartups|persourcenetblocksize|maxstartups|usedns|usepam|gssapiauthentication|logingracetime|maxauthtries|authenticationmethods) ' | blk sshd-settings
+  fi
+  {
+    for pid in $(pgrep -x sshd-session | head -n 4); do
+      echo "pid $pid: $(ps -o etimes=,stat=,wchan:24= -p "$pid" | tr -s ' ')"
+      q head -n 6 /proc/$pid/stack | sed "s/^/pid $pid stack: /"
+    done
+  } | head -n 32 | blk sshd-session
+  q journalctl -b --no-pager -o short-monotonic -n 8 -u user@1000.service -u user-runtime-dir@1000.service | head -n 8 | blk user-journal
+  q journalctl -b --no-pager -o short-monotonic -n 8 -u systemd-logind.service -u dbus.service | head -n 8 | blk journal-logind-dbus
+  q journalctl -b --no-pager -o short-monotonic -n 10 -t sshd -t sshd-session -t sshd-auth | head -n 10 | blk journal-sshd
+  q journalctl -b --no-pager -o short-monotonic -n 10 -u ssh.service -u ssh.socket -u sshd.service -u 'ssh@*' | head -n 10 | blk journal-ssh-units
+  first=
+}
+first=1
+for target in __UPTIMES__; do
+  while [ "$(cut -d. -f1 /proc/uptime)" -lt "$target" ]; do sleep 1; done
+  sample
+done
+"""
+
+
+def boot_diagnostic_script():
+    return (BOOT_DIAGNOSTIC.replace("__MARK__", BOOT_DIAGNOSTIC_MARK)
+            .replace("__UPTIMES__", " ".join(str(seconds) for seconds in BOOT_DIAGNOSTIC_UPTIMES)))
+
+
+def boot_diagnostic_lines(serial, private_values):
+    """The guest's diagnostic lines out of a serial log, redacted and bounded (the last ones win)."""
+    lines = []
+    for line in serial.splitlines():
+        start = line.find(BOOT_DIAGNOSTIC_MARK + " t=")
+        if start >= 0:
+            lines.append(redact(line[start:].rstrip(), private_values))
+    return lines[-BOOT_DIAGNOSTIC_MAX_LINES:]
 
 
 class Failure(RuntimeError):
@@ -454,7 +546,7 @@ apt-get update -qq
 if [ -n "$missing" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y $missing; fi
 """
     flags = "FOUNDRY_DISPOSABLE_HOST=1\nFOUNDRY_ACCEPTANCE_SYNTHETIC_CERT=1\n"
-    return {
+    config = {
         "users": [{"name": "acceptance-operator", "shell": "/bin/bash", "lock_passwd": True,
                    "sudo": "ALL=(ALL) NOPASSWD:ALL", "ssh_authorized_keys": [public_key]}],
         "ssh_pwauth": False, "disable_root": True,
@@ -464,14 +556,22 @@ if [ -n "$missing" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y $mi
             {"path": "/etc/environment", "append": True, "content": "\n" + flags},
             {"path": "/etc/sudoers.d/acceptance-operator-env", "owner": "root:root", "permissions": "0440",
              "content": 'Defaults:acceptance-operator env_keep += "FOUNDRY_DISPOSABLE_HOST FOUNDRY_ACCEPTANCE_SYNTHETIC_CERT"\n'},
-            {"path": "/etc/systemd/system.conf.d/foundry-acceptance.conf", "content":
-             "[Manager]\nDefaultEnvironment=FOUNDRY_DISPOSABLE_HOST=1\n"},
             # pgBackRest verifies only DNS names, so the runner's S3 stand-in needs one.
             {"path": "/etc/hosts", "append": True, "content": "\n10.0.2.2 s3\n"},
         ],
         "manage_etc_hosts": False,
-        "runcmd": [["systemctl", "daemon-reexec"], ["sh", "-c", 'missing=""\n' + stock]],
+        # why: a manager re-execution that overlaps the first login's user-manager start leaves every login
+        # of that user hanging on systemd 259; bootcmd finishes before ssh.service starts, runcmd does not.
+        "bootcmd": [["sh", "-c", "mkdir -p " + shlex.quote(str(Path(MANAGER_DROP_IN).parent)) +
+                     " && printf %b " + shlex.quote(MANAGER_DROP_IN_CONTENT.replace("\n", "\\n")) + " > " + MANAGER_DROP_IN +
+                     " && chmod 0644 " + MANAGER_DROP_IN + " && systemctl daemon-reexec"],
+                    ["sh", "-c", "mkdir -p /usr/local/sbin && printf %s " + shlex.quote(base64.b64encode(
+                        boot_diagnostic_script().encode()).decode()) + " | base64 -d > /usr/local/sbin/foundry-boot-diag && "
+                        "chmod 0755 /usr/local/sbin/foundry-boot-diag && systemd-run --no-block --unit=foundry-boot-diag "
+                        "--property=Nice=19 /usr/local/sbin/foundry-boot-diag"]],
+        "runcmd": [["sh", "-c", 'missing=""\n' + stock]],
     }
+    return config
 
 
 def fixture_declarations(snapshot, mode, port, *, project_id=None, recovery=False):
@@ -734,6 +834,7 @@ class Run:
                 # boot repeats no product step; a guest that fails twice still fails.
                 self.retry_first_boot(image, key, first)
         with self.phase("cloud-init+upgrade"):
+            self.check_manager_environment()
             self.remote("cloud-init", "sudo -n cloud-init status --wait --long", timeout=900, publish=True)
             # Prepare the host as the deployment guide tells operators: current packages, then reboot if required.
             self.remote("host-upgrade", "sudo -n env DEBIAN_FRONTEND=noninteractive sh -c "
@@ -749,6 +850,13 @@ class Run:
                         "dpkg-query -W fwupd packagekit ubuntu-pro-client; "
                         "systemctl list-timers --all --no-pager", publish=True)
         return self.active
+
+    def check_manager_environment(self):
+        code, _ = self.remote("manager-environment", "systemctl show-environment | grep -qx FOUNDRY_DISPOSABLE_HOST=1",
+                              check=False)
+        if code:
+            raise Failure("The manager environment lacks FOUNDRY_DISPOSABLE_HOST=1: the seed's bootcmd drop-in and "
+                          "daemon-reexec did not take effect before SSH started")
 
     def create_guest_disks(self, guest, image, key):
         (guest / "user-data").write_text("#cloud-config\n" + json.dumps(cloud_config(key.with_suffix(".pub").read_text().strip())))
@@ -816,7 +924,17 @@ class Run:
             time.sleep(2)
         evidence = f"probes={probes}, last probe: {outcome}, last stderr: {detail or 'none'}"
         self.note(f"{SSH_READINESS_FAILURE}: {evidence}")
+        self.note_boot_diagnostics(guest)
         raise ReadinessTimeout(evidence)
+
+    def note_boot_diagnostics(self, guest):
+        """Copy the guest-side diagnostic blocks from the live serial log into steps.log (redacted)."""
+        try:
+            lines = boot_diagnostic_lines(guest.serial.read_text(errors="replace"), self.values)
+        except OSError:
+            lines = []
+        header = f"Guest-side boot diagnostics from {guest.directory.name}: {len(lines)} lines"
+        self.note("\n".join([header, *lines]) if lines else header + " (the guest wrote none)")
 
     def trust(self, certs):
         # Stage via private SSH stdin; no CA keys in cloud-init or serial output.

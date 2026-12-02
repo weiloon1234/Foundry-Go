@@ -3,6 +3,7 @@ name: Verify and security
 'on':
   pull_request:
   push:
+    branches-ignore: ['diag/**']
   workflow_dispatch:
   schedule:
     - cron: '27 3 * * 1'
