@@ -53,7 +53,7 @@ def _mount(path):
     raise DeployError("artifact_filesystem", "Cannot establish the publication mount.")
 
 
-def _peers(host, entry, declaration, prepared):
+def _historical_references(host, entry, declaration):
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
     refs = artifacts.references(declaration)
     if refs:
@@ -61,16 +61,22 @@ def _peers(host, entry, declaration, prepared):
                                        lambda rows: tuple(artifacts.ArtifactReference(**row) for row in rows))
         artifacts.validate_history(refs, history)
         require(set(refs) <= set(history), "artifact_version", "Published artifact pin history is incomplete.")
+    return refs
+
+
+def _peers(host, entry, declaration, prepared):
+    refs = _historical_references(host, entry, declaration)
     topology = parse_topology(declaration.topology_json)
     peers = []
     for item, ref in zip(prepared, refs, strict=True):
         uid = artifacts.publication_uid(host)
         target, present = published_peer(host, entry, ref, item.payload)
-        parent = target.parent
-        while admission._mode(parent) is None:
-            parent = parent.parent
-        require(_mount(parent) == _mount(item.tree),
-                "artifact_filesystem", "Artifact staging and publication must share a mount.")
+        if not present:
+            parent = target.parent
+            while admission._mode(parent) is None:
+                parent = parent.parent
+            require(_mount(parent) == _mount(item.tree),
+                    "artifact_filesystem", "Artifact staging and publication must share a mount.")
         abi = lifecycle.artifact_abi(host, topology, item)
         artifacts.validate_abi(item.artifact, abi)
         artifacts.verify_tree(item.tree, item.payload.members, uid=uid, exact=True)
@@ -115,17 +121,19 @@ def restore(host, project, profile, request):
         require(admission._mode(trail) is None and admission._mode(stage) is None,
                 "operation_identity", "Use a fresh restore operation UUID.")
         try:
-            manifest, *_ = retained_release(host, entry, target)
+            manifest, declaration, live, _, _ = retained_release(host, entry, target)
         except DeployError as error:
             if error.code != "rollback_payload_absent":
                 raise
         else:
             require(manifest["schema"] == 2, "invalid_request", "Restore requires a published schema-2 release.")
+            artifacts.verify_release_members(declaration, live, exact=True, uid=artifacts.publication_uid(host))
+            _historical_references(host, entry, declaration)
             return {"ok": True}  # A concurrent restore already published every object.
         lifecycle.compact_history(host, entry, {operation})
         saved = release.indexed_declaration(host, entry, target)
-        admission.protected_directory(host, trail, 0o700)
         admission.protected_directory(host, stage, 0o700)
+        admission.protected_directory(host, trail, 0o700)
         _publish_missing(host, entry, stage, target, archive, checksum, saved)
         return {"ok": True}
 

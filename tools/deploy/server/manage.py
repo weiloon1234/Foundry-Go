@@ -102,9 +102,10 @@ def execute(host, action, request):
         finally:
             del host.secrets
     if action == "sync":
-        strict = request.get("rollback_observation") is True
+        observation = request.get("rollback_observation")
+        rollback_route = observation is True or observation == "identity"
         with ExitStack() as locks:
-            if strict:
+            if rollback_route:
                 locks.enter_context(host.lock("host", capacity_transition=True))
                 locks.enter_context(host.lock(profile["instance_id"]))
             registry = host.read_registry()
@@ -112,9 +113,11 @@ def execute(host, action, request):
             entry = registry["instances"].get(profile["instance_id"])
             require(entry is not None and entry["project_id"] == project["id"], "identity_mismatch", "Unknown project/instance UUID.")
             result = {"profile": entry["profile"], "topology": entry["topology"]}
-            if strict:
+            if rollback_route:
+                result["is_feature"] = is_feature(entry)
+            if observation is True:
                 state = host.load_state(entry)
-                result.update(is_feature=is_feature(entry), current=release.current_version(host, entry),
+                result.update(current=release.current_version(host, entry),
                               previous=(state["previous"] or {}).get("version"))
             return result
     _, entry = host.require_identity(project, profile)
@@ -124,8 +127,8 @@ def execute(host, action, request):
                 "client_too_old", "Upgrade the workstation tools for archive restoration.")
         import rollback_import
         return rollback_import.restore(host, project, profile, request)
-    if action == "release-plan" and ("target" in request or "expected_current" in request):
-        require("archive" not in request and "archive_sha256" not in request, "invalid_request",
+    if action == "release-plan" and (request.get("target") is not None or request.get("expected_current") is not None):
+        require(request.get("archive") is None and request.get("archive_sha256") is None, "invalid_request",
                 "Rollback review accepts no archive. Restore missing payloads separately.")
         if request["client"]["generation"] >= upgrades.ROLLBACK_ARCHIVE_GENERATION and is_feature(entry):
             require(release.valid_version(request.get("target")) and release.valid_version(request.get("expected_current"))

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import uuid
 from unittest.mock import patch
 
 import test_feature_wiring as wiring
@@ -306,6 +307,43 @@ class OperatorRollbackTests(imported.RestoreFixture):
         self.assertEqual(self.calls[-1][1]["plan_token"], token)
         self.assertEqual((self.host.running, self.host.started), (running, started))
         self.assertEqual(len(self.uploads), 1)
+
+    def test_completed_rollback_replays_before_checking_missing_current_payload(self):
+        self.pair()
+        local = self.local_archive()
+        self.operate()
+        plan, receipt = [call.args[0] for call in self.display.call_args_list]
+        local.unlink()
+        self.upload.unlink()
+        self.tree.rename(self.tree.with_suffix(".unavailable"))
+        running, started = dict(self.host.running), list(self.host.started)
+        self.calls.clear()
+        self.display.reset_mock()
+        with self.assertRaisesRegex(cli.LocalError, "Rollback succeeded.*Refreshing.*current_missing"):
+            self.operate(TARGET=None, EXPECTED_CURRENT=None)
+        self.assertEqual(self.actions(), ["hello", "sync", "release-plan", "rollback", "sync"])
+        self.assertEqual([call.args[0] for call in self.display.call_args_list], [plan, receipt])
+        self.assertEqual((self.host.running, self.host.started), (running, started))
+        self.assertEqual(self.uploads, [])
+        self.calls.clear()
+        with self.assertRaisesRegex(cli.RemoteError, "current_missing"):
+            self.operate(OPERATION=str(uuid.uuid4()))
+        self.assertEqual(self.actions(), ["hello", "sync"])
+
+    def test_saved_unconfirmed_rollback_still_checks_current_payload(self):
+        self.pair()
+        self.confirm.side_effect = cli.LocalError("cancelled")
+        with self.assertRaisesRegex(cli.LocalError, "cancelled"):
+            self.operate()
+        self.confirm.reset_mock(side_effect=True)
+        self.calls.clear()
+        current = release.release_path(self.host, self.entry, self.current)
+        current.rename(current.with_suffix(".unavailable"))
+        with self.assertRaisesRegex(cli.RemoteError, "current_missing"):
+            self.operate(TARGET=None, EXPECTED_CURRENT=None)
+        self.assertEqual(self.actions(), ["hello", "sync", "release-plan"])
+        self.confirm.assert_not_called()
+        self.assertEqual(self.uploads, [])
 
     def test_known_success_survives_refresh_failure(self):
         self.pair()

@@ -1279,9 +1279,11 @@ def select_deploy_action():
     return action
 
 
-def rollback_observation(ssh, request):
-    observed = ssh.request("sync", {**request, "rollback_observation": True})
-    if (type(observed.get("is_feature")) is not bool or not {"current", "previous", "profile"} <= observed.keys()
+def rollback_observation(ssh, request, *, identity_only=False):
+    observed = ssh.request("sync", {**request, "rollback_observation": "identity" if identity_only else True})
+    if type(observed.get("is_feature")) is not bool or "profile" not in observed:
+        raise LocalError("protocol_error: Host sync did not identify the rollback route and profile.")
+    if not identity_only and (not {"current", "previous"} <= observed.keys()
             or any(value is not None and not valid_version(value) for value in (observed["current"], observed["previous"]))):
         raise LocalError("protocol_error: Host sync did not identify the rollback route and observed versions.")
     profile = validate_profile(observed["profile"], request["project"])
@@ -1326,13 +1328,14 @@ def rollback(ssh, request, pin):
         raise LocalError(f"host_upgrade_required: Host tools are generation {generation}. Run ACTION=tools-plan then ACTION=tools-apply before rollback.")
     if hello.get("host_id") != request["profile"]["host"]["host_id"]:
         raise LocalError("Host negotiation returned a different host identity.")
-    observed = rollback_observation(ssh, {**request, **pin})
-    profile = observed["profile"]
     saved = {}
     if pin:
         path = ROOT / ".deploy" / "operations" / (pin["operation_id"] + ".json")
         if path.exists():
             saved = read_json(path)
+    retry = saved.get("action") == "rollback" and valid_version(saved.get("target")) and valid_version(saved.get("expected_current"))
+    observed = rollback_observation(ssh, {**request, **pin}, identity_only=retry)
+    profile = observed["profile"]
     target = os.environ.get("TARGET") or saved.get("target")
     if not target:
         say("Observed previous release: " + str(observed["previous"]))

@@ -26,6 +26,14 @@ class FeatureRoutingTests(wiring.FeatureWiringFixture):
     def arguments(self):
         return dict(target=self.target, expected_current=self.current, operation_id=self.operation)
 
+    def test_generation_20_archive_review_accepts_omitted_and_null_rollback_fields(self):
+        self.bootstrap()
+        for fields in ({}, {"target": None}, {"expected_current": None}, {"target": None, "expected_current": None}):
+            with self.subTest(fields=fields):
+                result = self.request("release-plan", client={"generation": 20}, operation_id=str(uuid.uuid4()),
+                                      archive=str(self.archive), archive_sha256=c.digest(self.archive), **fields)
+                self.assertEqual((result["ok"], result["action"], result["release"]), (True, "activate", self.version))
+
     def test_sync_reports_sticky_feature_and_interactive_defaults(self):
         self.pair()
         previous = self.current

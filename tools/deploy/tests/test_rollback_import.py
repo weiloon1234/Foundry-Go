@@ -19,6 +19,7 @@ import feature_lifecycle as lifecycle
 import feature_plan
 import operations
 import release
+import rollback_import
 import runtime_config
 from topology import parse_topology
 
@@ -217,6 +218,53 @@ class RollbackImportTests(RestoreFixture):
         store = admission.AdmissionStore(self.host, self.profile["instance_id"])
         self.assertIn(self.operation, store.history(self.entry).review_trails)
 
+    def test_renamed_leaf_with_retained_release_finishes_parent_sync_on_retry(self):
+        self.pair()
+        leaf, = self.peers
+        self.hide(leaf)
+        rename, fsync = os.rename, os.fsync
+        def interrupt(source, destination):
+            rename(source, destination)
+            if destination == leaf:
+                raise KeyboardInterrupt
+        with patch.object(os, "rename", side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
+            self.restore()
+        self.assertTrue(self.tree.is_dir())
+        self.assertEqual(leaf.stat().st_mode & 0o777, 0o555)
+        inode = leaf.stat().st_ino
+        parent = leaf.parent.stat()
+        synced = []
+        def record_sync(fd):
+            fsync(fd)
+            if os.path.samestat(parent, os.fstat(fd)):
+                synced.append(fd)
+        with patch.object(os, "fsync", side_effect=record_sync), \
+                patch.object(release, "historical_upload", side_effect=AssertionError("reopened upload")):
+            self.assertEqual(self.restore(), {"ok": True})
+            self.assertTrue(synced)
+            synced.clear()
+            plan = self.plan(upload=False)
+            self.assertTrue(synced)
+            self.assertTrue(self.confirm_plan(plan)["ok"])
+        self.assertEqual(leaf.stat().st_ino, inode)
+
+    def test_only_missing_leaf_requires_staging_on_its_publication_mount(self):
+        self.pair()
+        leaf, = self.peers
+        inode = leaf.stat().st_ino
+        self.hide(self.tree)
+        mount = rollback_import._mount
+        with patch.object(rollback_import, "_mount", side_effect=lambda p: -1 if p == leaf.parent else mount(p)), \
+                patch.object(rollback_import, "verify_peer_access", wraps=rollback_import.verify_peer_access) as access:
+            self.assertEqual(self.restore(), {"ok": True})
+            self.assertTrue(any(call.args[2] == leaf for call in access.call_args_list))
+            self.assertEqual(leaf.stat().st_ino, inode)
+            self.hide(leaf)
+            with self.assertRaises(c.DeployError) as refused:
+                self.restore()
+            self.assertEqual(refused.exception.code, "artifact_filesystem")
+            self.assertFalse(leaf.exists())
+
     def test_restore_reobserves_an_already_restored_release_before_using_upload(self):
         self.pair()
         self.hide(self.tree)
@@ -240,6 +288,37 @@ class RollbackImportTests(RestoreFixture):
             self.restore(self.operation)
         self.assertFalse((operations.directory(self.host, self.operation) / "prepared-release.json").exists())
         self.assertTrue(self.restore()["ok"])
+
+    def test_already_restored_requires_exact_release_and_historical_pins(self):
+        self.pair()
+        extra = self.tree / "public/unexpected"
+        store = admission.AdmissionStore(self.host, self.profile["instance_id"])
+        with patch.object(release, "historical_upload", side_effect=AssertionError("reopened upload")):
+            extra.write_bytes(b"unexpected")
+            with self.assertRaises(c.DeployError) as refused:
+                self.restore()
+            self.assertEqual(refused.exception.code, "artifact_inventory")
+            extra.unlink()
+            c.atomic_json(store.durable / "artifact-history.json", [], mode=0o600)
+            with self.assertRaises(c.DeployError) as refused:
+                self.restore()
+            self.assertEqual(refused.exception.code, "artifact_version")
+
+    def test_interruption_before_trail_creation_leaves_only_empty_ordinary_staging(self):
+        self.pair()
+        self.hide(self.tree)
+        trail = operations.directory(self.host, self.operation)
+        stage = operations.staging(self.host, self.entry, self.operation)
+        mkdir = admission.protected_directory
+        def interrupt(host, path, mode=0o755):
+            if path == trail:
+                raise KeyboardInterrupt
+            return mkdir(host, path, mode)
+        with patch.object(admission, "protected_directory", side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
+            self.restore(self.operation)
+        self.assertFalse(trail.exists())
+        self.assertEqual(list(stage.iterdir()), [])
+        self.assertFalse(self.tree.exists())
 
     def test_import_only_package_and_abi_checks(self):
         self.pair(bundles=True)

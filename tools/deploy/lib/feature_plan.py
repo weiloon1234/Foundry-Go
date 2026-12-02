@@ -51,6 +51,8 @@ def retained_artifacts(host, entry, declaration):
             if not present:
                 missing = True
                 continue
+            # A restore may have stopped immediately after renaming this leaf.
+            admission._fsync_directory(tree.parent)
         except OSError:
             raise DeployError("rollback_artifacts_required",
                 "Target artifact tree cannot be inspected. Have the administrator check access before retrying.") from None

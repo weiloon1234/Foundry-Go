@@ -142,7 +142,7 @@ does not establish which release is running.
 ### Reviewing and retrying a rollback
 
 Use `ACTION=rollback TARGET=V EXPECTED_CURRENT=C make deploy`. Rollback rejects
-`RELEASE`. Even for a retained target, the workstation negotiates with `hello`
+`RELEASE`. For a fresh rollback, including a retained target, the workstation negotiates with `hello`
 and requests a strict `sync` observation of the host’s feature classification
 and its current and previous releases. With interactive input the CLI shows the server's previous version, asks for the exact target and
 defaults the expected version to the observed current selection. The host identifies
@@ -194,8 +194,9 @@ feature rollback review before withdrawal. Standard instances use direct confirm
 Confirm the reviewed rollback once. The CLI prints its operation UUID and saves
 the intent in `.deploy/operations/`. After a lost response, retry with
 `ACTION=rollback OPERATION=<same-uuid>`. The original target and expected
-current remain bound. The saved rollback review, matching request and result replay the historical
-success or failure even after the local archive and temporary upload disappear.
+current remain bound. The workstation verifies the host and instance identity and asks the host
+to classify the instance. The saved review and matching receipt replay even when the
+selected release directory, local archive or temporary upload is unavailable.
 After success, including a replay, the workstation refreshes its saved profile
 and release cache from the current host selection. A refresh failure identifies
 the rollback as successful.
