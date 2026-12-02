@@ -2,7 +2,6 @@
 import os
 from pathlib import Path
 import re
-import shutil
 
 import admission
 from contracts import (AdmissionDisposition, Deployment, DeployError, HostTransition, RuntimeResolution,
@@ -13,13 +12,20 @@ import operation_lock
 from topology import parse_profile, parse_topology
 
 
+def root(host):
+    """Host-wide: every feature instance of the host keeps its operation trails here."""
+    from host import operation_trails
+    return operation_trails(host)
+
+
 def directory(host, operation):
-    return host.paths.state / "feature-operations" / contract_uuid(operation)
+    return root(host) / contract_uuid(operation)
 
 
 def staging(host, entry, operation):
     # Same filesystem as releases for atomic publication; never in release inventory.
-    return host.paths.opt(entry["name"]) / "operations" / contract_uuid(operation)
+    from host import HistoryPaths
+    return HistoryPaths(host, entry["name"]).staging / contract_uuid(operation)
 
 
 def check_runtime(host, tools_dir):
@@ -41,18 +47,23 @@ def command(action, operation, bundle):
     return ["/usr/bin/python3", "-I", services.RUNTIME_ENTRY, action, operation, bundle]
 
 
-def prepare(host, registry, entry, request):
+def prepare(host, registry, entry, request, *, before_request_write=None):
     import upgrades
     bundle = host.paths.p(registry["tools"]["active_path"])
     upgrades._installed(host, registry["tools"])
+    store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
+    store.require_owner_slot(request["operation_id"])
+    store.require_journal_slot(request["operation_id"])
     install_runtime(host, bundle)
     root = directory(host, request["operation_id"])
     admission.protected_directory(host, root, 0o700)
     owner = {"schema": 1, "operation_id": request["operation_id"], "instance_id": entry["profile"]["instance_id"],
              "bundle_sha256": registry["tools"]["bundle_sha256"], "request_sha256": canonical_digest(request)}
     atomic_json(root / "owner.json", owner, mode=0o600)
+    if before_request_write is not None:
+        before_request_write()
     atomic_json(root / "request.json", request, mode=0o600)
-    admission.AdmissionStore(host, owner["instance_id"]).cleanup_status(owner["operation_id"], "0" * 32, "reserved")
+    store.cleanup_status(owner["operation_id"], "0" * 32, "reserved")
     return owner
 
 
@@ -109,14 +120,7 @@ def completion(host, entry, pin):
 
 
 def clean_staging(host, entry, operation):
-    path = admission.protected_path(host, staging(host, entry, operation), "directory")
-    if path.exists():
-        shutil.rmtree(path)
-        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+    admission.remove_tree(admission.protected_path(host, staging(host, entry, operation), "directory"))
 
 
 def cleanup_reconciled(attempt):
@@ -354,7 +358,18 @@ def launch(host, request, owner):
               "--property=Type=exec", "--property=Restart=no", "--property=KillMode=control-group",
               "--property=TimeoutStopSec=3600", "--property=RuntimeMaxSec=1800", "--property=ExecStopPost=" + cleanup,
               *rehearsal, *command("operation", operation_id, owner["bundle_sha256"])], timeout=5400, check=False)
-    receipt = admission.read_owned(host, root / "result.json", lambda value: value)
+    try:
+        receipt = admission.read_owned(host, root / "result.json", lambda value: value)
+    finally:
+        # A different instance may already have reused this host-wide UUID.
+        try:
+            same_owner = admission.read_owned(host, root / "owner.json", lambda value: value) == owner
+        except (DeployError, FileNotFoundError) as error:
+            if isinstance(error, DeployError) and error.code != "admission_missing":
+                raise
+            same_owner = False
+        require(same_owner, "operation_identity", "The live receipt for this operation is no longer available. "
+                "Use ACTION=status to see the current state and recent attempts.")
     if "error" in receipt:
         raise DeployError(receipt["error"]["code"], receipt["error"]["detail"])
     store.require_cleanup_clear()

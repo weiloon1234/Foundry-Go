@@ -73,14 +73,17 @@ class RehearsalStorageTests(unittest.TestCase):
         from test_host_capabilities import OPERATION, DIGEST
         host = Mock()
         host.run.return_value = subprocess.CompletedProcess([], 0, "", "")
+        owner = {"bundle_sha256": DIGEST}
+        # launch reads the receipt, then the trail's owner to confirm the trail is still this operation's.
+        records = {"result.json": {"ok": True}, "owner.json": owner}
         with patch.dict(os.environ, {storage.RUN_ID: self.token}), self.guard(), \
                 patch.object(Path, "is_file", return_value=True), \
                 patch.object(operations, "directory", return_value=Path("/unused")), \
                 patch.object(operations.admission, "AdmissionStore"), \
-                patch.object(operations.admission, "read_owned", return_value={"ok": True}):
+                patch.object(operations.admission, "read_owned", side_effect=lambda host, path, parse: records[path.name]):
             request = {"operation_id": OPERATION, "profile": {**self.profile, "instance_id": "fixture"}}
             with patch.object(storage, "read_json", return_value={"run_id": self.token, "profile": request["profile"]}):
-                self.assertEqual(operations.launch(host, request, {"bundle_sha256": DIGEST}), {"ok": True})
+                self.assertEqual(operations.launch(host, request, owner), {"ok": True})
         self.assertIn("--setenv=" + storage.RUN_ID + "=" + self.token, host.run.call_args.args[0])
 
     def test_generic_file_override_cannot_issue_marker(self):

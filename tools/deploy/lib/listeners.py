@@ -117,7 +117,10 @@ def require_available(requested, reserved, observed):
                 "listener_conflict", "A requested socket overlaps a reservation or a live socket.")
 
 
-def allocate_private(instance_id, roles, reserved, observed, *, first=18000, last=60999, wildcards=()):
+FIRST_PRIVATE_PORT, LAST_PRIVATE_PORT = 18000, 60999
+
+
+def allocate_private(instance_id, roles, reserved, observed, *, first=FIRST_PRIVATE_PORT, last=LAST_PRIVATE_PORT, wildcards=()):
     """Resolve (UnitIdentity, listener) pairs once; retain every prior reservation."""
     contract_uuid(instance_id)
     result, claims = [], list(reserved)
@@ -390,12 +393,17 @@ def _feature_owners():
     return admission, services
 
 
-def _feature_inventory(host, entry, resolution_id):
+def _feature_inventory(host, entry, resolution_id, *, missing=False):
     from contracts import Deployment, RuntimeResolution
     from topology import parse_profile, parse_topology
     admission, services = _feature_owners()
     path = host.paths.opt(entry["name"]) / "runtime" / contract_uuid(resolution_id) / "launch.json"
-    launch = admission.read_owned(host, path, lambda value: value)
+    try:
+        launch = admission.read_owned(host, path, lambda value: value)
+    except (DeployError, FileNotFoundError) as error:
+        if missing and (isinstance(error, FileNotFoundError) or error.code == "admission_missing") and not path.exists():
+            return None
+        raise
     topology = parse_topology(launch["topology"])
     profile = parse_profile(launch["profile"], topology)
     resolution = RuntimeResolution.parse(launch["resolution"])
@@ -412,14 +420,12 @@ def _feature_history(host, registry=None):
     result = []
     for identity, entry in registry["instances"].items():
         require(identity == entry["profile"]["instance_id"], "network_inventory", "Invalid host instance inventory.")
-        root = admission.protected_path(host, host.paths.opt(entry["name"]) / "runtime", "directory")
-        if not root.exists():
-            continue
-        paths = list(root.iterdir())
-        require(len(paths) <= 256, "network_inventory", "Retained resolution inventory exceeds its bound.")
-        for path in paths:
-            contract_uuid(path.name)
-            result.append((entry, _feature_inventory(host, entry, path.name)))
+        store = admission.AdmissionStore(host, identity)
+        launches = store.runtime_resolutions(entry).launches
+        for identifier in launches:
+            inventory = _feature_inventory(host, entry, identifier, missing=True)
+            if inventory is not None:
+                result.append((entry, inventory))
     return registry, tuple(result)
 
 
@@ -447,33 +453,43 @@ def _feature_projection(entry, topology, profile, endpoints):
             **edge.stream_projection(profile, SimpleNamespace(endpoints=endpoints), entry["certificate"]["lineage"], topology=topology)}
 
 
+def _http_renderings(projection):
+    opened = projection["http"]
+    return opened, re.sub(r"proxy_pass http://127\.0\.0\.1:[0-9]+;", "return 503;", opened)
+
+
+def feature_site(host, entry):
+    from contracts import PREFIX
+    admission, _ = _feature_owners()
+    return admission.protected_path(host, host.paths.p(f"/etc/nginx/sites-available/{PREFIX}-{entry['name']}.conf"), "file")
+
+
+def renders_site(entry, inventory, text):
+    projection = _feature_projection(entry, inventory.topology, inventory.profile, inventory.resolution.endpoints)
+    return text in _http_renderings(projection)
+
+
 def _feature_http(host, entry, inventory, history, *, closed, write=True):
     """Only exact owned renderings may be replaced. Closed HTTP has no upstream."""
-    from contracts import PREFIX
-    import edge
     admission, _ = _feature_owners()
     projection = _feature_projection(entry, inventory.topology, inventory.profile, inventory.resolution.endpoints)
-    def without_upstreams(text):
-        return re.sub(r"proxy_pass http://127\.0\.0\.1:[0-9]+;", "return 503;", text)
-    site = host.paths.p(f"/etc/nginx/sites-available/{PREFIX}-{entry['name']}.conf")
+    site = feature_site(host, entry)
     enabled = host.paths.p(f"/etc/nginx/sites-enabled/{site.name}")
     admission.protected_path(host, enabled.parent, "directory")
     require(enabled.is_symlink() and enabled.resolve() == site, "network_projection", "The owned HTTP site must be enabled.")
-    accepted = {projection["http"], without_upstreams(projection["http"])}
-    for owner, previous in history:
-        if owner["profile"]["instance_id"] == inventory.profile.instance_id:
-            text = _feature_projection(owner, previous.topology, previous.profile, previous.resolution.endpoints)["http"]
-            accepted.update((text, without_upstreams(text)))
+    opened, withdrawn = _http_renderings(projection)
     # Initial adoption can start from the existing ungated HTTP/upload site.
     from provision import _template
     from pathlib import Path
     from topology import validate_topology
     view = {**entry, "topology": validate_topology({"schema": 1, "roles": [{"name": "http"}]})}
-    accepted.add(_template(Path(__file__).resolve().parents[1], "nginx-https.conf", view))
+    initial = _template(Path(__file__).resolve().parents[1], "nginx-https.conf", view)
     current = admission.protected_path(host, site, "file").read_text()
-    require(current in accepted,
+    require(current in (opened, withdrawn, initial) or any(
+        owner["profile"]["instance_id"] == inventory.profile.instance_id and renders_site(owner, previous, current)
+        for owner, previous in history),
             "network_projection", "HTTP configuration is foreign or differs from retained owned projections.")
-    target = without_upstreams(projection["http"]) if closed else projection["http"]
+    target = withdrawn if closed else opened
     if not write:
         require(current == target, "network_not_withdrawn", "The owned HTTP site is not withdrawn.")
     elif current != target:
@@ -481,8 +497,7 @@ def _feature_http(host, entry, inventory, history, *, closed, write=True):
     return projection
 
 
-def feature_allocate(host, entry, topology, profile, operation_id, *, retained=None):
-    """Lifecycle seam: inspect/reserve in memory; perform no writes/reloads."""
+def _feature_availability(host, entry, topology, profile, operation_id):
     import edge
     contract_uuid(operation_id)
     require(profile.instance_id == entry["profile"]["instance_id"], "network_scope", "Allocation belongs to another instance.")
@@ -520,14 +535,39 @@ def feature_allocate(host, entry, topology, profile, operation_id, *, retained=N
     for _, inv in history:
         references += tuple(SocketIdentity("tcp", ipaddress.ip_address(e.address).version, e.address, e.port)
                             for e in edge.retained_references(host, inv.profile.instance_id))
+    return reserved, (*observed, *(ObservedSocket(s, ()) for s in references))
+
+
+def validate_pending_endpoints(host, entry, topology, profile, operation_id, resolution):
+    from contracts import REDIS_PORT
+    reserved, observed = _feature_availability(host, entry, topology, profile, operation_id)
+    claims = private_claims(profile.instance_id, resolution, topology)
+    require(tuple((c.identity, c.listener) for c in claims) == private_listeners(topology, profile)
+            and all(e.address == "127.0.0.1" and FIRST_PRIVATE_PORT <= e.port <= LAST_PRIVATE_PORT
+                    and e.port != REDIS_PORT for e in resolution.endpoints)
+            and resolution.unix_endpoints == unix_endpoints(topology, profile),
+            "recovery_conflict", "The saved listeners differ from the recovery topology.")
+    try:
+        require_available(claims, reserved, observed)
+    except DeployError as error:
+        if error.code != "listener_conflict":
+            raise
+        raise DeployError(error.code, "Free the conflicting saved listener or reservation, then retry recover-apply.") from None
+    projection = _feature_projection(entry, topology, profile, resolution.endpoints)
+    require(canonical_digest(projection) == resolution.nginx_sha256, "recovery_conflict",
+            "The saved listener projection differs from the recovery configuration.")
+
+
+def feature_allocate(host, entry, topology, profile, operation_id, *, retained=None):
+    """Lifecycle seam: inspect/reserve in memory; perform no writes/reloads."""
+    reserved, observed = _feature_availability(host, entry, topology, profile, operation_id)
     roles = private_listeners(topology, profile)
     retained = tuple(retained or ())
     retained_keys = {(UnitIdentity(profile.instance_id, e.role, e.ordinal), e.listener) for e in retained}
     require(retained_keys <= set(roles) and len(retained_keys) == len(retained),
             "network_scope", "Retained endpoints must belong to the candidate declaration.")
     roles = [pair for pair in roles if pair not in retained_keys]
-    endpoints = retained + allocate_private(profile.instance_id, roles, reserved,
-                                 (*observed, *(ObservedSocket(s, ()) for s in references)), wildcards=wildcard_listeners(topology))
+    endpoints = retained + allocate_private(profile.instance_id, roles, reserved, observed, wildcards=wildcard_listeners(topology))
     return endpoints, canonical_digest(_feature_projection(entry, topology, profile, endpoints))
 
 

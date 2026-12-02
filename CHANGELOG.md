@@ -1,6 +1,24 @@
 # Changelog
 
-## Unreleased
+## v0.62.0 — 2026-12-02
+
+- Upgrade notes. (1) Apply the host tools before the first deploy on this pin (`ACTION=tools-plan`, then
+  `ACTION=tools-apply`): the tool generation stays 20 and the bundle changes; on an instance with custom
+  services or host capabilities this order is required. (2) The deployment guide is split: an application
+  document that names `deployment#recipe-storage-probe` writes `deployment-storage#recipe-storage-probe`
+  (the full anchor map is the last entry of this release); `deployment-releases#recipe-upgrade-tools` is the
+  tool upgrade recipe. (3) The tooling floor is generation 20 for hosts and clients. (4) On an instance with
+  custom services or host capabilities: a request's file input (`_FILE` value, service-secret alias, release
+  archive) that lies inside a directory the history cleanup manages, or that is spelled with `//` or
+  non-normalised components, is refused before anything is staged; an operation id whose records were
+  cleaned up is refused with `operation_identity` (use a new operation UUID); rollback by review needs the
+  target release's published artifact trees and no longer a saved launch. (5) `ACTION=validate` prints no
+  `Minimum deploy-tool generation` line and its JSON has no `minimum_generation` fields.
+- Feature deployment requests reclaim unreferenced private intents, runtime resolutions and their
+  environment and admission files. Status and root reports show the retained and reclaimable counts.
+  Rollback review verifies the retained release's published artifacts independently of launch history.
+  Cleanup first retires local operations and allows up to 32 attempts per bounded directory. Installed and loaded units and surviving
+  trails retain their startup inputs, and an interrupted trail removal remains attributable to its instance.
 
 - HTTP supports [typed plain WebSocket endpoints](docs/guides/websocket-plain.md) with typed HTTP admission before upgrade, renewable session deadlines, application-selected private close codes and per-listener connection ownership. Consumers that import only HTTP gain an indirect requirement on `github.com/coder/websocket` when they upgrade with `go get github.com/weiloon1234/Foundry-Go@latest`.
 
@@ -18,6 +36,20 @@
   `minimum_generation` fields of its JSON result. The `hello` response no longer carries
   `supported_protocols`, `archive_schema`, `inspection_schema` or `capabilities`. The container
   acceptance upgrade phase starts from the oldest published release at the floor (v0.56.0).
+- Deploy tools: the operation records of a feature instance clean up after themselves (the generation stays 20).
+  New reviews and operation requests reclaim the instance's operation journals, cleanup owners, trails under
+  `/var/lib/foundry/feature-operations`, staging under `/opt/foundry/<instance>/operations` and operation pins under
+  `/run/foundry/runtime-pins/operations` older than its newest 50 finished operations, at most 32 attempts each against journals, owners
+  and review trails per pass under a shared 15-second deadline. A cached review returns before its own pass.
+  The selected operation, the last attempt, the requested
+  operation, the operation a recovery came from and every unfinished or unreadable record are kept; a trail that
+  the pass cannot prove belongs to the instance (the host's trail directory is shared) is never touched; the
+  releases of removed journals are recorded in the selection history first. Validation permits of removed
+  operations are reaped like those of finished ones. The 1024 bound refusals give the count and any cleanup
+  reason recorded by the issuing process, and `admission_use` reports `used` (kept) and `reclaimable` (removable) records
+  from the same classifier. An operation UUID with a finished release record whose live trail has retired is
+  refused with `operation_identity`. `operations.clean_staging` removes sealed trees and refuses a link. A host
+  takes this with `ACTION=tools-plan` and `ACTION=tools-apply`.
 - Fix: a completed shutdown that exceeded its budget reports `fault.Timeout` also when a cleanup hook
   returned its own error (for example a database close that observed the expired deadline).
 - Documentation: the deployment and host-capabilities guides are split into task files.

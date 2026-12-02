@@ -1,8 +1,9 @@
 """Recovery seams exercise real owners; machine I/O stays inside WiringHost."""
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import replace
 import copy
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -313,6 +314,145 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
             lifecycle.activate_recovery(self.host, registry, entry, self.journal)
             self.assertTrue(lifecycle.recovery_ready(self.host, entry, self.journal))
             self.assertEqual(set(self.host.running), {inventory.units[inventory.identity('http')]})
+
+    def test_recovery_resumes_exact_launch_on_both_sides_of_last_slot_publication(self):
+        import listeners
+        registry, entry = self.target()
+        store = admission.AdmissionStore(self.host, self.profile['instance_id'])
+        root = operations.directory(self.host, self.journal['intent']['operation_id'])
+        promote = lifecycle.publish_pending_launch
+        def busy(port):
+            return listeners.ObservedSocket(listeners.SocketIdentity('tcp', 4, '127.0.0.1', port), ())
+        observed = [busy(18000)]
+        sockets = listeners.observe_sockets
+        with self.host.lock('host'), patch.object(admission, 'MAX_RUNTIME_RESOLUTIONS', 1), \
+                patch.object(listeners, 'observe_sockets', side_effect=lambda host: (*sockets(host), *observed)):
+            with patch.object(lifecycle, 'publish_pending_launch', side_effect=OSError('before rename')), self.assertRaises(OSError):
+                self.prepare(registry, entry)
+            record = c.read_json(root / 'recovery.json')
+            identifier = record['resolution_id']
+            directory = self.host.paths.opt(entry['name']) / 'runtime' / identifier
+            expected = (directory / '.pending-launch.json').read_bytes()
+            saved_ports = [ep['port'] for ep in json.loads(expected)['resolution']['endpoints']]
+            self.assertLess(18000, min(saved_ports))
+            observed[:] = [busy(saved_ports[0])]
+            with self.assertRaises(c.DeployError) as taken:
+                self.prepare(registry, entry)
+            self.assertEqual('listener_conflict', taken.exception.code)
+            self.assertFalse((directory / 'launch.json').exists())
+            observed.clear()  # The new first-free choice differs from the saved, still available endpoints.
+            self.assertEqual({}, store.runtime_resolutions(entry).launches)
+            def interrupted(*args):
+                promote(*args)
+                raise OSError('after rename')
+
+            with patch.object(lifecycle, 'publish_pending_launch', side_effect=interrupted), self.assertRaises(OSError):
+                self.prepare(registry, entry)
+            for _ in range(2):
+                self.prepare(registry, entry)
+                self.assertEqual({identifier}, set(store.runtime_resolutions(entry).launches))
+                self.assertEqual(expected, (directory / 'launch.json').read_bytes())
+                self.assertEqual(record, c.read_json(root / 'recovery.json'))
+
+    def test_full_pending_recovery_reports_empty_target_remedy_before_publication(self):
+        import recover
+        registry, entry = self.target()
+        intent = self.journal['intent']
+        self.journal.update(phase='application', completed=['preflight', 'resources', 'database'])
+        recover._save(self.host, self.journal)
+        runtime = self.host.paths.opt(entry['name']) / 'runtime'
+        with self.host.lock('host'), patch.object(lifecycle, 'publish_pending_launch', side_effect=OSError('interrupted')), \
+                self.assertRaises(OSError):
+            self.prepare(registry, entry)
+        trail = operations.directory(self.host, intent['operation_id'])
+        candidate = runtime / c.read_json(trail / 'recovery.json')['resolution_id']
+        saved = (candidate / '.pending-launch.json').read_bytes()
+        previous = self.snapshot['resolution']['id']
+        shutil.copytree(self.source_host.paths.opt(entry['name']) / 'runtime' / previous, runtime / previous)
+        for action in ('release-plan', 'restart'):
+            with self.subTest(action=action), self.assertRaises(c.DeployError) as error:
+                self.request(action)
+            self.assertEqual('recovery_pending', error.exception.code)
+        approved = {'plan_token': 'fixture', '_recovered': {'feature': True, 'metadata': {'feature_recovery': self.snapshot}}}
+        with patch.object(recover, 'plan', return_value=approved), patch.object(recover, 'read_archive', return_value={}), \
+                patch.object(recover.redis_acl, 'prepare'), patch.object(recover.redis_acl, 'provision'), \
+                patch.object(admission, 'MAX_RUNTIME_RESOLUTIONS', 1), self.assertRaises(c.DeployError) as error:
+            self.request('recover-apply', topology=entry['topology'], mode='takeover', operation_id=intent['operation_id'],
+                         archive=str(self.archive), archive_sha256=c.digest(self.archive), recovery_archive=str(self.archive),
+                         old_server_gone=True, confirm=True, plan_token='fixture')
+        self.assertEqual('network_inventory', error.exception.code)
+        self.assertIn('Recreate the replacement server', error.exception.detail)
+        self.assertEqual({previous, candidate.name}, {p.name for p in runtime.iterdir()})
+        self.assertEqual(saved, (candidate / '.pending-launch.json').read_bytes())
+        self.assertFalse((candidate / 'launch.json').exists())
+
+    def test_recovery_preparation_write_prefixes(self):
+        """Resume actual filesystem images captured after each publication on the replacement host."""
+        import listeners
+        registry, entry = self.target()
+        machine = self.host
+        root = machine.paths.root
+        operation = self.journal['intent']['operation_id']
+        trail = operations.directory(machine, operation)
+        lower = listeners.ObservedSocket(listeners.SocketIdentity('tcp', 4, '127.0.0.1', 18000), ())
+        busy = [lower]
+        observe = listeners.observe_sockets
+        self.enterContext(patch.object(listeners, 'observe_sockets', side_effect=lambda host: (*observe(host), *busy)))
+        images = []
+        with tempfile.TemporaryDirectory() as temporary:
+            def capture(label):
+                image = Path(temporary) / str(len(images))
+                shutil.copytree(root, image, symlinks=True)
+                state = {k: copy.deepcopy(v) for k, v in vars(machine).items()
+                         if isinstance(v, (dict, list, set, int, str, type(None))) and k != 'host_lock_fd'}
+                images.append((label, image, state))
+
+            def after_write(call, index, *, stream=False):
+                def write(*args, **kwargs):
+                    result = call(*args, **kwargs)
+                    target = args[index].name if stream else args[index]
+                    if isinstance(target, (str, Path)) and Path(target).is_relative_to(root):
+                        capture(call.__name__ + " " + str(Path(target).relative_to(root)))
+                    return result
+                return write
+            with machine.lock('host'), ExitStack() as hooks:
+                # Atomic records, sealed files/tree publication, newly created directories,
+                # extracted archive members, and fixture systemd state all survive a manager exit.
+                for name, index in (('replace', 1), ('rename', 1), ('mkdir', 0), ('symlink', 1),
+                                    ('chmod', 0), ('unlink', 0)):
+                    hooks.enter_context(patch.object(os, name, after_write(getattr(os, name), index)))
+                hooks.enter_context(patch.object(shutil, 'copyfileobj', after_write(shutil.copyfileobj, 1, stream=True)))
+                run = machine.run
+                def command(args, **kwargs):
+                    result = run(args, **kwargs)
+                    if args[:1] == ['systemctl'] and args[1] in ('enable', 'disable', 'daemon-reload'):
+                        capture('systemctl ' + args[1])
+                    return result
+                hooks.enter_context(patch.object(machine, 'run', command))
+                self.prepare(registry, entry)
+            labels = [label for label, _, _ in images]
+            for expected in ('recovery-source.json', '.pending-launch.json', '/launch.json', 'recovery.json',
+                             'selection.json', 'boot.json', 'recovery-prepared.json'):
+                self.assertTrue(any(label.endswith(expected) for label in labels), expected)
+            for label, image, state in images:
+                for scenario in ('unchanged', 'lower port freed'):
+                    with self.subTest(write=label, scenario=scenario):
+                        # This is exclusively the replacement host created by target().
+                        admission.remove_tree(root)
+                        shutil.copytree(image, root, symlinks=True)
+                        vars(machine).update(copy.deepcopy(state))
+                        registry, entry = machine.require_identity(self.project, self.profile)
+                        busy[:] = [] if scenario == 'lower port freed' else [lower]
+                        saved = c.read_json(trail / 'recovery.json') if (trail / 'recovery.json').exists() else None
+                        store = admission.AdmissionStore(machine, self.profile['instance_id'])
+                        with machine.lock('host'):
+                            self.prepare(registry, entry)
+                        prepared = c.read_json(trail / 'recovery-prepared.json')
+                        if saved:
+                            self.assertEqual(saved['resolution_id'], prepared['resolution_id'])
+                        launches = set(store.runtime_resolutions(entry).launches)
+                        self.assertEqual({prepared['resolution_id']}, launches)
+                        self.assertFalse(machine.running)
 
     def test_wrong_source_release_refuses_before_packages_or_units(self):
         registry, entry = self.target()

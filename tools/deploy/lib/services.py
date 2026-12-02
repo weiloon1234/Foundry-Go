@@ -10,13 +10,14 @@ from dataclasses import dataclass, replace
 import http.client
 from pathlib import Path
 import re
+import shlex
 import socket
 import time
 import threading
 
 from contracts import (Deployment, RuntimeResolution, UnitIdentity, canonical_digest,
                        contract_digest, contract_path, contract_uuid, instance_paths,
-                       marker, record_document, require, MAX_UNITS, DeployError)
+                       marker, record_document, require, SERVICE_ROLES, unit_name, MAX_UNITS, DeployError)
 from topology import (ArgumentKind, BuiltinRole, ExecutableRole, parse_profile,
                       parse_topology, expand_placement, role_unit_name)
 
@@ -428,6 +429,176 @@ def resolve_argument(argument, role, spec, resolution, paths, views, secret_path
     return paths.base + "/view/data"
 
 
+@dataclass(frozen=True)
+class UnitGeneration:
+    unit: UnitIdentity
+    resolution: str
+    bundle: str
+    spec: str
+
+    def arguments(self, action):
+        return ["/usr/bin/python3", "-I", RUNTIME_ENTRY, action, self.unit.instance_id,
+                self.unit.role, str(self.unit.ordinal), self.resolution, self.bundle, self.spec]
+
+    def command(self, action):
+        return command_line(self.arguments(action))
+
+    @classmethod
+    def from_arguments(cls, args, action):
+        require(len(args) == 10 and args[6].isdecimal(), "admission_journal", "Invalid unit generation command.")
+        ref = cls(UnitIdentity(args[4], args[5], int(args[6])), contract_uuid(args[7]),
+                  contract_digest(args[8]), contract_digest(args[9]))
+        require(ref.arguments(action) == args, "admission_journal", "Unrecognized unit generation command.")
+        return ref
+
+    @property
+    def filename(self):
+        return self.spec + "-" + self.bundle + ".json"
+
+
+WORKLOAD_HOOKS = {"ExecCondition": "admit", "ExecStartPre": "prepare", "ExecStart": "dispatch",
+                  "ExecStartPost": "running", "ExecStopPost": "cleanup"}
+
+
+def _generation_hooks(commands, coordinator):
+    hooks = {"ExecStart": coordinator} if coordinator else WORKLOAD_HOOKS
+    expected = set(hooks)
+    # The four-hook renderer predates the post-start running receipt.
+    if not coordinator and "ExecStartPost" not in commands:
+        expected.remove("ExecStartPost")
+    require(commands.keys() == expected, "admission_journal", "Unit generation hooks are incomplete or unrecognized.")
+    refs = {UnitGeneration.from_arguments(args, hooks[key]) for key, args in commands.items()}
+    require(len(refs) == 1, "admission_journal", "Unit generation hooks disagree.")
+    return refs.pop()
+
+
+def _disk_generation(text, coordinator):
+    commands = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if not sep or not key.strip().startswith("Exec"):
+            continue
+        require(key in WORKLOAD_HOOKS, "admission_journal", "Unrecognized installed unit generation hook.")
+        require(key not in commands, "admission_journal", "Unit generation hook is duplicated.")
+        prefix = "" if key == "ExecStart" else "+"
+        args = shlex.split(value.removeprefix(prefix))
+        require(prefix + command_line(args) == value, "admission_journal", "Unrecognized installed unit command.")
+        commands[key] = args
+    return _generation_hooks(commands, coordinator)
+
+
+def _generation_names(entry):
+    instance = entry["profile"]["instance_id"]
+    coordinators = {"foundry-admission-" + instance + ".service": "boot",
+                    "foundry-admission-open-" + instance + ".service": "open"}
+    builtin = {unit_name(entry["name"], role) for role in SERVICE_ROLES}
+    return coordinators, builtin, "foundry-app-" + entry["name"] + "-"
+
+
+def _matches_generation(entry, name, ref, coordinator, custom):
+    if ref.unit.instance_id != entry["profile"]["instance_id"]:
+        return False
+    if coordinator:
+        return (ref.unit.role, ref.unit.ordinal) == ("http", 1)
+    if custom:
+        return name == f"foundry-app-{entry['name']}-{ref.unit.role}@{ref.unit.ordinal}.service"
+    return ref.unit.ordinal == 1 and name == unit_name(entry["name"], ref.unit.role)
+
+
+def installed_generations(host, entry, *, checkpoint=None):
+    """Read every installed copy, including older placements still on disk."""
+    import admission
+    coordinators, builtin, prefix = _generation_names(entry)
+    directory = host.paths.p("/etc/systemd/system")
+    result = {}
+    for path in admission.reference_entries(host, directory, checkpoint):
+        name = path.name
+        custom = name.startswith(prefix) and name.endswith(".service")
+        if name not in builtin and name not in coordinators and not custom:
+            continue
+        if checkpoint:
+            checkpoint()
+        try:
+            text = admission.protected_path(host, path, "file").read_text()
+        except FileNotFoundError:
+            continue
+        if custom and not text.startswith("# " + marker(entry) + "\n"):
+            if any(other["name"] != entry["name"] and name.startswith("foundry-app-" + other["name"] + "-")
+                   and text.startswith("# " + marker(other) + "\n") for other in host.read_registry()["instances"].values()):
+                continue
+        action = coordinators.get(name)
+        ref = _disk_generation(text, action)
+        require(_matches_generation(entry, name, ref, action, custom),
+                "admission_journal", "Installed unit generation belongs to another identity.")
+        result[name] = ref
+    return result
+
+
+def unit_generations(host, entry, *, checkpoint=None):
+    """Read disk and systemd's last loaded commands. A failed reload can leave both in use."""
+    disk = installed_generations(host, entry, checkpoint=checkpoint)
+    coordinators, builtin, prefix = _generation_names(entry)
+    # Wildcards also find loaded copies whose files disappeared. Literal disk names
+    # require an answer even for inactive units. The system slice acknowledges an
+    # otherwise empty query before the first deployment.
+    patterns = ["[f]" + name[1:] for name in sorted(builtin | coordinators.keys())]
+    exec_properties = (*WORKLOAD_HOOKS, "ExecStop", "ExecReload")
+    fields = {"Id", "LoadState", *exec_properties}
+    if checkpoint:
+        checkpoint()
+    observed = host.run(["systemctl", "show", "--all", "--no-pager", "--property=" + ",".join(sorted(fields)),
+                         "system.slice", *sorted(disk), *patterns, prefix + "*.service"], timeout=5)
+    require(observed.returncode == 0, "admission_journal", "Cannot read loaded unit generations.")
+    loaded = {}
+    seen = {}
+    for block in observed.stdout.strip().split("\n\n"):
+        if not block:
+            continue
+        if checkpoint:
+            checkpoint()
+        row = {}
+        for line in block.splitlines():
+            key, sep, value = line.partition("=")
+            require(sep and key in fields and key not in row, "admission_journal", "Invalid loaded unit properties.")
+            row[key] = value
+        require("Id" in row and "LoadState" in row, "admission_journal", "Loaded unit properties are incomplete.")
+        name = row["Id"]
+        if name in seen:
+            # Both a literal and a glob can select the same loaded unit.
+            require(seen[name] == row, "admission_journal", "Conflicting loaded unit properties.")
+            continue
+        seen[name] = row
+        if name == "system.slice":
+            require(row["LoadState"] == "loaded", "admission_journal", "System manager state is incomplete.")
+            continue
+        custom = name.startswith(prefix) and name.endswith(".service")
+        require(custom or name in builtin or name in coordinators,
+                "admission_journal", "Unexpected loaded unit identity.")
+        commands = {}
+        for key in exec_properties:
+            if row.get(key):
+                command = re.findall(r"argv\[\]=(.*?) ;", row[key])
+                paths = re.findall(r"\{\s*path=(\S+) ;", row[key])
+                require(paths == ["/usr/bin/python3"] and len(command) == 1,
+                        "admission_journal", "Loaded unit has an unrecognized generation command.")
+                commands[key] = shlex.split(command[0])
+        if row["LoadState"] == "not-found" and not commands:
+            continue
+        require(row["LoadState"] == "loaded", "admission_journal", "Unknown loaded unit state.")
+        action = coordinators.get(name)
+        require(action or "ExecStartPost" in row, "admission_journal", "Loaded workload properties are incomplete.")
+        ref = _generation_hooks(commands, action)
+        if custom and ref.unit.instance_id != entry["profile"]["instance_id"]:
+            other = host.read_registry()["instances"].get(ref.unit.instance_id)
+            if other and _matches_generation(other, name, ref, None, True):
+                continue
+        require(_matches_generation(entry, name, ref, action, custom),
+                "admission_journal", "Loaded unit command belongs to another identity.")
+        loaded[name] = ref
+    require({"system.slice", *disk} <= seen.keys(), "admission_journal", "System manager omitted requested unit properties.")
+    return disk, loaded
+
+
 def render_unit(inventory, name, entry, bundle_sha256, *, views=(), secret_paths=None, dependency_units=None):
     """Render inert units. Installation and observed loaded-unit verification are lifecycle work."""
     require(entry["profile"]["instance_id"] == inventory.profile.instance_id and entry["name"] == inventory.name,
@@ -436,10 +607,8 @@ def render_unit(inventory, name, entry, bundle_sha256, *, views=(), secret_paths
     role, spec = inventory.roles[name.role], inventory.specs[name]
     paths = ServicePaths.for_unit(spec.identity, inventory.resolution.id)
     validate_views(role, paths, views)
-    helper = ["/usr/bin/python3", "-I", RUNTIME_ENTRY]
-    identity = [spec.identity.instance_id, spec.identity.role, str(spec.identity.ordinal), inventory.resolution.id,
-                bundle_sha256, canonical_digest(record_document(spec))]
-    hooks = {action: command_line([*helper, action, *identity]) for action in ("admit", "prepare", "dispatch", "running", "cleanup")}
+    generation = UnitGeneration(spec.identity, inventory.resolution.id, bundle_sha256, canonical_digest(record_document(spec)))
+    hooks = {action: generation.command(action) for action in ("admit", "prepare", "dispatch", "running", "cleanup")}
     from feature_maintenance import marker_path
     condition = "ConditionPathExists=!" + marker_path(spec.identity) + "\n"
     after = " ".join(dependency_units if dependency_units is not None else

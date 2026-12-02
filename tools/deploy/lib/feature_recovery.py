@@ -35,7 +35,6 @@ def context(host, entry, journal):
     require(intent['mode'] != 'takeover' or journal.get('old_server_stopped_confirmed_at'),
             'old_server_confirmation', 'Takeover requires recorded old-server-stopped confirmation.')
     root = operations.directory(host, operation)
-    admission.protected_directory(host, root, 0o700)
     return intent, root
 
 
@@ -77,6 +76,8 @@ def configuration_fingerprint(host, entry):
 
 
 def prepare(host, registry, entry, journal, snapshot, archive, checksum, tools_dir):
+    from host import validate_history_inputs
+    validate_history_inputs(host, entry['name'], archive=archive)
     intent, root = context(host, entry, journal)
     with host.lock(entry['profile']['instance_id']):
         require(registry['tools']['bundle_sha256'] == intent['bundle'] and checksum == intent['archive_sha256'],
@@ -97,6 +98,12 @@ def prepare(host, registry, entry, journal, snapshot, archive, checksum, tools_d
         feature_maintenance.stopped_roles(topology)
         source_path = root / 'recovery-source.json'
         source_evidence = {'intent_sha256': canonical_digest(intent), 'snapshot': snapshot, 'manifest': manifest}
+        record_path = root / 'recovery.json'
+        store = admission.AdmissionStore(host, profile.instance_id)
+        store.require_journal_slot(intent['operation_id'])
+        if not (root / 'request.json').exists() and admission._mode(record_path) is None:
+            store.require_launch_slot(entry)
+        admission.protected_directory(host, root, 0o700)
         if source_path.exists():
             require(admission.read_owned(host, source_path, lambda v: v) == source_evidence,
                     'recovery_conflict', 'Recovery source evidence changed.')
@@ -107,7 +114,7 @@ def prepare(host, registry, entry, journal, snapshot, archive, checksum, tools_d
             require((root / 'complete.json').exists() and _ready(host, entry, journal),
                     'recovery_reconciliation', 'Activation has an unresolved owner; inspect its cleanup journal before resuming.')
             return
-        if not (root / 'recovery.json').exists():
+        if admission._mode(record_path) is None:
             import provision
             if not packages.binary_available(host, 'nginx') and 'nginx' not in registry['shared']:
                 registry['shared']['nginx'] = {'owner': 'foundry', 'installed_by_foundry': True, 'unit': 'nginx.service'}
@@ -116,15 +123,30 @@ def prepare(host, registry, entry, journal, snapshot, archive, checksum, tools_d
             packages.install_missing(host, package_plan['missing'], reviewed=package_plan)
             # Only operation-owned unpublished staging is discarded on replay.
             operations.clean_staging(host, entry, intent['operation_id'])
-            manifest, declaration, path, roots = lifecycle.prepare_release(host, entry, host.load_state(entry),
+            path, roots = lifecycle.prepare_release(host, entry,
                 {'archive': str(archive), 'archive_sha256': checksum, 'operation_id': intent['operation_id']},
-                recovery_declaration=snapshot['declaration'])
+                manifest, declaration, topology, parse_profile(entry['profile'], topology))
             inventory, secrets = lifecycle.resolve(host, entry, manifest, declaration, path, roots, intent['operation_id'],
                                                    profile=profile.projection())
-            lifecycle.save_launch(host, entry, inventory, declaration, roots, secrets)
-            atomic_json(root / 'recovery.json', {'schema': 1, 'intent_sha256': canonical_digest(intent),
-                        'resolution_id': inventory.resolution.id, 'manifest': manifest,
-                        'configuration_sha256': configuration_fingerprint(host, entry)}, mode=0o600)
+            record = {'schema': 1, 'intent_sha256': canonical_digest(intent), 'resolution_id': inventory.resolution.id,
+                      'manifest': manifest, 'configuration_sha256': configuration_fingerprint(host, entry)}
+            lifecycle.save_launch(host, entry, inventory, declaration, roots, secrets,
+                                  before_publish=lambda: atomic_json(record_path, record, mode=0o600))
+        else:
+            record = admission.read_owned(host, record_path, lambda v: v)
+            require(record['intent_sha256'] == canonical_digest(intent) and record['manifest'] == manifest,
+                    'recovery_conflict', 'Recovery publication belongs to another intent or release.')
+            identifier = contract_uuid(record['resolution_id'])
+            directory = host.paths.opt(entry['name']) / 'runtime' / identifier
+            if admission._mode(directory / 'launch.json') is None:
+                store.require_launch_slot(entry)
+                require(record['configuration_sha256'] == configuration_fingerprint(host, entry),
+                        'recovery_conflict', 'Configuration changed before recovery publication.')
+                pending = admission.read_owned(host, directory / '.pending-launch.json', lambda v: v)
+                resolution = RuntimeResolution.parse(pending['resolution'])
+                feature_network.capability().validate_pending_endpoints(host, entry, topology, profile,
+                                                                        intent['operation_id'], resolution)
+                lifecycle.publish_pending_launch(host, entry, identifier)
         record, inventory, launch = prepared(host, entry, journal)
         enabled, holds, running = selected_roles(intent, inventory)
         state = host.load_state(entry)

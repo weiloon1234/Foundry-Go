@@ -757,6 +757,13 @@ class Run:
         self.command("seed", ["cloud-localds", guest / "seed.img", guest / "user-data", guest / "meta-data"])
         self.command("overlay", ["qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", image, guest / "disk.qcow2", "32G"])
 
+    @staticmethod
+    def reset_client_ssh_state(guest):
+        # why: a recreated guest has a new host key on the same address and port; only this guest's
+        # known_hosts goes, and the next first successful probe pins the new key (accept-new, strict after).
+        for name in ("known_hosts", "known_hosts.old"):
+            (guest.directory / name).unlink(missing_ok=True)
+
     def retry_first_boot(self, image, key, first):
         guest = self.active
         self.note(f"RETRY {self.scenario}/{self.mode}: {guest.directory.name}: first boot attempt: {first.evidence}")
@@ -767,6 +774,7 @@ class Run:
             guest.serial.unlink()
         for leftover in ("disk.qcow2", "seed.img"):
             (guest.directory / leftover).unlink(missing_ok=True)
+        self.reset_client_ssh_state(guest)
         self.create_guest_disks(guest.directory, image, key)
         try:
             self.launch()
