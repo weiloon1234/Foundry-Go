@@ -73,9 +73,16 @@ func LocaleWith(catalog *i18n.Catalog, negotiation LocaleNegotiation) Middleware
 		if err := negotiation.Validate(); err != nil {
 			return nil, err
 		}
-		resolver, err := i18n.NewLocaleResolver(catalog, localeSteps(negotiation, hasStrict)...)
+		resolver, err := i18n.NewLocaleResolver(catalog, localeSteps(negotiation, false)...)
 		if err != nil {
 			return nil, err
+		}
+		strictResolver := resolver
+		if hasStrict && negotiation.Preferred != nil {
+			strictResolver, err = i18n.NewLocaleResolver(catalog, localeSteps(negotiation, true)...)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if described, ok := next.(interface{ Endpoints() []EndpointInfo }); ok {
 			for _, endpoint := range described.Endpoints() {
@@ -87,13 +94,18 @@ func LocaleWith(catalog *i18n.Catalog, negotiation LocaleNegotiation) Middleware
 			}
 		}
 		return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-			ctx, resolution, err := resolver.WithResolvedLocale(r.Context(), r)
+			selected := resolver
+			strict := hasStrict && writerPresentation(w) != nil
+			if strict {
+				selected = strictResolver
+			}
+			ctx, resolution, err := selected.WithResolvedLocale(r.Context(), r)
 			if err != nil {
 				if negotiation.Preferred != nil {
 					writeRoutingError(w, r, err)
 					return
 				}
-				if hasStrict && selectedPresentation(r.Context()) != nil {
+				if strict {
 					writeRoutingError(w, r, InternalError.WithCause(err))
 					return
 				}
@@ -104,6 +116,10 @@ func LocaleWith(catalog *i18n.Catalog, negotiation LocaleNegotiation) Middleware
 				// The selector is request metadata: typed query decoding and
 				// signed link verification ignore it.
 				ctx = withConsumedQueryParameter(ctx, negotiation.QueryParameter)
+			}
+			if strict {
+				next.ServeHTTP(w, r.WithContext(ctx))
+				return
 			}
 			writer := &localizedResponseWriter{ResponseWriter: w, presenter: errorPresenter{catalog: catalog, locale: resolution.Locale}}
 			next.ServeHTTP(responseCapabilities(writer), r.WithContext(ctx))

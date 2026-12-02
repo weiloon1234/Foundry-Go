@@ -12,6 +12,7 @@ import (
 type controlledResponseWriter interface {
 	stdhttp.ResponseWriter
 	io.ReaderFrom
+	responsePresentation() *strictResponse
 	FlushError() error
 	Unwrap() stdhttp.ResponseWriter
 	underlyingWriter() stdhttp.ResponseWriter

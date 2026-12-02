@@ -96,7 +96,13 @@ type localizedResponseWriter struct {
 	presenter errorPresenter
 }
 
-func (w *localizedResponseWriter) errorMessages() *errorPresenter { return &w.presenter }
+func (w *localizedResponseWriter) responsePresentation() *strictResponse {
+	return nil
+}
+
+func (w *localizedResponseWriter) errorMessages() (*errorPresenter, *strictResponse) {
+	return &w.presenter, nil
+}
 
 // ReadFrom copies reader data to the underlying response writer.
 func (w *localizedResponseWriter) ReadFrom(r io.Reader) (int64, error) {
@@ -117,16 +123,19 @@ func (w *localizedResponseWriter) hijackResponse() (net.Conn, *bufio.ReadWriter,
 func (w *localizedResponseWriter) enableFullDuplexResponse() error {
 	return stdhttp.NewResponseController(w.ResponseWriter).EnableFullDuplex()
 }
-func findErrorPresenter(w stdhttp.ResponseWriter) (*errorPresenter, error) {
+func findErrorPresenter(w stdhttp.ResponseWriter) (*errorPresenter, *strictResponse, error) {
 	var result *errorPresenter
+	var strict *strictResponse
 	err := callback.Invoke("HTTP message presenter lookup", func() error {
 		for range 64 {
 			candidate := w
 			if controller, ok := w.(responseController); ok {
 				candidate = controller.controlledResponseWriter
 			}
-			if owner, ok := candidate.(interface{ errorMessages() *errorPresenter }); ok {
-				result = owner.errorMessages()
+			if owner, ok := candidate.(interface {
+				errorMessages() (*errorPresenter, *strictResponse)
+			}); ok {
+				result, strict = owner.errorMessages()
 				return nil
 			}
 			wrapper, ok := w.(interface{ Unwrap() stdhttp.ResponseWriter })
@@ -140,5 +149,5 @@ func findErrorPresenter(w stdhttp.ResponseWriter) (*errorPresenter, error) {
 		}
 		return safeerror.NewFault(fault.Invalid, "HTTP response wrapper chain exceeds its bound")
 	})
-	return result, err
+	return result, strict, err
 }

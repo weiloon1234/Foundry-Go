@@ -32,10 +32,6 @@ func rateLimitMiddleware[K any](limiter ratelimit.Limiter[K], key func(*stdhttp.
 	digest := sha256.Sum256([]byte(limiter.Name()))
 	id := MiddlewareID(rateLimitMiddlewarePrefix + hex.EncodeToString(digest[:]))
 	return presentationAwareMiddleware(id, func(next stdhttp.Handler, hasStrict bool) (stdhttp.Handler, error) {
-		view := request
-		if !hasStrict {
-			view = (*stdhttp.Request).WithContext
-		}
 		if declaration != nil {
 			return nil, declaration
 		}
@@ -46,6 +42,10 @@ func rateLimitMiddleware[K any](limiter ratelimit.Limiter[K], key func(*stdhttp.
 			return nil, safeerror.NewFault(fault.Invalid, "HTTP rate limiting requires a key resolver")
 		}
 		return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+			view := (*stdhttp.Request).WithContext
+			if hasStrict && writerPresentation(w) != nil {
+				view = request
+			}
 			var keyError error
 			decision, err := limiter.TakeWith(r.Context(), 1, func(ctx context.Context) (K, error) {
 				value, err := key(view(r, ctx))

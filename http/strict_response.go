@@ -7,6 +7,17 @@ import (
 	stdhttp "net/http"
 )
 
+// Buffering writers on strict operations already know their owner. Expose it
+// on the first controller hop, even when many compression or ETag layers nest.
+type strictResponseController struct {
+	responseController
+	strict *strictResponse
+}
+
+func (c strictResponseController) errorMessages() (*errorPresenter, *strictResponse) {
+	return nil, c.strict
+}
+
 // A selected request has one terminal writer across kernel, middleware and router
 // entry. Its observation records native bytes even when a finalizer rejects a
 // prepared success. The prepared presentation itself is shared and immutable.
@@ -25,6 +36,10 @@ func abortWriterPanic() {
 		panic(stdhttp.ErrAbortHandler)
 	}
 }
+
+func (w *strictResponse) errorMessages() (*errorPresenter, *strictResponse) { return nil, w }
+
+func (w *strictResponse) responsePresentation() *strictResponse { return w }
 
 // Header returns the response headers and aborts if the transport cannot supply them.
 func (w *strictResponse) Header() stdhttp.Header {

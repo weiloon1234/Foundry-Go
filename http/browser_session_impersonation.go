@@ -103,13 +103,13 @@ func (b *BrowserSessions[M, K]) StopImpersonating(ctx context.Context, impersona
 // it with ActorMiddleware on routes that change credentials, email, MFA
 // factors or the account itself.
 func (b *BrowserSessions[M, K]) RefuseImpersonation() Middleware {
-	return auditedMiddleware(ImpersonationRefusalMiddlewareID, func(next stdhttp.Handler) (stdhttp.Handler, error) {
+	return presentationMiddlewareFactory(ImpersonationRefusalMiddlewareID, func(next stdhttp.Handler, hasStrict bool) (stdhttp.Handler, error) {
 		if err := b.Validate(); err != nil {
 			return nil, err
 		}
 		return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 			if err := b.sessions.RequireNotImpersonating(r.Context()); err != nil {
-				b.authentication.writeFailure(w, r, b.sessions.Guard().Source(), err)
+				b.authentication.writeCredentialFailure(w, r, b.sessions.Guard().Source(), err, true, hasStrict)
 				return
 			}
 			next.ServeHTTP(w, r)

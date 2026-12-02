@@ -236,8 +236,9 @@ Arbitrary internal Go errors still use the generic internal-error response.
 Raw handlers may call `WriteError` explicitly with a valid **plain** declaration.
 Raw handlers and external native wrappers own their responses. Foundry selects
 strict presentation before a supported global middleware chain on a matched
-typed operation. Model and
-private-cause values never become fields in the public failure envelope.
+typed operation. Pass the strict `*http.Router` itself to `ApplyMiddleware` or server
+assembly. A struct embedding that router is refused because its `ServeHTTP`
+can start another dispatch. Model and private-cause values never become fields in the public failure envelope.
 
 The ordinary HTTP adapter preserves HEAD behavior, correlation and policy
 headers, safe cache defaults, and ownership of custom error methods. Error

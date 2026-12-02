@@ -2,8 +2,10 @@ package http
 
 import (
 	"context"
+	"log/slog"
 	stdhttp "net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -182,10 +184,20 @@ type countingPresentationContext struct {
 }
 
 func (c *countingPresentationContext) Value(key any) any {
-	if _, ok := key.(presentationKey); ok {
+	if k := reflect.TypeOf(key); k != nil && strings.Contains(strings.ToLower(k.Name()), "presentation") {
 		c.lookups++
 	}
 	return c.Context.Value(key)
+}
+
+type countingPresentationWriter struct {
+	*httptest.ResponseRecorder
+	lookups int
+}
+
+func (w *countingPresentationWriter) responsePresentation() *strictResponse {
+	w.lookups++
+	return nil
 }
 
 func TestOrdinaryPresentationLookupPerEntry(t *testing.T) {
@@ -195,15 +207,86 @@ func TestOrdinaryPresentationLookupPerEntry(t *testing.T) {
 	}
 	var wrapped stdhttp.Handler = router
 	for depth := range 5 {
-		ctx := &countingPresentationContext{Context: t.Context()}
-		w := httptest.NewRecorder()
-		wrapped.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/probe", nil))
-		if ctx.lookups != depth+1 || w.Code != 204 {
-			t.Fatalf("depth %d: lookups %d, status %d", depth, ctx.lookups, w.Code)
+		for _, entry := range []stdhttp.Handler{wrapped, newHandlerLifetime().wrap(wrapped, nil, DefaultServerConfig())} {
+			for _, tc := range []struct {
+				path   string
+				status int
+			}{{"/probe", 204}, {"/missing", 404}} {
+				ctx := &countingPresentationContext{Context: t.Context()}
+				w := &countingPresentationWriter{ResponseRecorder: httptest.NewRecorder()}
+				entry.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", tc.path, nil))
+				if ctx.lookups != 0 || w.lookups != 0 || w.Code != tc.status {
+					t.Fatalf("depth %d %s: context %d writer %d status %d", depth, tc.path, ctx.lookups, w.lookups, w.Code)
+				}
+			}
 		}
+		t.Logf("depth %d: zero presentation lookups for direct and kernel success and miss", depth)
 		wrapped, err = ApplyMiddleware(wrapped, SecurityHeaders(DefaultSecurityHeadersConfig()))
 		if err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestStrictParentEmptyOrdinaryMiddleware(t *testing.T) {
+	child := emptyOrdinaryRejector(t)
+	route := DefineRoute(RouteSpec{ID: "parent", Method: GET, Access: Public}, StaticPath("/parent"))
+	ep := DefineEndpoint(route, EmptyQuery(), EmptyBody(), EmptyResponse(204), Within(admissionScope(t)))
+	parent, err := NewRouter(ep.Handle(func(ctx context.Context, _ downloadRequest) (NoContent, error) {
+		rec := httptest.NewRecorder()
+		child.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, "GET", "/", nil))
+		if rec.Code != 403 || rec.Body.String() != "{\"status\":403,\"error_code\":\"forbidden\",\"message\":\"Access denied\"}\n" {
+			t.Errorf("child %d %q", rec.Code, rec.Body)
+		}
+		return NoContent{}, Forbidden
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	parent.ServeHTTP(rec, httptest.NewRequest("GET", "/strict/parent", nil))
+	if rec.Code != 403 || rec.Body.String() != `{"code":"bad_request"}` {
+		t.Fatalf("parent %d %q", rec.Code, rec.Body)
+	}
+}
+
+func TestStrictEmbeddedRouterAssembly(t *testing.T) {
+	route := DefineRoute(RouteSpec{ID: "conflict", Method: GET, Access: Public}, StaticPath("/conflict"))
+	ep := DefineEndpoint(route, EmptyQuery(), EmptyBody(), EmptyResponse(204), Within(sourceScope(t)))
+	router, err := NewRouter(ep.Handle(func(context.Context, downloadRequest) (NoContent, error) { return NoContent{}, Conflict }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compressed, err := ApplyMiddleware(router, Compression(DefaultCompressionConfig()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "/strict/conflict", nil)
+	req.Header.Set("Accept-Encoding", "identity;q=0, *;q=0")
+	w := httptest.NewRecorder()
+	compressed.ServeHTTP(w, req)
+	if w.Code != 409 || w.Body.String() != `{"code":"conflict"}` {
+		t.Fatalf("%d %q", w.Code, w.Body)
+	}
+	// The ordinary localization walk has a bounded unwrap depth. Strict
+	// buffering writers know their owner even beyond that depth.
+	for range 40 {
+		compressed, err = ApplyMiddleware(compressed, Compression(DefaultCompressionConfig()))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	w = httptest.NewRecorder()
+	compressed.ServeHTTP(w, req)
+	if w.Code != 409 || w.Body.String() != `{"code":"conflict"}` {
+		t.Fatalf("nested compression: %d %q", w.Code, w.Body)
+	}
+	embedded := struct{ *Router }{router}
+	_, chainErr := ApplyMiddleware(embedded, Compression(DefaultCompressionConfig()))
+	_, serverErr := Prepare(embedded, DefaultServerConfig(), slog.Default())
+	for _, err := range []error{chainErr, serverErr} {
+		if err == nil || !strings.Contains(err.Error(), "conflict") || !strings.Contains(err.Error(), "register the *Router itself") {
+			t.Fatalf("embedded registration: %v", err)
 		}
 	}
 }

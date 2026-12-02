@@ -68,9 +68,8 @@ func MultipartAdmission[B any](d Multipart[B], pool *UploadPool) Multipart[B] {
 }
 
 type uploadRoute struct {
-	strict bool
-	pool   *UploadPool
-	bytes  int64
+	pool  *UploadPool
+	bytes int64
 }
 type uploadReservationKey struct{}
 type requestUpload struct {
@@ -129,7 +128,7 @@ func beginUpload(r *stdhttp.Request, selectRoute uploadSelector) (*stdhttp.Reque
 func rejectUpload(w stdhttp.ResponseWriter, r *stdhttp.Request, err error, hasPresentation bool) {
 	rejectUnreadBody(w, r)
 	if hasPresentation {
-		if strict := selectedPresentation(r.Context()); strict != nil {
+		if strict := writerPresentation(w); strict != nil {
 			rejectStrictCapacity(w, r, strict, err)
 			return
 		}
@@ -151,13 +150,12 @@ func (r *Router) uploadRoute(request *stdhttp.Request) uploadRoute {
 		return uploadRoute{}
 	}
 	handler, pattern := r.mux.Handler(request)
-	route := r.uploads[pattern]
-	if route.strict {
+	if r.strict != nil && r.strict.uploads[pattern] {
 		if _, ok := handler.(strictRouteHandler); !ok || ambiguousEncodedPath(request.URL.EscapedPath()) {
 			return uploadRoute{}
 		}
 	}
-	return route
+	return r.uploads[pattern]
 }
 
 func (h routedHandler) uploadRoute(request *stdhttp.Request) uploadRoute {
@@ -169,11 +167,6 @@ func (h routedHandler) uploadRoute(request *stdhttp.Request) uploadRoute {
 
 func wrapUploadAdmission(handler stdhttp.Handler, selector uploadSelector, hasPresentation bool) stdhttp.Handler {
 	return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-		// Ordinary middleware can reject before the router. A fresh call
-		// from a strict handler must use the shared envelope here as well.
-		if !hasPresentation {
-			r = withoutPresentation(r)
-		}
 		request, release, err := beginUpload(r, selector)
 		if err != nil {
 			rejectUpload(w, r, err, hasPresentation)

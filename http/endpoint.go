@@ -186,7 +186,7 @@ func HandleBound[P, Q, B, R any](e Endpoint[P, Q, B, R], bind Binding[P, Q, B, R
 	if bind == nil {
 		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "endpoint requires a binding"))
 	}
-	return endpointHandleStaged(e, func(ctx context.Context, input Input[P, Q, B]) (func(context.Context, Input[P, Q, B]) (preparedResponse, error), error) {
+	return endpointHandleStaged(e, func(ctx context.Context, input Input[P, Q, B]) (preparedHandler[P, Q, B], error) {
 		handler, err := bind(ctx, input)
 		if err != nil {
 			return nil, err
@@ -199,9 +199,8 @@ func HandleBound[P, Q, B, R any](e Endpoint[P, Q, B, R], bind Binding[P, Q, B, R
 }
 
 // complete runs a typed handler and prepares its response.
-func endpointComplete[P, Q, B, R any](e Endpoint[P, Q, B, R], handler Handler[P, Q, B, R]) func(context.Context, Input[P, Q, B]) (preparedResponse, error) {
-	e.response.stageRefresh = e.route.policy != nil
-	return func(ctx context.Context, input Input[P, Q, B]) (preparedResponse, error) {
+func endpointComplete[P, Q, B, R any](e Endpoint[P, Q, B, R], handler Handler[P, Q, B, R]) preparedHandler[P, Q, B] {
+	return func(ctx context.Context, input Input[P, Q, B], strict *strictResponse) (preparedResponse, error) {
 		result, err := handler(ctx, input)
 		if err != nil {
 			return preparedResponse{}, err
@@ -211,7 +210,7 @@ func endpointComplete[P, Q, B, R any](e Endpoint[P, Q, B, R], handler Handler[P,
 		if err != nil {
 			return preparedResponse{}, err
 		}
-		prepared, err := responsePrepare(e.response, ctx, result, e.limits)
+		prepared, err := e.response.prepare(e.response, ctx, result, e.limits, strict)
 		prepared.headers = headers
 		return prepared, err
 	}
@@ -219,7 +218,7 @@ func endpointComplete[P, Q, B, R any](e Endpoint[P, Q, B, R], handler Handler[P,
 
 // handlePrepared shares all decoding, lifecycle, callback ownership and response
 // publication. Transaction adapters prepare their result before outer commit.
-func endpointHandlePrepared[P, Q, B, R any](e Endpoint[P, Q, B, R], handler func(context.Context, Input[P, Q, B]) (preparedResponse, error)) RouteRegistration {
+func endpointHandlePrepared[P, Q, B, R any](e Endpoint[P, Q, B, R], handler preparedHandler[P, Q, B]) RouteRegistration {
 	return endpointRegister(e, nil, handler)
 }
 
@@ -228,9 +227,11 @@ func endpointHandleStaged[P, Q, B, R any](e Endpoint[P, Q, B, R], stage prepared
 	return endpointRegister(e, stage, nil)
 }
 
-type preparedStage[P, Q, B any] func(context.Context, Input[P, Q, B]) (func(context.Context, Input[P, Q, B]) (preparedResponse, error), error)
+type preparedHandler[P, Q, B any] func(context.Context, Input[P, Q, B], *strictResponse) (preparedResponse, error)
 
-func endpointRegister[P, Q, B, R any](e Endpoint[P, Q, B, R], stage preparedStage[P, Q, B], handler func(context.Context, Input[P, Q, B]) (preparedResponse, error)) RouteRegistration {
+type preparedStage[P, Q, B any] func(context.Context, Input[P, Q, B]) (preparedHandler[P, Q, B], error)
+
+func endpointRegister[P, Q, B, R any](e Endpoint[P, Q, B, R], stage preparedStage[P, Q, B], handler preparedHandler[P, Q, B]) RouteRegistration {
 	if err := ValidateEndpoint(e); err != nil {
 		return InvalidRouteRegistration(err)
 	}
@@ -280,12 +281,16 @@ type requestEndpoint[P, Q, B any] struct {
 	authorization *RequestAuthorization[P, Q, B]
 }
 
-func endpointServe[P, Q, B any](e requestEndpoint[P, Q, B], w stdhttp.ResponseWriter, r *stdhttp.Request, path P, stage preparedStage[P, Q, B], handler func(context.Context, Input[P, Q, B]) (preparedResponse, error), transport endpointTransport) {
+func endpointServe[P, Q, B any](e requestEndpoint[P, Q, B], w stdhttp.ResponseWriter, r *stdhttp.Request, path P, stage preparedStage[P, Q, B], handler preparedHandler[P, Q, B], transport endpointTransport) {
 	for _, field := range e.query.headerFields {
 		appendVary(w.Header(), field.name)
 	}
+	var strict *strictResponse
+	if transport.strict {
+		strict = writerPresentation(w)
+	}
 	var ready bool
-	w, r, ready = transport.preflight(w, r)
+	w, r, ready = transport.preflight(w, r, strict)
 	if !ready {
 		return
 	}
@@ -373,7 +378,7 @@ func endpointServe[P, Q, B any](e requestEndpoint[P, Q, B], w stdhttp.ResponseWr
 		}
 	}
 	if e.idempotency != nil {
-		key, err := requestIdempotencyKey(r, e.idempotency.MaxKeyBytes, transport.strict)
+		key, err := requestIdempotencyKey(r, e.idempotency.MaxKeyBytes, strict)
 		if err != nil {
 			writeRoutingError(w, r, err)
 			return
@@ -387,11 +392,11 @@ func endpointServe[P, Q, B any](e requestEndpoint[P, Q, B], w stdhttp.ResponseWr
 	// use callback.Invoke: same goroutine, panics
 	// contained with their frames, no per-call goroutine.
 	callbackErr := callback.Isolated("HTTP endpoint handler", func() error {
-		data, returned = handler(ctx, input)
+		data, returned = handler(ctx, input, strict)
 		return nil
 	})
 	defer cleanupEndpointResource(r, "response", data.cleanup())
-	transport.publish(w, r, data, returned, callbackErr)
+	transport.publish(w, r, data, returned, callbackErr, strict)
 }
 
 func endpointInputError(ctx context.Context, source string, err error) error {

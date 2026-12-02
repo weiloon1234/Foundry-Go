@@ -22,10 +22,10 @@ type presentationMiddleware = routecontract.PresentationMiddleware
 // once during assembly and must not start I/O or goroutines. Request handling
 // remains synchronous; wrappers must not retain a writer after ServeHTTP ends.
 type Middleware struct {
-	presentationMiddleware
 	id         MiddlewareID
 	idempotent bool
-	construct  func(stdhttp.Handler, bool) (stdhttp.Handler, error)
+	presentationMiddleware
+	construct func(stdhttp.Handler, bool) (stdhttp.Handler, error)
 	// proxy is the compiled TrustedProxy policy, reused by server admission.
 	proxy *proxyPolicy
 }
@@ -124,9 +124,12 @@ func applyMiddleware(handler stdhttp.Handler, strictEndpoint bool, middlewares .
 	if err != nil {
 		return nil, err
 	}
-	router := routerForPresentation(handler)
+	router, current, err := presentationDispatch(handler)
+	if err != nil {
+		return nil, err
+	}
 	if router != nil {
-		if err := validatePresentationMiddleware(router.strictOperation, owned); err != nil {
+		if err := validatePresentationMiddleware(router.strict.operation, owned); err != nil {
 			return nil, err
 		}
 	}
@@ -138,10 +141,6 @@ func applyMiddleware(handler stdhttp.Handler, strictEndpoint bool, middlewares .
 		if err := validateIdempotentMiddlewares(owned); err != nil {
 			return nil, err
 		}
-	}
-	current := handler
-	if router != nil {
-		current = presentationContinuation(handler)
 	}
 	for i := len(owned) - 1; i >= 0; i-- {
 		item := owned[i]
@@ -164,13 +163,13 @@ func applyMiddleware(handler stdhttp.Handler, strictEndpoint bool, middlewares .
 	}
 	if ceiling, inventory := routeBodyCeiling(handler), captureRouteInventory(handler); ceiling > 0 || len(inventory) > 0 || router != nil {
 		inner := wrapUploadAdmission(current, selectUpload(handler), router != nil)
-		routed := routedHandler{Handler: inner, pools: uploadPools(handler), uploads: selectUpload(handler), ceiling: ceiling, captureInventory: inventory, idempotent: protected}
+		routed := routedHandler{Handler: inner, pools: uploadPools(handler), uploads: selectUpload(handler), ceiling: ceiling, captureInventory: inventory}
 		if router != nil {
-			routed.strictRouter, routed.continuation = router, inner
 			routed.Handler = stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-				w, r = router.withPresentation(w, r)
+				w = router.presentationWriter(w, r)
 				inner.ServeHTTP(w, r)
 			})
+			return strictRoutedHandler{routedHandler: routed, router: router, continuation: inner, idempotent: protected}, nil
 		}
 		current = routed
 	}

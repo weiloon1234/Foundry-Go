@@ -275,7 +275,7 @@ func WriteError(w stdhttp.ResponseWriter, r *stdhttp.Request, err error) error {
 	if w == nil || r == nil || err == nil {
 		return safeerror.NewFault(fault.Invalid, "HTTP error response requires a writer, request and error")
 	}
-	return writeError(w, r, err, "", selectedPresentation(r.Context()))
+	return writeError(w, r, err, "", nil)
 }
 
 func writeError(w stdhttp.ResponseWriter, r *stdhttp.Request, err error, challenge string, strict *strictResponse) error {
@@ -284,10 +284,11 @@ func writeError(w stdhttp.ResponseWriter, r *stdhttp.Request, err error, challen
 	completeRoute(r.Context())
 	var presenter *errorPresenter
 	var presenterErr error
+	if strict == nil {
+		presenter, strict, presenterErr = findErrorPresenter(w)
+	}
 	if strict != nil {
 		strict.beginFailure()
-	} else {
-		presenter, presenterErr = findErrorPresenter(w)
 	}
 	if presenterErr != nil {
 		logRouteFailure(r, "HTTP message presenter lookup failed", presenterErr)

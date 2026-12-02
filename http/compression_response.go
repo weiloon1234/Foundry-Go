@@ -33,22 +33,29 @@ type compressionResponse struct {
 	preferences    compressionPreferences
 	permits        *admission.Semaphore
 	pools          *compressionPools
-	acquired       bool
 	buffer         []byte
 	stream         compressionStream
 	releaseStream  func()
 	err            error
 	written        int64
 	declaredLength int64
+	acquired       bool
 	hijacked       bool
 	passthrough    bool
 }
+
+func (w *compressionResponse) responsePresentation() *strictResponse { return w.strict }
 
 // Header returns the wrapper's mutable response headers.
 func (w *compressionResponse) Header() stdhttp.Header { return w.header }
 
 // Unwrap exposes the wrapper's supported response-control operations.
-func (w *compressionResponse) Unwrap() stdhttp.ResponseWriter { return responseController{w} }
+func (w *compressionResponse) Unwrap() stdhttp.ResponseWriter {
+	if w.strict != nil {
+		return strictResponseController{responseController{w}, w.strict}
+	}
+	return responseController{w}
+}
 
 // WriteHeader records the first final status and header snapshot, forwarding
 // informational statuses and bypassing compression for bodyless responses.

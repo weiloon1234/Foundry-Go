@@ -182,7 +182,7 @@ func (a *Authentication) middleware(source auth.CredentialName, resolve func(con
 }
 
 func (a *Authentication) credentialsMiddleware(source auth.CredentialName, resolve func(context.Context) (context.Context, error), inputs func(*stdhttp.Request) (auth.Credentials, error), transport bool) Middleware {
-	return defineReplayMiddleware("foundry.authentication", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+	return presentationAwareMiddleware("foundry.authentication", func(next stdhttp.Handler, hasStrict bool) (stdhttp.Handler, error) {
 		if err := a.validate(); err != nil {
 			return nil, err
 		}
@@ -202,19 +202,19 @@ func (a *Authentication) credentialsMiddleware(source auth.CredentialName, resol
 			}
 			credentials, err := inputs(r)
 			if err != nil {
-				a.writeCredentialFailure(w, r, source, err, transport)
+				a.writeCredentialFailure(w, r, source, err, transport, hasStrict)
 				return
 			}
 			scope, err := a.registry.NewScope(r.Context(), credentials)
 			if err != nil {
-				a.writeCredentialFailure(w, r, source, err, transport)
+				a.writeCredentialFailure(w, r, source, err, transport, hasStrict)
 				return
 			}
 			defer scope.Close()
 			r = r.WithContext(scope.Context())
 			ctx, err := resolve(r.Context())
 			if err != nil {
-				a.writeCredentialFailure(w, r, source, err, transport)
+				a.writeCredentialFailure(w, r, source, err, transport, hasStrict)
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))
@@ -312,11 +312,15 @@ type AuthenticationInfo struct {
 }
 
 func (a *Authentication) writeFailure(w stdhttp.ResponseWriter, r *stdhttp.Request, source auth.CredentialName, err error) {
-	a.writeCredentialFailure(w, r, source, err, true)
+	a.writeCredentialFailure(w, r, source, err, true, false)
 }
 
-func (a *Authentication) writeCredentialFailure(w stdhttp.ResponseWriter, r *stdhttp.Request, source auth.CredentialName, err error, challenge bool) {
-	if strict := selectedPresentation(r.Context()); strict != nil {
+func (a *Authentication) writeCredentialFailure(w stdhttp.ResponseWriter, r *stdhttp.Request, source auth.CredentialName, err error, challenge, hasStrict bool) {
+	var strict *strictResponse
+	if hasStrict {
+		strict = writerPresentation(w)
+	}
+	if strict != nil {
 		hint := ""
 		if challenge {
 			hint = a.sourceChallenge(source)

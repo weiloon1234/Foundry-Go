@@ -113,7 +113,7 @@ func ValidateBodyDescriptor[B any](body Body[B]) error {
 type Response[R any] struct {
 	schema       func() (contract.Schema, error)
 	describe     func() *PayloadInfo
-	prepare      func(Response[R], context.Context, R, EndpointLimits) (preparedResponse, error)
+	prepare      func(Response[R], context.Context, R, EndpointLimits, *strictResponse) (preparedResponse, error)
 	kind         payloadKind
 	status       int
 	validateJSON func() error
@@ -138,7 +138,6 @@ type Response[R any] struct {
 	refreshCookieClears bool
 	refreshCookieErr    error
 	refreshDelivery     func(R) (refreshCookieDelivery, error)
-	stageRefresh        bool
 }
 
 // JSONResponse declares a success status with a schema-checked JSON payload.

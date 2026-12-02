@@ -19,17 +19,17 @@ import (
 // validation completes before it is returned; startup never partially registers
 // into a shared/global ServeMux. Registration order does not resolve ambiguity.
 type Router struct {
-	strictOperation RouteID
-	uploads         map[string]uploadRoute
-	pools           []*UploadPool
-	spas            []*spaFallback
-	fallbacks       []*routeFallback
-	mux             *stdhttp.ServeMux
-	routes          []RouteInfo
-	endpoints       map[RouteID]func() EndpointInfo
-	errors          []ErrorDefinition
-	errorDetails    map[ErrorCode]*errorDetails
-	ticketPatterns  map[string]bool
+	strict         *routerPresentation
+	uploads        map[string]uploadRoute
+	pools          []*UploadPool
+	spas           []*spaFallback
+	fallbacks      []*routeFallback
+	mux            *stdhttp.ServeMux
+	routes         []RouteInfo
+	endpoints      map[RouteID]func() EndpointInfo
+	errors         []ErrorDefinition
+	errorDetails   map[ErrorCode]*errorDetails
+	ticketPatterns map[string]bool
 	// bodyCeiling is the largest declared route body limit; see BodyLimit.
 	bodyCeiling int64
 }
@@ -162,8 +162,8 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 			var h stdhttp.Handler = matched
 			if presentation != nil {
 				h = strictRouteHandler{matched, presentation}
-				if router.strictOperation == "" {
-					router.strictOperation = info.ID
+				if router.strict == nil {
+					router.strict = &routerPresentation{operation: info.ID}
 				}
 			}
 			router.mux.Handle(registration.pattern, h)
@@ -172,8 +172,13 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 			return nil, safeerror.WrapFault(fault.Conflict, "route conflicts with an existing pattern: "+string(registration.info.ID), err)
 		}
 		if registration.upload.pool != nil {
-			registration.upload.strict = presentation != nil
 			router.uploads[registration.pattern] = registration.upload
+			if presentation != nil {
+				if router.strict.uploads == nil {
+					router.strict.uploads = make(map[string]bool)
+				}
+				router.strict.uploads[registration.pattern] = true
+			}
 			if !slices.Contains(router.pools, registration.upload.pool) {
 				router.pools = append(router.pools, registration.upload.pool)
 			}
@@ -209,14 +214,16 @@ func (r *Router) Routes() []RouteInfo {
 // ServeHTTP dispatches registered routes, rejects ambiguous encoded paths and applies
 // framework errors and configured fallbacks to unmatched requests.
 func (r *Router) ServeHTTP(w stdhttp.ResponseWriter, request *stdhttp.Request) {
-	w, request = r.withPresentation(w, request)
+	if r != nil && r.strict != nil {
+		w = r.presentationWriter(w, request)
+	}
 	r.serveSelected(w, request)
 }
 
 func (r *Router) serveSelected(w stdhttp.ResponseWriter, request *stdhttp.Request) {
 	admitted, release, err := beginUpload(request, r.uploadRoute)
 	if err != nil {
-		rejectUpload(w, request, err, r != nil && r.strictOperation != "")
+		rejectUpload(w, request, err, r != nil && r.strict != nil)
 		return
 	}
 	defer release()

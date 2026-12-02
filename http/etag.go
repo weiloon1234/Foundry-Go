@@ -30,7 +30,7 @@ func ETags(config ETagConfig) Middleware {
 			}
 			var strict *strictResponse
 			if hasStrict {
-				strict = selectedPresentation(r.Context())
+				strict = writerPresentation(w)
 			}
 			if strict != nil && strict.noStore {
 				next.ServeHTTP(w, r)

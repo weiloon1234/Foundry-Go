@@ -116,3 +116,46 @@ func TestOrdinaryMiddlewarePreservesRouterAndEmbeddedUpload(t *testing.T) {
 		t.Fatalf("upload calls %d", calls)
 	}
 }
+
+type ordinaryRejectingHandler struct{}
+
+func (*ordinaryRejectingHandler) ServeHTTP(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	_ = WriteError(w, r, Forbidden)
+}
+
+func emptyOrdinaryRejector(t *testing.T) stdhttp.Handler {
+	t.Helper()
+	empty, err := NewRouter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &ordinaryRejectingHandler{}
+	child, err := ApplyMiddleware(empty, DefineMiddleware("reject", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+		if next != empty {
+			t.Fatalf("constructor received %T", next)
+		}
+		return app, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err = ApplyMiddleware(child, DefineMiddleware("identity", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+		if next.(*ordinaryRejectingHandler) != app {
+			t.Fatal("handler identity changed")
+		}
+		return next, nil
+	}))
+	if err != nil || child != app {
+		t.Fatalf("child %T, %v", child, err)
+	}
+	return child
+}
+
+func TestOrdinaryEmptyMiddlewareHandlerIdentity(t *testing.T) {
+	child := emptyOrdinaryRejector(t)
+	w := httptest.NewRecorder()
+	child.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	if w.Code != 403 || w.Body.String() != "{\"status\":403,\"error_code\":\"forbidden\",\"message\":\"Access denied\"}\n" {
+		t.Fatalf("ordinary child %d %q", w.Code, w.Body)
+	}
+}

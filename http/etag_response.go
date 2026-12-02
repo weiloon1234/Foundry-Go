@@ -30,17 +30,23 @@ type etagResponse struct {
 	acquired, committed, hijacked bool
 	// finalized records a complete declared body validated directly from the
 	// handler's single write, without copying it into capture pages.
-	finalized   bool
-	err         error
-	passthrough bool
+	finalized, passthrough bool
+	err                    error
 }
+
+func (w *etagResponse) responsePresentation() *strictResponse { return w.strict }
 
 // Header returns the wrapper's mutable response headers.
 func (w *etagResponse) Header() stdhttp.Header                   { return w.header }
 func (w *etagResponse) underlyingWriter() stdhttp.ResponseWriter { return w.native }
 
 // Unwrap exposes the wrapper's supported response-control operations.
-func (w *etagResponse) Unwrap() stdhttp.ResponseWriter { return responseController{w} }
+func (w *etagResponse) Unwrap() stdhttp.ResponseWriter {
+	if w.strict != nil {
+		return strictResponseController{responseController{w}, w.strict}
+	}
+	return responseController{w}
+}
 
 // WriteHeader snapshots the first final status and headers, committing immediately when
 // automatic ETag capture is ineligible.

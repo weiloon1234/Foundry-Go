@@ -21,7 +21,11 @@ func defineReplayMiddleware(id MiddlewareID, construct func(stdhttp.Handler) (st
 
 // A route or global chain can choose its ordinary request path once at assembly.
 func presentationAwareMiddleware(id MiddlewareID, construct func(stdhttp.Handler, bool) (stdhttp.Handler, error)) Middleware {
-	return routecontract.Audited(Middleware{id: id, construct: construct}).PreservesIdempotentResponses()
+	return presentationMiddlewareFactory(id, construct).PreservesIdempotentResponses()
+}
+
+func presentationMiddlewareFactory(id MiddlewareID, construct func(stdhttp.Handler, bool) (stdhttp.Handler, error)) Middleware {
+	return routecontract.Audited(Middleware{id: id, construct: construct})
 }
 
 func validateIdempotentMiddlewares(items []Middleware) error {

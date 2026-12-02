@@ -145,7 +145,8 @@ func TestStrictNativeFailuresAndTransitions(t *testing.T) {
 	}
 	for _, first := range []int{0, 103, 101, 200} {
 		target := &endpointShortWriter{header: make(stdhttp.Header)}
-		w, r := router.withPresentation(target, request())
+		r := request()
+		w := router.presentationWriter(target, r)
 		if first != 0 {
 			w.WriteHeader(first)
 		}
@@ -156,18 +157,20 @@ func TestStrictNativeFailuresAndTransitions(t *testing.T) {
 			}
 		} else {
 			expectStrictAbort(t, func() { writeRoutingError(w, r, Conflict) })
-			if target.statuses[len(target.statuses)-1] != 409 || target.writes != 1 || !errors.Is(selectedPresentation(r.Context()).err, io.ErrShortWrite) {
+			if target.statuses[len(target.statuses)-1] != 409 || target.writes != 1 || !errors.Is(writerPresentation(w).err, io.ErrShortWrite) {
 				t.Fatal(target)
 			}
 		}
 	}
-	w, r := router.withPresentation(httptest.NewRecorder(), request())
+	r := request()
+	w := router.presentationWriter(httptest.NewRecorder(), r)
 	if err := stdhttp.NewResponseController(w).Flush(); err != nil {
 		t.Fatal(err)
 	}
 	expectStrictAbort(t, func() { writeRoutingError(w, r, Conflict) })
 	native := &etagControlTransport{header: make(stdhttp.Header)}
-	w, r = router.withPresentation(native, request())
+	r = request()
+	w = router.presentationWriter(native, r)
 	if _, _, err := stdhttp.NewResponseController(w).Hijack(); err != nil {
 		t.Fatal(err)
 	}

@@ -18,9 +18,9 @@ import (
 // request context; after an expired server deadline it is detached like JSON,
 // but a client that already disconnected never causes a source to open.
 func responsePrepare[R any](response Response[R], ctx context.Context, input R, limits EndpointLimits) (preparedResponse, error) {
-	return response.prepare(response, ctx, input, limits)
+	return response.prepare(response, ctx, input, limits, nil)
 }
-func prepareJSONResponse[R any](r Response[R], ctx context.Context, input R, limits EndpointLimits) (preparedResponse, error) {
+func prepareJSONResponse[R any](r Response[R], ctx context.Context, input R, limits EndpointLimits, strict *strictResponse) (preparedResponse, error) {
 	status, err := responseSelectedStatus(r, input)
 	if err != nil {
 		return preparedResponse{}, err
@@ -48,8 +48,9 @@ func prepareJSONResponse[R any](r Response[R], ctx context.Context, input R, lim
 		delivery, err := r.refreshDelivery(input)
 		if err == nil && delivery.cookie != nil {
 			prepared.setCookie, err = delivery.header()
-			if err == nil && r.stageRefresh {
-				selectedPresentation(ctx).credentials.refresh = &delivery
+			if err == nil && strict != nil {
+				staged := delivery
+				strict.credentials.refresh = &staged
 				prepared.setCookie = ""
 			}
 		}
@@ -59,22 +60,22 @@ func prepareJSONResponse[R any](r Response[R], ctx context.Context, input R, lim
 	}
 	return prepared, nil
 }
-func prepareFileResponse[R any](r Response[R], ctx context.Context, input R, limits EndpointLimits) (preparedResponse, error) {
+func prepareFileResponse[R any](r Response[R], ctx context.Context, input R, limits EndpointLimits, strict *strictResponse) (preparedResponse, error) {
 	source, release := completedContext(ctx)
 	file, err := r.prepareFile(source, input, limits.Files)
 	return preparedResponse{file: file, release: release}, err
 }
-func prepareEmptyResponse(r Response[NoContent], ctx context.Context, input NoContent, limits EndpointLimits) (preparedResponse, error) {
+func prepareEmptyResponse(r Response[NoContent], ctx context.Context, input NoContent, limits EndpointLimits, strict *strictResponse) (preparedResponse, error) {
 	return preparedResponse{}, nil
 }
-func prepareEventResponse[R any](r Response[R], ctx context.Context, input R, limits EndpointLimits) (preparedResponse, error) {
+func prepareEventResponse[R any](r Response[R], ctx context.Context, input R, limits EndpointLimits, strict *strictResponse) (preparedResponse, error) {
 	events, err := r.prepareEvents(input, limits.Response)
 	if err != nil {
 		return preparedResponse{}, InternalError.WithCause(safeerror.WrapFault(fault.Internal, "event stream is invalid", err))
 	}
 	return preparedResponse{events: events}, nil
 }
-func prepareRedirectResponse(r Response[Redirect], ctx context.Context, input Redirect, limits EndpointLimits) (preparedResponse, error) {
+func prepareRedirectResponse(r Response[Redirect], ctx context.Context, input Redirect, limits EndpointLimits, strict *strictResponse) (preparedResponse, error) {
 	location, err := r.redirectTarget(input)
 	if err != nil {
 		return preparedResponse{}, InternalError.WithCause(safeerror.WrapFault(fault.Internal, "redirect target is invalid", err))
@@ -82,9 +83,9 @@ func prepareRedirectResponse(r Response[Redirect], ctx context.Context, input Re
 	return preparedResponse{location: location}, nil
 }
 
-func writePreparedResponse(w stdhttp.ResponseWriter, request *stdhttp.Request, prepared preparedResponse, kind payloadKind, status int) error {
+func writePreparedResponse(w stdhttp.ResponseWriter, request *stdhttp.Request, prepared preparedResponse, kind payloadKind, status int, strict *strictResponse) error {
 	if prepared.file != nil {
-		return prepared.file.write(w, request)
+		return prepared.file.write(w, request, strict)
 	}
 	if prepared.events != nil {
 		return prepared.events(w, request)

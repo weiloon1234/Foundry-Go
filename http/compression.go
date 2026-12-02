@@ -41,7 +41,7 @@ func Compression(config CompressionConfig) Middleware {
 			}
 			var strict *strictResponse
 			if hasStrict {
-				strict = selectedPresentation(r.Context())
+				strict = writerPresentation(w)
 			}
 			response := &compressionResponse{strict: strict, underlying: w, request: r, header: w.Header().Clone(), config: config, preferences: preferences, permits: permits, pools: pools, declaredLength: -1}
 			defer response.release()

@@ -48,14 +48,17 @@ func TestStrictIdempotencyInventoryAndOrdinaryVariables(t *testing.T) {
 			}), nil
 		})
 		var chain stdhttp.Handler = r
-		var detected stdhttp.Handler
+		passthrough := DefineMiddleware("actual_passthrough", func(next stdhttp.Handler) (stdhttp.Handler, error) { return next, nil })
 		for depth := range 4 {
-			if _, err := ApplyMiddleware(chain, issuesCookie); err == nil || !strings.Contains(err.Error(), "no idempotent-response contract") {
-				t.Fatalf("strict=%t depth=%d: cookie issuer registration: %v", strict, depth, err)
-			}
-			detected, err = ApplyMiddleware(chain, StatementDetector(detector, slog.Default()))
-			if err != nil {
-				t.Fatal(err)
+			for _, item := range []Middleware{issuesCookie, StatementDetector(detector, slog.Default()), passthrough, passthrough.PreservesIdempotentResponses()} {
+				_, err := ApplyMiddleware(chain, item)
+				wantError := (depth == 0 && !item.idempotent) || (strict && (!item.idempotent || item.ID() == passthrough.ID()))
+				if (err != nil) != wantError {
+					t.Fatalf("strict=%t depth=%d middleware=%s marked=%t: %v", strict, depth, item.ID(), item.idempotent, err)
+				}
+				if item.ID() == issuesCookie.ID() && wantError && !strings.Contains(err.Error(), "no idempotent-response contract") {
+					t.Fatal(err)
+				}
 			}
 			chain, err = ApplyMiddleware(chain, SecurityHeaders(DefaultSecurityHeadersConfig()))
 			if err != nil {
@@ -76,7 +79,7 @@ func TestStrictIdempotencyInventoryAndOrdinaryVariables(t *testing.T) {
 			t.Fatalf("strict=%t: missing %s in operation errors", strict, code)
 		}
 		w := httptest.NewRecorder()
-		detected.ServeHTTP(w, httptest.NewRequest("POST", path, nil))
+		chain.ServeHTTP(w, httptest.NewRequest("POST", path, nil))
 		if w.Code != status {
 			t.Fatal(w.Code, w.Body)
 		}
@@ -116,8 +119,9 @@ func TestStrictIdempotencySourceRequiresRequestProvenance(t *testing.T) {
 		{idempotency.Unavailable, 503, strictUnavailableBody, "2"},
 	} {
 		rec := httptest.NewRecorder()
-		w, r := router.withPresentation(rec, httptest.NewRequest("POST", "/strict/submit", nil))
-		err := certifiedFailure(r.Context(), tc.source, cause, 2*time.Second)
+		r := httptest.NewRequest("POST", "/strict/submit", nil)
+		w := router.presentationWriter(rec, r)
+		err := certifiedFailure(writerPresentation(w), tc.source, cause, 2*time.Second)
 		if !errors.Is(err, cause) {
 			t.Fatal("lost cause", tc.source)
 		}
@@ -126,7 +130,8 @@ func TestStrictIdempotencySourceRequiresRequestProvenance(t *testing.T) {
 			t.Fatal(tc.source, rec.Code, rec.Body, rec.Header())
 		}
 		foreign := httptest.NewRecorder()
-		fw, fr := router.withPresentation(foreign, httptest.NewRequest("POST", "/strict/submit", nil))
+		fr := httptest.NewRequest("POST", "/strict/submit", nil)
+		fw := router.presentationWriter(foreign, fr)
 		writeRoutingError(fw, fr, err)
 		if foreign.Code != 500 || foreign.Body.String() != strictUnavailableBody || foreign.Header().Get("Retry-After") != "" {
 			t.Fatal("foreign outcome", foreign)
@@ -142,7 +147,8 @@ func TestStrictIdempotencySourceRequiresRequestProvenance(t *testing.T) {
 		{DefineError(ErrorCode(idempotency.Capacity), 429, IdempotencyCapacity.definition.Message), 500, strictUnavailableBody},
 	} {
 		rec := httptest.NewRecorder()
-		w, r := router.withPresentation(rec, httptest.NewRequest(stdhttp.MethodPost, "/strict/submit", nil))
+		r := httptest.NewRequest(stdhttp.MethodPost, "/strict/submit", nil)
+		w := router.presentationWriter(rec, r)
 		writeRoutingError(w, r, tc.failure)
 		if rec.Code != tc.status || rec.Body.String() != tc.body {
 			t.Fatal(rec.Code, rec.Body)

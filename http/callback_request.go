@@ -15,9 +15,6 @@ type callbackCancellation struct{ context.Context }
 func (callbackCancellation) Value(any) any { return nil }
 
 func callbackRequest(r *stdhttp.Request, ctx context.Context) *stdhttp.Request {
-	if selectedPresentation(ctx) == nil {
-		return r.WithContext(ctx)
-	}
 	view := &stdhttp.Request{
 		Method: r.Method, Host: r.Host, RequestURI: r.RequestURI,
 		Header: r.Header.Clone(), RemoteAddr: r.RemoteAddr, ContentLength: r.ContentLength,

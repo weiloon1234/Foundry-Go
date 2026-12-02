@@ -126,3 +126,41 @@ func TestOrdinaryMiddlewareDispatchAllocations(t *testing.T) {
 		}
 	}
 }
+
+func TestOrdinaryResponseWrapperAllocations(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		middleware    h.Middleware
+		allocs, bytes int
+	}{
+		{"compression", h.Compression(h.DefaultCompressionConfig()), 22, 2256},
+		{"etag", h.ETags(h.DefaultETagConfig()), 14, 1024},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			route := h.DefineRoute(h.RouteSpec{ID: "probe", Method: h.GET, Access: h.Public}, h.StaticPath("/probe"))
+			router, err := h.NewRouter(h.HandleRaw(route, func(w stdhttp.ResponseWriter, _ *stdhttp.Request, _ h.NoPath) { calls++; w.WriteHeader(204) }))
+			if err != nil {
+				t.Fatal(err)
+			}
+			handler, err := h.ApplyMiddleware(router, tc.middleware)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest("GET", "/probe", nil)
+			const runs = 5000
+			allocs, bytes := requestAllocations(runs, func() {
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, req)
+				if w.Code != 204 || w.Body.Len() != 0 {
+					t.Fatalf("response %d %q", w.Code, w.Body)
+				}
+			})
+			if calls != runs+1 || allocs > float64(tc.allocs) {
+				t.Fatalf("%d calls, %.0f allocations", calls, allocs)
+			}
+			t.Logf("%.0f allocations, %.1f bytes per request", allocs, bytes)
+			checkRequestBytes(t, bytes, tc.bytes)
+		})
+	}
+}

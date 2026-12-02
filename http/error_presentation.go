@@ -1,7 +1,6 @@
 package http
 
 import (
-	"context"
 	"io"
 	stdhttp "net/http"
 	"reflect"
@@ -13,6 +12,13 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/contractmeta"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
+
+// Only routers with a policy retain the operation used in assembly diagnostics
+// and the strict upload patterns that require an exact mux match.
+type routerPresentation struct {
+	operation RouteID
+	uploads   map[string]bool
+}
 
 type preparedErrorPresentation struct {
 	bodies     map[ErrorCode][]byte
@@ -150,20 +156,33 @@ type strictRouteHandler struct {
 	presentation *preparedErrorPresentation
 }
 
-type presentationKey struct{}
-
-func selectedPresentation(ctx context.Context) *strictResponse {
-	p, _ := ctx.Value(presentationKey{}).(*strictResponse)
-	return p
+// Presentation is a capability of the selected response writer. A request
+// context can be passed to another handler without lending it this response.
+func writerPresentation(w stdhttp.ResponseWriter) *strictResponse {
+	if owner, ok := w.(interface{ responsePresentation() *strictResponse }); ok {
+		return owner.responsePresentation()
+	}
+	return nil
 }
 
 func (r *Router) presentationRouter() *Router {
-	if r == nil || r.strictOperation == "" {
+	if r == nil || r.strict == nil {
 		return nil
 	}
 	return r
 }
-func (h routedHandler) presentationRouter() *Router { return h.strictRouter }
+
+type strictRoutedHandler struct {
+	routedHandler
+	router       *Router
+	continuation stdhttp.Handler
+	idempotent   bool
+}
+
+func (h strictRoutedHandler) presentationRouter() *Router { return h.router }
+func (h strictRoutedHandler) requiresIdempotentMiddleware() bool {
+	return h.idempotent
+}
 
 // A continuation retains the router metadata that middleware constructors inspect.
 type routerContinuation struct{ *Router }
@@ -175,26 +194,27 @@ func (c routerContinuation) ServeHTTP(w stdhttp.ResponseWriter, r *stdhttp.Reque
 
 // Only framework assembly uses the continuation. A public ServeHTTP call always
 // starts a new dispatch, even if its request inherits a handler's context.
-func presentationContinuation(handler stdhttp.Handler) stdhttp.Handler {
+func presentationDispatch(handler stdhttp.Handler) (*Router, stdhttp.Handler, error) {
+	source, ok := handler.(interface{ presentationRouter() *Router })
+	if !ok {
+		return nil, handler, nil
+	}
+	router := source.presentationRouter()
+	if router == nil {
+		return nil, handler, nil
+	}
 	switch h := handler.(type) {
 	case *Router:
-		return routerContinuation{h}
-	case routedHandler:
-		return h.continuation
+		return router, routerContinuation{h}, nil
+	case strictRoutedHandler:
+		return router, h.continuation, nil
 	default:
-		return handler
+		return nil, nil, safeerror.NewFault(fault.Invalid, "operation "+string(router.strict.operation)+": register the *Router itself so its error presentation wraps the middleware")
 	}
-}
-
-func routerForPresentation(handler stdhttp.Handler) *Router {
-	if source, ok := handler.(interface{ presentationRouter() *Router }); ok {
-		return source.presentationRouter()
-	}
-	return nil
 }
 
 func (r *Router) selectPresentation(req *stdhttp.Request) *preparedErrorPresentation {
-	if r == nil || r.strictOperation == "" || req.URL == nil || ambiguousEncodedPath(req.URL.EscapedPath()) {
+	if r == nil || r.strict == nil || req.URL == nil || ambiguousEncodedPath(req.URL.EscapedPath()) {
 		return nil
 	}
 	handler, _ := r.mux.Handler(req)
@@ -204,19 +224,10 @@ func (r *Router) selectPresentation(req *stdhttp.Request) *preparedErrorPresenta
 	return nil
 }
 
-// An ordinary route or miss can also be reached by a fresh dispatch originating
-// in a strict handler. Preserve cancellation and shadow only its presentation.
-func withoutPresentation(req *stdhttp.Request) *stdhttp.Request {
-	if selectedPresentation(req.Context()) != nil {
-		return req.WithContext(context.WithValue(req.Context(), presentationKey{}, (*strictResponse)(nil)))
-	}
-	return req
-}
-
-func (r *Router) withPresentation(w stdhttp.ResponseWriter, req *stdhttp.Request) (stdhttp.ResponseWriter, *stdhttp.Request) {
+func (r *Router) presentationWriter(w stdhttp.ResponseWriter, req *stdhttp.Request) stdhttp.ResponseWriter {
 	p := r.selectPresentation(req)
 	if p == nil {
-		return w, withoutPresentation(req)
+		return w
 	}
 	x := &strictResponse{preparedErrorPresentation: p, observedResponse: &observedResponse{native: w, pinHeaders: p.pinHeaders}}
 	if p.pinHeaders != nil {
@@ -226,7 +237,7 @@ func (r *Router) withPresentation(w stdhttp.ResponseWriter, req *stdhttp.Request
 	if p.noStore {
 		x.Header().Set("Cache-Control", p.cache)
 	}
-	return responseCapabilities(x), req.WithContext(context.WithValue(req.Context(), presentationKey{}, x))
+	return responseCapabilities(x)
 }
 
 // writeBody sends the prepared representation once, including only headers on HEAD.

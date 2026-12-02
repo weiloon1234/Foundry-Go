@@ -81,10 +81,10 @@ func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *s
 	wait := admission.Wait(config.RequestTimeout)
 	// A router that declares larger per-route body limits raises only the early
 	// declared-length ceiling; the router applies each matched route's own limit.
-	router := routerForPresentation(handler)
-	inner := handler
-	if router != nil {
-		inner = presentationContinuation(handler)
+	router, inner, err := presentationDispatch(handler)
+	if err != nil {
+		// Only prepared servers enter the handler lifetime.
+		panic(err)
 	}
 	ceiling := max(config.MaxBodyBytes, routeBodyCeiling(handler))
 	return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
@@ -93,7 +93,7 @@ func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *s
 				p.reject(w, r, Unavailable)
 				return
 			}
-			writeRequestError(w, withoutPresentation(r), Unavailable, logger)
+			writeRequestError(w, r, Unavailable, logger)
 			return
 		}
 		admitted := false
@@ -105,9 +105,9 @@ func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *s
 			o.release()
 		}()
 		var strict *strictResponse
-		w, r = router.withPresentation(w, r)
 		if router != nil {
-			strict = selectedPresentation(r.Context())
+			w = router.presentationWriter(w, r)
+			strict = writerPresentation(w)
 		}
 		r, err := prepare(r)
 		captured := o.capture.begin(r, o.proxy, started)
