@@ -962,14 +962,15 @@ def prepare_release(host, entry, request, manifest, declaration, topology, profi
                                     observed_service_abi=abi, uid=os.geteuid())
         roots[prepared_artifact.payload.artifact] = (absolute(host, tree), prepared_artifact.payload.sha256)
     release_path = release.release_path(host, entry, manifest["version"])
-    if release_path.exists():
+    reused = release_path.exists()
+    if reused:
         release.verified_release(host, entry, manifest, reviewed=True)
     else:
         os.rename(staging, release_path)
     admission._fsync_directory(release_path.parent)
     import release_publication
-    release_publication.record(host, entry, manifest, best_effort=True)
-    return release_path, roots
+    verified = release_publication.record(host, entry, manifest, best_effort=True, reused_at=release_path if reused else None)
+    return release_path, roots, verified
 
 
 def execute(host, request, *, pin=None):

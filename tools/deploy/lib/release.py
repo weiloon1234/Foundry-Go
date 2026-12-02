@@ -245,6 +245,51 @@ def historical_upload(archive, checksum):
         yield frozen
 
 
+def release_member_mode(name, *, directory=False, feature=False):
+    private = name.split("/", 1)[0] == "private-source-maps"
+    if directory:
+        return 0o700 if private else 0o755
+    if name == "artisan" or feature and name.startswith("deploy/bin/"):
+        return 0o755
+    return 0o600 if private else 0o644
+
+
+ROLLBACK_ACCESS_PROBE = """import json, os, sys
+root = sys.argv[1]
+sys.exit(not all(os.access(os.path.join(root, name), mask) for name, mask in json.load(sys.stdin)))
+"""
+
+
+def verify_rollback_access(host, entry, root, manifest, *, staged=False):
+    """Verify publisher modes and effective service access, including path traversal and ACLs."""
+    from artifacts import publication_uid
+    uid = publication_uid(host)
+    files = {"manifest.json", *manifest["files"]}
+    directories = {parent.as_posix() for name in files for parent in PurePosixPath(name).parents}
+    access = []
+    for directory, names in ((True, directories), (False, files)):
+        for name in names:
+            info = (root / name).lstat()
+            mode = release_member_mode(name, directory=directory, feature=True)
+            # protect_maps grants the instance group access when a release is selected.
+            private = name.split("/", 1)[0] == "private-source-maps"
+            allowed = (mode, mode | (0o050 if directory else 0o040)) if private else (mode,)
+            require(info.st_uid == uid and stat.S_IMODE(info.st_mode) in allowed
+                    and (stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode),
+                    "release_conflict", "Rollback target has unexpected ownership or release permissions.")
+            # Fresh private maps are root-only until protect_maps. Group-readable
+            # maps from a prior selection must also be accessible to this instance.
+            if not private or stat.S_IMODE(info.st_mode) != mode:
+                access.append((name, os.R_OK | (os.X_OK if mode & 0o100 else 0)))
+    if not staged:
+        # Probe only declared paths. Absolute lookup includes the protected ancestry
+        # and asks the kernel to apply the service's groups and any POSIX ACLs.
+        result = host.run(["runuser", "-u", entry["name"], "--", "/usr/bin/python3", "-I", "-c",
+                           ROLLBACK_ACCESS_PROBE, str(root)], input=json.dumps(access), check=False)
+        require(result.returncode == 0, "release_conflict",
+                "The instance account cannot read or traverse the rollback target or execute its binaries.")
+
+
 def unpack_archive(host, archive, destination, entry, checksum, *, expansion_budget=None, manifest_check=None, reviewed=False, historical=None, snapshot=None):
     """Inspect every header before writing; no links, devices or extraction API."""
     if historical is not None or snapshot is not None:
@@ -325,12 +370,12 @@ def unpack_archive(host, archive, destination, entry, checksum, *, expansion_bud
                 for parent in reversed(Path(name).parents[:-1]):
                     directory = destination / parent
                     # Source maps stay private from the first write, including failed extraction.
-                    mode = 0o700 if parent.parts[0] == "private-source-maps" else 0o755
+                    mode = release_member_mode(parent.as_posix(), directory=True)
                     directory.mkdir(mode=0o700, exist_ok=True)
                     directory.chmod(mode)
                 with bundle.extractfile(item) as source, target.open("xb") as output:
                     shutil.copyfileobj(source, output, length=1024 * 1024)
-                target.chmod(0o755 if name == "artisan" or feature and name.startswith("deploy/bin/") else 0o600 if name.startswith("private-source-maps/") else 0o644)
+                target.chmod(release_member_mode(name, feature=feature))
                 if name != "manifest.json":
                     require(digest(target) == manifest["files"][name], "release_checksum", "A release file differs from its manifest checksum.")
             if not feature:

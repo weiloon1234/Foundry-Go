@@ -125,7 +125,7 @@ def prepare(host, registry, entry, journal, snapshot, archive, checksum, tools_d
             packages.install_missing(host, package_plan['missing'], reviewed=package_plan)
             # Only operation-owned unpublished staging is discarded on replay.
             operations.clean_staging(host, entry, intent['operation_id'])
-            path, roots = lifecycle.prepare_release(host, entry,
+            path, roots, _ = lifecycle.prepare_release(host, entry,
                 {'archive': str(archive), 'archive_sha256': checksum, 'operation_id': intent['operation_id']},
                 manifest, declaration, topology, parse_profile(entry['profile'], topology))
             inventory, secrets = lifecycle.resolve(host, entry, manifest, declaration, path, roots, intent['operation_id'],

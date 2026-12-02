@@ -482,8 +482,15 @@ class SSH:
         return value, result.returncode
 
     @contextmanager
-    def temporary(self):
-        remote = self.command(f"umask 077; mktemp -d /tmp/{PREFIX}.XXXXXXXXXX").strip()
+    def temporary(self, *, rollback_upload=False):
+        create = f"mktemp -d /tmp/{PREFIX}.XXXXXXXXXX"
+        if rollback_upload:
+            create = f'd=$( {create} ) && stat -c "%n %d:%i" -- "$d"'
+        remote = self.command("umask 077; " + create).strip()
+        if rollback_upload:
+            remote, _, identity = remote.rpartition(" ")
+            if not re.fullmatch(r"[0-9]+:[0-9]+", identity):
+                raise LocalError("unexpected remote staging identity")
         if not re.fullmatch(rf"/tmp/{PREFIX}\.[A-Za-z0-9]{{10}}", remote):
             raise LocalError("unexpected remote staging path")
         try:
@@ -491,7 +498,12 @@ class SSH:
         finally:
             try:
                 # Only remove this call's exact random directory, without sudo.
-                self.command("rm -rf -- " + shlex.quote(remote))
+                if rollback_upload:
+                    directory = shlex.quote(remote)
+                    self.command(f'cd -- {directory} && test "$(stat -c %d:%i .)" = {identity} && '
+                                 f'rm -f -- app.tar.gz && rmdir -- {directory}')
+                else:
+                    self.command("rm -rf -- " + shlex.quote(remote))
             except LocalError:
                 say("Remote staging cleanup failed; the operator should remove the reported temporary directory after reconciliation.")
 
@@ -1269,7 +1281,7 @@ def rollback_review(ssh, request):
         if error.code != "rollback_payload_absent":
             raise
     archive, checksum = exact_archive(request["project"], request["profile"], request["target"], historical=True)
-    with ssh.temporary() as temporary:
+    with ssh.temporary(rollback_upload=True) as temporary:
         destination = temporary + "/app.tar.gz"
         ssh.upload(archive, destination)
         return ssh.request("release-plan", {**request, "archive": destination, "archive_sha256": checksum})

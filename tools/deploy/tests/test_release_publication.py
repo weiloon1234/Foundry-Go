@@ -68,9 +68,12 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         self.assertFalse(proof.exists())
         inode = target.stat().st_ino
         with patch.object(publication, "atomic_json", side_effect=OSError()), redirect_stderr(io.StringIO()) as warnings:
-            self.assertTrue(self.review()["ok"])
+            reviewed = self.review()
+            self.assertTrue(reviewed["ok"])
         self.assertIn(publication.WARNING, warnings.getvalue())
         self.assertFalse(proof.exists())
+        preparation = c.read_json(operations.directory(self.host, reviewed["operation_id"]) / "prepared-release.json")
+        self.assertTrue(preparation.get("publication_verified", True))
         with patch.object(publication, "_sync_evidence", side_effect=OSError()), redirect_stderr(io.StringIO()):
             self.assertTrue(self.review()["ok"])
         self.assertTrue(proof.exists())
@@ -153,3 +156,21 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         self.assertEqual(warnings.getvalue().strip(), publication.WARNING)
         self.assertFalse(publication.path(self.host, entry, self.version).exists())
         self.assertTrue(release.release_path(self.host, entry, self.version).is_dir())
+
+    def test_ordinary_reuse_of_inexact_release_succeeds_without_new_evidence(self):
+        entry = self.bootstrap()
+        original = self.review()["operation_id"]
+        proof = publication.path(self.host, entry, self.version)
+        proof.unlink()
+        # Withdraw the older, independently attributable prepared proof from this fixture.
+        (operations.directory(self.host, original) / "prepared-release.json").unlink()
+        tree = release.release_path(self.host, entry, self.version)
+        (tree / "public/unexpected").write_text("intact declared members")
+        with redirect_stderr(io.StringIO()) as warnings:
+            self.assertTrue(self.review()["ok"])
+        self.assertEqual(warnings.getvalue().strip(), publication.WARNING)
+        self.assertFalse(proof.exists())
+        tree.rename(tree.with_suffix(".away"))
+        with self.assertRaises(c.DeployError) as refused:
+            publication.prove_absent_release(self.host, entry, self.version)
+        self.assertEqual(refused.exception.code, "rollback_publication_unproved")

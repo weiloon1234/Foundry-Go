@@ -150,6 +150,11 @@ verifies the archive and all surviving peers before publishing a missing object.
 A reviewed-only release qualifies if it was published. An identity index alone
 cannot authorize restoration.
 
+For a surviving schema-2 release, review checks the published permissions and the
+instance account's access to the release. This also applies to retained rollback.
+A non-executable `artisan` or an inaccessible version directory refuses review
+before an upload or unit withdrawal. Restore the published permissions and review again.
+
 #### Rollback refusals
 
 | Host response | Operator action |
@@ -159,7 +164,7 @@ cannot authorize restoration.
 | `rollback_artifacts_required` | Have the administrator check access and restore the verified surviving peer. |
 | `rollback_publication_unproved` | Verify the original publication evidence. The index alone cannot authorize an upload. |
 | `rollback_release_directory` | Inspect the missing managed releases directory on the host. |
-| `release_conflict` | Inspect the target manifest, declaration and publication record for disagreement. |
+| `release_conflict` | Inspect release permissions, service-account access, and agreement between the manifest, declaration and publication record. |
 | `stale_current` | Review the live selection and confirm a fresh rollback against it. |
 | `maintenance_changed` | Run `ACTION=status`, inspect the result, then request a fresh review. |
 
@@ -184,7 +189,8 @@ replacement's identity and saved effective placement. If the host cannot read, w
 or sync the evidence after verifying publication, the command succeeds and the host
 emits a redacted warning. A generation-20 workstation filters out that warning.
 Conflicting or unsafely owned evidence refuses review. A verified review can backfill
-the record. Forward deploy still runs its usual migrations and seeds, and
+the record. On reuse, a live tree that fails exact verification produces the same warning.
+Ordinary deploy can still succeed without certifying that tree for archive fallback. Forward deploy still runs its usual migrations and seeds, and
 reactivation of a previously selected release keeps its existing behavior.
 Recovery still needs its matching release archive and the same backup contents.
 

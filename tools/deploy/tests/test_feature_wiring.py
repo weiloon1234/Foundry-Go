@@ -339,6 +339,9 @@ class WiringHost(Host):
             if Path(args[4]).name == "python3":
                 if args[5] == release.service_script(self):
                     assert args[6] in ("copy-runtime-maps", "prune-runtime-maps")
+                elif args[4:8] == ["/usr/bin/python3", "-I", "-c", release.ROLLBACK_ACCESS_PROBE]:
+                    root = Path(args[8])
+                    code = int(not all(os.access(root / name, mask) for name, mask in json.loads(kwargs["input"])))
                 else:
                     assert args[4:7] == ["/usr/bin/python3", "-I", "-c"], "Instance probes must not open files from the tool bundle"
                     assert args[7] == Path(unix_sockets.__file__).with_name("unix_socket_probe.py").read_text(encoding="utf-8")

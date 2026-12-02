@@ -332,6 +332,9 @@ def run(action, pin):
     root = directory(host, pin["operation_id"])
     request = admission.read_owned(host, root / "request.json", lambda v: v)
     require(canonical_digest(request) == pin["request_sha256"], "operation_owner", "Pinned request has changed.")
+    if request["action"] == "rollback":
+        from rollback_archive import binding_at
+        binding_at(host, root)
     with host.command_journal(root / (action + "-commands.json")):
         if action == "operation-cleanup":
             return cleanup(host, request, pin)

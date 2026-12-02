@@ -316,7 +316,7 @@ class RollbackBindingTests(wiring.FeatureWiringFixture):
             binding = self.reserve()
             scratch = archive.scratch(self.host, self.entry, binding)
             (scratch / "member").write_text("unpublished")
-            pending = admission.rename_for_removal(self.host, self.trail, store._retirement_parent(self.entry, self.trail))
+            pending = admission.rename_for_removal(self.host, self.trail, store.retiring_trails)
             for parent in (pending, pin):
                 member = parent / "nested" / "member"
                 admission.protected_directory(self.host, member.parent, 0o700)
@@ -331,9 +331,9 @@ class RollbackBindingTests(wiring.FeatureWiringFixture):
                     self.assertEqual((parent / "nested").stat().st_mode & 0o777, 0o700)
                 self.assertEqual(archive.binding_at(self.host, pending), binding)
                 self.assertTrue((scratch / "member").is_file())
-            # An overmount can also hide the binding itself.
-            with patch.object(archive, "binding_at", return_value=None), patch.object(archive, "_mount",
-                    side_effect=lambda p, i: -1 if p == pending else mount(p, i)), self.assertRaises(c.DeployError):
+            # A mounted binding file is unsafe even when the trail itself is on the state mount.
+            with patch.object(archive, "_mount", side_effect=lambda p, i:
+                    -1 if p == pending / archive.RECORD else mount(p, i)), self.assertRaises(c.DeployError):
                 store._finish_trail(self.entry, pending)
             self.assertEqual((pending / "nested/member").read_bytes(), b"keep")
             self.assertEqual((pin / "nested/member").read_bytes(), b"keep")
@@ -347,43 +347,80 @@ class RollbackBindingTests(wiring.FeatureWiringFixture):
             self.assertEqual(archive.binding_at(self.host, pending), binding)
             self.assertFalse(scratch.parent.exists())
             self.assertFalse(pin.exists())
-            # The executed-operation path must not perform an unqualified second staging removal.
+            # Main's generic cleanup resumes only after durable bound disposal.
             remove = store._remove_tree
             def qualified(path):
-                self.assertNotEqual(path, scratch.parent)
+                if path == scratch.parent:
+                    self.assertFalse((pending / archive.RECORD).exists())
+                    self.assertFalse(path.exists())
                 remove(path)
             item = admission.HistoryOperation(self.operation, (), None, False, False, False)
             with patch.object(store, "_remove_tree", side_effect=qualified):
                 store._remove_operation(self.entry, item)
             self.assertFalse(pending.exists())
 
-    def test_final_binding_unlink_never_falls_back_to_generic_cleanup(self):
+    def test_after_final_binding_unlink_main_finishes_the_ordinary_retiring_trail(self):
         self.setup_target()
         store = admission.AdmissionStore(self.host, self.profile["instance_id"])
         with self.locked():
             binding = self.reserve()
             root = archive.scratch(self.host, self.entry, binding)
-            pending = admission.rename_for_removal(self.host, self.trail, store._retirement_parent(self.entry, self.trail))
-            self.assertEqual(pending.parent, store.retiring_rollbacks)
-            rmdir = type(pending).rmdir
+            pending = admission.rename_for_removal(self.host, self.trail, store.retiring_trails)
+            unlink = store._unlink_record
             def interrupt(path):
-                if path == pending:
+                unlink(path)
+                if path.name == archive.RECORD:
                     raise InterruptedError
-                rmdir(path)
-            with patch.object(type(pending), "rmdir", interrupt), self.assertRaises(InterruptedError):
+            with patch.object(store, "_unlink_record", side_effect=interrupt), self.assertRaises(InterruptedError):
                 store._finish_trail(self.entry, pending)
             self.assertEqual(list(pending.iterdir()), [])
             root.parent.mkdir()
             sentinel = root.parent / "foreign"
-            sentinel.write_text("leave alone")
-            with self.assertRaises(c.DeployError):
-                store._finish_trail(self.entry, pending)
-            self.assertEqual(sentinel.read_text(), "leave alone")
-            sentinel.unlink()
-            root.parent.rmdir()
-            with patch.object(store, "_remove_tree", side_effect=AssertionError("generic cleanup")):
-                store._finish_trail(self.entry, pending)
+            sentinel.write_text("fixture for main's UUID staging cleanup")
+            store._finish_trail(self.entry, pending)
+            self.assertFalse(root.parent.exists())
             self.assertFalse(pending.exists())
+
+    def test_ordinary_deploy_leaves_unrecognized_retirement_entries_alone(self):
+        self.setup_target()
+        store = admission.AdmissionStore(self.host, self.profile["instance_id"])
+        admission.protected_directory(self.host, store.retiring_trails, 0o700)
+        unrelated = store.retiring_trails / "rollback"
+        unrelated.write_bytes(b"operator")
+        def review():
+            return self.request("release-plan", operation_id=str(uuid.uuid4()), archive=str(self.archive),
+                                archive_sha256=c.digest(self.archive))
+        self.assertTrue(review()["ok"])
+        self.assertEqual(unrelated.read_bytes(), b"operator")
+        unrelated.unlink()
+        child = unrelated / str(uuid.uuid4())
+        child.mkdir(parents=True)
+        self.assertTrue(review()["ok"])
+        self.assertTrue(child.is_dir())
+
+    def test_foreign_control_mount_blocks_reservation_and_bound_writes(self):
+        self.setup_target()
+        mount = archive._mount
+        args = dict(operation_id=self.operation, target=self.version, expected_current=self.current,
+                    archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        with self.locked(), patch.object(archive, "_mount", side_effect=lambda p, i: -1 if p == self.trail.parent else mount(p, i)), \
+                patch.object(archive.os, "mkdir", side_effect=AssertionError("early mkdir")), \
+                patch.object(archive, "atomic_json", side_effect=AssertionError("early binding")), self.assertRaises(c.DeployError):
+            self.reserve()
+        with patch.object(archive, "_mount", side_effect=lambda p, i: -1 if p == self.trail.parent else mount(p, i)), \
+                patch.object(lifecycle, "compact_history", side_effect=AssertionError("compacted before mount check")), \
+                self.assertRaises(c.DeployError):
+            self.request("release-plan", **args)
+        self.assertFalse(self.trail.exists())
+        with self.locked():
+            self.reserve()
+        before = (self.trail / archive.RECORD).read_bytes()
+        for foreign in (self.trail.parent, self.trail, self.trail / archive.RECORD):
+            with self.subTest(foreign=foreign), patch.object(archive, "_mount", side_effect=lambda p, i:
+                    -1 if p == foreign else mount(p, i)), self.assertRaises(c.DeployError):
+                self.request("release-plan", **args)
+        self.assertEqual([p.name for p in self.trail.iterdir()], [archive.RECORD])
+        self.assertEqual((self.trail / archive.RECORD).read_bytes(), before)
 
     def test_ordinary_claimants_resume_retiring_unbound_review(self):
         self.setup_target()
@@ -420,7 +457,7 @@ class RollbackBindingTests(wiring.FeatureWiringFixture):
         store = admission.AdmissionStore(self.host, self.profile["instance_id"])
         with self.locked():
             binding = self.reserve()
-            pending = admission.rename_for_removal(self.host, self.trail, store._retirement_parent(self.entry, self.trail))
+            pending = admission.rename_for_removal(self.host, self.trail, store.retiring_trails)
         with self.assertRaises(c.DeployError) as error:
             self.request("restart", operation_id=self.operation, confirm=True)
         self.assertEqual(error.exception.code, "operation_identity")

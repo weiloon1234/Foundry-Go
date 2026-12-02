@@ -102,6 +102,39 @@ class UploadRemote:
 class LocalDeploymentTests(unittest.TestCase):
 
 
+    def test_rollback_upload_cleanup_preserves_unexpected_contents_and_replacements(self):
+        remote = UploadRemote(fixture()[1])
+        with tempfile.TemporaryDirectory() as temporary:
+            stage = Path(temporary) / "upload"
+            def command(shell):
+                if "mktemp" in shell:
+                    stage.mkdir()
+                    return f"{remote.directory} {stage.stat().st_dev}:{stage.stat().st_ino}"
+                # Run the production cleanup command on a fixture-owned directory.
+                shell = shell.replace(remote.directory, str(stage))
+                if sys.platform == "darwin":
+                    shell = shell.replace("stat -c %d:%i .", "stat -f %d:%i .")
+                outcome = subprocess.run(["sh", "-c", shell], capture_output=True)
+                if outcome.returncode:
+                    raise cli.LocalError("fixture cleanup refused")
+                return ""
+            with patch.object(remote, "command", side_effect=command), patch.object(cli, "say") as warning:
+                with remote.temporary(rollback_upload=True):
+                    (stage / "app.tar.gz").write_bytes(b"upload")
+                self.assertFalse(stage.exists())
+                with remote.temporary(rollback_upload=True):
+                    (stage / "app.tar.gz").write_bytes(b"upload")
+                    (stage / "unexpected").write_bytes(b"operator")
+                self.assertFalse((stage / "app.tar.gz").exists())
+                self.assertEqual((stage / "unexpected").read_bytes(), b"operator")
+                stage.rename(stage.with_name("preserved"))
+                with remote.temporary(rollback_upload=True):
+                    stage.rename(stage.with_name("original"))
+                    stage.mkdir()
+                    (stage / "app.tar.gz").write_bytes(b"replacement")
+                self.assertEqual((stage / "app.tar.gz").read_bytes(), b"replacement")
+                self.assertEqual(warning.call_count, 2)
+
     def test_tool_actions_refuse_old_installed_generation_before_staging(self):
         project, profile = fixture()
         for action in ('tools-plan', 'tools-apply', 'upgrade-resume'):

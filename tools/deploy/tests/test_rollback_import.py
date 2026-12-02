@@ -331,3 +331,71 @@ class RollbackImportTests(wiring.FeatureWiringFixture):
         self.assertFalse(any("migrate" in args or "db:seed" in args for args in commands[first:]))
         self.assertEqual(self.host.running, running)
         self.assertEqual(release.current_version(self.host, self.entry), self.current)
+
+
+    def test_retained_schema_one_review_never_consults_publication_evidence(self):
+        import release_publication
+        self.pair()
+        with patch.object(release_publication, "_existing", side_effect=OSError("unavailable")) as lookup:
+            self.select_schema_one()
+        lookup.assert_not_called()
+
+    def test_rollback_rechecks_mode_before_peer_publication(self):
+        self.pair()
+        self.hide(self.peers[0])
+        before = dict(self.host.running)
+        original = artifacts.verify_release_tree
+        def damage(*args, **kwargs):
+            result = original(*args, **kwargs)
+            (self.tree / "artisan").chmod(0o644)
+            return result
+        with patch.object(artifacts, "verify_release_tree", side_effect=damage), self.assertRaises(c.DeployError) as error:
+            self.plan()
+        self.assertEqual(error.exception.code, "release_conflict")
+        self.assertFalse(self.peers[0].exists())
+        self.assertEqual(before, self.host.running)
+
+    def test_pinned_rollback_checks_effective_service_access_before_withdrawal(self):
+        self.pair()
+        plan = self.plan(upload=False)
+        run = self.host.run
+        checks = []
+        before = dict(self.host.running)
+        def deny_pinned(args, **kwargs):
+            result = run(args, **kwargs)
+            if release.ROLLBACK_ACCESS_PROBE in args:
+                checks.append(args)
+                if len(checks) == 2:
+                    result.returncode = 1
+            return result
+        with patch.object(self.host, "run", side_effect=deny_pinned), self.assertRaises(c.DeployError) as error:
+            self.confirm_plan(plan)
+        self.assertEqual(error.exception.code, "release_conflict")
+        self.assertEqual(len(checks), 2)
+        self.assertEqual(self.host.running, before)
+        self.assertEqual(release.current_version(self.host, self.entry), self.current)
+
+    def test_historical_tree_fsync_precedes_release_rename_and_parent_sync(self):
+        self.pair()
+        self.hide(self.tree)
+        events = []
+        sync, rename = os.fsync, os.rename
+        def identity(info):
+            return info.st_dev, info.st_ino
+        def observe_sync(fd):
+            sync(fd)
+            events.append(identity(os.fstat(fd)))
+        def observe_rename(source, destination):
+            rename(source, destination)
+            if destination == self.tree:
+                events.append("release rename")
+        with patch.object(os, "fsync", side_effect=observe_sync), patch.object(os, "rename", side_effect=observe_rename):
+            self.plan()
+        cut = events.index("release rename")
+        before = events[:cut]
+        for path in [self.tree, *self.tree.rglob("*")]:
+            self.assertIn(identity(path.stat()), before, path)
+            if path != self.tree:
+                self.assertLess(before.index(identity(path.stat())), max(i for i, v in enumerate(before)
+                                if v == identity(path.parent.stat())), path)
+        self.assertIn(identity(self.tree.parent.stat()), events[cut + 1:])

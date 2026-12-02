@@ -62,6 +62,20 @@ def _peers(host, entry, declaration, prepared, progress):
     return peers
 
 
+def _sync_release(root):
+    """Persist the extracted contents, then directory entries from leaves to root."""
+    def failed(error):
+        raise error
+    for _, _, files, parent in os.fwalk(root, topdown=False, onerror=failed):
+        for name in files:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        os.fsync(parent)
+
+
 def restore(host, registry, entry, operation, target, expected_current, archive, checksum):
     rollback_archive.staging_mount(host, entry, operation)
     with release.historical_upload(archive, checksum) as snapshot:
@@ -83,12 +97,16 @@ def restore(host, registry, entry, operation, target, expected_current, archive,
     if present:
         release.verified_release(host, entry, manifest, reviewed=True, protected=True)
         artifacts.verify_release_members(declaration, live, exact=True, uid=artifacts.publication_uid(host))
+        release.verify_rollback_access(host, entry, live, manifest)
     progress_path = trail / "rollback-leaves.json"
     progress = (rollback_archive.private_record(host, progress_path, lambda v: v)
                 if admission._mode(progress_path) is not None else {})
     peers = _peers(host, entry, declaration, prepared, progress)
     require(canonical_digest(read_json(staging / "manifest.json")) == binding.manifest_sha256,
             "release_identity", "Staged manifest differs from the published rollback target.")
+    if not present:
+        release.verify_rollback_access(host, entry, staging, manifest, staged=True)
+        _sync_release(staging)
     base = host.paths.opt(entry["name"]) / "artifacts"
     for peer in peers:
         if peer.mode is None:

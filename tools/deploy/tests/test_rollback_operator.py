@@ -35,7 +35,8 @@ class OperatorRollbackTests(wiring.FeatureWiringFixture):
                 pass
 
             @contextmanager
-            def temporary(self):
+            def temporary(self, *, rollback_upload):
+                fixture.assertTrue(rollback_upload)
                 with tempfile.TemporaryDirectory(dir=fixture.host.paths.root) as directory:
                     yield directory
 
@@ -231,3 +232,31 @@ class OperatorRollbackTests(wiring.FeatureWiringFixture):
                 self.assertEqual(self.actions()[-1], "release-plan")
                 self.assertFalse(self.uploads)
                 self.assertFalse(proof.exists())
+
+
+    def test_mode_refusal_in_first_response_preserves_units_and_leaves(self):
+        self.pair(two=True)
+        self.local_archive()
+        running = dict(self.host.running)
+        def leaves():
+            return [(p, p.stat().st_ino, p.stat().st_mode, p.read_bytes() if p.is_file() else None)
+                    for peer in self.peers if peer.exists() for p in (peer, *sorted(peer.rglob("*")))]
+
+        for absent in (False, True):
+            if absent:
+                self.peers[0].rename(self.peers[0].with_suffix(".away"))
+            before = leaves()
+            for path, mode in ((self.tree / "artisan", 0o644), (self.tree, 0o700), (self.tree / "config", 0o700),
+                               (self.tree / "config/deploy.toml", 0o600)):
+                original = path.stat().st_mode & 0o777
+                with self.subTest(path=path, absent=absent):
+                    path.chmod(mode)
+                    with self.assertRaises(cli.RemoteError) as error:
+                        self.operate()
+                    self.assertEqual(error.exception.code, "release_conflict")
+                    self.assertEqual(self.actions()[-1], "release-plan")
+                    self.assertFalse(self.uploads)
+                    self.assertEqual(self.host.running, running)
+                    self.assertEqual(self.peers[0].exists(), not absent)
+                    self.assertEqual(before, leaves())
+                    path.chmod(original)

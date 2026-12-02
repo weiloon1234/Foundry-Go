@@ -7,7 +7,7 @@ import admission
 import artifacts
 import operations
 import release
-from contracts import (ReleaseDeclaration, atomic_json, canonical_digest,
+from contracts import (DeployError, ReleaseDeclaration, atomic_json, canonical_digest,
                        require)
 
 WARNING = "Release published, but historical archive fallback is unproved until verified review."
@@ -49,12 +49,25 @@ def _sync_evidence(record):
     admission._fsync_directory(record.parent.parent)
 
 
-def record(host, entry, manifest, *, best_effort=False):
+def record(host, entry, manifest, *, best_effort=False, reused_at=None):
     """Caller holds both locks and has verified publication and synced the release parent."""
     record_path = path(host, entry, manifest["version"])
     expected = document(entry, manifest["version"], canonical_digest(manifest))
+    verified = reused_at is None
     try:
-        if not _existing(host, record_path, expected):
+        if _existing(host, record_path, expected):
+            verified = True
+        else:
+            if reused_at is not None:
+                # Ordinary reuse has already passed its original declared-file checks.
+                try:
+                    release.verify_rollback_access(host, entry, reused_at, manifest)
+                    artifacts.verify_release_members(ReleaseDeclaration.parse(manifest["deployment"]), reused_at,
+                                                     exact=True, uid=artifacts.publication_uid(host))
+                except DeployError:
+                    print(WARNING, file=sys.stderr)
+                    return False
+                verified = True
             admission.protected_directory(host, record_path.parent, 0o700)
             atomic_json(record_path, expected, mode=0o600)
         _sync_evidence(record_path)
@@ -62,6 +75,7 @@ def record(host, entry, manifest, *, best_effort=False):
         if not best_effort:
             raise
         print(WARNING, file=sys.stderr)
+    return verified
 
 
 def expected_roots(host, entry, declaration):
@@ -84,6 +98,8 @@ def _prepared_manifest(host, entry, version, saved):
         if admission._mode(prepared) is None:
             continue
         value = admission.read_owned(host, prepared, lambda v: v)
+        if value.get("publication_verified", True) is not True:
+            continue
         manifest = value.get("manifest") or {}
         if (value.get("archive_sha256") != saved["archive_sha256"] and
                 (manifest.get("version"), manifest.get("instance_id")) != (version, store.instance_id)):

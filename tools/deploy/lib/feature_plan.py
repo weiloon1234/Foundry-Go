@@ -57,13 +57,13 @@ def retained_release(host, entry, target):
     recorded = release.target_declaration(host, entry, manifest, historical=manifest.get("schema") == 2)
     require(release.legacy_profile(recorded["profile"]) == release.legacy_profile(entry["profile"]),
             "release_identity", "Target profile belongs to different host infrastructure.")
-    proof = release_publication.validate_existing(host, entry, target, recorded["manifest_sha256"])
     if manifest.get("schema") == 1:
-        require(not proof, "release_conflict", "Historical publication evidence conflicts with the release schema.")
         release.verified_release(host, entry, manifest, reviewed=True)
         return manifest, release.runtime_declaration({"schema": 1, "topology": recorded["topology"],
                                                     "profile": recorded["profile"]}), path, {}, recorded["archive_sha256"]
+    proof = release_publication.validate_existing(host, entry, target, recorded["manifest_sha256"])
     release.verified_release(host, entry, manifest, reviewed=True, protected=True)
+    release.verify_rollback_access(host, entry, path, manifest)
     declaration = ReleaseDeclaration.parse(manifest["deployment"])
     roots = {}
     missing = False
@@ -128,6 +128,8 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                     public["action"] == "activate" and checksum == public["archive_sha256"]
                     and digest(Path(archive)) == checksum)
             require(same and not configuration, "operation_identity", "Use a fresh operation UUID for a changed review.")
+            if target is not None and saved["manifest"]["schema"] == 2:
+                release.verify_rollback_access(host, entry, release.release_path(host, entry, target), saved["manifest"])
             return public
         lifecycle.compact_history(host, entry, {operation_id})
         lifecycle.refuse_replayed_operation(host, entry, operation_id)
@@ -171,9 +173,12 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
         require(not application, "invalid_configuration", "Release review accepts only declared service secrets; use config for application changes.")
         requirements, private = runtime_config.review_intent_inputs(host, entry, topology, candidate_profile, changes)
         if publish:
-            target_path, roots = lifecycle.prepare_release(host, entry, request, manifest, declaration, topology, candidate_profile)
+            target_path, roots, verified = lifecycle.prepare_release(host, entry, request, manifest, declaration, topology, candidate_profile)
             admission.protected_directory(host, path.parent, 0o700)
-            atomic_json(prepared, {"archive_sha256": checksum, "manifest": manifest, "roots": roots}, mode=0o600)
+            preparation = {"archive_sha256": checksum, "manifest": manifest, "roots": roots}
+            if not verified:
+                preparation["publication_verified"] = False
+            atomic_json(prepared, preparation, mode=0o600)
         if private is None:
             require(not rollback, "rollback_secret_required", "Target requires a secret absent from current configuration; rotate configuration explicitly before rollback.")
             return {"ok": False, "operation_id": operation_id, "required_service_secrets": requirements}
@@ -314,6 +319,8 @@ def reviewed(host, registry, entry, request, *, pin=None):
         rollback_archive.identity(manifest == value["manifest"] and roots == launch["artifact_roots"])
     else:
         target = release.verified_release(host, entry, value["manifest"], reviewed=True)
+        if public["action"] == "rollback" and value["manifest"]["schema"] == 2:
+            release.verify_rollback_access(host, entry, target, value["manifest"])
     env = runtime_config.effective_environment_path(host, entry, inventory.resolution, candidate=True)
     release.app(host, entry, target, "config:check", env_file=env)
     if public["restoring"]:

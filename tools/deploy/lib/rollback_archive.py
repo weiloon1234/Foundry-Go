@@ -61,6 +61,8 @@ def binding_at(host, trail):
     path = admission.protected_path(host, trail / RECORD, "file")
     if admission._mode(path) is None:
         return None
+    mount = checked_mount_path(host, host.paths.state, path, "file")
+    _check_contents(trail, mount)
     return private_record(host, path, Binding.parse)
 
 
@@ -72,7 +74,6 @@ def guard(host, entry, operation, action, *, registry, target=None, expected_cur
     if admission._mode(retiring) is not None:
         for instance_id in registry["instances"]:
             store = admission.AdmissionStore(host, instance_id)
-            identity(admission._mode(store.retiring_rollbacks / operation) is None)
             identity(binding_at(host, store.retiring_trails / operation) is None)
     binding = binding_at(host, trail)
     if binding is not None:
@@ -139,6 +140,8 @@ def reserve(host, registry, entry, operation, target, expected_current, archive,
             "Review an explicit rollback target against the current release.")
     binding = guard(host, entry, operation, "rollback", registry=registry, target=target, expected_current=expected_current, checksum=checksum)
     staging_mount(host, entry, operation)
+    trail = operations.directory(host, operation)
+    trail_mount = checked_mount_path(host, host.paths.state, trail)
     if binding is None:
         check_fresh_claim(host, registry, operation)
     require_no_executor(host, entry, operation)
@@ -155,7 +158,8 @@ def reserve(host, registry, entry, operation, target, expected_current, archive,
             raise DeployError("invalid_rollback", "The target is retained. Review rollback without an upload.")
         binding = Binding(1, entry["profile"]["host"]["host_id"], entry["project_id"], entry["profile"]["instance_id"],
                           operation, "rollback", target, expected_current, checksum, saved["manifest_sha256"], str(uuid.uuid4()))
-        trail = admission.protected_directory(host, operations.directory(host, operation), 0o700)
+        _create_private_directory(host.paths.state, trail, trail_mount, parent_mode=0o755)
+        checked_mount_path(host, host.paths.state, trail / RECORD, "file")
         atomic_json(trail / RECORD, asdict(binding), mode=0o600)
     else:
         identity(binding.manifest_sha256 == saved["manifest_sha256"])
@@ -227,24 +231,33 @@ def staging_mount(host, entry, operation):
     return mount
 
 
-def _create_scratch(stage, root, mount):
-    def verified(fd):
+def _create_private_directory(anchor, path, mount, *, parent_mode=0o700):
+    """Create the exclusive final child relative to checked, no-follow parent fds."""
+    from contextlib import ExitStack
+    def verify(fd):
         info = os.fstat(fd)
         identity(info.st_uid == os.geteuid() and not info.st_mode & 0o022 and _descriptor_mount(fd) == mount)
 
-    with open_directory(stage.parent.parent) as instance:
-        verified(instance)
-        if admission._mode(stage.parent) is None:
-            os.mkdir(stage.parent.name, 0o700, dir_fd=instance)
-            os.fsync(instance)
-        with open_directory(stage.parent.name, dir_fd=instance) as parent:
-            verified(parent)
-            os.mkdir(stage.name, 0o700, dir_fd=parent)
+    with ExitStack() as stack:
+        parent = stack.enter_context(open_directory(anchor))
+        verify(parent)
+        parts = path.relative_to(anchor).parts
+        for index, name in enumerate(parts):
+            final = index == len(parts) - 1
+            if not final:
+                try:
+                    parent = stack.enter_context(open_directory(name, dir_fd=parent))
+                    verify(parent)
+                    continue
+                except FileNotFoundError:
+                    pass
+            os.mkdir(name, 0o700, dir_fd=parent)
+            child = stack.enter_context(open_directory(name, dir_fd=parent))
+            verify(child)
+            os.fchmod(child, 0o700 if final else parent_mode)
+            os.fsync(child)
             os.fsync(parent)
-            with open_directory(stage.name, dir_fd=parent) as directory:
-                verified(directory)
-                os.mkdir(root.name, 0o700, dir_fd=directory)
-                os.fsync(directory)
+            parent = child
 
 
 def scratch(host, entry, binding, *, trail=None, dispose=False):
@@ -268,7 +281,8 @@ def scratch(host, entry, binding, *, trail=None, dispose=False):
                 admission._fsync_directory(stage.parent)
             return
         identity(owned is None)
-        _create_scratch(stage, root, mount)
+        _create_private_directory(stage.parent.parent, stage, mount)
+        _create_private_directory(stage, root, mount)
         owned = {"scratch_id": binding.scratch_id, "stage": _inode(stage), "root": _inode(root)}
         atomic_json(receipt, owned, mode=0o600)
     identity(owned is not None and owned["scratch_id"] == binding.scratch_id and owned["stage"] == _inode(stage))
@@ -302,6 +316,7 @@ def lookup(host, registry, entry, project, operation, target, expected_current, 
     trail = operations.directory(host, operation)
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
     if upload:
+        checked_mount_path(host, host.paths.state, trail)
         staging_mount(host, entry, operation)
     feature_lifecycle.refuse_replayed_operation(host, entry, operation)
     if upload and binding is None:
@@ -347,6 +362,15 @@ def lookup(host, registry, entry, project, operation, target, expected_current, 
     if binding and not upload and admission._mode(trail / "prepared-release.json") is None:
         require(release.current_version(host, entry) == expected_current, "stale_current",
                 "Review rollback against the current release.")
+        live = admission.protected_path(host, release.release_path(host, entry, target), "directory")
+        if admission._mode(live) is not None:
+            import artifacts
+            from contracts import ReleaseDeclaration
+            manifest = admission.read_owned(host, live / "manifest.json", lambda v: v)
+            identity(canonical_digest(manifest) == binding.manifest_sha256 and manifest["version"] == target)
+            release.verify_rollback_access(host, entry, live, manifest)
+            artifacts.verify_release_members(ReleaseDeclaration.parse(manifest["deployment"]), live,
+                                             exact=True, uid=artifacts.publication_uid(host))
         raise DeployError("rollback_payload_absent", "Resume this rollback preparation with the same release archive.")
     return None
 
