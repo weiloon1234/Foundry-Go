@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.64.2 — 2026-12-03
 
 - Selected feature instances report boot and opener failures and closure freshness in root `ACTION=report` and `ACTION=status`. After a deploy commits, its response reports degraded health for a currently failed boot unit. Install the updated host tools with `ACTION=tools-plan` and `ACTION=tools-apply`.
 
