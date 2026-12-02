@@ -375,7 +375,10 @@ a trail in place until reboot.
 A cached review returns its saved plan before its own pass. Local operation retirement precedes the shared trail scan. Each bounded directory has up to 32 removal attempts under one 15-second deadline. It removes unreferenced private intents, saved launches and their effective environments.
 Use a fresh operation UUID for each new operation. If the manager reports that the live receipt is unavailable, `ACTION=status` shows the current state and recent attempts. Request inputs must be outside cleanup-managed history.
 Rollback review derives artifact paths and digests from the retained release declaration and verifies the
-published trees. Status and root reports show both intent directories and runtime resolution use.
+published trees. On typed absence the workstation sends a publication-only `restore` using a fresh UUID.
+Restore uses ordinary review staging and only publishes missing objects. It preserves the historical
+index and artifact pins. The workstation then repeats the retained review and confirms with the
+original rollback UUID, target and expected current. Status and root reports show both intent directories and runtime resolution use.
 See [Start receipts and their cleanup](../../docs/guides/host-capabilities-troubleshooting.md#start-receipts-and-their-cleanup).
 All feature tool bundles are retained.
 

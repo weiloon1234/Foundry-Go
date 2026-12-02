@@ -1,5 +1,8 @@
 """Generation negotiation and the normal host dispatch order for rollback."""
+import errno
 import os
+from pathlib import Path
+from contextlib import contextmanager
 import unittest
 from unittest.mock import Mock, patch
 import uuid
@@ -65,17 +68,67 @@ class FeatureRoutingTests(wiring.FeatureWiringFixture):
         self.assertTrue(feature_maintenance.record(self.host, self.entry)["holds"])
         self.assertTrue(self.request("release-plan", **args)["restoring"])
 
-    def test_conflicting_claim_precedes_implicit_maintenance(self):
+    def test_restore_rejects_private_input_and_cached_plan_before_maintenance(self):
         self.pair()
+        args = dict(**self.arguments(), archive=str(self.upload), archive_sha256=c.digest(self.upload))
+        plan = self.request("release-plan", **self.arguments())
         self.tree.rename(self.tree.with_suffix(".away"))
-        self.request("release-plan", **self.arguments(), archive=str(self.upload), archive_sha256=c.digest(self.upload))
-        self.host.maintenance_down = True
-        with patch.object(feature_maintenance, "live", side_effect=AssertionError("maintenance before guard")):
-            for action, extra in (("restart", {}), ("stop", {}),
-                                  ("release-plan", {"archive": str(self.archive), "archive_sha256": c.digest(self.archive)})):
-                with self.subTest(action=action), self.assertRaises(c.DeployError) as caught:
-                    self.request(action, operation_id=self.operation, **extra)
-                self.assertEqual("operation_identity", caught.exception.code)
+        with patch.object(feature_maintenance, "reconcile", side_effect=AssertionError("ran reconciliation")):
+            with self.assertRaises(c.DeployError) as private:
+                self.request("restore", **args, secrets={})
+            self.assertEqual(private.exception.code, "invalid_request")
+            with self.assertRaises(c.DeployError) as conflict:
+                self.request("restore", **args)
+            self.assertEqual(conflict.exception.code, "operation_identity")
+            self.assertEqual(self.request("restore", **{**args, "operation_id": str(uuid.uuid4())}), {"ok": True})
+        self.assertEqual(c.read_json(operations.directory(self.host, self.operation) / "release-plan.json")["public"], plan)
+
+    def test_ordinary_optional_record_io_errors_follow_main(self):
+        self.pair()
+        @contextmanager
+        def io_error(path):
+            # Exercise the filesystem underneath both main's Path.exists and
+            # the removed lstat guard, at the same optional record.
+            def at_target(original):
+                def inspect(name, *args, **kwargs):
+                    if isinstance(name, (str, Path)) and Path(name) == path:
+                        raise OSError(errno.EIO, "optional record unavailable")
+                    return original(name, *args, **kwargs)
+                return inspect
+            with patch.object(os, "stat", at_target(os.stat)), patch.object(os, "lstat", at_target(os.lstat)):
+                yield
+
+        def review(operation):
+            return self.request("release-plan", operation_id=operation, archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        restart = str(uuid.uuid4())
+        receipt = self.request("restart", operation_id=restart)
+        from admission import AdmissionStore
+        hold = AdmissionStore(self.host, self.profile["instance_id"]).durable / "configuration-hold.json"
+        cases = [(hold, lambda: self.request("status")), (hold, lambda: self.request("stop")),
+                 (hold, lambda: review(str(uuid.uuid4()))),
+                 (operations.directory(self.host, restart) / "complete.json",
+                  lambda: self.request("restart", operation_id=restart))]
+        for name in ("release-plan.json", "request.json", "result.json"):
+            operation = str(uuid.uuid4())
+            cases.append((operations.directory(self.host, operation) / name, lambda op=operation: review(op)))
+        for path, command in cases:
+            with self.subTest(path=path), io_error(path):
+                # Path.exists propagates EIO on older Python and returns False
+                # on newer Python. Main uses that runtime's optional-path rule.
+                try:
+                    path.exists()
+                except OSError:
+                    with self.assertRaises(OSError) as refused:
+                        command()
+                    self.assertEqual(refused.exception.errno, errno.EIO)
+                else:
+                    result = command()
+                    if "ok" in result:
+                        self.assertTrue(result["ok"])
+                    else:
+                        self.assertEqual(result["state"]["instance_id"], self.profile["instance_id"])
+                    if path.name == "complete.json":
+                        self.assertEqual(result, receipt)
 
     def test_gen20_client_gen21_host(self):
         self.pair()
@@ -87,7 +140,7 @@ class FeatureRoutingTests(wiring.FeatureWiringFixture):
         self.assertEqual(self.request("release-plan", **args, client=client), plan)
         with patch.object(operations, "launch", side_effect=AssertionError("launched")):
             with self.assertRaises(c.DeployError) as refused:
-                self.request("release-plan", **args, client=client, archive=str(self.upload), archive_sha256=c.digest(self.upload))
+                self.request("restore", **args, client=client, archive=str(self.upload), archive_sha256=c.digest(self.upload))
             self.assertEqual(refused.exception.code, "client_too_old")
             self.tree.rename(self.tree.with_suffix(".away"))
             with self.assertRaises(c.DeployError) as absent:
@@ -123,7 +176,7 @@ class StandardRoutingTests(unittest.TestCase):
         args = {**self.args, "target": "20261110T000000Z-abcdef12", "expected_current": "20261111T000000Z-abcdef12",
                 "operation_id": str(uuid.uuid4()), "archive": str(self.fixture.root / "archive"), "archive_sha256": "a" * 64}
         with patch.object(release, "legacy_rollback_plan", side_effect=AssertionError), patch.object(release, "rollback", side_effect=AssertionError):
-            for action in ("release-plan", "rollback"):
+            for action in ("release-plan", "rollback", "restore"):
                 with self.subTest(action=action), self.assertRaises(c.DeployError) as caught:
                     wiring.manager.execute(self.host, action, args)
                 self.assertEqual(caught.exception.code, "invalid_request")

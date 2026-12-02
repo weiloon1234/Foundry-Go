@@ -564,7 +564,7 @@ def prepare_payload(artifact: Artifact, payload: ArtifactPayload, source: Path,
 
 
 def verify_release_tree(declaration: ReleaseDeclaration, root: Path, budget: ExpansionBudget,
-                        *, artifact_staging: Path, outer_charged=False) -> tuple[PreparedArtifact, ...]:
+                        *, artifact_staging: Path, outer_charged=False, exact=False) -> tuple[PreparedArtifact, ...]:
     """M3 calls after strict outer extraction, before publication/start.
 
     If its extractor already charged every outer header, pass outer_charged=True.
@@ -572,7 +572,7 @@ def verify_release_tree(declaration: ReleaseDeclaration, root: Path, budget: Exp
     The outer extractor must also call budget.retain_archive(upload.stat().st_size).
     artifact_staging must be a new directory on the publication filesystem.
     """
-    verify_release_members(declaration, root, None if outer_charged else budget)
+    verify_release_members(declaration, root, None if outer_charged else budget, exact=exact)
     topology = parse_topology(declaration.topology_json)
     artifact_staging = check_path(artifact_staging, "directory")
     require(not artifact_staging.exists(), "artifact_conflict", "Artifact staging root already exists.")
@@ -611,13 +611,18 @@ def verify_release_members(declaration, root, budget=None, *, exact=False, uid=N
         require(member.kind == release_member_kind(name, declared),
                 "artifact_inventory", "Release inventory member has an undeclared kind.")
     actual = set()
-    for path in tree_members(root):
+    for path in (tree_members(root) if exact else sorted(root.rglob("*"))):
         check_path(path)
         name = path.relative_to(root).as_posix()
         _safe_path(name)
-        info = path.lstat()
-        directory = stat.S_ISDIR(info.st_mode)
-        require(directory or stat.S_ISREG(info.st_mode), "artifact_inventory", "Nonregular release member.")
+        if exact:
+            info = path.lstat()
+            directory, regular = stat.S_ISDIR(info.st_mode), stat.S_ISREG(info.st_mode)
+        else:
+            regular, directory = path.is_file(), path.is_dir()
+        require(regular or directory, "artifact_inventory", "Nonregular release member.")
+        if not exact:
+            info = path.stat()
         require(not info.st_mode & 0o6000, "artifact_inventory", "Privileged release member.")
         if uid is not None:
             require(info.st_uid == uid and not info.st_mode & 0o022, "release_conflict",
@@ -685,18 +690,19 @@ def validate_abi(artifact: Artifact, observed_service_abi: str | None):
                 "artifact_abi", "Bundle compatibility with the selected service ABI is unproven.")
 
 
-def verify_tree(path: Path, members: tuple[PayloadMember, ...], *, uid=0, root_mode=0o555):
+def verify_tree(path: Path, members: tuple[PayloadMember, ...], *, uid=0, exact=False):
     path = check_path(path, "directory")
     expected, actual = {m.path: m for m in members}, set()
     from itertools import chain
-    for child in chain((path,), tree_members(path)):
+    for child in chain((path,), tree_members(path) if exact else sorted(path.rglob("*"))):
         check_path(child)
-        info = child.lstat()
-        directory = stat.S_ISDIR(info.st_mode)
-        require(info.st_uid == uid and (stat.S_ISREG(info.st_mode) or directory),
+        info = child.lstat() if exact else child.stat()
+        directory = stat.S_ISDIR(info.st_mode) if exact else child.is_dir()
+        regular = stat.S_ISREG(info.st_mode) if exact else child.is_file()
+        require(info.st_uid == uid and not info.st_mode & 0o222 and (regular or directory),
                 "artifact_ownership", "Immutable artifact tree has unsafe ownership or modes.")
         if directory:
-            require(stat.S_IMODE(info.st_mode) == (root_mode if child == path else 0o555),
+            require(stat.S_IMODE(info.st_mode) == 0o555,
                     "artifact_ownership", "Immutable artifact directory has unsafe modes.")
         if directory and child != path:
             require(any(name.startswith(child.relative_to(path).as_posix() + "/") for name in expected),
@@ -721,20 +727,22 @@ def published_path(host, instance, reference):
     return host.paths.opt(instance) / "artifacts" / reference.relative_path()
 
 
-def publication_ancestors(host, base, target, *, create):
+def publication_ancestors(host, base, target, *, create, historical=False):
     for parent in reversed([target.parent, *target.parent.parents]):
         if parent == base or base in parent.parents:
             host.check_control_directory(parent)
-            try:
-                mode = parent.lstat().st_mode
-            except FileNotFoundError:
+            if historical:
+                from admission import _mode
+                present = _mode(parent) is not None
+            else:
+                present = parent.exists()
+            if not present:
                 if not create:
                     continue
                 parent.mkdir(mode=0o755)
                 parent.chmod(0o755)
                 _sync(parent.parent)
-                mode = parent.lstat().st_mode
-            require(stat.S_IMODE(mode) == 0o755,
+            require(stat.S_IMODE(parent.stat().st_mode) == 0o755,
                     "artifact_ownership", "Artifact publication ancestry must be service-readable and root-writable only.")
 
 

@@ -346,7 +346,7 @@ class UpgradeTests(unittest.TestCase):
                     path.write_bytes(content)
 
     def test_generation_21_requires_each_archive_module_before_selection(self):
-        for name in ("lib/release_publication.py", "lib/rollback_archive.py", "lib/rollback_import.py", "lib/payload_inventory.py"):
+        for name in ("lib/release_publication.py", "lib/rollback_import.py", "lib/payload_inventory.py"):
             with self.subTest(name=name):
                 path = self.source / name
                 contents = path.read_bytes()

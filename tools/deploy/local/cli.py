@@ -196,11 +196,7 @@ def operation_id(profile, action, arguments):
     path = ROOT / ".deploy" / "operations" / (operation + ".json")
     intent = {"instance_id": profile["instance_id"], "host_id": profile["host"]["host_id"],
               "action": action, **arguments}
-    try:
-        previous = read_json(path)
-    except FileNotFoundError:
-        previous = intent
-    if previous != intent:
+    if path.exists() and read_json(path) != intent:
         raise LocalError("OPERATION already identifies a different public request")
     atomic_json(path, intent, mode=0o600)
     say("Operation: " + operation + " (OPERATION=" + operation + " resumes this request)")
@@ -1160,8 +1156,12 @@ def release_directory(project, profile):
 def exact_archive(project, profile, version, *, historical=False):
     archive = check_path(release_directory(project, profile) / version / "app.tar.gz", "file")
     sidecar = check_path(archive.parent / "manifest.json", "file")
-    if historical and (not archive.is_file() or not sidecar.is_file()):
-        raise LocalError(f"Rollback needs the archived app.tar.gz and manifest.json for {version} in {archive.parent}.")
+    if historical:
+        try:
+            archive.stat()
+            sidecar.stat()
+        except FileNotFoundError:
+            raise LocalError(f"Rollback needs the archived app.tar.gz and manifest.json for {version} in {archive.parent}.") from None
     manifest = read_json(sidecar)
     entry = {**identity(project, profile), "profile": profile}
     validate_manifest(manifest, entry, reviewed=historical)
@@ -1300,7 +1300,19 @@ def rollback_review(ssh, request):
             raise
     archive, checksum = exact_archive(request["project"], request["profile"], request["target"], historical=True)
     with ssh.rollback_upload(archive) as destination:
-        return ssh.request("release-plan", {**request, "archive": destination, "archive_sha256": checksum})
+        restore = {**request, "operation_id": str(uuid.uuid4()), "archive": destination, "archive_sha256": checksum}
+        result = ssh.request("restore", restore)
+        if result.get("ok") is not True:
+            raise LocalError("protocol_error: Host did not confirm payload restoration.")
+    try:
+        return ssh.request("release-plan", request)
+    except RemoteError as error:
+        if error.code != "profile_drift":
+            raise
+    # A competing deploy may also change placement. Present the current profile
+    # to ordinary review and confirmation, keeping the original UUID, V and C.
+    request["profile"] = rollback_observation(ssh, request)["profile"]
+    return ssh.request("release-plan", request)
 
 
 def rollback(ssh, request, pin):
@@ -1319,10 +1331,8 @@ def rollback(ssh, request, pin):
     saved = {}
     if pin:
         path = ROOT / ".deploy" / "operations" / (pin["operation_id"] + ".json")
-        try:
+        if path.exists():
             saved = read_json(path)
-        except FileNotFoundError:
-            pass
     target = os.environ.get("TARGET") or saved.get("target")
     if not target:
         say("Observed previous release: " + str(observed["previous"]))
@@ -1338,7 +1348,7 @@ def rollback(ssh, request, pin):
     if observed["is_feature"]:
         plan = rollback_review(ssh, selection)
         if (plan.get("operation_id") != operation or plan.get("release") != target or plan.get("expected_current") != expected
-                or not (plan.get("action") == "rollback" or plan.get("replay") is True) or not plan.get("plan_token")):
+                or plan.get("action") != "rollback" or not plan.get("plan_token")):
             raise LocalError("protocol_error: Host review does not match the requested feature rollback.")
         display(plan)
         selection["plan_token"] = plan["plan_token"]

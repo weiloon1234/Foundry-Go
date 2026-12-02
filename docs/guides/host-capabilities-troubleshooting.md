@@ -180,9 +180,10 @@ If the ID is reused for an identical request, a delayed caller can receive the l
 When the live receipt is no longer available, use `ACTION=status` to see the current state and recent attempts.
 An unexecuted review can age out. A new review using its UUID gets a fresh candidate and confirmation token.
 For an interrupted archive rollback, repeat `ACTION=rollback OPERATION=<uuid>`.
-If preparation asks for bytes again, supply the identical archive at the recorded
-version's local release directory. If the result is already durable, replay needs
-only the intact request and result. Check status after any workstation refresh
+If payloads are still missing, the workstation starts a fresh restore using the
+archive and sidecar for the recorded version. A repack with the same manifest and
+members qualifies. A completed restore leaves its release available for review.
+A completed rollback replays from its saved review, request and result. Check status after any workstation refresh
 failure. If cleanup leaves an interrupted upload, reconcile the exact reserved path
 in the warning as the login account’s sole writer, since a concurrent replacement
 can race the final removal. [Rollback recovery and refusals](deployment-releases.md#reviewing-and-retrying-a-rollback).
@@ -226,9 +227,8 @@ Rollback requests a coherent `sync` observation of `is_feature`, `current` and
 when a release is missing. `down`, `up`, `restart`, `stop` and `reconcile` can
 display the inventory in their preliminary status.
 
-Generation 21 retires zero published releases or artifact leaves. A retry can
-clear positively owned unpublished scratch from the same preparation. Existing
-review compaction and staging cleanup continue. Release and artifact retirement,
+Generation 21 retires zero published releases or artifact leaves. A fresh restore reuses verified sealed peers. Ordinary review compaction
+removes eligible restore trails and their staging. Release and artifact retirement,
 detached namespaces, evidence written before the first leaf for future deletion,
 cutover markers, restrictions on continuation input locations, probe lifetime
 pins, process and mount scans for collection, and collector planning locks belong

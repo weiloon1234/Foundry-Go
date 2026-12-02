@@ -1,8 +1,11 @@
 """Re-import before the ordinary reviewed rollback, across actual publisher crash boundaries."""
 import json
 import os
+import pwd
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import uuid
 from unittest.mock import patch
 
@@ -16,12 +19,43 @@ import feature_lifecycle as lifecycle
 import feature_plan
 import operations
 import release
-import rollback_import
 import runtime_config
 from topology import parse_topology
 
 
-class RollbackImportTests(wiring.FeatureWiringFixture):
+class RestoreFixture(wiring.FeatureWiringFixture):
+    def setUp(self):
+        super().setUp()
+        # The real manager runs as root. Some unprivileged filesystems require
+        # directory write access to change ".." during a cross-parent rename.
+        if sys.platform == "darwin" and os.geteuid() != 0:
+            manager = pwd.getpwuid(os.geteuid()).pw_name
+            prepare = artifacts.prepare_payload
+            def prepare_as_manager(*args, **kwargs):
+                item = prepare(*args, **kwargs)
+                # Give only the fixture manager the right to move a sealed tree.
+                # Its Unix mode remains 0555 through fsync and the real rename.
+                subprocess.run(["chmod", "+a", f"user:{manager} allow add_subdirectory", item.tree], check=True)
+                return item
+            self.enterContext(patch.object(artifacts, "prepare_payload", prepare_as_manager))
+            return
+        rename = os.rename
+        def manager_rename(source, destination, *args, **kwargs):
+            try:
+                return rename(source, destination, *args, **kwargs)
+            except PermissionError:
+                if not (isinstance(source, Path) and source.parent.name == "artifacts"
+                        and source.is_relative_to(self.host.paths.root) and source.stat().st_mode & 0o777 == 0o555):
+                    raise
+                sibling = destination.with_name(".fixture-" + str(uuid.uuid4()))
+                source.chmod(0o755)
+                rename(source, sibling)
+                sibling.chmod(0o555)
+                rename(sibling, destination)
+        self.enterContext(patch.object(os, "rename", manager_rename))
+
+
+class RollbackImportTests(RestoreFixture):
     def bootstrap(self, private=None):
         plan = self.request("bootstrap-plan", topology=self.topology.projection())
         self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"],
@@ -54,10 +88,14 @@ class RollbackImportTests(wiring.FeatureWiringFixture):
         self.current = self.version
         self.operation = str(uuid.uuid4())
 
+    def restore(self, operation=None):
+        return self.request("restore", operation_id=operation or str(uuid.uuid4()), target=self.target,
+                            expected_current=self.current, archive=str(self.upload), archive_sha256=c.digest(self.upload))
+
     def plan(self, *, upload=True):
-        return feature_plan.plan(self.host, self.project, self.profile, self.upload if upload else None,
-            c.digest(self.upload) if upload else None, self.operation, target=self.target,
-            expected_current=self.current, historical_review=True)
+        if upload:
+            self.restore()
+        return self.request("release-plan", operation_id=self.operation, target=self.target, expected_current=self.current)
 
     def confirm_plan(self, plan):
         return self.request("rollback", target=self.target, expected_current=self.current,
@@ -117,42 +155,91 @@ class RollbackImportTests(wiring.FeatureWiringFixture):
         self.assertFalse(self.peers[0].exists())
         self.assertEqual(extra.read_bytes(), b"unexplained")
 
-    def test_matching_import_resumes_each_publication_boundary(self):
+    def test_restore_interrupted_before_and_after_final_leaf_publication(self):
         self.pair(two=True)
         self.hide(self.tree)
-        for path in self.peers:
-            self.hide(path)
-        rename = os.rename
-        for target in (*self.peers, self.tree):
+        for peer in self.peers:
+            self.hide(peer)
+        first, last = self.peers
+        rename, fsync = os.rename, os.fsync
+        synced = set()
+        def record_sync(fd):
+            fsync(fd)
+            info = os.fstat(fd)
+            synced.add((info.st_dev, info.st_ino, info.st_mode))
+        for after in (False, True):
+            inode = first.stat().st_ino if after else None
             def interrupt(source, destination):
-                rename(source, destination)
-                if destination == target:
+                if destination == last:
+                    self.assertEqual(source.stat().st_mode & 0o777, 0o555)
+                    for member in (source, *source.rglob("*")):
+                        info = member.stat()
+                        self.assertIn((info.st_dev, info.st_ino, info.st_mode), synced)
+                    if after:
+                        rename(source, destination)
                     raise KeyboardInterrupt
-            with self.subTest(target=target.name), patch.object(os, "rename", side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
-                self.plan()
-            self.assertTrue(target.is_dir())
-            if target in self.peers:
-                self.assertEqual(target.stat().st_mode & 0o777, 0o755)
-                saved = target.with_suffix(".interrupted")
-                target.rename(saved)
-                shutil.copytree(saved, target)
-                with self.assertRaises(c.DeployError) as replaced:
-                    self.plan()
-                self.assertEqual(replaced.exception.code, "artifact_ownership")
-                self.assertEqual(target.stat().st_mode & 0o777, 0o755)
-                target.rename(target.with_suffix(".replacement"))
-                saved.rename(target)
-        write = rollback_import.atomic_json
-        def before_prepared(path, value, **kwargs):
-            if path.name == "prepared-release.json":
+                rename(source, destination)
+            synced.clear()
+            with patch.object(os, "fsync", side_effect=record_sync), patch.object(os, "rename", side_effect=interrupt), \
+                    self.assertRaises(KeyboardInterrupt):
+                self.restore()
+            self.assertEqual(first.stat().st_mode & 0o777, 0o555)
+            self.assertEqual(last.exists(), after)
+            self.assertFalse(self.tree.exists())
+            if after:
+                self.assertEqual(first.stat().st_ino, inode)
+                self.assertEqual(last.stat().st_mode & 0o777, 0o555)
+            else:
+                repack = bytearray(self.upload.read_bytes())
+                repack[4] ^= 1  # New transport digest, same authenticated tar members.
+                self.upload.write_bytes(repack)
+        original = [p.stat().st_ino for p in self.peers]
+        self.assertEqual(self.restore(), {"ok": True})
+        self.assertEqual(original, [p.stat().st_ino for p in self.peers])
+        self.assertTrue(self.tree.is_dir())
+
+    def test_restore_without_rollback_creates_only_publication_and_ordinary_review_residue(self):
+        self.pair()
+        self.hide(self.tree)
+        state = self.host.load_state(self.entry)
+        before = self.host.read_registry(), dict(self.host.running)
+        first = len(self.host.commands)
+        with patch.object(lifecycle, "save_launch", side_effect=AssertionError("reserved endpoints")), \
+                patch.object(lifecycle, "resolve", side_effect=AssertionError("allocated launch")), \
+                patch.object(runtime_config, "stage_review_intents", side_effect=AssertionError("staged secrets")):
+            self.assertEqual(self.restore(self.operation), {"ok": True})
+        self.assertEqual(self.host.load_state(self.entry), state)
+        self.assertEqual((self.host.read_registry(), self.host.running), before)
+        self.assertFalse(any("migrate:status" in cmd or "config:check" in cmd for cmd in self.host.commands[first:]))
+        self.assertTrue(self.tree.is_dir())
+        self.assertEqual(release.current_version(self.host, self.entry), self.current)
+        self.assertEqual(list(operations.directory(self.host, self.operation).iterdir()), [])
+        store = admission.AdmissionStore(self.host, self.profile["instance_id"])
+        self.assertIn(self.operation, store.history(self.entry).review_trails)
+
+    def test_restore_reobserves_an_already_restored_release_before_using_upload(self):
+        self.pair()
+        self.hide(self.tree)
+        self.assertTrue(self.restore()["ok"])
+        with patch.object(release, "historical_upload", side_effect=AssertionError("unnecessary transfer")):
+            self.assertEqual(self.restore(self.operation), {"ok": True})
+        self.assertFalse(operations.directory(self.host, self.operation).exists())
+        self.assertEqual(release.current_version(self.host, self.entry), self.current)
+
+    def test_interrupted_extraction_has_an_attributable_review_and_no_premature_proof(self):
+        self.pair()
+        self.hide(self.tree)
+        unpack = release.unpack_archive
+        def interrupt(host, archive, destination, *args, **kwargs):
+            if destination is not None:
+                store = admission.AdmissionStore(host, self.profile["instance_id"])
+                self.assertIn(self.operation, store.history(self.entry).review_trails)
                 raise KeyboardInterrupt
-            return write(path, value, **kwargs)
-        with patch.object(rollback_import, "atomic_json", side_effect=before_prepared), self.assertRaises(KeyboardInterrupt):
-            self.plan()
-        plan = self.plan()
-        self.upload.unlink()
-        self.assertEqual(self.plan(upload=False), plan)
-        self.assertTrue(self.confirm_plan(plan)["ok"])
+            return unpack(host, archive, destination, *args, **kwargs)
+        with patch.object(release, "unpack_archive", side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
+            self.restore(self.operation)
+        self.assertFalse((operations.directory(self.host, self.operation) / "prepared-release.json").exists())
+        self.assertTrue(self.restore()["ok"])
 
     def test_import_only_package_and_abi_checks(self):
         self.pair(bundles=True)
@@ -228,6 +315,11 @@ class RollbackImportTests(wiring.FeatureWiringFixture):
         with self.host.lock("host"):
             recovery.FeatureRecoveryTests.prepare(self, registry, entry)
             lifecycle.activate_recovery(self.host, registry, entry, self.journal)
+            registry = self.host.read_registry()
+            entry = registry["instances"][self.profile["instance_id"]]
+            entry["provisioning"]["state"] = "ready"
+            self.host.write_registry(registry)
+        self.profile = entry["profile"]
         self.entry = entry
         self.target = self.version
         self.upload = self.archive.with_suffix(".repack")
@@ -236,6 +328,8 @@ class RollbackImportTests(wiring.FeatureWiringFixture):
         self.upload.write_bytes(data)
         index = release.declaration_index(self.host, entry, {"version": self.target})
         original = index.read_bytes()
+        pins = admission.AdmissionStore(self.host, self.profile["instance_id"]).durable / "artifact-history.json"
+        pinned = pins.read_bytes()
         self.current = self.target
         self.operation = str(uuid.uuid4())
         manifest = c.read_json(release.release_path(self.host, entry, self.target) / "manifest.json")
@@ -245,6 +339,7 @@ class RollbackImportTests(wiring.FeatureWiringFixture):
         launch = c.read_json(operations.directory(self.host, self.operation) / "release-plan.json")["launch"]
         self.assertEqual(launch["profile"], self.journal["intent"]["effective_profile"])
         self.assertEqual(index.read_bytes(), original)
+        self.assertEqual(pins.read_bytes(), pinned)
         self.assertEqual(plan["archive_sha256"], self.journal["intent"]["archive_sha256"])
         self.assertNotEqual(plan["archive_sha256"], c.digest(self.upload))
 

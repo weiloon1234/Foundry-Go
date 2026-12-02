@@ -49,9 +49,6 @@ def command(action, operation, bundle):
 
 def prepare(host, registry, entry, request, *, before_request_write=None):
     import upgrades
-    import rollback_archive
-    rollback_archive.guard(host, entry, request["operation_id"], request["action"], registry=registry, target=request.get("target"),
-                           expected_current=request.get("expected_current"), checksum=request.get("archive_sha256"))
     bundle = host.paths.p(registry["tools"]["active_path"])
     upgrades._installed(host, registry["tools"])
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
@@ -123,12 +120,6 @@ def completion(host, entry, pin):
 
 
 def clean_staging(host, entry, operation):
-    import rollback_archive
-    trail = directory(host, operation)
-    binding = rollback_archive.binding_at(host, trail)
-    if binding is not None:
-        rollback_archive.scratch(host, entry, binding, trail=trail, dispose=True)
-        return
     admission.remove_tree(admission.protected_path(host, staging(host, entry, operation), "directory"))
 
 
@@ -332,9 +323,6 @@ def run(action, pin):
     root = directory(host, pin["operation_id"])
     request = admission.read_owned(host, root / "request.json", lambda v: v)
     require(canonical_digest(request) == pin["request_sha256"], "operation_owner", "Pinned request has changed.")
-    if request["action"] == "rollback":
-        from rollback_archive import binding_at
-        binding_at(host, root)
     with host.command_journal(root / (action + "-commands.json")):
         if action == "operation-cleanup":
             return cleanup(host, request, pin)

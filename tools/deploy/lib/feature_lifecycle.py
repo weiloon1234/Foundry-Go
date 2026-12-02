@@ -854,13 +854,11 @@ def configuration_request(host, project, profile, changes, *, outer_operation_id
     with host.lock("host"), host.lock(profile["instance_id"]):
         registry, entry = host.require_identity(project, profile)
         runtime_config.validate_configuration_inputs(host, entry, changes)
-        import rollback_archive
-        operation = str(uuid.uuid4())
-        rollback_archive.guard(host, entry, operation, "config-set", registry=registry)
         compact_history(host, entry, (contract_uuid(outer_operation_id),) if outer_operation_id else ())
         release.require_idle(host.load_state(entry))
         store, _, inventory, _ = load(host, entry)
         store.require_cleanup_clear()
+        operation = str(uuid.uuid4())
         with ExitStack() as staging:
             identifier = runtime_config.stage_configuration_revision(host, entry, changes, inventory.topology,
                                                                      inventory.profile, staging)
@@ -962,7 +960,7 @@ def prepare_release(host, entry, request, manifest, declaration, topology, profi
                                     observed_service_abi=abi, uid=os.geteuid())
         roots[prepared_artifact.payload.artifact] = (absolute(host, tree), prepared_artifact.payload.sha256)
     release_path = release.release_path(host, entry, manifest["version"])
-    reused = admission._mode(release_path) is not None
+    reused = release_path.exists()
     if reused:
         release.verified_release(host, entry, manifest, reviewed=True)
     else:
@@ -1085,11 +1083,11 @@ def refuse_replayed_operation(host, entry, operation_id):
     import release
     trail = operations.directory(host, operation_id)
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
-    require(admission._mode(store.retiring_trails / operation_id) is None, "operation_identity", "This operation is retiring; use a new operation UUID.")
-    if admission._mode(trail) is not None:
+    require(not (store.retiring_trails / operation_id).exists(), "operation_identity", "This operation is retiring; use a new operation UUID.")
+    if trail.exists():
         require(store.trail_instance(entry, operation_id, trail) in (None, store.instance_id),
                 "operation_identity", "This operation UUID belongs to another instance; use a new operation UUID.")
-    if admission._mode(trail / "result.json") is not None or (admission._mode(trail / "request.json") is None
+    if (trail / "result.json").exists() or (not (trail / "request.json").exists()
             and release.operation_record_exists(host, entry, operation_id)):
         request = trail / "request.json"
         result = trail / "result.json"
@@ -1102,35 +1100,28 @@ def refuse_replayed_operation(host, entry, operation_id):
                      and isinstance(receipt["error"].get("code"), str) and isinstance(receipt["error"].get("detail"), str))),
                 "operation_identity", "Completed operation receipt is incomplete; use a new operation UUID.")
         owner_path = trail / "owner.json"
-        if admission._mode(owner_path) is not None:
+        if owner_path.exists():
             owner = admission.read_owned(host, owner_path, lambda v: v)
             require(owner.get("request_sha256") == canonical_digest(saved), "operation_identity",
                     "Completed operation request differs from its owner; use a new operation UUID.")
         complete_path = trail / "complete.json"
-        if admission._mode(complete_path) is not None:
+        if complete_path.exists():
             complete = admission.read_owned(host, complete_path, lambda v: v)
             require(complete.get("result_sha256") == canonical_digest(receipt), "operation_identity",
                     "Completed operation result differs from its receipt; use a new operation UUID.")
 
 
 
-def request_operation(host, action, project, profile, *, operation_id=None, outer_operation_id=None, claim_action=None, **arguments):
+def request_operation(host, action, project, profile, *, operation_id=None, outer_operation_id=None, **arguments):
     from host import validate_history_inputs
     check_operation(action)
     operation_id = contract_uuid(operation_id or str(uuid.uuid4()))
     with host.lock("host"):
         registry, entry = host.require_identity(project, profile)
-        if action == "rollback":
-            require(is_feature(entry), "capability_unavailable", "The instance classification changed; review rollback again.")
         validate_history_inputs(host, entry["name"], archive=arguments.get("archive"))
-        import rollback_archive
-        rollback_archive.guard(host, entry, operation_id, action, registry=registry, target=arguments.get("target"),
-                               expected_current=arguments.get("expected_current"), checksum=arguments.get("archive_sha256"))
         pins = {operation_id}
         if outer_operation_id:
             pins.add(contract_uuid(outer_operation_id))
-            if claim_action:
-                rollback_archive.guard(host, entry, outer_operation_id, claim_action, registry=registry)
         compact_history(host, entry, pins)
         request, owner, receipt = _prepare_request(host, registry, entry, action, project, profile, operation_id, **arguments)
     return operations.launch(host, request, owner) if owner else receipt

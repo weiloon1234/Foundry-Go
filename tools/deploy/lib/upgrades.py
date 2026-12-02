@@ -39,7 +39,7 @@ REHEARSAL_FILES = frozenset({
 })
 
 # Required inventory for supported tool bundles.
-ARCHIVE_FILES = frozenset({"lib/release_publication.py", "lib/rollback_archive.py", "lib/rollback_import.py", "lib/payload_inventory.py"})
+ARCHIVE_FILES = frozenset({"lib/release_publication.py", "lib/rollback_import.py", "lib/payload_inventory.py"})
 REQUIRED_FILES = frozenset({
     'lib/admission.py',
     'lib/artifacts.py',
@@ -455,7 +455,7 @@ def _check_feature_request(registry, request, action):
     topology = request.get("topology")
     requested = (isinstance(profile, dict) and profile.get("schema") == FEATURE_PROFILE_SCHEMA
                  or isinstance(topology, dict) and topology.get("schema") == TOPOLOGY_SCHEMA)
-    supported = {"reconcile", "inspect", "backup-configure", "backup-run", "restore-drill", "recover-plan", "recover-apply", "down", "up", "rollback", "release-plan", "config-set", "bootstrap-plan", "bootstrap-apply", "activate", "restart", "stop", "status", "logs", "migrate-status", "sync", "config-keys", "report"}
+    supported = {"restore", "reconcile", "inspect", "backup-configure", "backup-run", "restore-drill", "recover-plan", "recover-apply", "down", "up", "rollback", "release-plan", "config-set", "bootstrap-plan", "bootstrap-apply", "activate", "restart", "stop", "status", "logs", "migrate-status", "sync", "config-keys", "report"}
     if requested and action in (supported - READ_ACTIONS) | {"recover-plan"}:
         if isinstance(topology, dict) and topology.get("schema") == TOPOLOGY_SCHEMA:
             from topology import parse_topology

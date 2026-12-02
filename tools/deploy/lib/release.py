@@ -179,7 +179,8 @@ def indexed_declaration(host, entry, version, *, historical=True):
     from topology import parse_profile, parse_topology
     require(valid_version(version), "invalid_release", "Invalid release version.")
     index = declaration_index(host, entry, {"version": version})
-    protected_path(host, index, "file")
+    if historical:
+        protected_path(host, index, "file")
     require(index.exists(), "rollback_declaration_missing",
             "This retained release has no persisted declaration and cannot be rolled back to. Deploy a current release instead.")
     record = read_owned(host, index, lambda v: v)

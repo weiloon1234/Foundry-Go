@@ -271,12 +271,13 @@ class Scenarios:
         self.fixture("hide-leaf", target)
         original = type(self.ssh).request
         def wrong_archive(transport, action, req, tools=None):
-            if action == "release-plan" and "archive" in req:
+            if action == "restore":
                 archive = self.first / "app.tar.gz"
-                transport.upload(archive, req["archive"])
                 req = {**req, "archive_sha256": self.cli.digest(archive)}
             return original(transport, action, req, tools)
-        with patch.object(type(self.ssh), "request", wrong_archive):
+        upload = type(self.ssh).rollback_upload
+        with patch.object(type(self.ssh), "request", wrong_archive), \
+                patch.object(type(self.ssh), "rollback_upload", lambda transport, _: upload(transport, self.first / "app.tar.gz")):
             self.refusal("release_identity", target, first)
         self.fixture("damage", target)
         self.refusal("rollback_artifacts_required", target, first)
@@ -308,17 +309,18 @@ class Scenarios:
         self.fixture("hide-release", target)
         before = self.fixture("snapshot", target)
         assert before["commands"] == commands
-        receipt, uploads = {}, []
+        receipt, uploads, tokens = {}, [], []
         real_run = self.cli.subprocess.run
         invoke = self.cli.privileged_command
         installed = self.cli.INSTALLED
         def drop(argv, **options):
             response = real_run(argv, **options)
-            if argv[-1] == invoke(installed + " release-plan"):
+            if argv[-1] == invoke(installed + " restore"):
                 request = json.loads(options["input"])
                 if "archive" in request:
                     uploads.append(request["archive"])
             if argv[-1] == invoke(installed + " rollback") and response.returncode == 0:
+                tokens.append(json.loads(options["input"])["plan_token"])
                 receipt.update(json.loads(response.stdout))
                 return self.cli.subprocess.CompletedProcess(argv, 255, b"", b"connection dropped")
             return response
@@ -343,7 +345,7 @@ class Scenarios:
         before = self.fixture("snapshot", target)
         with patch.object(self.cli, "display", wraps=self.cli.display) as shown:
             self.command("rollback", OPERATION=operation)
-        assert shown.call_args_list[0].args[0]["replay"] and shown.call_args.args[0] == receipt
+        assert [shown.call_args_list[0].args[0]["plan_token"]] == tokens and shown.call_args.args[0] == receipt
         assert before == self.fixture("snapshot", target) and before["version"] == self.later.name
         self.profile = self.cli.read_json(self.cli.ROOT / "deploy/environments" / (later["environment"] + ".json"))
         assert self.profile == later and self.later.name in self.cli.known_releases(later)

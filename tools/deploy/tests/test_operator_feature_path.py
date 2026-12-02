@@ -140,7 +140,7 @@ class OperatorFeaturePathTests(FeatureWiringFixture):
             self.assertEqual("operation_identity", retired.exception.code)
 
     def test_every_server_action_has_an_explicit_feature_gate_disposition(self):
-        supported = {"hello", "inspect", "bootstrap-plan", "bootstrap-apply", "release-plan", "activate",
+        supported = {"hello", "inspect", "bootstrap-plan", "bootstrap-apply", "release-plan", "restore", "activate",
                      "reconcile", "rollback", "restart", "stop", "down", "up", "status", "logs", "migrate-status", "report", "sync",
                      "config-keys", "config-set", "backup-configure", "backup-run", "restore-drill",
                      "recover-plan", "recover-apply", "tools-plan", "tools-apply", "upgrade-resume"}

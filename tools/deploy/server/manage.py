@@ -17,7 +17,7 @@ import maintenance
 import operation_selection
 
 ACTIONS = ("capacity-plan", "capacity-apply", "hello", "sync", "tools-plan", "tools-apply", "upgrade-resume", "inspect",
-           "bootstrap-plan", "bootstrap-apply", "recover-plan", "recover-apply", "release-plan", "activate", "status", "rollback", "restart",
+           "bootstrap-plan", "bootstrap-apply", "recover-plan", "recover-apply", "release-plan", "restore", "activate", "status", "rollback", "restart",
            "stop", "down", "up", "backup-keys-rotate", "backup-recipients-rotate", "dns-token-rotate", "backup-configure", "backup-run",
            "restore-drill", "logs", "migrate-status", "config-keys", "config-set", "keys-rotate", "reconcile", "report")
 
@@ -39,7 +39,8 @@ def execute(host, action, request):
         return upgrades.hello(host)
     common = {"protocol", "client", "project", "profile", "operation_id", "confirm"}
     recovery_fields = {"topology", "mode", "recovery_archive", "archive_sha256", "target_time", "recovery_public_binding"}
-    arguments = {"recover-plan": recovery_fields,
+    arguments = {"restore": {"target", "expected_current", "archive", "archive_sha256"},
+                 "recover-plan": recovery_fields,
                  "recover-apply": recovery_fields | {"archive", "plan_token", "old_server_gone"}, "bootstrap-plan": {"topology"}, "bootstrap-apply": {"topology", "plan_token", "secrets"},
                  "restart": {"role", "copy"}, "stop": {"role", "copy"}, "logs": {"role", "copy", "lines"}, "down": maintenance.FIELDS,
                  "activate": {"archive", "archive_sha256", "plan_token"}, "release-plan": {"archive", "archive_sha256", "secrets", "target", "expected_current"}, "config-set": {"values", "secrets"},
@@ -117,24 +118,22 @@ def execute(host, action, request):
                               previous=(state["previous"] or {}).get("version"))
             return result
     _, entry = host.require_identity(project, profile)
+    if action == "restore":
+        require(is_feature(entry), "invalid_request", "Archive restoration requires a feature-managed instance.")
+        require(request["client"]["generation"] >= upgrades.ROLLBACK_ARCHIVE_GENERATION,
+                "client_too_old", "Upgrade the workstation tools for archive restoration.")
+        import rollback_import
+        return rollback_import.restore(host, project, profile, request)
     if action == "release-plan" and ("target" in request or "expected_current" in request):
-        from contracts import contract_digest
-        new_route = request["client"]["generation"] >= upgrades.ROLLBACK_ARCHIVE_GENERATION
-        has_archive = "archive" in request or "archive_sha256" in request
-        require(not has_archive or is_feature(entry), "invalid_request", "Standard rollback does not accept an archive.")
-        require(not has_archive or new_route, "client_too_old", "Upgrade the workstation tools for archive-backed rollback.")
-        if new_route and is_feature(entry):
+        require("archive" not in request and "archive_sha256" not in request, "invalid_request",
+                "Rollback review accepts no archive. Restore missing payloads separately.")
+        if request["client"]["generation"] >= upgrades.ROLLBACK_ARCHIVE_GENERATION and is_feature(entry):
             require(release.valid_version(request.get("target")) and release.valid_version(request.get("expected_current"))
                     and "secrets" not in request, "invalid_rollback",
                     "Rollback needs exact target and expected current versions and accepts no private changes.")
-            if has_archive:
-                require(isinstance(request.get("archive"), str) and request["archive"] and "archive_sha256" in request,
-                        "invalid_request", "Supply both archive and archive_sha256 for historical rollback.")
-                contract_digest(request["archive_sha256"])
             import feature_plan
-            return feature_plan.plan(host, project, profile, request.get("archive"), request.get("archive_sha256"),
-                                     request.get("operation_id"), target=request["target"], expected_current=request["expected_current"],
-                                     historical_review=True)
+            return feature_plan.plan(host, project, profile, None, None, request.get("operation_id"),
+                                     target=request["target"], expected_current=request["expected_current"], historical_review=True)
     if "copy" in request:
         operation_selection.units(entry, request["role"], request["copy"])
     changes = None
@@ -153,8 +152,6 @@ def execute(host, action, request):
             import feature_maintenance
             feature_maintenance.reconcile(host, project, profile,
                 outer_operation_id=request.get("operation_id"),
-                claim_action=("activate" if action == "release-plan" and "target" not in request else
-                              action if action in ("restart", "stop") else None),
                 allow_start=action in ("status", "restart", "config-set", "keys-rotate"))
             _, entry = host.require_identity(project, profile)
     if action == "release-plan":

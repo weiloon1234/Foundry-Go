@@ -12,7 +12,7 @@ import operations
 import packages
 import runtime_config
 import release_publication
-import rollback_archive
+import rollback_import
 import services
 from contracts import unit_selection_names
 from contracts import (Deployment, DeployError, ReleaseDeclaration, RuntimeResolution, atomic_json,
@@ -42,13 +42,13 @@ def observations(host, registry, entry, topology, profile, operation_id):
 
 
 
-def retained_artifacts(host, entry, declaration, progress):
+def retained_artifacts(host, entry, declaration):
     roots = {}
     missing = False
     for reference, payload in zip(artifacts.references(declaration), declaration.artifacts):
         try:
-            tree, mode = rollback_archive.published_peer(host, entry, reference, payload, progress)
-            if mode is None:
+            tree, present = rollback_import.published_peer(host, entry, reference, payload)
+            if not present:
                 missing = True
                 continue
         except OSError:
@@ -84,7 +84,7 @@ def retained_release(host, entry, target):
     release.verified_release(host, entry, manifest, reviewed=True, protected=True)
     release.verify_rollback_access(host, entry, path, manifest)
     declaration = ReleaseDeclaration.parse(manifest["deployment"])
-    roots, missing = retained_artifacts(host, entry, declaration, {})
+    roots, missing = retained_artifacts(host, entry, declaration)
     if missing or not proof:
         artifacts.verify_release_members(declaration, path, exact=True, uid=artifacts.publication_uid(host))
     admission._fsync_directory(path.parent)
@@ -101,25 +101,9 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
     with host.lock("host"), host.lock(profile["instance_id"]):
         registry, entry = host.require_identity(project, profile)
         require(is_feature(entry), "capability_unavailable", "The instance classification changed; refresh the deployment profile.")
-        action = "rollback" if target is not None else "activate"
-        binding = rollback_archive.guard(host, entry, operation_id, action, registry=registry, target=target,
-                                         expected_current=expected_current, checksum=checksum)
-        if historical_review:
-            require(target is not None and not configuration and (archive is None) == (checksum is None),
-                    "invalid_rollback", "Rollback requires a target, current release and no private changes.")
-            replay = rollback_archive.lookup(host, registry, entry, project, operation_id, target, expected_current, binding,
-                                             upload=archive is not None)
-            if replay is not None:
-                return replay
-            require(release.valid_version(target) and release.valid_version(expected_current)
-                    and release.current_version(host, entry) == expected_current, "stale_current",
-                    "Review an explicit rollback target against the current release.")
-            import feature_maintenance
-            require(feature_maintenance.pending_reconciliation(host, entry, allow_start=True) is None,
-                    "maintenance_changed", "Run ACTION=status to reconcile maintenance, then review rollback again.")
         runtime_config.validate_configuration_inputs(host, entry, configuration, archive=archive, checksum=checksum)
         path = operations.directory(host, operation_id) / "release-plan.json"
-        if admission._mode(path) is not None:
+        if path.exists():
             store = admission.AdmissionStore(host, profile["instance_id"])
             require(store.trail_instance(entry, operation_id, path.parent) == store.instance_id,
                     "operation_identity", "This cached review belongs to another instance.")
@@ -130,11 +114,11 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                     public["action"] == "activate" and checksum == public["archive_sha256"]
                     and digest(Path(archive)) == checksum)
             require(same and not configuration, "operation_identity", "Use a fresh operation UUID for a changed review.")
-            if target is not None and saved["manifest"]["schema"] == 2:
-                manifest = saved["manifest"]
-                release.verify_rollback_access(host, entry, release.release_path(host, entry, target), manifest)
-                _, missing = retained_artifacts(host, entry, ReleaseDeclaration.parse(manifest["deployment"]), {})
-                require(not missing, "rollback_artifacts_required", "The reviewed artifact tree is no longer present.")
+            if historical_review and not path.with_name("request.json").exists():
+                require(release.current_version(host, entry) == expected_current, "stale_current",
+                        "The current release changed since rollback review.")
+                if saved["manifest"]["schema"] == 2:
+                    retained_release(host, entry, target)
             return public
         lifecycle.compact_history(host, entry, {operation_id})
         lifecycle.refuse_replayed_operation(host, entry, operation_id)
@@ -148,11 +132,12 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
         if rollback:
             require(release.valid_version(target) and release.current_version(host, entry) == expected_current,
                     "stale_current", "Review an explicit rollback target against the current release.")
-            require(not configuration and (historical_review or archive is None and checksum is None),
+            require(not configuration and archive is None and checksum is None,
                     "invalid_rollback", "Rollback retains current credentials; private restoration is a separate operation.")
-            if archive is not None:
-                import rollback_import
-                rollback_import.restore(host, registry, entry, operation_id, target, expected_current, Path(archive), checksum)
+            if historical_review:
+                import feature_maintenance
+                require(feature_maintenance.pending_reconciliation(host, entry, allow_start=True) is None,
+                        "maintenance_changed", "Run ACTION=status to reconcile maintenance, then review rollback again.")
             manifest, declaration, target_path, roots, checksum = retained_release(host, entry, target)
         else:
             request = {"operation_id": operation_id, "archive": str(archive), "archive_sha256": checksum}
@@ -319,13 +304,13 @@ def reviewed(host, registry, entry, request, *, pin=None):
     inventory = services.UnitInventory(entry["name"], topology, profile,
         Deployment.parse(launch["deployment"]), RuntimeResolution.parse(launch["resolution"]))
     import release
-    if public["action"] == "rollback" and rollback_archive.binding_at(host, path.parent) is not None:
-        manifest, _, target, roots, _ = retained_release(host, entry, public["release"])
-        rollback_archive.identity(manifest == value["manifest"] and roots == launch["artifact_roots"])
-    else:
-        target = release.verified_release(host, entry, value["manifest"], reviewed=True)
-        if public["action"] == "rollback" and value["manifest"]["schema"] == 2:
-            release.verify_rollback_access(host, entry, target, value["manifest"])
+    manifest = value["manifest"]
+    target = release.verified_release(host, entry, manifest, reviewed=True)
+    if public["action"] == "rollback" and manifest["schema"] == 2:
+        release.verify_rollback_access(host, entry, target, manifest)
+        roots, missing = retained_artifacts(host, entry, ReleaseDeclaration.parse(manifest["deployment"]))
+        require(not missing and roots == launch["artifact_roots"], "rollback_artifacts_required",
+                "The reviewed artifacts must remain published and accessible before rollback.")
     env = runtime_config.effective_environment_path(host, entry, inventory.resolution, candidate=True)
     release.app(host, entry, target, "config:check", env_file=env)
     if public["restoring"]:

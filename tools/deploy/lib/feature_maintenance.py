@@ -176,7 +176,7 @@ def pending_reconciliation(host, entry, *, allow_start):
     if "deployment_selection" not in entry:
         return
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
-    if admission._mode(store.durable / "configuration-hold.json") is not None:
+    if (store.durable / "configuration-hold.json").exists():
         return
     observed = live(host, entry)
     if observed is None:
@@ -194,16 +194,13 @@ def pending_reconciliation(host, entry, *, allow_start):
     return "down" if observed["down"] else "up"
 
 
-def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=None, claim_action=None):
+def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=None):
     """Observe first; the owned executor rechecks before any marker or stop."""
     import feature_lifecycle as lifecycle
     with host.lock("host"), host.lock(profile["instance_id"]):
-        registry, entry = host.require_identity(project, profile)
-        if claim_action and outer_operation_id:
-            import rollback_archive
-            rollback_archive.guard(host, entry, outer_operation_id, claim_action, registry=registry)
+        _, entry = host.require_identity(project, profile)
         action = pending_reconciliation(host, entry, allow_start=allow_start)
         if action is None:
             return
     lifecycle.request_operation(host, action, project, profile,
-        outer_operation_id=outer_operation_id, claim_action=claim_action, maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))
+        outer_operation_id=outer_operation_id, maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))

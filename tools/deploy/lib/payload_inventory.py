@@ -147,15 +147,12 @@ def review_targets(scan, entry, stock):
             continue
         if admission._mode(admission.protected_path(scan.host, trail / "result.json", "file")) is not None:
             continue
-        for name in ("release-plan.json", "prepared-release.json", "rollback-archive.json"):
+        for name in ("release-plan.json", "prepared-release.json"):
             try:
                 value = scan.read(trail / name, private=True)
             except FileNotFoundError:
                 continue
-            if name == "rollback-archive.json":
-                if value["instance_id"] == instance:
-                    targets.add(value["target"])
-            elif value["manifest"]["instance_id"] == instance:
+            if value["manifest"]["instance_id"] == instance:
                 targets.add(value["manifest"]["version"])
     return targets
 

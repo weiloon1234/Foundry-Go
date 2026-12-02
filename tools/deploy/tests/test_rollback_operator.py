@@ -13,11 +13,11 @@ import test_rollback_import as imported
 from test_local import cli
 import contracts as c
 import operations
+import feature_plan
 import release
-import rollback_archive
 
 
-class OperatorRollbackTests(wiring.FeatureWiringFixture):
+class OperatorRollbackTests(imported.RestoreFixture):
     bootstrap = imported.RollbackImportTests.bootstrap
     pair = imported.RollbackImportTests.pair
     activate = imported.RollbackImportTests.activate
@@ -96,7 +96,7 @@ class OperatorRollbackTests(wiring.FeatureWiringFixture):
             with self.subTest(importing=importing), self.deny_peer_execution(first), self.assertRaises(cli.RemoteError) as failure:
                 self.operate()
             self.assertEqual(failure.exception.code, "release_conflict" if importing else "rollback_artifacts_required")
-            self.assertEqual(self.actions(), ["hello", "sync", "release-plan"] + (["release-plan"] if importing else []))
+            self.assertEqual(self.actions(), ["hello", "sync", "release-plan"] + (["restore"] if importing else []))
             self.assertEqual(len(self.uploads), int(importing))
             self.assertEqual(self.tree.exists(), not importing)
             self.assertFalse(second.exists())
@@ -122,15 +122,18 @@ class OperatorRollbackTests(wiring.FeatureWiringFixture):
         local = self.local_archive()
         self.tree.rename(self.tree.with_suffix(".away"))
         self.operate()
-        self.assertEqual(self.actions(), ["hello", "sync", "release-plan", "release-plan", "rollback", "sync", "status"])
+        self.assertEqual(self.actions(), ["hello", "sync", "release-plan", "restore", "release-plan", "rollback", "sync", "status"])
         self.assertEqual([source for source, _ in self.uploads], [local])
-        first, second, execution = [request for _, request in self.calls[2:5]]
-        self.assertEqual(first, {k: v for k, v in second.items() if k not in {"archive", "archive_sha256"}})
+        first, restore, second, execution = [request for _, request in self.calls[2:6]]
+        self.assertEqual(first, second)
+        self.assertNotEqual(first["operation_id"], restore["operation_id"])
+        self.assertEqual((restore["target"], restore["expected_current"]), (self.target, self.current))
         self.assertNotIn("archive", execution)
         self.assertNotIn("archive_sha256", execution)
         self.assertEqual(self.confirm.call_count, 1)
-        for _, request in self.calls[2:]:
-            self.assertEqual(request["operation_id"], self.operation)
+        for action, request in self.calls[2:]:
+            if action != "restore":
+                self.assertEqual(request["operation_id"], self.operation)
         self.calls.clear()
         self.operate()
         self.assertEqual(self.actions(), ["hello", "sync", "release-plan", "rollback", "sync", "status"])
@@ -150,48 +153,46 @@ class OperatorRollbackTests(wiring.FeatureWiringFixture):
         self.assertEqual((self.calls[2][1]["target"], self.calls[2][1]["expected_current"]), (self.target, self.current))
         self.assertEqual(self.actions().count("status"), 1)
 
-    def test_binding_only_retry_refuses_damaged_peer_and_accepts_its_own_unsealed_leaf(self):
-        self.pair(two=True)
-        self.local_archive()
-        first, second = self.peers
-        imported.RollbackImportTests.hide(self, first)
-        before = dict(self.host.running)
-        with patch.object(rollback_archive, "scratch", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
-            self.operate()
-        self.assertEqual(len(self.uploads), 1)
-        second.chmod(0o700)
-        self.calls.clear()
-        with self.assertRaises(cli.RemoteError) as error:
-            self.operate()
-        self.assertEqual(error.exception.code, "rollback_artifacts_required")
-        self.assertEqual(self.actions(), ["hello", "sync", "release-plan"])
-        self.assertEqual(len(self.uploads), 1)
-        self.assertFalse(first.exists())
-        self.assertEqual(second.stat().st_mode & 0o777, 0o700)
-        self.assertEqual(self.host.running, before)
+    def test_competing_deploy_between_restore_and_rollback_preserves_restored_bytes(self):
+        self.competing_deploy(copies=2)
 
-        second.chmod(0o555)
-        rename = os.rename
-        def interrupt(source, destination):
-            rename(source, destination)
-            if destination == first:
-                raise KeyboardInterrupt
-        with patch.object(os, "rename", side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
+    def test_competing_deploy_changing_placement_still_checks_original_expected_current(self):
+        self.competing_deploy(copies=1)
+
+    def competing_deploy(self, copies):
+        self.pair()
+        self.local_archive()
+        imported.RollbackImportTests.hide(self, self.tree)
+        def compete(action, result):
+            if action == "restore":
+                previous = copy.deepcopy(self.profile)
+                self.build_archive(copies=copies, independent=True, version="20261118T000000Z-abcdef12")
+                self.profile = previous
+                self.activate()
+            return result
+        self.reply = compete
+        with self.assertRaises(cli.RemoteError) as refused:
             self.operate()
-        inode = first.stat().st_ino
-        self.assertEqual(first.stat().st_mode & 0o777, 0o755)
-        self.calls.clear()
-        uploads = len(self.uploads)
-        with self.deny_peer_execution(first), self.assertRaises(cli.RemoteError) as denied:
-            self.operate()
-        self.assertEqual(denied.exception.code, "rollback_artifacts_required")
-        self.assertEqual(self.actions(), ["hello", "sync", "release-plan"])
-        self.assertEqual(len(self.uploads), uploads)
-        self.assertEqual(first.stat().st_mode & 0o777, 0o755)
-        self.assertEqual(self.host.running, before)
-        self.operate()
-        self.assertEqual(first.stat().st_ino, inode)
-        self.assertEqual(first.stat().st_mode & 0o777, 0o555)
+        self.assertEqual(refused.exception.code, "stale_current")
+        actions = ["hello", "sync", "release-plan", "restore", "release-plan"]
+        self.assertEqual(self.actions(), actions + (["sync", "release-plan"] if copies == 1 else []))
+        reviews = [request for action, request in self.calls if action == "release-plan"]
+        self.assertTrue(all((request["operation_id"], request["target"], request["expected_current"]) ==
+                            (self.operation, self.target, self.current) for request in reviews))
+        self.assertEqual(c.read_json(self.tree / "manifest.json"), self.manifest)
+        self.assertEqual(release.current_version(self.host, self.entry), self.version)
+        self.confirm.assert_not_called()
+
+    def test_surviving_peer_access_rechecked_before_ordinary_rollback_withdrawal(self):
+        self.pair()
+        args = dict(operation_id=self.operation, target=self.target, expected_current=self.current)
+        plan = self.request("release-plan", **args)
+        running = dict(self.host.running)
+        with self.deny_peer_execution(self.peers[0]), self.assertRaises(c.DeployError) as refused:
+            self.request("rollback", **args, plan_token=plan["plan_token"])
+        self.assertEqual(refused.exception.code, "rollback_artifacts_required")
+        self.assertEqual(self.host.running, running)
+        self.assertEqual(release.current_version(self.host, self.entry), self.current)
 
     def test_standard_cli_uses_direct_rollback(self):
         self.pair()
@@ -218,7 +219,7 @@ class OperatorRollbackTests(wiring.FeatureWiringFixture):
         self.local_archive()
         self.tree.rename(self.tree.with_suffix(".away"))
         self.operate()
-        self.assertEqual(self.actions()[2:5], ["release-plan", "release-plan", "rollback"])
+        self.assertEqual(self.actions()[2:6], ["release-plan", "restore", "release-plan", "rollback"])
         self.assertEqual(self.calls[2][1]["profile"]["schema"], 2)
         self.assertEqual(self.calls[-1][1]["profile"]["schema"], 3)
 
@@ -258,7 +259,7 @@ class OperatorRollbackTests(wiring.FeatureWiringFixture):
         self.assertFalse(self.uploads[0][1].exists())
         local.unlink()
         self.upload.unlink()
-        (operations.directory(self.host, self.operation) / "release-plan.json").unlink()
+        original_plan = c.read_json(operations.directory(self.host, self.operation) / "release-plan.json")["public"]
         self.profile = copy.deepcopy(historical["profile_update"])
         old_profile = copy.deepcopy(self.profile)
         self.build_archive(copies=1, independent=True, version="20261117T000000Z-abcdef12")
@@ -271,14 +272,40 @@ class OperatorRollbackTests(wiring.FeatureWiringFixture):
         self.display.reset_mock()
         self.calls.clear()
         before = list(self.host.started)
+        running = dict(self.host.running)
         self.operate(TARGET=None, EXPECTED_CURRENT=None)
-        self.assertTrue(self.display.call_args_list[0].args[0]["replay"])
+        self.assertEqual(self.display.call_args_list[0].args[0], original_plan)
         self.assertEqual(self.display.call_args.args[0], historical)
         self.assertEqual(before, self.host.started)
+        self.assertEqual(running, self.host.running)
         self.assertEqual(len(self.uploads), 1)
         self.assertEqual(self.calls[-1][1]["profile"], later)
         self.assertEqual(c.read_json(self.local / "deploy/environments" / (later["environment"] + ".json")), later)
         self.assertIn(self.version, cli.known_releases(later))
+
+    def test_saved_rollback_failure_replays_after_both_archives_disappear(self):
+        self.pair()
+        local = self.local_archive()
+        imported.RollbackImportTests.hide(self, self.tree)
+        reviewed = feature_plan.reviewed
+        def refuse(*args, **kwargs):
+            if kwargs.get("pin") is not None:
+                raise c.DeployError("stale_plan", "The reviewed state changed.")
+            return reviewed(*args, **kwargs)
+        with patch.object(feature_plan, "reviewed", side_effect=refuse), self.assertRaises(cli.RemoteError) as first:
+            self.operate()
+        self.assertFalse(self.uploads[0][1].exists())
+        local.unlink()
+        self.upload.unlink()
+        self.assertEqual(first.exception.code, "stale_plan")
+        token = self.calls[-1][1]["plan_token"]
+        running, started = dict(self.host.running), list(self.host.started)
+        with self.assertRaises(cli.RemoteError) as replay:
+            self.operate()
+        self.assertEqual((replay.exception.code, str(replay.exception)), (first.exception.code, str(first.exception)))
+        self.assertEqual(self.calls[-1][1]["plan_token"], token)
+        self.assertEqual((self.host.running, self.host.started), (running, started))
+        self.assertEqual(len(self.uploads), 1)
 
     def test_known_success_survives_refresh_failure(self):
         self.pair()

@@ -80,8 +80,6 @@ def prepare(host, registry, entry, journal, snapshot, archive, checksum, tools_d
     validate_history_inputs(host, entry['name'], archive=archive)
     intent, root = context(host, entry, journal)
     with host.lock(entry['profile']['instance_id']):
-        import rollback_archive
-        rollback_archive.guard(host, entry, intent['operation_id'], "recover-activate", registry=registry)
         require(registry['tools']['bundle_sha256'] == intent['bundle'] and checksum == intent['archive_sha256'],
                 'host_upgrade_required', 'Recovery requires its reviewed bundle and release digest.')
         manifest = release.unpack_archive(host, Path(archive), None, entry, checksum, reviewed=True)
