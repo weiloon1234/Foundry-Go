@@ -449,6 +449,53 @@ func TestPlainPendingHandoff(t *testing.T) {
 	}
 }
 
+func TestPlainAcceptErrorPreservesHTTPResponse(t *testing.T) {
+	buffered := DefineMiddleware("workers.timeout", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+		return stdhttp.TimeoutHandler(next, time.Minute, "timed out"), nil
+	})
+	accepted := DefineMiddleware("workers.accepted", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+		return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+			w.WriteHeader(stdhttp.StatusAccepted)
+			next.ServeHTTP(w, r)
+			io.WriteString(w, "accepted\n")
+		}), nil
+	})
+	for _, tc := range []struct {
+		name, version, headers string
+		middleware             Middleware
+		status                 int
+		body                   string
+	}{
+		{"timeout writer", "HTTP/1.1", upgradeHeaders, buffered, 501, "Not Implemented\n"},
+		{"already accepted", "HTTP/1.1", upgradeHeaders, accepted, 202, "accepted\n"},
+		{"compression", "HTTP/1.0", "Accept-Encoding: gzip\r\n", Compression(DefaultCompressionConfig()), 426, "WebSocket protocol violation: handshake request must be at least HTTP/1.1: \"HTTP/1.0\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router, err := NewRouter(socketRoute(plain.DefaultLimits(), func(context.Context, plainTestSocket) error {
+				t.Error("HTTP refusal started a socket handler")
+				return nil
+			}, Use(tc.middleware)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pipe, _ := runPipeServer(t, t.Context(), router)
+			p := openWire(t, pipe)
+			if _, err := fmt.Fprintf(p.Conn, "GET /workers/connect %s\r\nHost: worker.test\r\n%s\r\n", tc.version, tc.headers); err != nil {
+				t.Fatal(err)
+			}
+			res, err := stdhttp.ReadResponse(p.Reader, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			body, err := io.ReadAll(res.Body)
+			if err != nil || res.StatusCode != tc.status || string(body) != tc.body {
+				t.Fatalf("status %d, body %q, read error %v", res.StatusCode, body, err)
+			}
+		})
+	}
+}
+
 func TestPlainHijackAbnormalExitReleasesPhysicalPermit(t *testing.T) {
 	for _, mode := range []string{"panic", "goexit"} {
 		t.Run(mode, func(t *testing.T) {

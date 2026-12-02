@@ -125,7 +125,7 @@ func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request,
 		refuse(plainsocket.InvalidRequest, BadRequest)
 		return
 	}
-	final, _ := ctx.Value(plainWriterKey{}).(*observedResponse)
+	final, _ := ctx.Value(plainWriterKey{}).(*plainResponse)
 	if endpoint == nil || final == nil {
 		refuse(plainsocket.Unavailable, Unavailable)
 		return
@@ -183,10 +183,8 @@ func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request,
 	wire, err := ws.Accept(handshake, r, nil)
 	joinWatchdog()
 	if err != nil {
-		// A committed HTTP refusal leaves keep-alive ownership with net/http.
-		if !h.accepted && !final.hijacked && final.status >= stdhttp.StatusBadRequest && final.err == nil {
-			abort = false
-		}
+		// Middleware can still be buffering the HTTP response when Accept returns.
+		abort = final.committed101 || h.hijackAttempted
 		reason := plainsocket.Transport
 		if h.decided {
 			reason = plainsocket.Handoff
@@ -209,12 +207,27 @@ func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request,
 	span.End(observability.Result{Outcome: p.Outcome()})
 }
 
+// plainResponse observes a switch at the native boundary, after middleware has
+// had its opportunity to buffer or replace the handshake response.
+type plainResponse struct {
+	observedResponse
+	committed101 bool
+}
+
+func (w *plainResponse) WriteHeader(code int) {
+	if code == stdhttp.StatusSwitchingProtocols && w.status == 0 && !w.hijacked {
+		w.committed101 = true
+	}
+	w.observedResponse.WriteHeader(code)
+}
+
 type plainHandshake struct {
 	stdhttp.ResponseWriter
 	request           *stdhttp.Request
-	final             *observedResponse
+	final             *plainResponse
 	decide            func() bool
 	decided, accepted bool
+	hijackAttempted   bool
 }
 
 func (h *plainHandshake) WriteHeader(code int) {
@@ -269,9 +282,10 @@ func (h *plainHandshake) Write(data []byte) (int, error) {
 type plainHijacker struct{ *plainHandshake }
 
 func (h plainHijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	if !h.accepted || h.final.status != stdhttp.StatusSwitchingProtocols {
+	if !h.accepted || !h.final.committed101 {
 		return nil, nil, stdhttp.ErrNotSupported
 	}
+	h.hijackAttempted = true
 	return stdhttp.NewResponseController(h.ResponseWriter).Hijack()
 }
 

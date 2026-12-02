@@ -119,14 +119,18 @@ func (o *handlerLifetime) wrap(handler stdhttp.Handler, logger *slog.Logger, con
 			scope.observation = observation
 		}
 		if observation != nil || eligible {
-			capture = &observedResponse{native: w}
+			if eligible {
+				final := &plainResponse{observedResponse: observedResponse{native: w}}
+				capture = &final.observedResponse
+				ctx = context.WithValue(ctx, plainWriterKey{}, final)
+				w = responseCapabilities(final)
+			} else {
+				capture = &observedResponse{native: w}
+				w = responseCapabilities(capture)
+			}
 			if captured != nil {
 				capture.head = captured.head
 			}
-			if eligible {
-				ctx = context.WithValue(ctx, plainWriterKey{}, capture)
-			}
-			w = responseCapabilities(capture)
 		}
 		// One request copy carries the logger, observation and budget.
 		r = r.WithContext(context.WithValue(ctx, requestScopeKey{}, scope))
