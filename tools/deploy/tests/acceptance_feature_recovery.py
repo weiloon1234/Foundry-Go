@@ -35,6 +35,8 @@ import feature_lifecycle
 from host import Host
 import listeners
 import recover
+import release
+import release_publication
 import services
 from upgrades import protocol
 from topology import parse_profile, parse_topology
@@ -341,6 +343,12 @@ def takeover():
         assert profile["listeners"]["relay.control"]["dns"]["public_addresses"] == list(TARGET_ADDRESSES)
         _, entry = host.require_identity(source["project"], profile)
         _, selection, inventory, launch = feature_lifecycle.load(host, entry)
+        version = result["version"]
+        proof = read_json(release_publication.path(host, entry, version))
+        manifest = read_json(release.release_path(host, entry, version) / "manifest.json")
+        assert proof == release_publication.document(entry, version, canonical_digest(manifest))
+        assert proof["host_id"] != metadata["host_id"]
+        assert release.indexed_declaration(host, entry, version)["profile"] == profile
         assert launch["declaration"] == metadata["feature_recovery"]["declaration"]
         assert read_json(Path(recover.JOURNAL).with_name("source-deployment.json")) == metadata["feature_recovery"]
         assert set(inventory.units) == set(archived_inventory.units)

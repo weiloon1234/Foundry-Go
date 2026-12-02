@@ -44,8 +44,8 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         tree.rename(tree.with_name("missing-tree"))
         with self.assertRaises(c.DeployError) as error:
             feature_plan.retained_release(self.host, entry, self.version)
-        self.assertEqual("rollback_artifacts_required", error.exception.code)
-        self.assertIn("Upload the original release archive", error.exception.detail)
+        self.assertEqual("rollback_payload_absent", error.exception.code)
+        self.assertIn("supply its release archive", error.exception.detail)
 
     def test_rollback_derives_release_carried_bundle_roots_and_rechecks_members(self):
         entry, roots = self.reviewed_roots("bundle")

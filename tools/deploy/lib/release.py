@@ -161,22 +161,43 @@ def persist_declaration(host, entry, manifest, topology, profile, archive_sha256
     return value
 
 
-def target_declaration(host, entry, manifest):
+def target_declaration(host, entry, manifest, *, historical=False):
     """Resolve retained targets only from their persisted declarations."""
-    from admission import read_owned
-    from contracts import canonical_digest, contract_digest
-    root = host.paths.instance_state(entry["name"]) / "release-declarations"
-    index = declaration_index(host, entry, manifest)
+    from contracts import canonical_digest
+    value = indexed_declaration(host, entry, manifest["version"], historical=historical)
+    require(value["manifest_sha256"] == canonical_digest(manifest)
+            and value["topology_sha256"] == manifest.get("topology_sha256", value["topology_sha256"]),
+            "release_conflict", "Target declaration differs from its retained manifest.")
+    return value
+
+
+def indexed_declaration(host, entry, version, *, historical=True):
+    from admission import protected_path, read_owned
+    from contracts import contract_digest
+    from topology import parse_profile, parse_topology
+    require(valid_version(version), "invalid_release", "Invalid release version.")
+    index = declaration_index(host, entry, {"version": version})
+    protected_path(host, index, "file")
     require(index.exists(), "rollback_declaration_missing",
             "This retained release has no persisted declaration and cannot be rolled back to. Deploy a current release instead.")
     record = read_owned(host, index, lambda v: v)
     checksum = record["archive_key"]
     contract_digest(checksum.removeprefix("manifest-"))
     topology_digest = contract_digest(record["topology_sha256"])
-    value = read_owned(host, root / checksum / (topology_digest + ".json"), lambda v: v)
-    require(value["manifest_sha256"] == record["manifest_sha256"] == canonical_digest(manifest)
-            and value["topology_sha256"] == manifest.get("topology_sha256", value["topology_sha256"]),
-            "release_conflict", "Target declaration differs from its retained manifest.")
+    value = read_owned(host, index.parent.parent / checksum / (topology_digest + ".json"), lambda v: v)
+    require(value["manifest_sha256"] == record["manifest_sha256"], "release_conflict",
+            "Target declaration differs from its version index.")
+    if not historical:
+        return value
+    manifest_digest = contract_digest(record["manifest_sha256"])
+    topology = parse_topology(value["topology"])
+    profile = parse_profile(value["profile"], topology)
+    require(value["schema"] == 1 and value["manifest_sha256"] == manifest_digest
+            and value["topology_sha256"] == topology.sha256 == topology_digest
+            and checksum == (value["archive_sha256"] or "manifest-" + manifest_digest)
+            and profile.instance_id == entry["profile"]["instance_id"]
+            and legacy_profile(value["profile"]) == legacy_profile(entry["profile"]),
+            "release_conflict", "Indexed release declaration differs from the target identity.")
     return value
 
 
@@ -284,9 +305,13 @@ def release_path(host, entry, version):
     return check_path(host.paths.opt(entry["name"]) / "releases" / version, "directory")
 
 
-def verified_release(host, entry, manifest, *, reviewed=False):
+def verified_release(host, entry, manifest, *, reviewed=False, protected=False):
     validate_manifest(manifest, entry, reviewed=reviewed)
     path = release_path(host, entry, manifest["version"])
+    if protected:
+        from admission import protected_path
+        for member in manifest["files"]:
+            protected_path(host, path / member, "file")
     require(read_json(path / "manifest.json") == manifest
             and all(digest(check_path(path / name, "file")) == checksum for name, checksum in manifest["files"].items()),
             "release_conflict", "Immutable release contents differ from their recorded checksums.")

@@ -734,7 +734,6 @@ def publish(host, instance: str, prepared: PreparedArtifact, *, history: tuple[A
             # Finish a publication interrupted between its rename and final seal.
             if info.st_uid == uid and stat.S_IMODE(info.st_mode) == 0o755:
                 target.chmod(0o555)
-                _sync(target)
             verify_tree(target, payload.members, uid=uid)
         else:
             verify_tree(staging, payload.members, uid=uid)
@@ -751,8 +750,8 @@ def publish(host, instance: str, prepared: PreparedArtifact, *, history: tuple[A
             _sync(transfer)
             os.rename(transfer, target)
             target.chmod(0o555)
-            _sync(target)
-            _sync(target.parent)
+        _sync(target)
+        _sync(target.parent)
         return target
     finally:
         _remove_staging(staging)

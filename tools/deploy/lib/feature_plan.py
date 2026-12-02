@@ -11,6 +11,7 @@ import listeners
 import operations
 import packages
 import runtime_config
+import release_publication
 import services
 from contracts import unit_selection_names
 from contracts import (Deployment, DeployError, ReleaseDeclaration, RuntimeResolution, atomic_json,
@@ -42,36 +43,48 @@ def observations(host, registry, entry, topology, profile, operation_id):
 
 def retained_release(host, entry, target):
     import release
-    path = release.release_path(host, entry, target)
-    manifest = read_json(path / "manifest.json")
-    release.verified_release(host, entry, manifest, reviewed=True)
-    recorded = release.target_declaration(host, entry, manifest)
+    path = admission.protected_path(host, release.release_path(host, entry, target), "directory")
+    if admission._mode(path) is None:
+        require(admission._mode(path.parent) is not None, "rollback_release_directory",
+                "The managed releases directory is missing. Inspect the host before retrying.")
+        release_publication.prove_absent_release(host, entry, target)
+        raise DeployError("rollback_payload_absent", "Published rollback target is absent. "
+                          "Use current workstation tools to supply its release archive.")
+    manifest = admission.read_owned(host, path / "manifest.json", lambda v: v)
+    require(isinstance(manifest, dict) and manifest.get("version") == target,
+            "release_conflict", "Target directory and manifest version differ.")
+    recorded = release.target_declaration(host, entry, manifest, historical=manifest.get("schema") == 2)
     require(release.legacy_profile(recorded["profile"]) == release.legacy_profile(entry["profile"]),
             "release_identity", "Target profile belongs to different host infrastructure.")
-    if manifest["schema"] == 1:
+    proof = release_publication.validate_existing(host, entry, target, recorded["manifest_sha256"])
+    if manifest.get("schema") == 1:
+        require(not proof, "release_conflict", "Historical publication evidence conflicts with the release schema.")
+        release.verified_release(host, entry, manifest, reviewed=True)
         return manifest, release.runtime_declaration({"schema": 1, "topology": recorded["topology"],
                                                     "profile": recorded["profile"]}), path, {}, recorded["archive_sha256"]
+    release.verified_release(host, entry, manifest, reviewed=True, protected=True)
     declaration = ReleaseDeclaration.parse(manifest["deployment"])
     roots = {}
+    missing = False
     for reference, payload in zip(artifacts.references(declaration), declaration.artifacts):
         tree = artifacts.published_path(host, entry["name"], reference)
         try:
             admission.protected_path(host, tree, "directory")
+            if admission._mode(tree) is None:
+                missing = True
+                continue
             artifacts.verify_tree(tree, payload.members, uid=artifacts.publication_uid(host))
-        except (DeployError, OSError) as failure:
-            detail = "Target artifact tree cannot be inspected. Have the administrator check access before retrying."
-            try:
-                tree.lstat()
-            except FileNotFoundError:
-                detail = "Target artifact tree is absent. Upload the original release archive for reviewed reactivation."
-            except OSError:
-                pass
-            else:
-                if isinstance(failure, DeployError):
-                    detail = ("The existing target artifact tree failed verification. Have the administrator "
-                              "restore the verified published tree before retrying.")
-            raise DeployError("rollback_artifacts_required", detail) from None
+        except OSError:
+            raise DeployError("rollback_artifacts_required",
+                "Target artifact tree cannot be inspected. Have the administrator check access before retrying.") from None
+        except DeployError:
+            raise DeployError("rollback_artifacts_required", "The existing target artifact tree failed verification. "
+                "Have the administrator restore the verified published tree before retrying.") from None
         roots[reference.artifact] = [lifecycle.absolute(host, tree), reference.sha256]
+    admission._fsync_directory(path.parent)
+    release_publication.record(host, entry, manifest, best_effort=not missing)
+    require(not missing, "rollback_payload_absent",
+            "Published rollback artifact is absent. Use current workstation tools to supply its release archive.")
     return manifest, declaration, path, roots, recorded["archive_sha256"]
 
 

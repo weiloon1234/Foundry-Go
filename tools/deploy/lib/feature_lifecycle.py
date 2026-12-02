@@ -956,11 +956,9 @@ def prepare_release(host, entry, request, manifest, declaration, topology, profi
         release.verified_release(host, entry, manifest, reviewed=True)
     else:
         os.rename(staging, release_path)
-        fd = os.open(release_path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+    admission._fsync_directory(release_path.parent)
+    import release_publication
+    release_publication.record(host, entry, manifest, best_effort=True)
     return release_path, roots
 
 

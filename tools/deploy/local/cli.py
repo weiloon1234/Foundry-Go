@@ -36,6 +36,7 @@ import release_review
 from contracts import (BACKUP_POLICY, DeployError, PREFIX, RENEWAL_WARNING, SCHEMA, PROFILE_SCHEMA, LAYOUT_VERSION, VERSION_PATTERN, atomic_json, check_path, digest, identity, instance_name, instance_paths, now, parse_json, read_json, slug,
                        validate_profile, validate_project)
 from release import MAX_CONFIGURATION_CHANGES, validate_manifest
+from release_publication import WARNING as PUBLICATION_WARNING
 from topology import load_topology
 from upgrades import READ_ACTIONS, check_upgrade_generation, protocol, protocol_metadata, tool_bundle
 
@@ -53,6 +54,13 @@ ACTIONS = ("validate", "capacity", "deploy", "status", "rollback", "restart", "s
 
 class LocalError(Exception):
     pass
+
+
+class RemoteError(LocalError):
+    def __init__(self, code, detail):
+        super().__init__(f"{code}: {detail}")
+        self.code = code
+        self.detail = detail
 
 
 def say(message):
@@ -433,8 +441,9 @@ class SSH:
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=7200)
         except subprocess.TimeoutExpired as error:
             raise LocalError("remote operation timed out; use status and reconcile before retrying") from error
-        if RENEWAL_WARNING.encode() in (result.stderr or b"").splitlines():
-            say(RENEWAL_WARNING)
+        for warning in (RENEWAL_WARNING, PUBLICATION_WARNING):
+            if warning.encode() in (result.stderr or b"").splitlines():
+                say(warning)
         check_ssh_exit(result.returncode, result.stderr, mutation=action not in READ_ACTIONS)
         try:
             value = json.loads(result.stdout)
@@ -444,8 +453,12 @@ class SSH:
             raise LocalError("server returned no valid JSON; verify Python 3, known SSH host keys and root or passwordless sudo access") from error
         if isinstance(value, dict) and "error" in value:
             detail = value["error"]
+            if not isinstance(detail, dict):
+                raise LocalError("server returned an invalid error response")
             if tools is None and action != "hello" and detail.get("code") == "invalid_action":
                 self._check_older_host_action(action)
+            if result.returncode == 1 and isinstance(detail.get("code"), str) and isinstance(detail.get("detail"), str):
+                raise RemoteError(detail["code"], detail["detail"])
             raise LocalError(f"{detail.get('code', 'remote_error')}: {detail.get('detail', 'server operation failed')}")
         if result.returncode:
             raise LocalError("server operation failed; inspect status before retrying")
