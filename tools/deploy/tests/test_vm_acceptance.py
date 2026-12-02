@@ -1021,15 +1021,27 @@ class RecoveryTests(unittest.TestCase):
         import subprocess
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            answers = []
+            answers, seen = [], []
+            (root / "other").mkdir()
+            (root / "other" / "known_hosts").write_text("other guest key\n")
             def probe(*_args, **_kwargs):
                 answers.append(1)
+                known = root / "feature" / "known_hosts"
+                if len(answers) == 1:
+                    known.write_text("first guest key\n")  # ssh pins the host key on the first probe
+                if len(answers) == 4:
+                    seen.append(known.exists())  # the second attempt starts with no pinned key
+                    known.write_text("second guest key\n")
                 if len(answers) <= 3:
                     return subprocess.CompletedProcess(["ssh"], 255, stderr="")
                 return subprocess.CompletedProcess(["ssh"], 0, stderr="")
             run, commands, qemus, notes, patches = self.boot_harness(root, probe)
             with patches[0], patches[1], self.run_clock():
                 run.boot(root / "base.img", root / "key", "feature", port=2222)
+            self.assertEqual(seen, [False])
+            self.assertEqual((root / "feature" / "known_hosts").read_text(), "second guest key\n")
+            self.assertEqual((root / "other" / "known_hosts").read_text(), "other guest key\n")
+            self.assertNotIn("StrictHostKeyChecking=no", " ".join(map(str, run.ssh)))
             self.assertEqual(commands[:4], ["seed", "overlay", "seed", "overlay"])
             self.assertIn("cloud-init", commands)  # the scenario continued after the second attempt answered
             self.assertEqual(len(qemus), 2)
