@@ -3,7 +3,7 @@
   "files": {
     "accepted_foundry.gen.go": "5bd138e11abb1a8769c782d02664cb5d76823982db896aef5b7a22240df5ca9e",
     "ack_foundry.gen.go": "b6cb97e7c74d4d9f373e7d1133deada445a1ef565bb2b677734bfc18f562deb6",
-    "challenge_foundry.gen.go": "2dc7d5f942c6a029484ca604860789960c798910eef53c630f01240fe10a1203",
+    "challenge_foundry.gen.go": "20bbe0598d69ffdcc24bf21174eebf21e77c854e1f0f54365a1a38d1904fbefa",
     "coordinator_frame_foundry.gen.go": "5c04754a61a486812ef7e7e224e5a3cdeb511b5a46b7999e5568abbfba44b5a3",
     "error_code_foundry.gen.go": "79ce7b2582721158c393102348a264ea083444d04fc7412d0279b0c733d3efa3",
     "error_frame_foundry.gen.go": "d2ebb7e607df90a0b0f38057f57cebf1c08e8a23be39a8d67c33057943404ba2",

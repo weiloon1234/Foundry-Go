@@ -182,7 +182,7 @@ type challengeRequest struct{ Credential CredentialID }
 func (w *Workers) challengeRoute(options ...h.RouteOption) h.RouteRegistration {
 	r := h.DefineRoute(h.RouteSpec{ID: "workers.challenge", Method: h.POST, Access: h.Public}, h.StaticPath("/workers/challenge"), options...)
 	q := h.DefineQuery(h.QueryParam("credential", h.StringQuery[CredentialID](), func(v *challengeRequest) *CredentialID { return &v.Credential }))
-	ep := h.DefineEndpoint(r, q, h.EmptyBody(), h.JSONResponse(200, wire.ChallengeJSON()), h.Errors(w.failures.badProof, w.failures.revoked, w.failures.quota))
+	ep := h.DefineEndpoint(r, q, h.EmptyBody(), wire.ChallengeResponse(200), h.Errors(w.failures.badProof, w.failures.revoked, w.failures.quota))
 	return ep.Handle(func(_ context.Context, in h.Input[h.NoPath, challengeRequest, h.NoBody]) (wire.Challenge, error) {
 		return w.issue(in.Query.Credential)
 	})

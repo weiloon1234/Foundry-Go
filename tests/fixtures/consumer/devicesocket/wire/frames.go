@@ -1,7 +1,7 @@
 // Package wire declares the two directions of a signed worker protocol.
 package wire
 
-//foundry:dto
+//foundry:dto http=response
 type Challenge struct {
 	Connection string `json:"connection"`
 	Challenge  string `json:"challenge"`

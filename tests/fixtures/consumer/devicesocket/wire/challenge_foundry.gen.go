@@ -5,6 +5,7 @@ package wire
 
 import (
 	foundrycontract "github.com/weiloon1234/Foundry-Go/contract"
+	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	foundryvalidation "github.com/weiloon1234/Foundry-Go/validation"
 	sync "sync"
 )
@@ -27,6 +28,13 @@ var foundryChallengeJSON = sync.OnceValue(func() foundrycontract.JSON[Challenge]
 		{ID: "string", Kind: foundrycontract.Kind("string"), Nullable: false},
 	}})
 })
+
+// ChallengeResponse builds the HTTP response from ChallengeJSON; status remains part of the route declaration.
+//
+//go:noinline
+func ChallengeResponse(status int) foundryhttp.Response[Challenge] {
+	return foundryhttp.JSONResponse(status, ChallengeJSON())
+}
 
 // ChallengeValidationFieldSet retains concrete DTO and value types for validation.
 // Example: ChallengeValidationFields()
