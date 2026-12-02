@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"foundry.test/consumer/devicesocket/wire"
+	h "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/websocket/plain"
 )
 
@@ -85,9 +86,13 @@ func NewWorkers(signer ed25519.PrivateKey, roster []Enrollment, jobs map[string]
 		return nil, errors.New("invalid coordinator key")
 	}
 	w := &Workers{failures: workerFailures(), credentials: make(map[CredentialID]*enrollment), challenges: make(map[ChallengeID]challengeRecord), rows: make(map[WorkerID]*enrollment), signer: slices.Clone(signer), orders: make(map[string]*order)}
+	credential := h.DefineQuery(credentialHeader())
 	for _, e := range roster {
 		if e.Worker == "" || e.ConnectKey == nil || e.ConnectKey.Curve != elliptic.P256() || e.Credential == "" || len(e.Public) != ed25519.PublicKeySize || e.Expires.IsZero() || w.rows[e.Worker] != nil || w.credentials[e.Credential] != nil {
 			return nil, errors.New("invalid worker enrollment")
+		}
+		if _, err := h.EncodeRequestHeaders(credential, context.Background(), WorkerHeaders{Credential: e.Credential}, h.DefaultEndpointLimits().Headers); err != nil {
+			return nil, errors.New("invalid worker credential header")
 		}
 		e.Public = slices.Clone(e.Public)
 		key, err := e.ConnectKey.Bytes()

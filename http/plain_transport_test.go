@@ -44,11 +44,16 @@ func runConfiguredPipeServer(t *testing.T, ctx context.Context, handler stdhttp.
 	if err != nil {
 		t.Fatal(err)
 	}
+	return runPreparedPipeServer(t, ctx, s)
+}
+
+func runPreparedPipeServer(t *testing.T, ctx context.Context, s *Server) (*httplisten.Pipe, context.CancelFunc) {
+	t.Helper()
 	pipe := httplisten.NewPipe()
 	run, cancel := context.WithCancel(httplisten.WithListener(ctx, pipe))
 	t.Cleanup(func() { cancel(); <-s.Done() })
 	go func() { _ = s.Run(run) }()
-	if _, err = s.Ready(run); err != nil {
+	if _, err := s.Ready(run); err != nil {
 		t.Fatal(err)
 	}
 	return pipe, cancel

@@ -46,9 +46,13 @@ type WorkerIdentity struct {
 }
 
 // doc-example:begin plain-headers
+func credentialHeader() h.QueryParameter[WorkerHeaders] {
+	return h.HeaderParam("X-Worker-Credential", h.StringQuery[CredentialID](), func(v *WorkerHeaders) *CredentialID { return &v.Credential })
+}
+
 func WorkerHeaderFields() h.Query[WorkerHeaders] {
 	return h.DefineQuery(
-		h.HeaderParam("X-Worker-Credential", h.StringQuery[CredentialID](), func(v *WorkerHeaders) *CredentialID { return &v.Credential }),
+		credentialHeader(),
 		h.HeaderParam("X-Worker-Challenge", h.StringQuery[ChallengeID](), func(v *WorkerHeaders) *ChallengeID { return &v.Challenge }),
 		h.HeaderParam("X-Worker-Signature", h.TextQuery[ProofSignature, *ProofSignature](), func(v *WorkerHeaders) *ProofSignature { return &v.Signature }),
 	)

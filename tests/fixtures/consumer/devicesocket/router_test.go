@@ -54,10 +54,10 @@ func signedWorkerExchange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// doc-example:begin plain-test-dial
-	host := hostkit.Start(t, router, h.DefaultServerConfig())
 	challenge := fetchChallenge(t, router, "lab-42")
 	time.Sleep(9 * time.Second)
+	// doc-example:begin plain-test-dial
+	host := hostkit.Start(t, router, h.DefaultServerConfig())
 	headers := signedHeaders(t, connect, "lab-42", challenge)
 	peer, res, err := host.Dial(t.Context(), "/workers/connect", headers)
 	if err != nil || res.StatusCode != 101 {

@@ -624,38 +624,70 @@ func TestRevokedBeforeAcceptanceCommit(t *testing.T) {
 	f.revoked(p, ch)
 }
 
-func TestChallengeConsumeHasOneWinner(t *testing.T) {
-	f := newWorkerTest(t, time.Now().Add(time.Hour), nil)
-	ch := fetchChallenge(t, f.router, "lab-42")
-	headers := signedHeaders(t, f.connect, "lab-42", ch)
-	var sig ProofSignature
-	if err := sig.UnmarshalText([]byte(headers.Get("X-Worker-Signature"))); err != nil {
+func TestEnrollmentRequiresEncodableCredential(t *testing.T) {
+	public, signer, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
 		t.Fatal(err)
 	}
-	in := WorkerHeaders{"lab-42", ChallengeID(ch.Challenge), sig}
-	var records [2]challengeRecord
-	for i := range records {
-		r, err := f.w.lookup(in)
-		if err != nil {
+	connect, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := Enrollment{Worker: "worker", Public: public, ConnectKey: &connect.PublicKey, Expires: time.Now().Add(time.Hour)}
+	for _, id := range []CredentialID{" lab-42 ", "café", "lab\n42", CredentialID(strings.Repeat("x", h.DefaultEndpointLimits().Headers.FieldBytes+1))} {
+		row.Credential = id
+		if w, err := NewWorkers(signer, []Enrollment{row}, nil); err == nil || w != nil {
+			t.Fatal("enrolled a credential the client cannot send")
+		}
+	}
+	row.Credential = "lab-42"
+	w, err := NewWorkers(signer, []Enrollment{row}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	challenge, err := w.issue(row.Credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := signedHeaders(t, connect, row.Credential, challenge).Get("X-Worker-Credential"); got != string(row.Credential) {
+		t.Fatalf("encoded credential = %q", got)
+	}
+}
+
+func TestChallengeConsumeHasOneWinner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newWorkerTest(t, time.Now().Add(time.Hour), nil)
+		ch := fetchChallenge(t, f.router, "lab-42")
+		headers := signedHeaders(t, f.connect, "lab-42", ch)
+		var sig ProofSignature
+		if err := sig.UnmarshalText([]byte(headers.Get("X-Worker-Signature"))); err != nil {
 			t.Fatal(err)
 		}
-		digest := sha256.Sum256([]byte(strings.Join([]string{"worker/connect", ch.Connection, ch.Challenge, "lab-42", ch.Nonce}, "\n")))
-		if !ecdsa.VerifyASN1(r.row.ConnectKey, digest[:], sig) {
-			t.Fatal("signature invalid")
+		in := WorkerHeaders{"lab-42", ChallengeID(ch.Challenge), sig}
+		var records [2]challengeRecord
+		for i := range records {
+			r, err := f.w.lookup(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest := sha256.Sum256([]byte(strings.Join([]string{"worker/connect", ch.Connection, ch.Challenge, "lab-42", ch.Nonce}, "\n")))
+			if !ecdsa.VerifyASN1(r.row.ConnectKey, digest[:], sig) {
+				t.Fatal("signature invalid")
+			}
+			records[i] = r
 		}
-		records[i] = r
-	}
-	results := make(chan error, 2)
-	for _, r := range records {
-		go func() { _, err := f.w.consume(in, r); results <- err }()
-	}
-	a, b := <-results, <-results
-	if a != nil {
-		a, b = b, a
-	}
-	if a != nil || b != f.w.failures.conflict {
-		t.Fatal("single-use challenge lost ownership", a, b)
-	}
+		results := make(chan error, 2)
+		for _, r := range records {
+			go func() { _, err := f.w.consume(in, r); results <- err }()
+		}
+		a, b := <-results, <-results
+		if a != nil {
+			a, b = b, a
+		}
+		if a != nil || b != f.w.failures.conflict {
+			t.Fatal("single-use challenge lost ownership", a, b)
+		}
+	})
 }
 
 func TestPublishedHandleCalledFromRegistry(t *testing.T) {
@@ -714,50 +746,52 @@ func TestPublishedHandleCalledFromRegistry(t *testing.T) {
 func TestAdmissionConsumesChallengeBeforeTransportOrCapacityFailure(t *testing.T) {
 	for _, mode := range []string{"capacity", "transport"} {
 		t.Run(mode, func(t *testing.T) {
-			f := newWorkerTest(t, time.Now().Add(time.Hour), nil)
-			limits := plain.DefaultLimits()
-			limits.MaxConnections, limits.MaxConnectionsPerIP = 1, 1
-			damage := h.DefineMiddleware("test.version", func(next stdhttp.Handler) (stdhttp.Handler, error) {
-				return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-					if r.Header.Get("X-Test-Version") != "" {
-						r.Header.Set("Sec-WebSocket-Version", "0")
-					}
-					next.ServeHTTP(w, r)
-				}), nil
-			})
-			r := h.DefineRoute(h.RouteSpec{ID: "workers.connect", Access: h.Public, Method: h.GET}, h.StaticPath("/workers/connect"), h.Use(damage))
-			reject, _ := wire.CoordinatorFrameFromError(wire.ErrorFrame{Code: wire.InvalidMessage})
-			reg := h.HandlePlainWebSocket(r, f.w.admission(), limits, wire.WorkerFrameJSON(), wire.CoordinatorFrameJSON(), reject, f.w.Serve, h.Errors(f.w.failures.conflict))
-			router, err := h.NewRouter(reg, f.w.challengeRoute())
-			if err != nil {
-				t.Fatal(err)
-			}
-			host := hostkit.Start(t, router, h.DefaultServerConfig())
-			headers := func() stdhttp.Header {
-				return signedHeaders(t, f.connect, "lab-42", fetchChallenge(t, router, "lab-42"))
-			}
-			if mode == "capacity" {
-				if _, _, err := host.Dial(t.Context(), "/workers/connect", headers()); err != nil {
+			synctest.Test(t, func(t *testing.T) {
+				f := newWorkerTest(t, time.Now().Add(time.Hour), nil)
+				limits := plain.DefaultLimits()
+				limits.MaxConnections, limits.MaxConnectionsPerIP = 1, 1
+				damage := h.DefineMiddleware("test.version", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+					return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+						if r.Header.Get("X-Test-Version") != "" {
+							r.Header.Set("Sec-WebSocket-Version", "0")
+						}
+						next.ServeHTTP(w, r)
+					}), nil
+				})
+				r := h.DefineRoute(h.RouteSpec{ID: "workers.connect", Access: h.Public, Method: h.GET}, h.StaticPath("/workers/connect"), h.Use(damage))
+				reject, _ := wire.CoordinatorFrameFromError(wire.ErrorFrame{Code: wire.InvalidMessage})
+				reg := h.HandlePlainWebSocket(r, f.w.admission(), limits, wire.WorkerFrameJSON(), wire.CoordinatorFrameJSON(), reject, f.w.Serve, h.Errors(f.w.failures.conflict))
+				router, err := h.NewRouter(reg, f.w.challengeRoute())
+				if err != nil {
 					t.Fatal(err)
 				}
-			}
-			in := headers()
-			want := 503
-			if mode == "transport" {
-				in.Set("X-Test-Version", "invalid")
-				want = 400
-			}
-			_, res, err := host.Dial(t.Context(), "/workers/connect", in)
-			if err == nil || res == nil || res.StatusCode != want {
-				t.Fatalf("%s: %v %v", mode, res, err)
-			}
-			res.Body.Close()
-			in.Del("X-Test-Version")
-			_, res, err = host.Dial(t.Context(), "/workers/connect", in)
-			if err == nil || res == nil || res.StatusCode != 409 {
-				t.Fatal("consumed challenge admitted", res, err)
-			}
-			res.Body.Close()
+				host := hostkit.Start(t, router, h.DefaultServerConfig())
+				headers := func() stdhttp.Header {
+					return signedHeaders(t, f.connect, "lab-42", fetchChallenge(t, router, "lab-42"))
+				}
+				if mode == "capacity" {
+					if _, _, err := host.Dial(t.Context(), "/workers/connect", headers()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				in := headers()
+				want := 503
+				if mode == "transport" {
+					in.Set("X-Test-Version", "invalid")
+					want = 400
+				}
+				_, res, err := host.Dial(t.Context(), "/workers/connect", in)
+				if err == nil || res == nil || res.StatusCode != want {
+					t.Fatalf("%s: %v %v", mode, res, err)
+				}
+				res.Body.Close()
+				in.Del("X-Test-Version")
+				_, res, err = host.Dial(t.Context(), "/workers/connect", in)
+				if err == nil || res == nil || res.StatusCode != 409 {
+					t.Fatal("consumed challenge admitted", res, err)
+				}
+				res.Body.Close()
+			})
 		})
 	}
 }

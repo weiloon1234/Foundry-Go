@@ -93,7 +93,9 @@ func TestDelayedExpiryAndCreditAtDeadlinePublication(t *testing.T) {
 				}
 				if event == "old timer delayed" {
 					// Keep the old timer from selecting expiry while the candidate encodes.
+					p.listener.mu.Lock()
 					p.expiryTimer.stop()
+					p.listener.mu.Unlock()
 					gate := make(chan struct{})
 					const root = "github.com/weiloon1234/Foundry-Go/internal/plainsocket.BlockedExpiry"
 					d := contract.DefineJSON[BlockedExpiry](contract.Schema{Root: root, Types: []contract.Type{
@@ -119,20 +121,33 @@ func TestDelayedExpiryAndCreditAtDeadlinePublication(t *testing.T) {
 					}
 					return
 				}
-				p.take(limits.MaxMessageBytes)
+				p.listener.mu.Lock()
+				taken := p.take(limits.MaxMessageBytes)
+				p.listener.mu.Unlock()
+				if !taken {
+					t.Fatal("could not occupy deadline credit")
+				}
 				if err := c.SetDeadline(old.Add(time.Second), "new", 4002); !errors.Is(err, fault.Overloaded) {
 					t.Fatal(err)
 				}
 				if event == "no initial credit" {
+					p.listener.mu.Lock()
+					defer p.listener.mu.Unlock()
 					if !p.sealed || p.closeCode != 1008 || p.terminal != nil {
 						t.Fatal("failed installation did not fail closed")
 					}
-				} else {
-					if p.sealed || string(p.expiryFinal) != `"old"` || !p.expires.Equal(old) || p.expiryCode != 4001 {
-						t.Fatal("credit exhaustion changed installed deadline")
-					}
-					p.checkDeadline()
-					time.Sleep(time.Second)
+					return
+				}
+				p.listener.mu.Lock()
+				sealed, final, expires, code := p.sealed, string(p.expiryFinal), p.expires, p.expiryCode
+				p.listener.mu.Unlock()
+				if sealed || final != `"old"` || !expires.Equal(old) || code != 4001 {
+					t.Fatal("credit exhaustion changed installed deadline", sealed, final, expires, code)
+				}
+				time.Sleep(time.Until(old))
+				p.work.Wait()
+				if !p.sealed || p.class != sessionExpiry || string(p.terminal) != `"old"` || p.closeCode != 4001 {
+					t.Fatalf("expiry selected final %q, code %d, class %v", p.terminal, p.closeCode, p.class)
 				}
 			})
 		})

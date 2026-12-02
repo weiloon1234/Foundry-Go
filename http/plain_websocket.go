@@ -284,11 +284,8 @@ func (w *plainResponse) Write(data []byte) (int, error) {
 }
 
 func (w *plainResponse) ReadFrom(r io.Reader) (int64, error) {
-	n, err := w.observedResponse.ReadFrom(r)
-	if w.status != 0 {
-		w.finished.Store(true)
-	}
-	return n, err
+	// Keep the response available to admission until the copy calls Write.
+	return io.Copy(struct{ io.Writer }{w}, r)
 }
 
 func (w *plainResponse) FlushError() error {

@@ -10,8 +10,10 @@ import (
 	stdhttp "net/http"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 
@@ -162,7 +164,13 @@ func TestPlainAdmissionOwnsRequestUntilVerifierReturns(t *testing.T) {
 				rec := observationRecorder(t)
 				cfg := DefaultServerConfig()
 				cfg.MaxConcurrentRequests = 1
-				pipe, stop := runConfiguredPipeServer(t, observability.WithContext(t.Context(), rec), router, cfg, slog.New(slog.DiscardHandler))
+				server, err := Prepare(router, cfg, slog.New(slog.DiscardHandler))
+				if err != nil {
+					t.Fatal(err)
+				}
+				pipe, stop := runPreparedPipeServer(t, observability.WithContext(t.Context(), rec), server)
+				releaseVerifier := sync.OnceFunc(func() { close(release) })
+				defer releaseVerifier()
 				p := openWire(t, pipe)
 				_, err = fmt.Fprintf(p.Conn, "GET /workers/connect HTTP/1.1\r\nHost: worker.test\r\n%sX-Serial: 1\r\n\r\n", upgradeHeaders)
 				if err != nil {
@@ -175,6 +183,14 @@ func TestPlainAdmissionOwnsRequestUntilVerifierReturns(t *testing.T) {
 				time.Sleep(time.Second)
 				if mode == "shutdown" {
 					stop()
+					synctest.Wait()
+					time.Sleep(cfg.ShutdownTimeout + time.Second)
+					synctest.Wait()
+					select {
+					case <-server.Done():
+						t.Fatal("server released dependencies before Admit returned")
+					default:
+					}
 				} else {
 					res := openWire(t, pipe).request(t, "GET", "/other", "")
 					res.Body.Close()
@@ -190,7 +206,7 @@ func TestPlainAdmissionOwnsRequestUntilVerifierReturns(t *testing.T) {
 					t.Fatal("middleware released during verification")
 				default:
 				}
-				close(release)
+				releaseVerifier()
 				if mode != "disconnect" && mode != "shutdown" {
 					res, err := stdhttp.ReadResponse(p.Reader, nil)
 					if err != nil {
@@ -209,6 +225,9 @@ func TestPlainAdmissionOwnsRequestUntilVerifierReturns(t *testing.T) {
 					res.Body.Close()
 				}
 				<-returned
+				if mode == "shutdown" {
+					<-server.Done()
+				}
 			})
 		})
 	}
@@ -322,14 +341,60 @@ func TestPlainRegistrationJoinsAbnormalRejectionFrameEncode(t *testing.T) {
 	}
 }
 
+func TestPlainAdmissionAfterEmptyMiddlewareCopy(t *testing.T) {
+	readErr := errors.New("middleware input unavailable")
+	for _, tc := range []struct {
+		name    string
+		readErr error
+		copyErr error
+	}{
+		{"EOF", io.EOF, nil},
+		{"read error", readErr, readErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mw := DefineMiddleware("workers.copy", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+				return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+					n, err := io.Copy(w, iotest.ErrReader(tc.readErr))
+					if n != 0 || err != tc.copyErr {
+						t.Errorf("copy returned (%d, %v)", n, err)
+					}
+					next.ServeHTTP(w, r)
+				}), nil
+			})
+			r := DefineRoute(RouteSpec{ID: "workers.connect", Method: GET, Access: Public}, StaticPath("/workers/connect"), Use(mw))
+			denied := DefineError("worker_denied", 403, "Worker denied.")
+			var calls atomic.Int32
+			a := proofAdmission(func(string) {}, func(context.Context, proofHeader) (int, error) {
+				calls.Add(1)
+				return 0, denied
+			})
+			router, err := NewRouter(admissionOn(r, a, Errors(denied)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pipe, _ := runPipeServer(t, t.Context(), router)
+			res := openWire(t, pipe).request(t, "GET", "/workers/connect", upgradeHeaders+"X-Serial: 1\r\n")
+			defer res.Body.Close()
+			var envelope ErrorResponse
+			if err := json.NewDecoder(res.Body).Decode(&envelope); err != nil || res.StatusCode != 403 || envelope.Code != "worker_denied" || calls.Load() != 1 {
+				t.Fatalf("Admit calls=%d, response=%d, envelope=%+v, decode error=%v", calls.Load(), res.StatusCode, envelope, err)
+			}
+		})
+	}
+}
+
 func TestCommittedResponsePrecedesInvalidRequest(t *testing.T) {
-	for _, mode := range []string{"implicit", "flush", "hijack", "informational"} {
+	for _, mode := range []string{"implicit", "empty string", "empty write", "flush", "hijack", "informational"} {
 		t.Run(mode, func(t *testing.T) {
 			mw := DefineMiddleware("workers.response", func(next stdhttp.Handler) (stdhttp.Handler, error) {
 				return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 					switch mode {
 					case "implicit":
 						io.WriteString(w, "owned")
+					case "empty string":
+						io.WriteString(w, "")
+					case "empty write":
+						w.Write(nil)
 					case "flush":
 						_ = stdhttp.NewResponseController(w).Flush()
 					case "hijack":
@@ -369,7 +434,7 @@ func TestCommittedResponsePrecedesInvalidRequest(t *testing.T) {
 			} else {
 				data, err := io.ReadAll(res.Body)
 				want := "owned"
-				if mode == "flush" {
+				if mode == "flush" || mode == "empty string" || mode == "empty write" {
 					want = ""
 				}
 				if err != nil || res.StatusCode != 200 || string(data) != want {
