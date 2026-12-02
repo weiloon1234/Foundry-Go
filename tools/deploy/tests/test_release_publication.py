@@ -1,6 +1,8 @@
 """Publication authority for reviewed releases, including replacement hosts."""
 import copy
+import errno
 import io
+import os
 import uuid
 from contextlib import redirect_stderr
 from unittest.mock import patch
@@ -8,6 +10,7 @@ from unittest.mock import patch
 import test_feature_wiring as wiring
 import test_feature_recovery as recovery
 import admission
+import artifacts
 import contracts as c
 import feature_plan
 import operations
@@ -48,6 +51,53 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
             "manifest_sha256": c.canonical_digest(c.read_json(target / "manifest.json"))})
         target.rename(target.with_suffix(".hidden"))
         self.assertEqual(publication.prove_absent_release(self.host, entry, self.version)["archive_sha256"], c.digest(self.archive))
+
+    def test_generation_20_ordinary_review_reuses_sealed_leaf_without_sync(self):
+        entry = self.bootstrap()
+        self.review()
+        target = release.release_path(self.host, entry, self.version)
+        declaration = c.ReleaseDeclaration.parse(c.read_json(target / "manifest.json")["deployment"])
+        ref, = artifacts.references(declaration)
+        leaf = artifacts.published_path(self.host, entry["name"], ref)
+        self.assertEqual(leaf.stat().st_mode & 0o777, 0o555)
+        fsync = os.fsync
+        for directory in (leaf, leaf.parent):
+            with self.subTest(directory=directory):
+                identity = directory.stat()
+                attempts = []
+                def inject(fd):
+                    if os.path.samestat(identity, os.fstat(fd)):
+                        attempts.append(fd)
+                        raise OSError(errno.EIO, "sealed artifact sync")
+                    fsync(fd)
+                with patch.object(os, "fsync", side_effect=inject):
+                    plan = self.request("release-plan", client={"generation": 20}, operation_id=str(uuid.uuid4()),
+                                        archive=str(self.archive), archive_sha256=c.digest(self.archive))
+                self.assertEqual((plan["ok"], plan["action"], plan["release"]), (True, "activate", self.version))
+                self.assertTrue(plan["plan_token"])
+                self.assertEqual(attempts, [])
+
+    def test_release_parent_sync_failure_on_reuse_preserves_review_without_backfill(self):
+        entry = self.bootstrap()
+        self.review()
+        proof = publication.path(self.host, entry, self.version)
+        parent = release.release_path(self.host, entry, self.version).parent
+        fsync = admission._fsync_directory
+        def inject(path):
+            if path == parent:
+                raise OSError(errno.EIO, "release parent sync")
+            fsync(path)
+        for has_proof in (True, False):
+            with self.subTest(has_proof=has_proof):
+                if not has_proof:
+                    proof.unlink()
+                with patch.object(admission, "_fsync_directory", side_effect=inject), redirect_stderr(io.StringIO()) as warnings:
+                    plan = self.review()
+                self.assertEqual(warnings.getvalue().strip(), publication.WARNING)
+                self.assertEqual((plan["ok"], plan["action"]), (True, "activate"))
+                self.assertEqual(proof.exists(), has_proof)
+                prepared = operations.directory(self.host, plan["operation_id"]) / "prepared-release.json"
+                self.assertIs(c.read_json(prepared)["publication_verified"], False)
 
     def test_publication_crash_prefixes_and_equal_retry(self):
         entry = self.bootstrap()

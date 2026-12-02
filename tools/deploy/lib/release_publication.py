@@ -7,10 +7,8 @@ import admission
 import artifacts
 import operations
 import release
-from contracts import (DeployError, ReleaseDeclaration, atomic_json, canonical_digest,
+from contracts import (DeployError, PUBLICATION_WARNING as WARNING, ReleaseDeclaration, atomic_json, canonical_digest,
                        require)
-
-WARNING = "Release published, but historical archive fallback is unproved until verified review."
 
 
 def path(host, entry, version):
@@ -50,15 +48,14 @@ def _sync_evidence(record):
 
 
 def record(host, entry, manifest, *, best_effort=False, reused_at=None):
-    """Caller holds both locks and has verified publication and synced the release parent."""
+    """Both locks are held. A fresh rename has already been synced by the publisher."""
     record_path = path(host, entry, manifest["version"])
     expected = document(entry, manifest["version"], canonical_digest(manifest))
     verified = reused_at is None
     try:
-        if _existing(host, record_path, expected):
-            verified = True
-        else:
-            if reused_at is not None:
+        exists = _existing(host, record_path, expected)
+        if reused_at is not None:
+            if not exists:
                 # Ordinary reuse has already passed its original declared-file checks.
                 try:
                     release.verify_release_modes(host, reused_at, manifest)
@@ -67,7 +64,10 @@ def record(host, entry, manifest, *, best_effort=False, reused_at=None):
                 except DeployError:
                     print(WARNING, file=sys.stderr)
                     return False
-                verified = True
+            # On reuse this sync establishes proof. A failure cannot invalidate the ordinary review.
+            admission._fsync_directory(reused_at.parent)
+            verified = True
+        if not exists:
             admission.protected_directory(host, record_path.parent, 0o700)
             atomic_json(record_path, expected, mode=0o600)
         _sync_evidence(record_path)

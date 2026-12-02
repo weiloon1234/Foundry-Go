@@ -11,8 +11,6 @@ import listeners
 import operations
 import packages
 import runtime_config
-import release_publication
-import rollback_import
 import services
 from contracts import unit_selection_names
 from contracts import (Deployment, DeployError, ReleaseDeclaration, RuntimeResolution, atomic_json,
@@ -43,6 +41,7 @@ def observations(host, registry, entry, topology, profile, operation_id):
 
 
 def retained_artifacts(host, entry, declaration):
+    import rollback_import
     roots = {}
     missing = False
     for reference, payload in zip(artifacts.references(declaration), declaration.artifacts):
@@ -65,6 +64,7 @@ def retained_artifacts(host, entry, declaration):
 
 def retained_release(host, entry, target):
     import release
+    import release_publication
     path = admission.protected_path(host, release.release_path(host, entry, target), "directory")
     if admission._mode(path) is None:
         require(admission._mode(path.parent) is not None, "rollback_release_directory",
@@ -102,7 +102,8 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
     operation_id = contract_uuid(operation_id)
     with host.lock("host"), host.lock(profile["instance_id"]):
         registry, entry = host.require_identity(project, profile)
-        require(is_feature(entry), "capability_unavailable", "The instance classification changed; refresh the deployment profile.")
+        if target is not None:
+            require(is_feature(entry), "capability_unavailable", "The instance classification changed; refresh the deployment profile.")
         runtime_config.validate_configuration_inputs(host, entry, configuration, archive=archive, checksum=checksum)
         path = operations.directory(host, operation_id) / "release-plan.json"
         if path.exists():

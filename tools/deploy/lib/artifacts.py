@@ -572,8 +572,8 @@ def verify_release_tree(declaration: ReleaseDeclaration, root: Path, budget: Exp
     The outer extractor must also call budget.retain_archive(upload.stat().st_size).
     artifact_staging must be a new directory on the publication filesystem.
     """
-    verify_release_members(declaration, root, None if outer_charged else budget, exact=exact)
-    topology = parse_topology(declaration.topology_json)
+    root = Path(root)
+    topology = verify_release_members(declaration, root, None if outer_charged else budget, exact=exact)
     artifact_staging = check_path(artifact_staging, "directory")
     require(not artifact_staging.exists(), "artifact_conflict", "Artifact staging root already exists.")
     artifact_staging.mkdir(mode=0o700)
@@ -643,6 +643,7 @@ def verify_release_members(declaration, root, budget=None, *, exact=False, uid=N
                 with path.open("rb") as binary:
                     validate_binary(binary.read(64), "linux-" + profile.architecture)
     require(actual == set(expected), "artifact_inventory", "Release inventory differs from staged files.")
+    return topology
 
 
 @dataclass(frozen=True, order=True)
@@ -780,6 +781,7 @@ def publish(host, instance: str, prepared: PreparedArtifact, *, history: tuple[A
             # Finish a publication interrupted between its rename and final seal.
             if info.st_uid == uid and stat.S_IMODE(info.st_mode) == 0o755:
                 target.chmod(0o555)
+                _sync(target)
             verify_tree(target, payload.members, uid=uid)
         else:
             verify_tree(staging, payload.members, uid=uid)
@@ -796,8 +798,8 @@ def publish(host, instance: str, prepared: PreparedArtifact, *, history: tuple[A
             _sync(transfer)
             os.rename(transfer, target)
             target.chmod(0o555)
-        _sync(target)
-        _sync(target.parent)
+            _sync(target)
+            _sync(target.parent)
         return target
     finally:
         _remove_staging(staging)
@@ -819,14 +821,15 @@ def bundle_export(reference: ArtifactReference, artifact: Artifact, tree: Path, 
     validate_abi(artifact, observed_service_abi)
     require(tree.as_posix().endswith("/artifacts/" + reference.relative_path()),
             "artifact_reference", "Bundle source is not its canonical immutable artifact tree.")
-    verify_tree(tree, members, uid=uid)
-    source = export_directory(reference, artifact, tree, bundle)
+    source = export_directory(reference, artifact, tree, bundle, members=members, uid=uid)
     return BundleExport(reference, bundle, source)
 
 
-def export_directory(reference, artifact, tree, bundle):
+def export_directory(reference, artifact, tree, bundle, *, members=None, uid=0):
     require(reference.version == artifact.version and dict(artifact.platforms)[reference.platform].accepts_digest(reference.sha256)
             and bundle in dict(artifact.bundles), "artifact_reference", "Unknown bundle export or version.")
+    if members is not None:
+        verify_tree(tree, members, uid=uid)
     source = check_path(tree / dict(artifact.bundles)[bundle], "directory")
     require(source.is_dir(), "artifact_inventory", "Bundle export directory is missing.")
     return source

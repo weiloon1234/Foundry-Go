@@ -33,10 +33,9 @@ import journal
 import maintenance
 import release_review
 
-from contracts import (BACKUP_POLICY, DeployError, PREFIX, RENEWAL_WARNING, SCHEMA, PROFILE_SCHEMA, LAYOUT_VERSION, VERSION_PATTERN, atomic_json, canonical_digest, check_path, digest, identity, instance_name, instance_paths, now, parse_json, read_json, slug,
+from contracts import (BACKUP_POLICY, DeployError, PREFIX, PUBLICATION_WARNING, RENEWAL_WARNING, SCHEMA, PROFILE_SCHEMA, LAYOUT_VERSION, VERSION_PATTERN, atomic_json, canonical_digest, check_path, digest, identity, instance_name, instance_paths, now, parse_json, read_json, slug,
                        validate_profile, validate_project)
 from release import MAX_CONFIGURATION_CHANGES, unpack_archive, valid_version, validate_manifest
-from release_publication import WARNING as PUBLICATION_WARNING
 from topology import load_topology
 from upgrades import READ_ACTIONS, ROLLBACK_ARCHIVE_GENERATION, check_upgrade_generation, protocol, protocol_metadata, tool_bundle
 
@@ -441,8 +440,9 @@ class SSH:
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=7200)
         except subprocess.TimeoutExpired as error:
             raise LocalError("remote operation timed out; use status and reconcile before retrying") from error
+        stderr_lines = (result.stderr or b"").splitlines()
         for warning in (RENEWAL_WARNING, PUBLICATION_WARNING):
-            if warning.encode() in (result.stderr or b"").splitlines():
+            if warning.encode() in stderr_lines:
                 say(warning)
         check_ssh_exit(result.returncode, result.stderr, mutation=action not in READ_ACTIONS)
         try:
@@ -1153,27 +1153,24 @@ def release_directory(project, profile):
     return ROOT / "dist" / "releases" / project["id"] / profile["instance_id"]
 
 
-def exact_archive(project, profile, version, *, historical=False):
+def exact_archive(project, profile, version):
     archive = check_path(release_directory(project, profile) / version / "app.tar.gz", "file")
     sidecar = check_path(archive.parent / "manifest.json", "file")
-    if historical:
-        try:
-            archive.stat()
-            sidecar.stat()
-        except FileNotFoundError:
-            raise LocalError(f"Rollback needs the archived app.tar.gz and manifest.json for {version} in {archive.parent}.") from None
+    try:
+        archive.stat()
+        sidecar.stat()
+    except FileNotFoundError:
+        raise LocalError(f"Rollback needs the archived app.tar.gz and manifest.json for {version} in {archive.parent}.") from None
     manifest = read_json(sidecar)
     entry = {**identity(project, profile), "profile": profile}
-    validate_manifest(manifest, entry, reviewed=historical)
-    if historical:
-        if manifest["version"] != version or manifest["schema"] != 2:
-            raise LocalError(f"Local archive manifest does not identify historical release {version}.")
-        # The host repeats this header check against its protected publication evidence.
-        checksum = digest(archive)
-        unpack_archive(None, archive, None, {**entry, "topology": manifest["deployment"]["topology"]},
-                       checksum, reviewed=True, historical=(version, canonical_digest(manifest)))
-        return archive, checksum
-    return archive, None
+    validate_manifest(manifest, entry, reviewed=True)
+    if manifest["version"] != version or manifest["schema"] != 2:
+        raise LocalError(f"Local archive manifest does not identify historical release {version}.")
+    # The host repeats this header check against its protected publication evidence.
+    checksum = digest(archive)
+    unpack_archive(None, archive, None, {**entry, "topology": manifest["deployment"]["topology"]},
+                   checksum, reviewed=True, historical=(version, canonical_digest(manifest)))
+    return archive, checksum
 
 
 def select_archive(project, profile):
@@ -1190,7 +1187,10 @@ def select_archive(project, profile):
         return build(project, profile)
     if not VERSION_PATTERN.fullmatch(selection):
         raise LocalError("RELEASE must be build or an exact retained release version")
-    return exact_archive(project, profile, selection)[0]
+    archive = check_path(directory / selection / "app.tar.gz", "file")
+    manifest = read_json(archive.parent / "manifest.json")
+    validate_manifest(manifest, {**identity(project, profile), "profile": profile})
+    return archive
 
 
 def declared_role(role):
@@ -1300,7 +1300,7 @@ def rollback_review(ssh, request):
     except RemoteError as error:
         if error.code != "rollback_payload_absent":
             raise
-    archive, checksum = exact_archive(request["project"], request["profile"], request["target"], historical=True)
+    archive, checksum = exact_archive(request["project"], request["profile"], request["target"])
     with ssh.rollback_upload(archive) as destination:
         restore = {**request, "operation_id": str(uuid.uuid4()), "archive": destination, "archive_sha256": checksum}
         result = ssh.request("restore", restore)

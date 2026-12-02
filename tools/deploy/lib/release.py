@@ -176,8 +176,8 @@ def target_declaration(host, entry, manifest, *, historical=False):
 def indexed_declaration(host, entry, version, *, historical=True):
     from admission import protected_path, read_owned
     from contracts import contract_digest
-    from topology import parse_profile, parse_topology
-    require(valid_version(version), "invalid_release", "Invalid release version.")
+    if historical:
+        require(valid_version(version), "invalid_release", "Invalid release version.")
     index = declaration_index(host, entry, {"version": version})
     if historical:
         protected_path(host, index, "file")
@@ -189,9 +189,10 @@ def indexed_declaration(host, entry, version, *, historical=True):
     topology_digest = contract_digest(record["topology_sha256"])
     value = read_owned(host, index.parent.parent / checksum / (topology_digest + ".json"), lambda v: v)
     require(value["manifest_sha256"] == record["manifest_sha256"], "release_conflict",
-            "Target declaration differs from its version index.")
+            "Target declaration differs from its version index." if historical else "Target declaration differs from its retained manifest.")
     if not historical:
         return value
+    from topology import parse_profile, parse_topology
     manifest_digest = contract_digest(record["manifest_sha256"])
     topology = parse_topology(value["topology"])
     profile = parse_profile(value["profile"], topology)
@@ -247,12 +248,11 @@ def historical_upload(archive, checksum):
 
 
 def release_member_mode(name, *, directory=False, feature=False):
-    private = name.split("/", 1)[0] == "private-source-maps"
     if directory:
-        return 0o700 if private else 0o755
+        return 0o700 if name == "private-source-maps" or name.startswith("private-source-maps/") else 0o755
     if name == "artisan" or feature and name.startswith("deploy/bin/"):
         return 0o755
-    return 0o600 if private else 0o644
+    return 0o600 if name.startswith("private-source-maps/") else 0o644
 
 
 ROLLBACK_ACCESS_PROBE = """import json, os, sys
@@ -315,13 +315,11 @@ def unpack_archive(host, archive, destination, entry, checksum, *, expansion_bud
                                   manifest_check=manifest_check, reviewed=reviewed, historical=historical, snapshot=frozen)
     if snapshot is None:
         check_path(archive, "file")
-        archive_size = archive.stat().st_size
-        require(archive_size <= MAX_ARCHIVE_BYTES and isinstance(checksum, str)
+        require(archive.stat().st_size <= MAX_ARCHIVE_BYTES and isinstance(checksum, str)
                 and re.fullmatch(r"[a-f0-9]{64}", checksum) and digest(archive) == checksum,
                 "archive_checksum", "Upload is incomplete or differs from its expected checksum.")
     else:
         snapshot.seek(0)
-        archive_size = os.fstat(snapshot.fileno()).st_size
     if destination is not None:
         check_path(destination, "directory")
         require(not destination.exists(), "release_conflict", "Release staging path already exists.")
@@ -329,7 +327,7 @@ def unpack_archive(host, archive, destination, entry, checksum, *, expansion_bud
     if feature:
         from artifacts import ExpansionBudget
         expansion_budget = expansion_budget or ExpansionBudget()
-        expansion_budget.retain_archive(archive_size)
+        expansion_budget.retain_archive(archive.stat().st_size if snapshot is None else os.fstat(snapshot.fileno()).st_size)
     try:
         with tarfile.open(archive if snapshot is None else None, "r:gz", fileobj=snapshot) as bundle:
             members, names, total = [], set(), 0
@@ -384,7 +382,7 @@ def unpack_archive(host, archive, destination, entry, checksum, *, expansion_bud
                 for parent in reversed(Path(name).parents[:-1]):
                     directory = destination / parent
                     # Source maps stay private from the first write, including failed extraction.
-                    mode = release_member_mode(parent.as_posix(), directory=True)
+                    mode = release_member_mode(parent.parts[0], directory=True)
                     directory.mkdir(mode=0o700, exist_ok=True)
                     directory.chmod(mode)
                 with bundle.extractfile(item) as source, target.open("xb") as output:

@@ -32,6 +32,7 @@ SERVICE_ROLES = ("http", "scheduler", "worker")
 INSTANCE_STATUSES = frozenset({"never_deployed", "deploying", "healthy", "failed", "failed_applied", "rolled_back", "stopped", "degraded", "unknown"})
 RENEWAL_WARNING = ("WARNING: Certificate renewal verification is deferred; "
                    "ACTION=report shows the reason and the next ACTION=deploy retries it.")
+PUBLICATION_WARNING = "Release published, but historical archive fallback is unproved until verified review."
 LAYOUT_VERSION = 2
 REGISTRY_SCHEMA = 2
 PROFILE_SCHEMA = 2

@@ -965,7 +965,7 @@ def prepare_release(host, entry, request, manifest, declaration, topology, profi
         release.verified_release(host, entry, manifest, reviewed=True)
     else:
         os.rename(staging, release_path)
-    admission._fsync_directory(release_path.parent)
+        admission._fsync_directory(release_path.parent)
     import release_publication
     verified = release_publication.record(host, entry, manifest, best_effort=True, reused_at=release_path if reused else None)
     return release_path, roots, verified
