@@ -33,7 +33,7 @@ class ManagerTests(unittest.TestCase):
 
     def test_mutations_reject_newer_and_older_clients_before_commands(self):
         with patch.object(self.host, "run") as run:
-            for generation, code in ((18, "client_too_old"), (upgrades.protocol()["generation"] + 1, "host_upgrade_required")):
+            for generation, code in ((upgrades.protocol()["minimum_client_generation"] - 1, "client_too_old"), (upgrades.protocol()["generation"] + 1, "host_upgrade_required")):
                 request = copy.deepcopy(self.request)
                 request["client"]["generation"] = generation
                 with self.assertRaises(DeployError) as error:
@@ -44,7 +44,7 @@ class ManagerTests(unittest.TestCase):
 
     def test_below_floor_clients_are_rejected_for_every_action_except_hello(self):
         import release
-        request = {**self.request, "client": {**self.request["client"], "generation": 18}}
+        request = {**self.request, "client": {**self.request["client"], "generation": upgrades.protocol()["minimum_client_generation"] - 1}}
         before = self.host.paths.registry.read_bytes()
         with patch.object(self.host, "run") as run, \
                 patch.object(release, "activate") as activate, \
@@ -53,7 +53,8 @@ class ManagerTests(unittest.TestCase):
                 with self.subTest(action=action), self.assertRaises(DeployError) as caught:
                     manager.execute(self.host, action, request)
                 self.assertEqual("client_too_old", caught.exception.code)
-            self.assertEqual(manager.execute(self.host, "hello", request)["client_generation"]["minimum"], 19)
+            self.assertEqual(manager.execute(self.host, "hello", request)["client_generation"]["minimum"],
+                             upgrades.protocol()["minimum_client_generation"])
             run.assert_not_called()
             activate.assert_not_called()
             inspect.assert_not_called()
@@ -67,29 +68,29 @@ class ManagerTests(unittest.TestCase):
                     manager.execute(self.host, action, request)
                 self.assertEqual("invalid_request", caught.exception.code)
 
-    def test_feature_gate_is_target_local_and_precedes_lifecycle_dispatch(self):
+    def test_client_floor_precedes_feature_lifecycle_dispatch_and_ignores_the_stored_minimum(self):
         import release
         from test_host_capabilities import selection
         _, _, feature = fixture(project_slug="feature", host_id=self.entry["host_id"], port=8101)
-        feature["deployment_selection"] = {**selection(feature["profile"]["instance_id"]), "minimum_generation": 20}
+        generation = upgrades.protocol()["generation"]
+        feature["deployment_selection"] = {**selection(feature["profile"]["instance_id"]), "minimum_generation": generation}
         value = registry(self.entry, feature)
         value["tools"] = upgrades._active_record(TOOLS, upgrades.tool_bundle(TOOLS)[2], None)
         self.host.write_registry(value)
-        request = {**self.request, "client": {**self.request["client"], "generation": 19},
+        request = {**self.request, "client": {**self.request["client"], "generation": generation},
                    "archive": "/staged/app.tar.gz", "archive_sha256": "a" * 64}
-        for generation in (19,):
-            request["client"]["generation"] = generation
-            with patch.object(release, "activate", return_value={"ok": True}) as activate:
-                self.assertEqual({"ok": True}, manager.execute(self.host, "activate", request))
-                activate.assert_called_once()
-            feature_request = {**self.request, "profile": feature["profile"],
-                               "client": {**self.request["client"], "generation": generation}}
-            with patch.object(self.host, "run") as run:
-                for action in ("status", "activate", "config-set", "restart", "rollback"):
-                    with self.subTest(generation=generation, action=action), self.assertRaises(DeployError) as caught:
-                        manager.execute(self.host, action, feature_request)
-                    self.assertEqual(caught.exception.code, "instance_capability_required")
-                run.assert_not_called()
+        with patch.object(release, "activate", return_value={"ok": True}) as activate:
+            self.assertEqual({"ok": True}, manager.execute(self.host, "activate", request))
+            activate.assert_called_once()
+        old = upgrades.protocol()["minimum_client_generation"] - 1
+        feature_request = {**self.request, "profile": feature["profile"],
+                           "client": {**self.request["client"], "generation": old}}
+        with patch.object(self.host, "run") as run:
+            for action in ("status", "activate", "config-set", "restart", "rollback"):
+                with self.subTest(action=action), self.assertRaises(DeployError) as caught:
+                    manager.execute(self.host, action, feature_request)
+                self.assertEqual(caught.exception.code, "client_too_old")
+            run.assert_not_called()
 
     def test_unknown_mutation_fields_are_rejected(self):
         with self.assertRaises(DeployError) as error:

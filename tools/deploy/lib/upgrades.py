@@ -23,9 +23,8 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from contracts import (HOST_PATHS, MAX_JSON, DeployError, atomic_json, atomic_write, check_path,
-                       is_feature, now, parse_json, read_json, require, valid_uuid, DeploymentSelection,
-                       FEATURE_CAPABILITIES,
-                       TOPOLOGY_SCHEMA, FEATURE_PROFILE_SCHEMA, ARCHIVE_SCHEMA)
+                       is_feature, now, parse_json, read_json, require, valid_uuid,
+                       TOPOLOGY_SCHEMA, FEATURE_PROFILE_SCHEMA)
 
 READ_ACTIONS = frozenset({"hello", "inspect", "status", "report", "logs", "migrate-status", "config-keys", "sync", "tools-plan", "recover-plan", "capacity-plan"})
 UPGRADE_ACTIONS = frozenset({"tools-apply", "upgrade-resume"})
@@ -432,35 +431,19 @@ def hello(host) -> dict:
     if record and (_bundle_path(host, record["bundle_sha256"]) / "manifest.json").exists():
         metadata = protocol(_bundle_path(host, record["bundle_sha256"]))
     return {"host_id": registry["host_id"] if registry else None, "tools": copy.deepcopy(record),
-            "protocol": metadata["protocol"], "supported_protocols": [{"major": 2, "minor_min": 0, "minor_max": 0}],
-            "client_generation": {"minimum": metadata["minimum_client_generation"], "maximum": metadata["generation"]},
-            "archive_schema": 1, "inspection_schema": 1,
-            "capabilities": ["topology-v1", "registry-v2", "digest-bound-tool-upgrade"]}
+            "protocol": metadata["protocol"],
+            "client_generation": {"minimum": metadata["minimum_client_generation"], "maximum": metadata["generation"]}}
 
 
-def contract_versions() -> dict:
-    """Parser support, not advertised runtime support. Generation has one owner."""
-    return {"generation": protocol()["generation"], "topology": (1, TOPOLOGY_SCHEMA),
-            "profile": (2, FEATURE_PROFILE_SCHEMA), "archive": (1, ARCHIVE_SCHEMA),
-            "capabilities": tuple(sorted(FEATURE_CAPABILITIES))}
+def selection_minimum_generation() -> int:
+    """The stored `minimum_generation` of a new deployment selection: the bundle's client floor."""
+    return protocol()["minimum_client_generation"]
 
 
-def check_instance_capabilities(entry: dict, client_generation: int) -> None:
-    """Target-local sticky admission; rolling back application code cannot clear it."""
-    if "deployment_selection" not in entry:
-        return
-    minimum = DeploymentSelection.parse(entry["deployment_selection"]).minimum_generation
-    require(type(client_generation) is int and client_generation >= minimum,
-            "instance_capability_required", f"This instance requires deploy client generation {minimum}; upgrade the tools.")
-
-
-def check_selection_generation(registry, entry, *, archived_minimum=0):
-    """Carry stored floors forward without exceeding the host's selected tools."""
-    minimum = max(protocol()["minimum_client_generation"], archived_minimum,
-                  entry.get("deployment_selection", {}).get("minimum_generation", 0))
-    require(registry["tools"]["generation"] >= minimum, "host_upgrade_required",
-            f"Upgrade the host tools to generation {minimum} before using this selection.")
-    return minimum
+def check_archived_generation(registry, archived_minimum: int) -> None:
+    """A recovery archive written by newer tools than the host's selected tools is refused."""
+    require(registry["tools"]["generation"] >= archived_minimum, "host_upgrade_required",
+            f"Upgrade the host tools to generation {archived_minimum} before using this selection.")
 
 
 def _check_feature_request(registry, request, action):
@@ -484,10 +467,7 @@ def _check_feature_request(registry, request, action):
     # Instance operations against an untouched legacy neighbor remain unchanged.
     host_wide = action in UPGRADE_ACTIONS | {"tools-plan", "capacity-plan", "capacity-apply", "report"}
     selected = entries.values() if host_wide or instance_id is None else [entries.get(instance_id, {})]
-    client = request.get("client")
-    generation = client.get("generation") if isinstance(client, dict) else None
     for entry in selected:
-        check_instance_capabilities(entry, generation)
         if (entry.get("topology", {}).get("schema") == 2 or "deployment_selection" in entry) and action not in supported | UPGRADE_ACTIONS | {"tools-plan"}:
             from feature_lifecycle import refuse
             refuse(action)
@@ -546,8 +526,6 @@ def tool_migrations(host, source, bundle):
 
 def tools_upgrade(host, registry: dict, tools_dir: Path) -> dict | None:
     """Describe changed/removed paths and compatibility impact without mutating the host."""
-    for entry in registry["instances"].values():
-        check_instance_capabilities(entry, protocol(tools_dir)["generation"])
     current = registry["tools"]
     check_upgrade_generation(current, tools_dir)
     source, _, digest = tool_bundle(tools_dir)

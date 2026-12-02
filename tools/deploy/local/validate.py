@@ -12,7 +12,6 @@ from contracts import DeployError, MAX_JSON, check_path, require, slug, validate
 from declaration_inputs import load_profile, read_declaration, read_declaration_json
 from runtime_config import MAX_SERVICE_CONFIG_BYTES, MAX_VALUE_BYTES, render_service_config
 from topology import ArgumentKind, ExecutableRole, parse_profile, parse_topology
-from upgrades import protocol
 
 
 @dataclass(frozen=True)
@@ -28,7 +27,6 @@ class DeclarationCheck:
     profile: str | None = None
     role: str | None = None
     status: Literal["passed", "failed", "skipped"] = "passed"
-    minimum_generation: int | None = None
     errors: list[ValidationError] = field(default_factory=list)
 
     def run(self, operation):
@@ -54,7 +52,6 @@ class ValidationResult:
     schema: int
     action: Literal["validate"]
     ok: bool
-    minimum_generation: int | None
     checks: list[DeclarationCheck]
 
 
@@ -128,8 +125,6 @@ def validate_declarations(root: Path, environment: str | None = None, bindings: 
                 item.skip()
             else:
                 parsed = item.run(lambda: parse_profile(value, topology, project))
-                if parsed is not None:
-                    item.minimum_generation = protocol()["minimum_client_generation"]
         release = check("release", "deploy/topology.json", name)
         if parsed is None:
             release.skip()
@@ -172,10 +167,7 @@ def validate_declarations(root: Path, environment: str | None = None, bindings: 
                         require(total <= MAX_SERVICE_CONFIG_BYTES, "service_config_size", "Service configuration view exceeds its bound.")
 
                     item.run(render)
-    profiles_checked = [item for item in checks if item.kind == "profile"]
-    minimum = (max(item.minimum_generation for item in profiles_checked)
-               if profiles_checked and all(item.minimum_generation is not None for item in profiles_checked) else None)
-    return ValidationResult(1, "validate", all(item.status == "passed" for item in checks), minimum, checks)
+    return ValidationResult(1, "validate", all(item.status == "passed" for item in checks), checks)
 
 
 def validate_action(app_root, environment, format, bindings=None):
@@ -190,7 +182,7 @@ def validate_action(app_root, environment, format, bindings=None):
 
     result = invocation.run(validate)
     if result is None:
-        result = ValidationResult(1, "validate", False, None, [invocation])
+        result = ValidationResult(1, "validate", False, [invocation])
     if format == "json":
         print(json.dumps(asdict(result), sort_keys=True, indent=2))
     else:
@@ -199,7 +191,5 @@ def validate_action(app_root, environment, format, bindings=None):
             print(f"{item.status.upper()}: {item.path}{scope} [{item.kind}]")
             for error in item.errors:
                 print(f"  {error.code}: {error.detail}")
-        generation = result.minimum_generation if result.minimum_generation is not None else "undetermined"
-        print(f"Minimum deploy-tool generation: {generation}")
         print("Declarations valid." if result.ok else "Declaration validation failed.")
     return 0 if result.ok else 1

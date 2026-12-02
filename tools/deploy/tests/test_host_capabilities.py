@@ -231,7 +231,6 @@ class CapabilityTopologyTests(unittest.TestCase):
             t.validate_topology({**registered, "sha256": OTHER}, registered=True)
         numbered = {**placed, "placement": {**placed["placement"], "relay": 2}}
         self.assertEqual(c.validate_profile(numbered), numbered)
-        self.assertEqual(upgrades.contract_versions()["archive"], (1, 2))
 
     def test_registry_checks_feature_profile_against_topology_and_units(self):
         _, _, entry = fixture()
@@ -570,39 +569,36 @@ class CapabilityRecordTests(unittest.TestCase):
 
 
 class CapabilityCompatibilityTests(unittest.TestCase):
-    def test_stored_floor_is_target_local_and_independent_of_feature_dispatch(self):
+    def test_stored_minimum_does_not_gate_requests_and_feature_dispatch_stays_target_local(self):
         _, _, ordinary = fixture()
         _, _, feature = fixture(project_slug="feature", host_id=ordinary["host_id"], port=8101)
-        feature["deployment_selection"] = {**selection(feature["profile"]["instance_id"]), "minimum_generation": 20}
+        generation = upgrades.protocol()["generation"]
+        feature["deployment_selection"] = {**selection(feature["profile"]["instance_id"]), "minimum_generation": generation}
         mixed = registry(ordinary, feature)
-        mixed["tools"]["generation"] = upgrades.protocol()["generation"]
+        mixed["tools"]["generation"] = generation
         c.validate_registry(mixed)
-        upgrades.check_instance_capabilities(ordinary, 19)
-        with self.assertRaises(c.DeployError) as caught:
-            upgrades.check_instance_capabilities(feature, 19)
-        self.assertEqual(caught.exception.code, "instance_capability_required")
         for action in ("status", "restart", "config-set", "keys-rotate"):
-            request = {"profile": ordinary["profile"], "client": {"generation": 19}, "protocol": {"major": 2, "minor": 0}}
+            request = {"profile": ordinary["profile"], "client": {"generation": generation}, "protocol": {"major": 2, "minor": 0}}
             upgrades._check_feature_request(mixed, request, action)
             request["profile"] = feature["profile"]
-            with self.assertRaises(c.DeployError) as caught:
+            if action == "keys-rotate":
+                with self.assertRaises(c.DeployError) as caught:
+                    upgrades._check_feature_request(mixed, request, action)
+                self.assertEqual(caught.exception.code, "capability_unavailable")
+            else:
                 upgrades._check_feature_request(mixed, request, action)
-            self.assertEqual(caught.exception.code, "instance_capability_required")
-        upgrades.check_instance_capabilities(feature, 20)
-        with self.assertRaises(c.DeployError) as caught:
-            upgrades._check_feature_request(mixed, {"profile": feature["profile"], "client": {"generation": 20}}, "keys-rotate")
-        self.assertEqual(caught.exception.code, "capability_unavailable")
 
     def test_source_protocol_fixtures_preserve_upgrade_floors(self):
         # Captured 2.0 envelope shape of all supported source generations. These
         # are contract fixtures; installed source-bundle acceptance belongs to M6.
-        for source_generation in (19, 20):
+        floor = upgrades.protocol()["minimum_host_generation"]
+        for source_generation in range(floor, upgrades.protocol()["generation"] + 1):
             source = {"protocol": {"major": 2, "minor": 0}, "generation": source_generation,
                       "minimum_host_generation": 9, "minimum_client_generation": 1, "framework_version": "development"}
             upgrades.check_upgrade_generation(source)
             candidate = upgrades.protocol()
             self.assertEqual(set(source), set(candidate))
             self.assertGreaterEqual(candidate["generation"], source["generation"])
-            self.assertEqual(candidate["minimum_client_generation"], 19)
+            self.assertEqual(candidate["minimum_client_generation"], floor)
         with self.assertRaises(c.DeployError):
-            upgrades.check_upgrade_generation({"generation": 18})
+            upgrades.check_upgrade_generation({"generation": floor - 1})

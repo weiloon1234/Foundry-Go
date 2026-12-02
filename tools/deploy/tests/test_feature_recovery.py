@@ -23,6 +23,7 @@ import network_confinement
 import release
 import runtime_config
 import services
+import upgrades
 from topology import parse_profile
 
 
@@ -176,7 +177,7 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
         with self.host.lock('host'):
             self.prepare(registry, entry)
             _, selection, inventory, launch = lifecycle.load(self.host, entry)
-            self.assertEqual(selection.minimum_generation, 19)
+            self.assertEqual(selection.minimum_generation, upgrades.selection_minimum_generation())
             self.assertEqual(launch['declaration'], self.snapshot['declaration'])
             self.assertEqual(inventory.resolution.unix_endpoints, c.RuntimeResolution.parse(self.snapshot['resolution']).unix_endpoints)
             staged = self.host.paths.root / 'staged-tools'
@@ -195,22 +196,29 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
         self.snapshot['selection']['minimum_generation'] = 14
         with self.host.lock('host'):
             self.prepare(registry, entry)
-            self.assertEqual(lifecycle.load(self.host, entry)[1].minimum_generation, 19)
+            self.assertEqual(lifecycle.load(self.host, entry)[1].minimum_generation, upgrades.selection_minimum_generation())
             self.assertEqual(self.snapshot['selection']['minimum_generation'], 14)
 
     def test_recovery_keeps_current_floor_after_application_rollback(self):
         registry, entry = self.target()
-        self.snapshot['selection']['minimum_generation'] = 19
+        self.snapshot['selection']['minimum_generation'] = upgrades.protocol()['minimum_client_generation']
         with self.host.lock('host'):
             self.prepare(registry, entry)
-            self.assertEqual(lifecycle.load(self.host, entry)[1].minimum_generation, 19)
+            self.assertEqual(lifecycle.load(self.host, entry)[1].minimum_generation, upgrades.selection_minimum_generation())
+
+    def test_recovery_refuses_an_archive_written_by_newer_tools_than_the_host(self):
+        registry, entry = self.target()
+        self.snapshot['selection']['minimum_generation'] = registry['tools']['generation'] + 1
+        with self.host.lock('host'), self.assertRaises(c.DeployError) as caught:
+            self.prepare(registry, entry)
+        self.assertEqual(caught.exception.code, 'host_upgrade_required')
 
     def test_public_binding_recovery_uses_replacement_profile(self):
         registry, entry = self.target(public=True, public_binding=True)
         with self.host.lock('host'):
             self.prepare(registry, entry)
             _, selection, inventory, _ = lifecycle.load(self.host, entry)
-            self.assertEqual(selection.minimum_generation, 19)
+            self.assertEqual(selection.minimum_generation, upgrades.selection_minimum_generation())
             binding, = inventory.specs[inventory.identity('http')].bindings.public_listeners
             self.assertEqual(binding.public_addresses, ('203.0.113.11', '2001:db8:42::11'))
 

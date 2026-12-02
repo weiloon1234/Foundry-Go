@@ -88,13 +88,11 @@ change release source selection, including application packages named `secrets`.
 
 Exit status is 0 when every check passes and 1 for invalid declarations. Text is
 the default. `FORMAT=json` or `--format json` returns schema 1 with `action`, `ok`,
-`minimum_generation`, and `checks`. Each check contains `kind`, an application-relative
+and `checks`. Each check contains `kind`, an application-relative
 `path`, nullable `profile` and `role`, `status` (`passed`, `failed`, or `skipped`),
-nullable `minimum_generation`, and `errors` containing `code` and `detail`.
+and `errors` containing `code` and `detail`.
 Existing validators retain their error codes. A skipped dependent check reports
-`validation_dependency`. The overall generation is the maximum required by the
-selected profiles, or `null` when invalid declarations prevent its calculation.
-The result contains no rendered configuration or secret values.
+`validation_dependency`. The result contains no rendered configuration or secret values.
 
 <a id="recipe-deploy"></a>
 ## Invocation
@@ -373,7 +371,7 @@ most 64 entries total across both, each at most 1 KiB), then exits non-zero. The
 failure text is the application's own console output and goes only to the operator
 who ran the action; the host report never includes application output or logs.
 
-This action requires generation-20 host tools. Upgrade a generation-19 host once
+This action requires generation-20 host tools; a host whose tools lack it is updated
 with `ACTION=tools-plan` and `ACTION=tools-apply`. Like `config-keys` and `sync`,
 `migrate-status` is unavailable while a tools upgrade is pending.
 
@@ -536,25 +534,26 @@ match both content and metadata.
 launcher dispatches to the active immutable bundle. `hello` reports host metadata
 without a mutation. Requests include the client's protocol, framework version,
 generation, and bundle digest. The current tool generation is 20. Hosts and clients
-must run generation 19 or later. Every manager-protocol action except `hello`,
+must run generation 20 or later. Every manager-protocol action except `hello`,
 including reads, negotiates the actual client generation. `ACTION=report` uses the
 standalone report command, and `ACTION=logs FOLLOW=yes` runs `journalctl` directly;
 neither uses manager-protocol negotiation. The generation recorded at bootstrap
-does not block a current client. When a generation-20 client invokes an action that
-a generation-19 host does not know, the client reports `host_upgrade_required` and
+does not block a current client. When a client invokes an action that a host with
+older tools does not know, the client reports `host_upgrade_required` and
 instructs the operator to run `ACTION=tools-plan` then `ACTION=tools-apply`.
 The retired-bundle ledger still prevents selecting an older retired bundle.
 
-Tool upgrades require an installed host generation of at least 19. `tools-plan`
+Tool upgrades require an installed host generation of at least 20. `tools-plan`
 checks the installed host's generation through `hello` before
 staging anything. The candidate also enforces this floor before planning or
 installation. Older hosts receive `tools_upgrade_floor`: "The host must already
-run generation 19 tools before this upgrade." Installed runtime bytes must match
+run generation 20 tools before this upgrade." A host below the floor is recreated
+and recovered from its backups. Installed runtime bytes must match
 the selected bundle exactly. Same-generation bundle updates remain supported.
 Every bundle change still re-pins the boot coordinator through the upgrade journal.
 
-Before the next deploy or maintenance action, upgrade a supported older host
-to the current generation through `tools-plan` and `tools-apply`:
+Before the next deploy or maintenance action, update a host that runs an older
+bundle to the current bundle through `tools-plan` and `tools-apply`:
 
 1. Repin the application to the desired published framework release.
 2. Run `ENVIRONMENT=production ACTION=tools-plan make deploy` and review the plan.
@@ -1387,8 +1386,8 @@ runner cleanup removes disposable containers, volumes, and private material.
 The runner accepts an application release archive and the integrated framework
 root, with Ubuntu 24.04 or 26.04, arm64 or amd64, and `--foreign` or `--fresh`.
 The dedicated `tests/fixtures/deploy-acceptance` app supplies all existing phases
-and the opt-in v0.42.1 / generation-19 baseline upgrade phase. From the framework checkout, build one Linux
-archive through the normal deploy builder and run both arm64 cells:
+and the opt-in upgrade phase from the oldest published release at `minimum_host_generation`.
+From the framework checkout, build one Linux archive through the normal deploy builder and run both arm64 cells:
 
 ```sh
 framework="$PWD"
@@ -1414,7 +1413,8 @@ for the packaging and workspace details.
 
 For `foreign-upgrade`, the CI entry point resolves the single `baseline_version`
 variable in `tools/deploy/tests/run_ci_acceptance.sh` independently of the candidate
-fixture. It supplies the published v0.42.1 / generation-19 tools through `--tools-root`.
+fixture. It supplies the oldest published release at `minimum_host_generation` (the
+tools of that tag) through `--tools-root`.
 The same candidate application archive serves both sets of tools.
 The runner mounts that bundle read-only. It bootstraps and deploys with those tools,
 then upgrades through the candidate's `tools-plan` and `tools-apply` and deploys
@@ -1679,10 +1679,9 @@ Declare a resource-scoped endpoint with the router's single-segment syntax:
 "routes": ["/api/v1/resources/{resource}/media"]
 ```
 
-Upload templates and literal-only routes are available with generation-19 or later
-clients and hosts. Install the host bundle before bootstrap. Ordinary instances keep their
-configured upload allocation fixed. Stored instance generation floors carry forward
-through rollback and recovery.
+Upload templates and literal-only routes are available with clients and hosts at the
+protocol floor. Install the host bundle before bootstrap. Ordinary instances keep their
+configured upload allocation fixed.
 
 Parameter names use `[A-Za-z_][A-Za-z0-9_]*` and must be unique within a route.
 The deploy tool consumes the syntax exported by the router's
@@ -1877,8 +1876,8 @@ fixtures do not establish those host or provider results.
 
 Run current `tools-plan`, review its changes, then run `tools-apply` before
 deploying a release that uses this upload profile. An application-only deploy does
-not upgrade the host tooling. Hosts below generation 19 must first reach the
-supported upgrade floor. Preserve the ordinary deploy and readiness steps after
+not upgrade the host tooling. A host below the protocol floor is
+recreated. Preserve the ordinary deploy and readiness steps after
 the tools upgrade.
 
 Do not interpret generated paths or a

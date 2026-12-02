@@ -92,12 +92,10 @@ class PublicListenerDeliveryTests(wiring.FeatureWiringFixture):
         self.assertFalse(wiring.operations.directory(self.host, operation).exists())
         self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
         registry, entry = self.host.require_identity(self.project, self.profile)
-        self.assertEqual(entry["deployment_selection"]["minimum_generation"], 19)
+        self.assertEqual(entry["deployment_selection"]["minimum_generation"], upgrades.selection_minimum_generation())
         wiring.FeatureWiringTests.rollback_target(self, old_version)
         _, entry = self.host.require_identity(self.project, self.profile)
-        self.assertEqual(entry["deployment_selection"]["minimum_generation"], 19)
-        with self.assertRaisesRegex(c.DeployError, "generation 19"):
-            upgrades.check_instance_capabilities(entry, 13)
+        self.assertEqual(entry["deployment_selection"]["minimum_generation"], upgrades.selection_minimum_generation())
 
     def test_descriptor_uses_profile_values_and_changed_binding_replaces_consumer(self):
         self.build_archive(public=True, public_binding=True, independent=True, maintenance="continue")

@@ -15,7 +15,6 @@ from test_local import cli, metadata
 from test_host_capabilities import bundle, declaration, profile as feature_profile
 from test_uploads import profile as upload_profile
 import runtime_config
-from upgrades import protocol
 
 FIXTURE = Path(__file__).resolve().parents[3] / "tests/fixtures/deploy-acceptance"
 
@@ -117,8 +116,10 @@ class OfflineValidationTests(unittest.TestCase):
         before = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
         status, result = self.invoke()
         self.assertEqual(status, 0, result)
-        self.assertEqual(set(result), {"schema", "action", "ok", "minimum_generation", "checks"})
-        self.assertEqual((result["schema"], result["action"], result["ok"], result["minimum_generation"]), (1, "validate", True, protocol()["minimum_client_generation"]))
+        self.assertEqual(set(result), {"schema", "action", "ok", "checks"})
+        self.assertEqual((result["schema"], result["action"], result["ok"]), (1, "validate", True))
+        for check in result["checks"]:
+            self.assertEqual(set(check), {"kind", "path", "profile", "role", "status", "errors"})
         self.assertEqual([c["profile"] for c in result["checks"] if c["kind"] == "profile"], ["acceptance-lab", "acceptance"])
         self.assertTrue(any(c["path"] == "deploy/acceptance-lab-bindings.json" for c in result["checks"]))
         self.assertTrue(all(c["status"] == "passed" and not c["errors"] for c in result["checks"]))
@@ -131,6 +132,7 @@ class OfflineValidationTests(unittest.TestCase):
                 "deploy", "--action", "validate", "--environment", "acceptance"]), redirect_stdout(io.StringIO()) as output:
             self.assertEqual(cli.main(), 0)
         self.assertIn("Declarations valid.", output.getvalue())
+        self.assertNotIn("generation", output.getvalue().lower())
         self.assertNotIn("acceptance-lab", output.getvalue())
         self.assertEqual(self.invoke(flags=("--format", "json", "--environment", "acceptance"))[0], 0)
 
@@ -167,7 +169,6 @@ class OfflineValidationTests(unittest.TestCase):
         self.write("deploy/topology.json", raw)
         status, result = self.invoke()
         self.assertEqual(status, 0, result)
-        self.assertEqual(result["minimum_generation"], 19)
         sources = {file["source"] for file in tree["files"].values()}
         checked = {item["path"] for item in result["checks"] if item["kind"] == "service_configuration"}
         self.assertEqual(checked, sources)
@@ -240,7 +241,6 @@ class OfflineValidationTests(unittest.TestCase):
         self.write("deploy/topology.json", {"schema": 1, "roles": []})
         result = self.failed("project", "invalid_project")
         self.assertTrue(any(c["kind"] == "topology" and c["status"] == "failed" for c in result["checks"]))
-        self.assertIsNone(result["minimum_generation"])
 
     def test_invalid_profile(self):
         value = self.read("deploy/environments/acceptance.json")
@@ -295,7 +295,6 @@ class OfflineValidationTests(unittest.TestCase):
                 (self.root / "deploy/files/relay.json").write_text(source)
                 status, result = self.invoke()
                 self.assertEqual(status, 0, result)
-                self.assertEqual(result["minimum_generation"], 19)
                 self.assertNotIn("synthetic-secret", json.dumps(result))
 
     def test_invalid_json_pointer_binding(self):
@@ -318,7 +317,8 @@ class OfflineValidationTests(unittest.TestCase):
         self.failed("profile", "invalid_uploads")
         value["uploads"]["routes"] = ["/api/{id}/media"]
         self.write("deploy/environments/acceptance.json", value)
-        self.assertEqual(self.invoke()[1]["minimum_generation"], protocol()["minimum_client_generation"])
+        status, result = self.invoke()
+        self.assertEqual(status, 0, result)
 
     def test_copies_count_bounds(self):
         self.feature()
@@ -333,7 +333,6 @@ class OfflineValidationTests(unittest.TestCase):
         self.write("deploy/environments/acceptance.json", value)
         status, result = self.invoke()
         self.assertEqual(status, 0, result)
-        self.assertEqual(result["minimum_generation"], 19)
 
     def test_rehearsal_binding(self):
         value = self.read("deploy/acceptance-lab-bindings.json")
@@ -490,7 +489,8 @@ class OfflineValidationTests(unittest.TestCase):
         raw = self.feature()
         raw["roles"][1]["listeners"]["ingress"]["proxy_protocol"] = "v1"
         self.write("deploy/topology.json", raw)
-        self.assertEqual(self.invoke()[1]["minimum_generation"], 19)
+        status, result = self.invoke()
+        self.assertEqual(status, 0, result)
         raw["roles"][1]["readiness"]["listener"] = "ingress"
         self.write("deploy/topology.json", raw)
         self.failed("topology", "invalid_topology")

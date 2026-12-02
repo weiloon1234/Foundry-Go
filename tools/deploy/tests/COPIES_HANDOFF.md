@@ -1,7 +1,7 @@
 # Numbered service copies: shared interface
 
 Release 2a, lane A1, turn 2b enables numbered custom copies through reviewed
-release plans with generation-19 hosts and clients. Wrappers belong to release 3.
+release plans with hosts and clients at the protocol floor. Wrappers belong to release 3.
 
 ## Identity and expansion
 
@@ -130,9 +130,8 @@ grants and network confinement remain role policies inherited by every copy.
 Arguments and environment use only `{"copy_number": "self"}`, resolved as the
 decimal ordinal. Rendered JSON field bindings resolve it to an integer.
 
-Numbered copies use the protocol's generation-19 host and client floor. New
-selections carry forward the higher of the stored floor and the protocol client
-floor, including during rollback and recovery.
+Numbered copies use the protocol's host and client floor. New selections store
+the protocol client floor, including during rollback and recovery.
 
 ## Lane ownership
 
@@ -177,7 +176,7 @@ separately through each copy's frozen `_FILE` map.
 The required operations callback runs at count two, with `maintenance: stop`,
 no enabled dependents, and a completed backup ID. The scenario then rolls back
 the shrink and checks recorded enablement, persistent state and retained secrets.
-Generation 18 requires both `copy_enablement.py` and `operation_selection.py` in
+The bundle requires both `copy_enablement.py` and `operation_selection.py` in
 the installed bundle.
 
 ### A2 files and verification

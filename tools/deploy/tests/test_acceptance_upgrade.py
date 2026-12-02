@@ -32,7 +32,7 @@ class UpgradeHarnessTests(unittest.TestCase):
                 active.mkdir()
                 old_tools = Path('/baseline')
                 old_digest = 'a' * 64 if changed else active.name
-                baseline = {'tools': {'generation': 19 if changed else 20, 'bundle_sha256': old_digest,
+                baseline = {'tools': {'generation': 20, 'bundle_sha256': old_digest,
                                       'active_path': str(active)},
                             'instances': {'instance': {'client_generation': 1}}}
                 installed = {**baseline, 'tools': {**baseline['tools'], 'generation': 20, 'bundle_sha256': active.name}}
@@ -45,7 +45,7 @@ class UpgradeHarnessTests(unittest.TestCase):
                 for name in ('prove_running', 'check_report'):
                     stack.enter_context(patch.object(upgrade, name))
                 stack.enter_context(patch.object(upgrade, 'protocol', side_effect=lambda path:
-                    {'generation': baseline['tools']['generation'] if path == old_tools else 20, 'minimum_host_generation': 19}))
+                    {'generation': baseline['tools']['generation'] if path == old_tools else 20, 'minimum_host_generation': 20}))
                 stack.enter_context(patch.object(upgrade, 'tool_bundle', side_effect=lambda path:
                     (None, None, old_digest if path == old_tools else active.name)))
                 stack.enter_context(patch.object(upgrade, 'request', return_value={}))
