@@ -12,6 +12,34 @@
   acceptance upgrade phase starts from the oldest published release at the floor (v0.56.0).
 - Fix: a completed shutdown that exceeded its budget reports `fault.Timeout` also when a cleanup hook
   returned its own error (for example a database close that observed the expired deadline).
+- Documentation: the deployment and host-capabilities guides are split into task files.
+  `deployment.md` (deploy, status, logs, maintenance, server shell, host report) and
+  `host-capabilities.md` (task table only) are the two entry pages; each names the file for every task.
+  Every anchor keeps its id in the new files. Applications whose documents name
+  `deployment#recipe-storage-probe` write `deployment-storage#recipe-storage-probe`. Anchor map
+  (old fragment, then the file that holds it now; a fragment not listed stays in its file):
+  `deployment`: `recipe-storage-probe`, `r2-attachments` in `deployment-storage`;
+  `large-upload-ingress`, `parameterized-upload-routes`, `provision-the-upload-filesystems` in `deployment-uploads`;
+  `container-acceptance`, `vm-acceptance`, `bundle-interfaces` in `deployment-acceptance`;
+  `tool-protocol-and-upgrades`, `release-lifecycle-and-configuration` in `deployment-releases`;
+  `validate-declarations-offline`, `application-input-and-identity`, `process-topology` in `deployment-declarations`;
+  `bootstrap-prompts-and-secrets`, `credential-replacement` in `deployment-credentials`;
+  `host-layout-and-registry`, `postgresql-redis-and-foreign-services`, `service-capacity`, `cloudflare-and-certificates` in `deployment-host-services`;
+  `backups`, `repository-credential-custody`, `pitr-and-restore-drills` in `deployment-backups`;
+  `recovering-onto-a-replacement-host` in `deployment-recovery`;
+  `agent-entry`, `recipe-deploy`, `invocation`, `journal-logs`, `migration-status`, `server-shell`, `host-report` stay in `deployment`.
+  `host-capabilities`: `recipe-preview`, `capabilities-and-limitations`, `operator-commands`, `recipe-host`,
+  `host-preparation-and-operations`, `maintenance-holds-and-shared-application-state` in `host-capabilities-operations`;
+  `recover-a-closed-health-failure`, `diagnose-a-runtime-helper-refusal`, `start-receipts-and-their-cleanup` in `host-capabilities-troubleshooting`;
+  `backup-and-replacement-host-recovery`, `back-up-and-recover-numbered-copies` in `host-capabilities-recovery`;
+  `recipe-declarations`, `declaration-ownership`, `worked-example-app-with-an-authenticated-media-relay`, `recipe-bindings`, `load-bindings-in-the-application` in `host-capabilities-declarations`;
+  `topology-field-reference`, `profile-field-reference` in `host-capabilities-reference`;
+  `outbound-proxy-protocol`, `managed-cloudflare-dns`, `external-dns-and-docker-host-nat`, `one-public-port-per-copy` in `host-capabilities-public-listeners`;
+  `recipe-unix-sockets`, `unix-socket-listeners`, `loopback-confined-roles-and-wildcard-private-listeners` in `host-capabilities-private-listeners`;
+  `secret-configuration-templates`, `obs-config-tree`, `mediamtx-style-yaml`, `release-carried-artifacts` in `host-capabilities-service-files`;
+  `numbered-copies`, `select-and-inspect-numbered-copies`, `roll-back-a-release-with-removed-copies`, `numbered-copy-consumers`, `copy-scoped-secrets`, `lists-of-placed-copies` in `host-capabilities-copies`;
+  `shared-file-directories`, `scheduler-to-obs-example`, `enforced-limits-and-access`, `lifetime-reports-and-cleanup` in `host-capabilities-shared-directories`;
+  `rehearse-locally` in `host-capabilities-rehearsal`; `agent-entry` stays in `host-capabilities`.
 
 ## v0.61.0 — 2026-12-02
 
@@ -41,7 +69,7 @@
   apply it with `ACTION=tools-plan` and `ACTION=tools-apply` before the first deploy with a pin that carries it.
   A host that already refuses at a bound recovers with `tools-apply`, `reconcile` when the last attempt
   needs it, and a whole-instance deploy or rollback. The guide
-  [host capabilities](docs/guides/host-capabilities.md#start-receipts-and-their-cleanup) describes the bounds.
+  [host capabilities](docs/guides/host-capabilities-troubleshooting.md#start-receipts-and-their-cleanup) describes the bounds.
 - Documents: the guides, the root and tool READMEs and the ORM README were audited sentence by sentence
   against the code. About forty statements the code contradicts are corrected, among them API names in
   prose (`http.Documentation`, `http.BodyExample`, `http.ResponseExample`, `RelativeRouteURL`,
@@ -1425,7 +1453,7 @@ adapters are follow-up work; their existing typed functions remain available.
   deterministic two-unit hook interleaving retains the shared permit with pending
   selection and an armed cleanup owner, including on the pre-fix admission logic.
   No speculative retry or admission bypass was added. See
-  [same-host recovery and incident evidence](docs/guides/host-capabilities.md#recover-a-closed-health-failure).
+  [same-host recovery and incident evidence](docs/guides/host-capabilities-troubleshooting.md#recover-a-closed-health-failure).
 - Fixed: the first successful deploy takes an initial full PostgreSQL backup and
   encrypted key/config archive when backups are configured and none has completed,
   for both standard and feature instances. The backup persists one operation UUID

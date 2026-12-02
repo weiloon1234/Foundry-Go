@@ -1,0 +1,166 @@
+# Release lifecycle, configuration and tool upgrades
+
+How a release activates and rolls back, how configuration and encryption-key changes apply, and how the host tool bundle is upgraded with `tools-plan` and `tools-apply`. Operators read it before a deploy that changes configuration or tools.
+
+## Tool protocol and upgrades
+
+[`tools/deploy/protocol.json`](../../tools/deploy/protocol.json) owns the current protocol and tool generation. The stable
+launcher dispatches to the active immutable bundle. `hello` reports host metadata
+without a mutation. Requests include the client's protocol, framework version,
+generation, and bundle digest. The current tool generation is 20. Hosts and clients
+must run generation 20 or later. Every manager-protocol action except `hello`,
+including reads, negotiates the actual client generation. `ACTION=report` uses the
+standalone report command, and `ACTION=logs FOLLOW=yes` runs `journalctl` directly;
+neither uses manager-protocol negotiation. The generation recorded at bootstrap
+does not block a current client. When a client invokes an action that a host with
+older tools does not know, the client reports `host_upgrade_required` and
+instructs the operator to run `ACTION=tools-plan` then `ACTION=tools-apply`.
+The retired-bundle ledger still prevents selecting an older retired bundle.
+
+Tool upgrades require an installed host generation of at least 20. `tools-plan`
+checks the installed host's generation through `hello` before
+staging anything. The candidate also enforces this floor before planning or
+installation. Older hosts receive `tools_upgrade_floor`: "The host must already
+run generation 20 tools before this upgrade." A host below the floor is recreated
+and recovered from its backups. Installed runtime bytes must match
+the selected bundle exactly. Same-generation bundle updates remain supported.
+Every bundle change still re-pins the boot coordinator through the upgrade journal.
+
+Before the next deploy or maintenance action, update a host that runs an older
+bundle to the current bundle through `tools-plan` and `tools-apply`:
+
+1. Repin the application to the desired published framework release.
+2. Run `ENVIRONMENT=production ACTION=tools-plan make deploy` and review the plan.
+3. Apply the reviewed plan with a new UUIDv4:
+
+   ```sh
+   ENVIRONMENT=production ACTION=tools-apply PLAN_TOKEN=<reviewed-token> \
+     OPERATION=<uuid-v4> CONFIRM=yes make deploy
+   ```
+
+4. Run an ordinary `ENVIRONMENT=production make deploy`, then inspect
+   `ENVIRONMENT=production ACTION=report make deploy`.
+
+Obtain the owner's approval before applying tools on production hosts. If apply
+is interrupted, use `ACTION=upgrade-resume` with the same token and operation UUID.
+
+The installer replaces unit files for every ready instance using the new bundle's
+templates, then runs `systemctl daemon-reload`. Upgrade resume reloads even when
+the prior process already wrote the files. The `http`, `scheduler` and `worker` templates have no `ExecStartPre`; the custom
+service template has one.
+Tool upgrades preserve unit enablement and do not restart application roles.
+
+Tool plans bind the candidate inventory digest to the current host state.
+Application uses the reviewed plan token and durable operation UUID. Upgrades
+move forward only. Interrupted application resumes the recorded operation rather
+than creating a second upgrade or downgrading the host. Bundle staging excludes
+Python bytecode and preserves the manifest's ownership of installed files.
+
+`tools-plan` lists the bundle digests to remove in `prune_bundles`. The first
+`tools-apply` removes superseded bundles after saving the active
+selection and completing its upgrade journal. `tools-apply`, bootstrap and ordinary
+deploy report removed digests in `removed_bundles` and removed operation IDs in
+`removed_upgrade_journals`. Plans list the latter in `prune_upgrade_journals`.
+Unchanged installs and deploys also finish leftover cleanup.
+
+Pruning runs from the selected bundle under the host lock. Any pending upgrade
+journal blocks pruning. Only directories with canonical 64-character lowercase
+hex digests are eligible; symlinks and unexpected entries require administrator
+review. Completed journals for other bundles are removed only after their target
+and previous bundle digests have been recorded durably, excluding the active digest.
+The single retired-bundle ledger lives outside the operation directories at
+`HOST_PATHS["retired_tools"]` in [`contracts.py`](../../tools/deploy/lib/contracts.py).
+It is root-owned, mode 0600, schema-validated, sorted and de-duplicated, and written
+atomically before any deletion. A missing ledger means empty history; an invalid
+ledger fails closed with `invalid_retired_tools`. The ledger and remaining complete
+journals both reject retired bundles. Active-bundle journals remain unchanged so
+replaying the latest `OPERATION` stays idempotent. A retry finishes interrupted
+cleanup without losing retirement history. Once the ledger is durable, each
+obsolete journal is atomically renamed into the root-owned mode-0700 deletion area
+at `HOST_PATHS["upgrade_deletions"]`, on the same filesystem. Read-only planning
+compares the existing deletion area's device, or its parent's device when absent,
+with the upgrades directory and rejects incompatible layouts before selection.
+Pruning checks again. Both parents are synced
+before files are removed. Every prune first finishes queued deletions, validating
+paths and links even when `intent.json` has already been removed. The deletion area
+is outside normal upgrade-journal iteration, so partial deletions do not block
+planning, application or resume.
+
+## Release lifecycle and configuration
+
+Activation validates the release identity and configuration before switching the
+`current` pointer. It stops background roles before forward migrations, obtains
+an off-host recovery point when migrations are pending, starts HTTP, waits for
+readiness, and then starts the declared background roles. Readiness checks every
+role and verifies its running executable through `/proc/<pid>/exe` against the
+selected release. `ACTION=status` returns live observations per role;
+`ACTION=logs ROLE=scheduler` reads that role's journal.
+HTTP readiness requires status 200 and exactly `{"ready":true}` at `/health/ready`,
+within 4096 bytes. When the live maintenance probe reports down, `/health/live`
+must instead return status 200 and exactly `{"status":"ok"}`, within the same bound. Keep both paths
+reachable while paused through `http.server.maintenance_read_paths`. Listener PID,
+executable identity and stability checks still apply.
+
+The nonroot report can read systemd state and HTTP readiness, but Linux may deny
+access to another account's executable link. In that case it reports
+`running_release_unverified` and an unknown overall instance status. A privileged
+report must prove the executable identity; a matching unit configuration alone
+does not establish which release is running.
+
+Rollback requires an explicit retained `TARGET`, `EXPECTED_CURRENT`, and durable
+operation UUID. The local CLI records the operation under `.deploy/operations/`
+and prints its ID before sending the request. Repeating the same intent and UUID
+returns its recorded result; changing the intent refuses. Rollback selects code
+and does not reverse database migrations. `ACTION=reconcile` inspects interrupted
+operations and requires process identity evidence before adopting a live release.
+An unproven outcome remains blocked for reconciliation.
+
+Configuration edits accept 1 through 16 string-valued settings in one revision.
+The current application's `config:inspect` and `config:check` commands own key
+validation, including supported `_FILE` aliases. The server snapshots referenced
+files under the instance configuration directory before activation. It validates
+candidate Redis key and channel inventories, widens grants before the switch,
+and narrows them after every required role is ready. Failed narrowing remains a
+durable cleanup obligation retried by reconciliation and later transitions.
+
+A failed restart after configuration publication is `failed_applied`: the new
+revision is on disk, and the operator can submit a corrective revision. The
+operation's known outcome does not leave an unresolved lock. Public state records
+configuration key names and redaction markers; private recovery metadata holds
+secret-derived hashes. Generic editing cannot change allocated service identity
+or encryption keys independently.
+
+`ACTION="keys rotate"` replaces the active encryption ID and key atomically and
+retains the prior active key and all older keys. A ring holds at most 32 keys.
+Existing IDs cannot acquire different material. Rotation does not rewrite stored
+application data or retire keys needed by old records or retained backups.
+The CLI records and prints an operation UUID before sending the request. Retry
+with `OPERATION=<uuid>` to reuse the server's privately persisted candidate and
+original result, including after a lost response. An interrupted attempt must be
+reconciled before replay; a failed attempt keeps its original failure result.
+Keys and candidate hashes stay in root-only receipts, outside public status.
+
+Every keyring change journals a key-archive prerequisite for its configuration
+revision before selecting `app.env`. Reconcile, restart and corrective revisions
+must complete `backup.archive_keys` before starting roles with those keys. Archive
+failure leaves `key_archive.pending` visible in status. A completed archive records
+its revision and completion time.
+
+Success records the final Redis ACL target and pending narrowing together;
+reconcile and the next lifecycle mutation finish outstanding narrowing. Terminal
+configuration attempts also remove a leftover `app.env.next` only when its hash
+matches their private intent. Before deployment stops background roles, it records
+which were active. A proven failure before migration or seeding restores those
+roles; failed restoration remains a visible `role_recovery_pending` obligation.
+Uncertain migration or seeding outcomes still require explicit reconciliation.
+
+Production builds require a clean committed tree and use `git archive` of HEAD.
+Other environments may use a dirty snapshot, recorded in release provenance. Build ownership
+records prevent a second build from overwriting an orphaned container's output.
+No automatic cleanup removes an unproven active Docker writer.
+
+Both source snapshots preserve relative symlinks whose targets and link chains
+stay inside the snapshot root, including `system/.agents/skills -> ../.claude/skills`.
+Copying preserves each link without copying its target. Absolute or escaping
+symlinks, cycles, entries beneath symlinked directories, hardlinks, and special
+files are refused.

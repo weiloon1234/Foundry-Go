@@ -23,7 +23,7 @@ The outer runtime descriptor remains schema 2.
 
 `feature_lifecycle.resolve` resolves the selected profile and topology, including
 replacement-host profiles. The Go API is `Bindings.PublicListener(BindingName)`.
-See the [consumer guide](../../../docs/guides/host-capabilities.md#recipe-bindings).
+See the [consumer guide](../../../docs/guides/host-capabilities-declarations.md#recipe-bindings).
 
 ## Verification at integration
 

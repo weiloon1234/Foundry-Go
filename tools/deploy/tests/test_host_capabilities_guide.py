@@ -9,19 +9,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from topology import ArtifactPlatform, ReleaseArtifactSource, parse_profile, parse_topology
 
 
+def guide_documents():
+    guides = sorted((Path(__file__).resolve().parents[3] / "docs/guides").glob("host-capabilities*.md"))
+    return [json.loads(value) for guide in guides
+            for value in re.findall(r"```json\n(.*?)\n```", guide.read_text(), re.S)]
+
+
 class HostCapabilitiesGuideTests(unittest.TestCase):
     def test_managed_dns_example_uses_the_profile_record_owner(self):
         from topology import PublicListenerBinding
-        guide = Path(__file__).resolve().parents[3] / "docs/guides/host-capabilities.md"
-        documents = [json.loads(value) for value in re.findall(r"```json\n(.*?)\n```", guide.read_text(), re.S)]
+        documents = guide_documents()
         dns, = (document for document in documents if document.get("mode") == "managed")
         binding = PublicListenerBinding.parse({"ports": [9443], "source_cidrs": ["203.0.113.0/24"], "dns": dns})
         self.assertEqual(binding.dns_mode, "managed")
         self.assertEqual({r.address for r in binding.records}, set(binding.public_addresses))
 
     def test_scheduler_shared_directory_example_grants_only_declared_roles(self):
-        guide = Path(__file__).resolve().parents[3] / "docs/guides/host-capabilities.md"
-        documents = [json.loads(value) for value in re.findall(r"```json\n(.*?)\n```", guide.read_text(), re.S)]
+        documents = guide_documents()
         topology = next(document for document in documents if document.get("schema") == 2)
         shared = next(document["shared_directories"] for document in documents if "shared_directories" in document)
         environment = next(document["environment"] for document in documents
@@ -36,8 +40,7 @@ class HostCapabilitiesGuideTests(unittest.TestCase):
         self.assertIsNone(directory.access("http"))
 
     def test_worked_example_has_placeable_roles_and_private_callback_bindings(self):
-        guide = Path(__file__).resolve().parents[3] / "docs/guides/host-capabilities.md"
-        documents = [json.loads(value) for value in re.findall(r"```json\n(.*?)\n```", guide.read_text(), re.S)]
+        documents = guide_documents()
         topology_document, = (document for document in documents if document.get("schema") == 2)
         profile_document, = (document for document in documents if document.get("schema") == 3)
         platform_document, = (document for document in documents if "linux-arm64" in document)

@@ -232,7 +232,7 @@ Only a failed `config:check` is re-invoked (read-only, ten-second limit); its st
 sample is limited to 4 KiB/eight lines with only fixed diagnostic phrases exposed.
 No failed migration, seed, restore, or other mutation is replayed.
 
-See [container acceptance](../../docs/guides/deployment.md#container-acceptance)
+See [container acceptance](../../docs/guides/deployment-acceptance.md#container-acceptance)
 for retained phase logs and the remaining external-service acceptance requirements.
 
 The opt-in upload profile lives in `lib/uploads.py` and
@@ -241,7 +241,7 @@ and `tools-apply`. Bootstrap validates administrator-provisioned, independently
 sized upload volumes, creates private service directories, and renders the
 runtime values, service write paths, and HTTP/HTTPS upload locations together.
 Existing profiles without `uploads` keep their proxy behavior. See
-[large-upload ingress](../../docs/guides/deployment.md#large-upload-ingress).
+[large-upload ingress](../../docs/guides/deployment-uploads.md#large-upload-ingress).
 
 ### Feature preview
 
