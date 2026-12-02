@@ -1244,14 +1244,14 @@ class FeatureWiringTests(FeatureWiringFixture):
         with self.assertRaises(c.DeployError):
             services.unit_generations(self.host, entry)
 
-    def test_incomplete_loaded_inventory_preserves_intents_and_launches(self):
+    def test_incomplete_loaded_inventory_preserves_launches_and_reports_intent_cleanup(self):
         from runtime_history_fixture import seed_launches
         self.activate_with_independent_relay()
         _, entry = self.host.require_identity(self.project, self.profile)
-        store, _, _, _ = lifecycle.load(self.host, entry)
+        store, _, inventory, _ = lifecycle.load(self.host, entry)
         spare, = seed_launches(self.host, entry, 1)
-        intent = self.host.paths.instance_config(entry["name"]) / "configuration-intents" / (str(uuid.uuid4()) + ".json")
-        c.atomic_json(intent, {})
+        intents = [self.host.paths.instance_config(entry["name"]) / family / (str(uuid.uuid4()) + ".json")
+                   for family in admission.INTENT_DIRECTORIES]
         run = self.host.run
         for fault in ("read_failed", "empty", "no_load_state", "no_post_start", "no_units"):
             def observe(args, **kwargs):
@@ -1269,14 +1269,20 @@ class FeatureWiringTests(FeatureWiringFixture):
                     result.stdout = "\n".join(line for line in result.stdout.splitlines() if not line.startswith(key))
                 return result
             with self.subTest(fault=fault), patch.object(self.host, "run", side_effect=observe), self.host.lock("host"):
+                for intent in intents:
+                    c.atomic_json(intent, {})
+                usage = admission.use(self.host, store.instance_id, inventory)
+                self.assertTrue(usage["runtime_resolutions"]["inventory_incomplete"])
+                self.assertEqual(0, usage["runtime_resolutions"]["reclaimable"])
+                for family in admission.INTENT_DIRECTORIES:
+                    self.assertGreaterEqual(usage[family.replace("-", "_")]["reclaimable"], 1)
                 lifecycle.compact_history(self.host, entry, ())
                 self.assertIsNotNone(store.history_reason())
                 self.assertIn(spare, store.runtime_resolutions(entry).launches)
-                self.assertTrue(intent.exists())
+                self.assertFalse(any(intent.exists() for intent in intents))
         with self.host.lock("host"):
             lifecycle.compact_history(self.host, entry, ())
         self.assertNotIn(spare, store.runtime_resolutions(entry).launches)
-        self.assertFalse(intent.exists())
 
     def test_acceptance_checks_reloaded_units_and_exact_launch_spec(self):
         from acceptance_feature import assert_installed_resolutions

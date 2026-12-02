@@ -1,3 +1,4 @@
+import json
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -180,10 +181,11 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         staged = []
         stages = runtime_config.stage_configuration_revision
         submitted = []
+        @contextmanager
         def stage(*args, **kwargs):
-            identifier = stages(*args, **kwargs)
-            staged.append(identifier)
-            return identifier
+            with stages(*args, **kwargs) as identifier:
+                staged.append(identifier)
+                yield identifier
         @contextmanager
         def lock(name, *args, **kwargs):
             with original_lock(name, *args, **kwargs):
@@ -490,6 +492,15 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         self.assertTrue(review["ok"])
         intent = c.read_json(self.config / "service-secret-intents" / (review["private_intent_id"] + ".json"))
         self.assertEqual("accepted", runtime_config._read_value_file(self.host, self.entry, intent["paths"]["relay-token"]))
+        checksum = c.digest(self.archive)
+        replacement = self.archive.with_name("replacement-upload")
+        replacement.write_bytes(b"different contents")
+        replacement.replace(self.archive)
+        with self.assertRaises(c.DeployError) as swapped:
+            self.request("activate", archive=str(self.archive), archive_sha256=checksum,
+                         operation_id=op, plan_token=review["plan_token"])
+        self.assertEqual("stale_plan", swapped.exception.code)
+        self.assertFalse((operations.directory(self.host, op) / "request.json").exists())
 
     def test_declared_secret_ending_in_file_accepts_literal_managed_path(self):
         self.deploy()
@@ -530,9 +541,87 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         self.assertIn("/runtime", refused.exception.detail)
         with self.assertRaises(c.DeployError):
             validate_history_inputs(self.host, self.entry["name"], archive=opt / "runtime" / "obsolete" / ".." / ".." / "upload")
+        for spelling in ("/" + str(opt / "runtime" / "upload"), str(opt) + "/./runtime/upload",
+                         str(opt) + "/runtime//upload"):
+            with self.subTest(spelling=spelling), self.assertRaises(c.DeployError) as refused:
+                validate_history_inputs(self.host, self.entry["name"], archive=spelling)
+            self.assertEqual("invalid_archive", refused.exception.code)
         validate_history_inputs(self.host, self.entry["name"], archive=opt / "runtime-not-managed" / "upload")
 
-    def test_changed_config_requires_slot_before_writes_and_unchanged_config_stages_nothing(self):
+    def test_configuration_input_write_and_response_table(self):
+        import release
+        self.build_archive(independent=True)
+        config = self.host.paths.instance_config(c.instance_name(self.project, self.profile))
+        old = config / ("value-" + uuid.uuid4().hex + ".secret")  # External bootstrap input, despite the basename.
+        replacement = config / "replacement"
+        inline, alias, repair = "APP__TEST__INLINE", "APP__TEST__TOKEN_FILE", "APP__TEST__REPAIR_FILE"
+        boot = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=boot["plan_token"], confirm=True,
+                     secrets={"configuration": {inline: "first", alias: str(old), repair: str(old)}})
+        for path in (old, replacement):
+            self.host.owned_write(path, "equal\n", 0o640)
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        def selected():
+            entry = self.host.require_identity(self.project, self.profile)[1]
+            return entry["configuration_revision"], runtime_config.validate_runtime_environment(self.host, entry)
+        revision, values = selected()
+        self.assertEqual(str(old), values[alias])
+        run = self.host.run
+        def application(args, **kwargs):
+            result = run(args, **kwargs)
+            if "config:inspect" in args:
+                result.stdout = json.dumps([{"Name": "app.test." + name, "Source": "environment", "Secret": True}
+                                            for name in ("inline", "token", "repair")])
+            return result
+        self.enterContext(patch.object(self.host, "run", application))
+        write = self.host.owned_write
+        events = []
+        staged = []
+        def observe(path, *args, **kwargs):
+            result = write(path, *args, **kwargs)
+            if path.parent.name == "configuration-intents":
+                events.append("intent")
+                staged.append(path)
+            elif path.parent == config:
+                if path.name.startswith("value-"):
+                    events.append("snapshot")
+                    staged.append(path)
+                elif path.name.startswith("revision-"):
+                    events.append("revision")
+                    staged.append(path)
+                elif path.name == "app.env":
+                    events.append("selection")
+            return result
+        # Expectations from main f255e562: stage_configuration_revision writes a
+        # revision + intent before testing equality, and snapshots each supplied file.
+        applied_file = ["snapshot", "revision", "intent", "selection"]
+        for source, key, value, expected in (("unchanged inline", inline, "first", ["revision", "intent"]),
+                ("equal external", alias, str(replacement), applied_file),
+                ("equal tooling snapshot", alias, str(replacement), applied_file),
+                ("changed inline", inline, "changed", ["revision", "intent", "selection"]),
+                ("missing external", repair, str(replacement), applied_file)):
+            with self.subTest(source=source), patch.object(self.host, "owned_write", side_effect=observe), \
+                    patch.object(release.backup, "archive_keys"):
+                if key == repair:
+                    old.unlink()
+                events.clear()
+                staged.clear()
+                revision, previous = selected()
+                result = self.request("config-set", values={key: value}, confirm=True)
+                self.assertTrue(result["ok"])
+                unchanged = source == "unchanged inline"
+                if unchanged:
+                    self.assertEqual({"ok": True, "unchanged": True, "configuration_revision": revision}, result)
+                actual, values = selected()
+                if key.endswith("_FILE"):
+                    self.assertNotIn(values[key], (str(old), str(replacement)))
+                    self.assertNotEqual(previous[key], values[key])
+                    self.assertEqual("equal", runtime_config._read_value_file(self.host, self.host.require_identity(self.project, self.profile)[1], values[key]))
+                self.assertEqual((expected, unchanged, revision + (not unchanged)),
+                                 (events, result.get("unchanged", False), actual))
+                self.assertEqual([not unchanged] * len(staged), [path.exists() for path in staged])
+
+    def test_file_replacement_requires_a_launch_slot_even_when_its_contents_match(self):
         import release
         self.deploy()
         source = self.config / "external-value"
@@ -547,15 +636,58 @@ class RuntimeHistoryTests(FeatureWiringFixture):
                                       "service-*.secret", "copy-secrets/*") for p in self.config.glob(pattern)}
         before = files()
         with patch.object(admission, "MAX_RUNTIME_RESOLUTIONS", 1):
-            self.assertTrue(configure()["unchanged"])
-            self.assertEqual(before, files())
-            self.host.owned_write(source, "changed\n", 0o640)
-            with self.assertRaises(c.DeployError) as raised:
-                configure()
-            self.assertEqual("network_inventory", raised.exception.code)
-            self.assertEqual(before, files())
+            for content in ("allowed\n", "changed\n"):
+                self.host.owned_write(source, content, 0o640)
+                with self.subTest(content=content), self.assertRaises(c.DeployError) as raised:
+                    configure()
+                self.assertEqual("network_inventory", raised.exception.code)
+                self.assertEqual(before, files())
 
-    def test_owner_and_private_intent_refusals_publish_no_private_snapshots(self):
+    def test_config_staging_transfers_ownership_at_request_publication(self):
+        self.deploy()
+        source = self.config / "replacement-input"
+        self.host.owned_write(source, "replacement\n", 0o640)
+        original_write = self.host.owned_write
+        original_unlink = Path.unlink
+        for cut in ("snapshot", "revision", "intent", "request"):
+            created, removed, published = [], [], []
+            def write(path, *args, **kwargs):
+                result = original_write(path, *args, **kwargs)
+                kind = ("snapshot" if path.parent == self.config and path.name.startswith("value-") else
+                        "revision" if path.parent == self.config and path.name.startswith("revision-") else
+                        "intent" if path.parent == self.config / "configuration-intents" else None)
+                if kind:
+                    created.append(path)
+                    if kind == cut:
+                        raise OSError("interrupted after " + kind)
+                return result
+            def unlink(path, *args, **kwargs):
+                if path in created:
+                    self.assertIsNotNone(self.host.host_lock_fd)
+                    removed.append(path)
+                return original_unlink(path, *args, **kwargs)
+            atomic = operations.atomic_json
+            def publish(path, *args, **kwargs):
+                atomic(path, *args, **kwargs)
+                if path.name == "request.json" and cut == "request":
+                    published.append(c.read_json(path))
+                    raise OSError("interrupted after publishing request")
+            with self.subTest(cut=cut), patch.object(self.host, "owned_write", write), \
+                    patch.object(Path, "unlink", unlink), patch.object(operations, "atomic_json", publish):
+                with self.assertRaises(OSError):
+                    self.request("config-set", values={"APP__TEST__TOKEN_FILE": str(source)}, confirm=True)
+                self.assertTrue(source.is_file())
+                self.assertTrue(created)
+                if published:
+                    self.assertEqual([], removed)
+                    self.assertTrue(all(path.is_file() for path in created))
+                    self.assertEqual(published[0]["configuration_intent"], created[-1].stem)
+                else:
+                    self.assertNotEqual("request", cut)
+                    self.assertEqual(created, removed)
+                    self.assertFalse(any(path.exists() for path in created))
+
+    def test_owner_and_private_intent_refusals_leave_no_private_snapshots(self):
         import release
         self.deploy()
         source = self.config / "ordinary-input"
@@ -579,12 +711,19 @@ class RuntimeHistoryTests(FeatureWiringFixture):
             configure()
         self.build_archive(secrets=True, independent=True, version="20261115T000000Z-abcdef12")
         before = files()
+        declarations = self.host.paths.instance_state(self.entry["name"]) / "release-declarations"
+        published = set(declarations.rglob("*"))
         for cap, code in ((1, "service_secret_intents"), (2, "configuration_reconciliation")):
+            operation = str(uuid.uuid4())
             with self.subTest(cap=cap), patch.object(admission, "MAX_PRIVATE_INTENTS", cap), self.assertRaises(c.DeployError) as refused:
                 self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
-                             operation_id=str(uuid.uuid4()), secrets={"configuration": {"FOUNDRY_SERVICE_SECRET__RELAY_TOKEN_FILE": str(source)}})
+                             operation_id=operation, secrets={"configuration": {"FOUNDRY_SERVICE_SECRET__RELAY_TOKEN_FILE": str(source)}})
             self.assertEqual(code, refused.exception.code)
             self.assertEqual(before, files())
+            self.assertEqual(published, set(declarations.rglob("*")))
+            self.assertFalse(release.release_path(self.host, self.entry, self.version).exists())
+            self.assertFalse(operations.directory(self.host, operation).exists())
+            self.assertFalse(operations.staging(self.host, self.entry, operation).exists())
 
     def test_outer_restart_and_cached_review_survive_implicit_maintenance_cleanup(self):
         self.deploy()
@@ -607,20 +746,23 @@ class RuntimeHistoryTests(FeatureWiringFixture):
                                   operation_id=review["operation_id"])
         self.assertEqual(review, cached)
 
-    def test_reference_inspection_error_preserves_both_families_and_confirmation(self):
+    def test_incomplete_references_preserve_dependent_records_and_confirmation(self):
         import errno
         self.deploy()
         review = self.review()
         trail = operations.directory(self.host, review["operation_id"])
         garbage, = seed_launches(self.host, self.entry, 1)
         spare = self.config / "configuration-intents" / (str(uuid.uuid4()) + ".json")
-        c.atomic_json(spare, {})
         generation = next((self.store.durable / "generations").iterdir())
         retained = self.store.durable / "retained" / (garbage + ".json")
-        c.atomic_json(retained, {"roles": {}})
         unit = self.host.paths.p("/etc/systemd/system/" + self.inventory.units[self.inventory.identity("http")])
-        for target in (trail, unit, generation, retained, spare, self.opt / "runtime" / garbage / "launch.json"):
+        launch = self.opt / "runtime" / garbage / "launch.json"
+        saved = c.read_json(launch)
+        for target in (trail, unit, generation, retained, spare, launch):
             with self.subTest(target=target.name):
+                c.atomic_json(launch, saved)
+                c.atomic_json(retained, {"roles": {}})
+                c.atomic_json(spare, {})
                 original = os.lstat
                 failed = []
                 def inspect(path, *args, **kwargs):
@@ -632,7 +774,9 @@ class RuntimeHistoryTests(FeatureWiringFixture):
                     self.compact()
                 self.assertEqual([target], failed)
                 self.assertIsNotNone(self.store.history_reason())
-                self.assertTrue(spare.exists() and (self.opt / "runtime" / garbage / "launch.json").exists())
+                self.assertTrue(launch.exists())
+                # Unit, generation and retention data resolve launches. None names an intent.
+                self.assertEqual(spare.exists(), target not in (unit, generation, retained))
                 self.assertTrue((self.config / "service-secret-intents" / (review["private_intent_id"] + ".json")).is_file())
         self.assertTrue(self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive),
                                      operation_id=review["operation_id"], plan_token=review["plan_token"])["ok"])
@@ -693,14 +837,20 @@ class RuntimeHistoryTests(FeatureWiringFixture):
     def test_interrupted_configuration_staging_sweeps_its_unpublished_revision(self):
         self.deploy()
         write = self.host.owned_write
+        image = self.config / "fixture-crash-revision"
+        revisions = []
         def interrupt(path, *args, **kwargs):
             if path.parent == self.config / "configuration-intents":
+                revision = self.config / ("revision-" + path.stem + ".env")
+                os.link(revision, image)
+                revisions.append(revision)
                 raise OSError("interrupted before intent publication")
             return write(path, *args, **kwargs)
         with patch.object(self.host, "owned_write", side_effect=interrupt), self.assertRaises(OSError):
             self.request("config-set", secrets={"configuration": {"APP__TEST__TOKEN": "new"}}, confirm=True)
-        orphan, = [p for p in self.config.glob("revision-*.env")
-                   if not (self.config / "configuration-intents" / (p.stem.removeprefix("revision-") + ".json")).exists()]
+        orphan, = revisions
+        self.assertFalse(orphan.exists())  # The manager handled the write failure under its locks.
+        image.rename(orphan)  # Restore the exact prefix a process exit would have left on disk.
         self.compact()
         self.assertFalse(orphan.exists())
 

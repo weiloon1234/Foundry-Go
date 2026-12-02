@@ -26,7 +26,7 @@
   New reviews and operation requests reclaim the instance's operation journals, cleanup owners, trails under
   `/var/lib/foundry/feature-operations`, staging under `/opt/foundry/<instance>/operations` and operation pins under
   `/run/foundry/runtime-pins/operations` older than its newest 50 finished operations, at most 32 attempts each against journals, owners
-  and review trails per pass under a shared 15-second deadline. A cached review returns before cleanup.
+  and review trails per pass under a shared 15-second deadline. A cached review returns before its own pass.
   The selected operation, the last attempt, the requested
   operation, the operation a recovery came from and every unfinished or unreadable record are kept; a trail that
   the pass cannot prove belongs to the instance (the host's trail directory is shared) is never touched; the

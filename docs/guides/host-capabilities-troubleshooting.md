@@ -176,6 +176,10 @@ reason when the process issuing the refusal recorded one.
 Preparation permanently reserves the operation UUID on that instance. A completed request can replay
 from an intact matching request and result. After retirement the permanent outcome answers a delayed
 caller. The UUID stays reserved even if the executor failed before its release attempt began.
+If preparation stopped before reserving the cleanup owner, retrying the exact request with its
+original UUID finishes preparation. A different request with that UUID refuses.
+When the request is recorded, its cleanup owner is still `reserved` and there is no result, a retry refuses
+with `capability_unavailable` for an ordinary action or `recovery_reconciliation` for recovery.
 An unexecuted review can age out. A new review using its UUID gets a fresh candidate and confirmation token.
 
 A start that exceeds its receipt or view bound refuses with `admission_retained` or
@@ -190,6 +194,9 @@ feature instance: per unit the receipts and views, and per instance the permits,
 operations, cleanup owners, `service_secret_intents`, `configuration_intents` and
 `runtime_resolutions`, each as `used`, `reclaimable` and `bound`. For each block, `used`
 counts entries that cleanup keeps and `reclaimable` counts entries eligible for removal.
+When systemd's unit references cannot be read, `runtime_resolutions.inventory_incomplete`
+is true and every physical launch counts as retained. Intent counts and cleanup still use
+the surviving operation trails.
 A request can leave eligible items for later requests when it reaches a removal cap or the deadline.
 A `used` count near the bound means the retained entries account for most of the capacity. A report run as root adds
 the same block and the problem `admission_use_high` when a `used` count reaches three

@@ -3,6 +3,7 @@
 Shared by bootstrap, release activation and explicit configuration operations.
 Never include returned credential values in logs, reports, or exceptions.
 """
+from contextlib import contextmanager
 from pathlib import Path
 import base64
 import binascii
@@ -405,9 +406,11 @@ def read_service_secret_intent(host, entry, identifier, topology, profile):
     return dict(paths)
 
 
+@contextmanager
 def stage_configuration_revision(host, entry, changes, topology, profile, *, operation_id):
-    """Use the existing configuration aliases/keyring rules before lifecycle effects."""
-    from admission import AdmissionStore
+    """Own these fresh files until the locked caller publishes their executor request."""
+    from admission import AdmissionStore, _mode, read_owned
+    from operations import directory
     validate_configuration_changes(changes, {**entry, "topology": topology.projection()})
     application, service = configuration_parts(changes, topology=topology)
     current = validate_runtime_environment(host, entry)
@@ -416,20 +419,26 @@ def stage_configuration_revision(host, entry, changes, topology, profile, *, ope
     existing = service_secret_snapshot(host, entry)
     paths = _service_snapshot(host, entry, topology, service, existing, writes)
     store = AdmissionStore(host, entry["profile"]["instance_id"])
-    if values == current and paths == existing and not (store.durable / "configuration-hold.json").exists():
-        unit_secret_paths(host, entry, topology, paths=paths, profile=profile)
-        return None
-    store.require_launch_slot(entry)
-    store.require_owner_slot(operation_id)
-    store.require_journal_slot(operation_id)
     history = HistoryPaths(host, entry["name"])
     store.require_intent_capacity(history.intents[1], "configuration_reconciliation")
-    _publish_snapshots(host, entry, writes)
-    unit_secret_paths(host, entry, topology, paths=paths, profile=profile)
-    return _write_configuration_revision(host, entry, values, paths, application, service, history)
+    identifier = str(uuid.uuid4())
+    owned = (*writes, history.revision(identifier), history.intents[1] / (identifier + ".json"))
+    require(all(_mode(path) is None for path in owned), "configuration_reconciliation",
+            "A generated configuration path already exists. Retry the request.")
+    try:
+        _publish_snapshots(host, entry, writes)
+        unit_secret_paths(host, entry, topology, paths=paths, profile=profile)
+        _write_configuration_revision(host, entry, values, paths, application, service, history, identifier)
+        yield identifier
+    finally:
+        # A prepare failure can follow the atomic publication of request.json.
+        request = directory(host, operation_id) / "request.json"
+        if _mode(request) is None or read_owned(host, request, lambda v: v.get("configuration_intent")) != identifier:
+            for path in owned:
+                store._unlink_record(path)
 
 
-def stage_review_intents(host, entry, topology, profile, changes):
+def review_intent_inputs(host, entry, topology, profile, changes):
     """Check both physical slots before publishing any private input of the review."""
     from admission import AdmissionStore
     existing = service_secret_snapshot(host, entry)
@@ -437,27 +446,32 @@ def stage_review_intents(host, entry, topology, profile, changes):
     paths = _service_snapshot(host, entry, topology, changes, existing, writes)
     requirements = service_secret_requirements(topology, profile, paths)
     if any(not item["present"] for item in requirements):
-        return requirements, None, None
+        return requirements, None
     store = AdmissionStore(host, entry["profile"]["instance_id"])
     history = HistoryPaths(host, entry["name"])
     store.require_intent_capacity(history.intents[0], "service_secret_intents")
     if paths != existing:
         validate_configuration_changes(changes, {**entry, "topology": topology.projection()})
         store.require_intent_capacity(history.intents[1], "configuration_reconciliation")
+    return requirements, (paths, writes, paths != existing)
+
+
+def stage_review_intents(host, entry, topology, profile, changes, private):
+    paths, writes, changed = private
+    history = HistoryPaths(host, entry["name"])
     _publish_snapshots(host, entry, writes)
     unit_secret_paths(host, entry, topology, paths=paths, profile=profile)
     intent = _write_service_secret_intent(host, entry, topology, paths, history.intents[0])
     configuration = None
-    if paths != existing:
+    if changed:
         values = validate_runtime_environment(host, entry)
-        configuration = _write_configuration_revision(host, entry, values, paths, {}, changes, history)
-    return requirements, intent, configuration
+        configuration = _write_configuration_revision(host, entry, values, paths, {}, changes, history, str(uuid.uuid4()))
+    return intent, configuration
 
 
-def _write_configuration_revision(host, entry, values, paths, application, service, history):
+def _write_configuration_revision(host, entry, values, paths, application, service, history, identifier):
     from admission import protected_directory
     from contracts import digest
-    identifier = str(uuid.uuid4())
     directory, root, candidate = history.config, history.intents[1], history.revision(identifier)
     protected_directory(host, root, 0o700)
     host.owned_write(candidate, dump_env(values), 0o640, group=entry["name"])
@@ -723,10 +737,8 @@ def _candidate_values(host, entry, existing, changes, writes):
         if key.endswith("_FILE") and key in values:
             content = _read_value_file(host, entry, values[key])
             rehearsal_storage.reject_marker({key.removesuffix("_FILE"): content})
-            if key in existing and _read_value_file(host, entry, existing[key]) == content:
-                values[key] = existing[key]
-                continue
-            destination = host.paths.instance_config(entry["name"]) / ("value-" + uuid.uuid4().hex + ".secret")
+            directory = host.paths.instance_config(entry["name"])
+            destination = directory / ("value-" + uuid.uuid4().hex + ".secret")
             writes[destination] = content
             values[key] = str(destination)
     return values

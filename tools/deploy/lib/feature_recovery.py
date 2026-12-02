@@ -123,9 +123,9 @@ def prepare(host, registry, entry, journal, snapshot, archive, checksum, tools_d
             packages.install_missing(host, package_plan['missing'], reviewed=package_plan)
             # Only operation-owned unpublished staging is discarded on replay.
             operations.clean_staging(host, entry, intent['operation_id'])
-            manifest, declaration, path, roots = lifecycle.prepare_release(host, entry, host.load_state(entry),
+            path, roots = lifecycle.prepare_release(host, entry,
                 {'archive': str(archive), 'archive_sha256': checksum, 'operation_id': intent['operation_id']},
-                recovery_declaration=snapshot['declaration'])
+                manifest, declaration, topology, parse_profile(entry['profile'], topology))
             inventory, secrets = lifecycle.resolve(host, entry, manifest, declaration, path, roots, intent['operation_id'],
                                                    profile=profile.projection())
             record = {'schema': 1, 'intent_sha256': canonical_digest(intent), 'resolution_id': inventory.resolution.id,
@@ -144,9 +144,8 @@ def prepare(host, registry, entry, journal, snapshot, archive, checksum, tools_d
                         'recovery_conflict', 'Configuration changed before recovery publication.')
                 pending = admission.read_owned(host, directory / '.pending-launch.json', lambda v: v)
                 resolution = RuntimeResolution.parse(pending['resolution'])
-                endpoints, nginx = feature_network.allocate(host, entry, topology, profile, intent['operation_id'])
-                require(resolution.endpoints == endpoints and resolution.nginx_sha256 == nginx,
-                        'recovery_conflict', 'Listener allocation changed before recovery publication.')
+                feature_network.capability().validate_pending_endpoints(host, entry, topology, profile,
+                                                                        intent['operation_id'], resolution)
                 lifecycle.publish_pending_launch(host, entry, identifier)
         record, inventory, launch = prepared(host, entry, journal)
         enabled, holds, running = selected_roles(intent, inventory)
@@ -209,16 +208,19 @@ def activate(host, registry, entry, journal):
                    'project': intent['project'], 'profile': entry['profile'], 'recovery_intent': intent,
                    'preparation_sha256': canonical_digest(record),
                    'old_server_stopped_confirmed_at': journal.get('old_server_stopped_confirmed_at')}
+        store = admission.AdmissionStore(host, inventory.profile.instance_id)
         if (root / 'request.json').exists():
             require(admission.read_owned(host, root / 'request.json', lambda v: v) == request,
                     'recovery_conflict', 'Recovery executor request changed.')
             if (root / 'complete.json').exists() and _ready(host, entry, journal):
                 return {'version': inventory.deployment.release}
-            require(False, 'recovery_reconciliation', 'Recovery activation is unresolved; inspect its pinned cleanup owner. No startup was repeated.')
+            require(admission._mode(store.durable / 'cleanup' / (intent['operation_id'] + '.json')) is None
+                    and admission._mode(root / 'result.json') is None
+                    and operations.unfinished_preparation(host, entry, request),
+                    'recovery_reconciliation', 'Recovery activation is unresolved; inspect its pinned cleanup owner. No startup was repeated.')
         # Nothing is started or granted yet; a bound refusal here leaves the prepared host untouched.
         _, _, running = selected_roles(intent, inventory)
-        admission.AdmissionStore(host, inventory.profile.instance_id).require_start_capacity(
-            inventory, running, new_cleanup_owner=True)
+        store.require_start_capacity(inventory, running, new_cleanup_owner=True)
         owner = operations.prepare(host, registry, entry, request)
     with operation_lock.lend(host, intent['operation_id']):
         result = operations.launch(host, request, owner)

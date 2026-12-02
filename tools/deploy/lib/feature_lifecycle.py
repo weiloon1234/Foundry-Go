@@ -858,13 +858,16 @@ def configuration_request(host, project, profile, changes, *, outer_operation_id
         store, _, inventory, _ = load(host, entry)
         store.require_cleanup_clear()
         operation = str(uuid.uuid4())
-        identifier = runtime_config.stage_configuration_revision(host, entry, changes, inventory.topology,
-                                                                 inventory.profile, operation_id=operation)
-        if identifier is None:
-            return {"ok": True, "unchanged": True, "configuration_revision": entry["configuration_revision"]}
-        runtime_config.read_configuration_revision(host, entry, identifier)
-        request, owner, receipt = _prepare_request(host, registry, entry, "config-set", project, profile,
-                                                 operation, configuration_intent=identifier)
+        with runtime_config.stage_configuration_revision(host, entry, changes, inventory.topology,
+                                                        inventory.profile, operation_id=operation) as identifier:
+            record, values = runtime_config.read_configuration_revision(host, entry, identifier)
+            if (record["paths"] == runtime_config.service_secret_snapshot(host, entry)
+                    and values == runtime_config.validate_runtime_environment(host, entry)
+                    and not (store.durable / "configuration-hold.json").exists()):
+                return {"ok": True, "unchanged": True, "configuration_revision": entry["configuration_revision"]}
+            store.require_launch_slot(entry)
+            request, owner, receipt = _prepare_request(host, registry, entry, "config-set", project, profile,
+                                                     operation, configuration_intent=identifier)
     return operations.launch(host, request, owner) if owner else receipt
 
 
@@ -903,29 +906,16 @@ def configuration_candidate(host, entry, state, request):
     return inventory, launch, affected, attempt
 
 
-def prepare_release(host, entry, state, request, *, recovery_declaration=None):
+def prepare_release(host, entry, request, manifest, declaration, topology, profile_record):
     import release
     archive = check_path(Path(request["archive"]), "file")
-    manifest = release.unpack_archive(host, archive, None, entry, request["archive_sha256"], reviewed=True)
-    if recovery_declaration is not None:
-        require(manifest["deployment"] == recovery_declaration and
-                manifest["commit"] == entry["recovered_from"]["release_commit"],
-                "recovery_release_changed", "Recovery requires the exact archived declaration and release commit.")
     stage_root = operations.staging(host, entry, request["operation_id"])
     admission.protected_directory(host, stage_root, 0o700)
     staging = stage_root / "release"
     budget = artifacts.ExpansionBudget()
-    manifest = release.unpack_archive(host, archive, staging, entry, request["archive_sha256"],
-                                      expansion_budget=budget, reviewed=True)
-    declaration = ReleaseDeclaration.parse(manifest["deployment"])
-    topology = parse_topology(declaration.topology_json)
-    if recovery_declaration is not None:
-        profile = entry["profile"]
-    elif release.declaration_index(host, entry, manifest).exists():
-        profile = release.target_declaration(host, entry, manifest)["profile"]
-    else:
-        profile = declaration.profile_json
-    profile_record = parse_profile(profile, topology)
+    extracted = release.unpack_archive(host, archive, staging, entry, request["archive_sha256"],
+                                       expansion_budget=budget, reviewed=True)
+    require(extracted == manifest, "release_identity", "Extracted release differs from the inspected archive.")
     feature_maintenance.stopped_roles(topology)
     require(release.legacy_profile(profile_record.projection()) == release.legacy_profile(entry["profile"]),
             "release_identity", "Reviewed releases cannot change the instance host or infrastructure profile.")
@@ -969,7 +959,7 @@ def prepare_release(host, entry, state, request, *, recovery_declaration=None):
             os.fsync(fd)
         finally:
             os.close(fd)
-    return manifest, declaration, release_path, roots
+    return release_path, roots
 
 
 def execute(host, request, *, pin=None):
@@ -1079,8 +1069,8 @@ def execute(host, request, *, pin=None):
                 "retention": helper_bundle_retention_notice()}
 
 
-def refuse_replayed_operation(host, entry, operation_id):
-    """A reserved UUID can replay only an intact request/result pair owned by this instance."""
+def refuse_replayed_operation(host, entry, operation_id, *, incoming=None):
+    """Allow matching unpublished preparation or replay an intact, owned request and result."""
     import release
     trail = operations.directory(host, operation_id)
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
@@ -1088,6 +1078,12 @@ def refuse_replayed_operation(host, entry, operation_id):
     if trail.exists():
         require(store.trail_instance(entry, operation_id, trail) in (None, store.instance_id),
                 "operation_identity", "This operation UUID belongs to another instance; use a new operation UUID.")
+    if incoming is not None and admission._mode(trail / "result.json") is None:
+        if admission._mode(trail / "request.json") is not None:
+            owner = store._read_owner(store.durable / "cleanup" / (operation_id + ".json"))
+            if owner and owner["status"] == "reserved":
+                return False  # The caller compares the published request and refuses interrupted execution.
+        return operations.unfinished_preparation(host, entry, incoming)
     if (trail / "result.json").exists() or release.operation_record_exists(host, entry, operation_id):
         request = trail / "request.json"
         result = trail / "result.json"
@@ -1130,8 +1126,8 @@ def request_operation(host, action, project, profile, *, operation_id=None, oute
 def _prepare_request(host, registry, entry, action, project, profile, operation_id, **arguments):
     """Publish the request and reserve its cleanup owner under the caller-held host lock."""
     directory = operations.directory(host, operation_id)
-    refuse_replayed_operation(host, entry, operation_id)
     request = {"schema": 1, "action": action, "operation_id": operation_id, "project": project, "profile": profile, **arguments}
+    resuming = refuse_replayed_operation(host, entry, operation_id, incoming=request)
     path = directory / "request.json"
     if path.exists():
         previous_request = read_json(path)
@@ -1147,7 +1143,8 @@ def _prepare_request(host, registry, entry, action, project, profile, operation_
             if "error" in receipt:
                 raise DeployError(receipt["error"]["code"], receipt["error"]["detail"])
             return request, None, receipt
-        refuse("interrupted-operation reconciliation")
+        if not resuming:
+            refuse("interrupted-operation reconciliation")
     store = admission.AdmissionStore(host, profile["instance_id"])
     store.require_cleanup_clear()
     needs_launch = (action in ("restart", "stop") and

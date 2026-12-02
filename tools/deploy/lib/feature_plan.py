@@ -100,6 +100,7 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
         release.require_idle(state)
         admission.AdmissionStore(host, profile["instance_id"]).require_cleanup_clear()
         rollback = target is not None
+        publish = False
         if rollback:
             require(release.valid_version(target) and release.current_version(host, entry) == expected_current,
                     "stale_current", "Review an explicit rollback target against the current release.")
@@ -115,25 +116,28 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                         "operation_identity", "Release review UUID belongs to another archive.")
                 manifest, roots = prior["manifest"], prior["roots"]
                 declaration = ReleaseDeclaration.parse(manifest["deployment"])
-                target = release.verified_release(host, entry, manifest, reviewed=True)
+                target_path = release.verified_release(host, entry, manifest, reviewed=True)
             else:
-                manifest, declaration, target, roots = lifecycle.prepare_release(host, entry, state, request)
-                admission.protected_directory(host, path.parent, 0o700)
-                atomic_json(prepared, {"archive_sha256": checksum, "manifest": manifest, "roots": roots}, mode=0o600)
-        if not rollback:
-            target_path = target
+                manifest = release.unpack_archive(host, Path(archive), None, entry, checksum, reviewed=True)
+                declaration = ReleaseDeclaration.parse(manifest["deployment"])
+                publish = True
         topology = parse_topology(declaration.topology_json)
-        target_profile = release.target_declaration(host, entry, manifest)["profile"]
+        target_profile = (release.target_declaration(host, entry, manifest)["profile"]
+                          if not publish or release.declaration_index(host, entry, manifest).exists() else declaration.profile_json)
         candidate_profile = parse_profile(target_profile, topology)
         import feature_maintenance
         feature_maintenance.stopped_roles(topology)
         application, changes = runtime_config.configuration_parts(configuration or {}, topology=topology)
         require(not application, "invalid_configuration", "Release review accepts only declared service secrets; use config for application changes.")
-        requirements, intent, configuration_intent = runtime_config.stage_review_intents(
-            host, entry, topology, candidate_profile, changes)
-        if intent is None:
+        requirements, private = runtime_config.review_intent_inputs(host, entry, topology, candidate_profile, changes)
+        if publish:
+            target_path, roots = lifecycle.prepare_release(host, entry, request, manifest, declaration, topology, candidate_profile)
+            admission.protected_directory(host, path.parent, 0o700)
+            atomic_json(prepared, {"archive_sha256": checksum, "manifest": manifest, "roots": roots}, mode=0o600)
+        if private is None:
             require(not rollback, "rollback_secret_required", "Target requires a secret absent from current configuration; rotate configuration explicitly before rollback.")
             return {"ok": False, "operation_id": operation_id, "required_service_secrets": requirements}
+        intent, configuration_intent = runtime_config.stage_review_intents(host, entry, topology, candidate_profile, changes, private)
         paths = runtime_config.read_service_secret_intent(host, entry, intent, topology, candidate_profile)
         if configuration_intent:
             config, values = runtime_config.read_configuration_revision(host, entry, configuration_intent)

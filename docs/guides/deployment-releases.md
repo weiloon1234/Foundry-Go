@@ -125,8 +125,14 @@ retry. An administrator must restore a publication that failed content verificat
 Configuration edits accept 1 through 16 string-valued settings in one revision.
 The current application's `config:inspect` and `config:check` commands own key
 validation, including supported `_FILE` aliases. Supply configuration files, service-secret aliases
-and release archives from outside cleanup-managed history. The server snapshots private
-configuration values under the instance configuration directory before activation. It validates
+and release archives from outside cleanup-managed history, using normalized paths with a
+single root. Keep the upload at its reviewed path until activation completes. The executor
+reopens the archive and verifies its digest. A missing upload or replacement with different
+contents fails the request. Supplying an application `_FILE` value creates a fresh private
+snapshot and configuration revision even when its contents match the current file.
+With no configuration hold, resubmitting unchanged inline settings returns `unchanged`
+and leaves no staged revision or intent.
+The server validates
 candidate Redis key and channel inventories, widens grants before the switch,
 and narrows them after every required role is ready. Failed narrowing remains a
 durable cleanup obligation retried by reconciliation and later transitions.

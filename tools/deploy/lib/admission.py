@@ -1128,7 +1128,6 @@ class AdmissionStore:
             return
         service, configuration, referenced = self._trail_references(entry, history)
         budget.checkpoint()
-        resolutions = self.resolutions(entry, referenced, runtime=runtime)
         pressure = {name: Fraction(group.count, MAX_PRIVATE_INTENTS) for name, group in zip(INTENT_DIRECTORIES, intents)}
         pressure["resolutions"] = Fraction(len(runtime.launches), MAX_RUNTIME_RESOLUTIONS)
         groups = dict(zip(INTENT_DIRECTORIES, (intents[0].removable(service), intents[1].removable(configuration))))
@@ -1136,6 +1135,7 @@ class AdmissionStore:
             budget.checkpoint()
             try:
                 if family == "resolutions":
+                    resolutions = self.resolutions(entry, referenced, runtime=runtime)
                     # Inspect every target before taking the first launch out of inventory.
                     ids = self._eligible_batch(resolutions.removable, lambda i: self._resolution_targets(paths, resolutions, i))
                     pending = self._eligible_batch(detached, lambda p: [(p, "directory")])
@@ -1149,7 +1149,7 @@ class AdmissionStore:
                         items.extend(sorted(item for item in orphans if paths.revision_id(item[1]) not in configuration))
                     ready = self._eligible_batch(items, self._intent_targets)
                     budget.remove(family, ready, self._remove_intent)
-            except (OSError, DeployError) as error:
+            except (OSError, DeployError, ValueError, KeyError, TypeError) as error:
                 budget.failure(error)
 
     def compact_history(self, entry, pins, *, fold, clock=time.monotonic):
@@ -1840,11 +1840,17 @@ def use(host, instance_id, inventory):
     else:
         service = configuration = referenced = None
     kept = runtime.launches.keys()
+    runtime_usage = runtime.usage(kept)
     if runtime.launches and referenced is not None:
-        _, _, kept, _ = store._resolution_keep(entry, runtime, referenced)
+        try:
+            _, _, kept, _ = store._resolution_keep(entry, runtime, referenced)
+            runtime_usage = runtime.usage(kept)
+        except (OSError, DeployError, ValueError, KeyError, TypeError):
+            # All physical launches stay reserved until their references are readable.
+            runtime_usage["inventory_incomplete"] = True
     private = {name.replace("-", "_"): records.usage(keep)
                for name, records, keep in zip(INTENT_DIRECTORIES, intents, (service, configuration))}
-    return {**private, "runtime_resolutions": runtime.usage(kept),
+    return {**private, "runtime_resolutions": runtime_usage,
             "units": units, "permits": _block(len(retained), len(reapable), MAX_PERMITS),
             "operations": _block(*history.counts("journal"), MAX_OPERATION_RECORDS),
             "cleanup_owners": _block(*history.counts("owner"), MAX_OPERATION_RECORDS)}

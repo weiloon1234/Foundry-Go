@@ -28,6 +28,73 @@ from test_host_capabilities import INSTANCE, OPERATION, INVOCATION, BOOT, DIGEST
 from test_services import inventory_fixture
 
 
+class ExecutorPreparationTests(unittest.TestCase):
+    def test_executor_request_preparation_write_prefixes(self):
+        from test_feature_recovery import FeatureRecoveryTests
+        import test_feature_wiring as wiring
+        prepare = operations.prepare
+        for action in ('restart', 'recovery'):
+            for cut in ('reservation', 'runtime', 'trail', 'owner.json', 'request.json', 'cleanup owner'):
+                with self.subTest(action=action, write=cut), ExitStack() as case_scope:
+                    case = FeatureRecoveryTests() if action == 'recovery' else wiring.FeatureWiringTests()
+                    case.setUp()
+                    case_scope.callback(case.doCleanups)
+                    if action == 'recovery':
+                        registry, entry = case.target()
+                        operation = case.journal['intent']['operation_id']
+                        with case.host.lock('host'):
+                            case.prepare(registry, entry)
+                        def submit():
+                            with case.host.lock('host'):
+                                return lifecycle.activate_recovery(case.host, registry, entry, case.journal)
+                    else:
+                        case.activate_with_independent_relay()
+                        registry, entry = case.host.require_identity(case.project, case.profile)
+                        operation = str(uuid.uuid4())
+                        def submit():
+                            return case.request('restart', operation_id=operation)
+                    trail = operations.directory(case.host, operation)
+                    observed = {}
+                    def interrupted(host, registry, entry, request):
+                        observed.update(request)
+                        with ExitStack() as hooks:
+                            def interrupt(owner, method, label):
+                                original = getattr(owner, method)
+                                def call(*args, **kwargs):
+                                    value = original(*args, **kwargs)
+                                    if label(*args, **kwargs) == cut:
+                                        raise KeyboardInterrupt
+                                    return value
+                                hooks.enter_context(patch.object(owner, method, call))
+                            interrupt(release, 'record_preparation', lambda *a: 'reservation')
+                            interrupt(operations, 'install_runtime', lambda *a: 'runtime')
+                            interrupt(admission, 'protected_directory', lambda h, path, *a: 'trail' if path == trail else None)
+                            interrupt(operations, 'atomic_json', lambda path, *a, **kw: path.name)
+                            interrupt(admission.AdmissionStore, 'cleanup_status', lambda *a: 'cleanup owner')
+                            return prepare(host, registry, entry, request)
+                    with patch.object(operations, 'prepare', interrupted), self.assertRaises(KeyboardInterrupt):
+                        submit()
+                    marker = release._operation_path(case.host, entry, operation)
+                    identity = c.read_json(marker)
+                    with case.host.lock('host'), self.assertRaises(c.DeployError) as changed:
+                        prepare(case.host, registry, entry, {**observed, 'action': 'stop'})
+                    self.assertEqual('operation_identity', changed.exception.code)
+                    self.assertEqual(identity, c.read_json(marker))
+                    if cut == 'cleanup owner':
+                        # f255e562 refuses both incomplete requests without submitting again.
+                        expected = ('recovery_reconciliation', 'Recovery activation is unresolved; inspect its pinned cleanup owner. No startup was repeated.') if action == 'recovery' else (
+                            'capability_unavailable', lifecycle.unsupported_detail('interrupted-operation reconciliation'))
+                        with patch.object(operations, 'launch') as launch, self.assertRaises(c.DeployError) as retry:
+                            submit()
+                        self.assertEqual(expected, (retry.exception.code, retry.exception.detail))
+                        launch.assert_not_called()
+                        self.assertEqual(identity, c.read_json(marker))
+                        continue
+                    result = submit()
+                    self.assertTrue(result.get('version') or result.get('ok'))
+                    self.assertEqual('succeeded', c.read_json(marker)['outcome'])
+
+
 class OperationTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -44,6 +111,24 @@ class OperationTests(unittest.TestCase):
         self.store = admission.AdmissionStore(self.host, INSTANCE)
         self.registry = {"instances": {INSTANCE: self.entry}}
         self.state = {"status": "deploying", "history": [], "last_attempt": attempt(), "current": None, "previous": None}
+
+    def test_submitted_executor_can_still_have_only_a_reserved_owner(self):
+        import upgrades
+        self.registry["tools"] = {"active_path": "/opt/foundry/test-tools", "bundle_sha256": DIGEST}
+        with patch.object(upgrades, "_installed"), patch.object(operations, "install_runtime"):
+            with self.host.lock("host"):
+                owner = operations.prepare(self.host, self.registry, self.entry, self.request)
+            def submitted(args, **kwargs):
+                self.assertEqual("systemd-run", args[0])
+                # The manager is now waiting. The trampoline has not run yet.
+                with self.host.lock("host"):
+                    self.assertEqual("reserved", self.store.cleanup_records()[OPERATION]["status"])
+                    with self.assertRaises(c.DeployError) as duplicate:
+                        operations.prepare(self.host, self.registry, self.entry, self.request)
+                    self.assertEqual("operation_identity", duplicate.exception.code)
+                raise KeyboardInterrupt
+            with patch.object(self.host, "run", side_effect=submitted), self.assertRaises(KeyboardInterrupt):
+                operations.launch(self.host, self.request, owner)
 
     def test_original_waiter_recovers_aged_out_outcome_and_error(self):
         owner = {"bundle_sha256": DIGEST}

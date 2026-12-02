@@ -264,10 +264,12 @@ class HistoryPaths:
         return None
 
     def input_location(self, host, supplied):
-        # The caller reopens its original pathname after the handoff. Every
-        # component it traverses must survive, even a link that points back out.
+        # Check the route as it exists now. Activation reopens the archive and
+        # checks its digest. A caller that replaces the pathname can make it fail.
         path = supplied.absolute()
         for _ in range(41):  # Linux permits at most 40 symbolic link traversals.
+            if path.anchor == "//":
+                raise ValueError("Ambiguous file input root.")
             current = Path(path.anchor)
             for index, name in enumerate(path.parts[1:], start=2):
                 if name == "..":
@@ -295,7 +297,12 @@ def validate_history_inputs(host, name, changes=None, archive=None, *, literal_k
         if not isinstance(value, (str, Path)):
             return  # The input's normal reader reports its type.
         try:
-            location = paths.input_location(host, Path(value))
+            normalized = os.path.normpath(value)
+            if normalized != os.fspath(value) or Path(normalized).anchor == "//":
+                if key is not None and literal_key and literal_key(key):
+                    return
+                raise DeployError(code, "Supply a normalized file path with an unambiguous root.")
+            location = paths.input_location(host, Path(normalized))
         except (OSError, ValueError, RuntimeError):
             if key is not None and literal_key and literal_key(key):
                 return

@@ -117,7 +117,10 @@ def require_available(requested, reserved, observed):
                 "listener_conflict", "A requested socket overlaps a reservation or a live socket.")
 
 
-def allocate_private(instance_id, roles, reserved, observed, *, first=18000, last=60999, wildcards=()):
+FIRST_PRIVATE_PORT, LAST_PRIVATE_PORT = 18000, 60999
+
+
+def allocate_private(instance_id, roles, reserved, observed, *, first=FIRST_PRIVATE_PORT, last=LAST_PRIVATE_PORT, wildcards=()):
     """Resolve (UnitIdentity, listener) pairs once; retain every prior reservation."""
     contract_uuid(instance_id)
     result, claims = [], list(reserved)
@@ -494,8 +497,7 @@ def _feature_http(host, entry, inventory, history, *, closed, write=True):
     return projection
 
 
-def feature_allocate(host, entry, topology, profile, operation_id, *, retained=None):
-    """Lifecycle seam: inspect/reserve in memory; perform no writes/reloads."""
+def _feature_availability(host, entry, topology, profile, operation_id):
     import edge
     contract_uuid(operation_id)
     require(profile.instance_id == entry["profile"]["instance_id"], "network_scope", "Allocation belongs to another instance.")
@@ -533,14 +535,39 @@ def feature_allocate(host, entry, topology, profile, operation_id, *, retained=N
     for _, inv in history:
         references += tuple(SocketIdentity("tcp", ipaddress.ip_address(e.address).version, e.address, e.port)
                             for e in edge.retained_references(host, inv.profile.instance_id))
+    return reserved, (*observed, *(ObservedSocket(s, ()) for s in references))
+
+
+def validate_pending_endpoints(host, entry, topology, profile, operation_id, resolution):
+    from contracts import REDIS_PORT
+    reserved, observed = _feature_availability(host, entry, topology, profile, operation_id)
+    claims = private_claims(profile.instance_id, resolution, topology)
+    require(tuple((c.identity, c.listener) for c in claims) == private_listeners(topology, profile)
+            and all(e.address == "127.0.0.1" and FIRST_PRIVATE_PORT <= e.port <= LAST_PRIVATE_PORT
+                    and e.port != REDIS_PORT for e in resolution.endpoints)
+            and resolution.unix_endpoints == unix_endpoints(topology, profile),
+            "recovery_conflict", "The saved listeners differ from the recovery topology.")
+    try:
+        require_available(claims, reserved, observed)
+    except DeployError as error:
+        if error.code != "listener_conflict":
+            raise
+        raise DeployError(error.code, "Free the conflicting saved listener or reservation, then retry recover-apply.") from None
+    projection = _feature_projection(entry, topology, profile, resolution.endpoints)
+    require(canonical_digest(projection) == resolution.nginx_sha256, "recovery_conflict",
+            "The saved listener projection differs from the recovery configuration.")
+
+
+def feature_allocate(host, entry, topology, profile, operation_id, *, retained=None):
+    """Lifecycle seam: inspect/reserve in memory; perform no writes/reloads."""
+    reserved, observed = _feature_availability(host, entry, topology, profile, operation_id)
     roles = private_listeners(topology, profile)
     retained = tuple(retained or ())
     retained_keys = {(UnitIdentity(profile.instance_id, e.role, e.ordinal), e.listener) for e in retained}
     require(retained_keys <= set(roles) and len(retained_keys) == len(retained),
             "network_scope", "Retained endpoints must belong to the candidate declaration.")
     roles = [pair for pair in roles if pair not in retained_keys]
-    endpoints = retained + allocate_private(profile.instance_id, roles, reserved,
-                                 (*observed, *(ObservedSocket(s, ()) for s in references)), wildcards=wildcard_listeners(topology))
+    endpoints = retained + allocate_private(profile.instance_id, roles, reserved, observed, wildcards=wildcard_listeners(topology))
     return endpoints, canonical_digest(_feature_projection(entry, topology, profile, endpoints))
 
 

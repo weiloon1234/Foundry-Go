@@ -47,6 +47,29 @@ def command(action, operation, bundle):
     return ["/usr/bin/python3", "-I", services.RUNTIME_ENTRY, action, operation, bundle]
 
 
+def unfinished_preparation(host, entry, request):
+    """A matching reservation can complete the writes that precede the cleanup-owner handoff."""
+    import release
+    operation = request["operation_id"]
+    try:
+        path = release._operation_path(host, entry, operation, existing=True)
+    except FileNotFoundError:
+        return False
+    record = admission.read_owned(host, path, lambda v: v)
+    store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
+    root = directory(host, operation)
+    require(record.get("outcome") == "prepared" and record.get("operation_id") == operation
+            and record.get("request_sha256") == canonical_digest(request)
+            and request["profile"]["instance_id"] == store.instance_id
+            and all(admission._mode(root / name) is None for name in ("result.json", "complete.json"))
+            and admission._mode(store.durable / "cleanup" / (operation + ".json")) is None,
+            "operation_identity", "Inspect the receipt for this reserved operation; use a new operation UUID for a different request.")
+    if admission._mode(root / "request.json") is not None:
+        require(admission.read_owned(host, root / "request.json", lambda v: v) == request,
+                "operation_identity", "The published executor request differs from its reservation.")
+    return True
+
+
 def prepare(host, registry, entry, request):
     import release
     import upgrades
@@ -55,17 +78,19 @@ def prepare(host, registry, entry, request):
     root = directory(host, request["operation_id"])
     owner = {"schema": 1, "operation_id": request["operation_id"], "instance_id": entry["profile"]["instance_id"],
              "bundle_sha256": registry["tools"]["bundle_sha256"], "request_sha256": canonical_digest(request)}
-    require(not release.operation_record_exists(host, entry, owner["operation_id"]),
-            "operation_identity", "This operation UUID was already prepared; use a new operation UUID.")
+    resume = unfinished_preparation(host, entry, request)
+    if admission._mode(root / "owner.json") is not None:
+        require(admission.read_owned(host, root / "owner.json", lambda v: v) == owner,
+                "operation_identity", "The executor owner differs from this request.")
     store = admission.AdmissionStore(host, owner["instance_id"])
     store.require_owner_slot(owner["operation_id"])
     store.require_journal_slot(owner["operation_id"])
-    release.record_preparation(host, entry, request, owner["request_sha256"])
+    if not resume:
+        release.record_preparation(host, entry, request, owner["request_sha256"])
     install_runtime(host, bundle)
     admission.protected_directory(host, root, 0o700)
     atomic_json(root / "owner.json", owner, mode=0o600)
     atomic_json(root / "request.json", request, mode=0o600)
-    # A crash before this reservation consumes the UUID without blocking other requests.
     store.cleanup_status(owner["operation_id"], "0" * 32, "reserved")
     return owner
 

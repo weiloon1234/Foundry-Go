@@ -1,8 +1,9 @@
 """Recovery seams exercise real owners; machine I/O stays inside WiringHost."""
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import replace
 import copy
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -315,17 +316,31 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
             self.assertEqual(set(self.host.running), {inventory.units[inventory.identity('http')]})
 
     def test_recovery_resumes_exact_launch_on_both_sides_of_last_slot_publication(self):
+        import listeners
         registry, entry = self.target()
         store = admission.AdmissionStore(self.host, self.profile['instance_id'])
         root = operations.directory(self.host, self.journal['intent']['operation_id'])
         promote = lifecycle.publish_pending_launch
-        with self.host.lock('host'), patch.object(admission, 'MAX_RUNTIME_RESOLUTIONS', 1):
+        def busy(port):
+            return listeners.ObservedSocket(listeners.SocketIdentity('tcp', 4, '127.0.0.1', port), ())
+        observed = [busy(18000)]
+        sockets = listeners.observe_sockets
+        with self.host.lock('host'), patch.object(admission, 'MAX_RUNTIME_RESOLUTIONS', 1), \
+                patch.object(listeners, 'observe_sockets', side_effect=lambda host: (*sockets(host), *observed)):
             with patch.object(lifecycle, 'publish_pending_launch', side_effect=OSError('before rename')), self.assertRaises(OSError):
                 self.prepare(registry, entry)
             record = c.read_json(root / 'recovery.json')
             identifier = record['resolution_id']
             directory = self.host.paths.opt(entry['name']) / 'runtime' / identifier
             expected = (directory / '.pending-launch.json').read_bytes()
+            saved_ports = [ep['port'] for ep in json.loads(expected)['resolution']['endpoints']]
+            self.assertLess(18000, min(saved_ports))
+            observed[:] = [busy(saved_ports[0])]
+            with self.assertRaises(c.DeployError) as taken:
+                self.prepare(registry, entry)
+            self.assertEqual('listener_conflict', taken.exception.code)
+            self.assertFalse((directory / 'launch.json').exists())
+            observed.clear()  # The new first-free choice differs from the saved, still available endpoints.
             self.assertEqual({}, store.runtime_resolutions(entry).launches)
             lifecycle.compact_history(self.host, entry, ())
             self.assertTrue((directory / '.pending-launch.json').exists())
@@ -351,6 +366,106 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
                 self.assertEqual({identifier}, set(store.runtime_resolutions(entry).launches))
                 self.assertEqual(expected, (directory / 'launch.json').read_bytes())
                 self.assertEqual(record, c.read_json(root / 'recovery.json'))
+
+    def test_recovery_preparation_write_prefixes(self):
+        """Resume actual filesystem images captured after each publication on the replacement host."""
+        import listeners
+        registry, entry = self.target()
+        machine = self.host
+        root = machine.paths.root
+        operation = self.journal['intent']['operation_id']
+        trail = operations.directory(machine, operation)
+        runtime = machine.paths.opt(entry['name']) / 'runtime'
+        lower = listeners.ObservedSocket(listeners.SocketIdentity('tcp', 4, '127.0.0.1', 18000), ())
+        busy = [lower]
+        observe = listeners.observe_sockets
+        self.enterContext(patch.object(listeners, 'observe_sockets', side_effect=lambda host: (*observe(host), *busy)))
+        images = []
+        with tempfile.TemporaryDirectory() as temporary:
+            def capture(label):
+                image = Path(temporary) / str(len(images))
+                shutil.copytree(root, image, symlinks=True)
+                state = {k: copy.deepcopy(v) for k, v in vars(machine).items()
+                         if isinstance(v, (dict, list, set, int, str, type(None))) and k != 'host_lock_fd'}
+                images.append((label, image, state))
+
+            def after_write(call, index, *, stream=False):
+                def write(*args, **kwargs):
+                    result = call(*args, **kwargs)
+                    target = args[index].name if stream else args[index]
+                    if isinstance(target, (str, Path)) and Path(target).is_relative_to(root):
+                        capture(call.__name__ + " " + str(Path(target).relative_to(root)))
+                    return result
+                return write
+            with machine.lock('host'), ExitStack() as hooks:
+                # Atomic records, sealed files/tree publication, newly created directories,
+                # extracted archive members, and fixture systemd state all survive a manager exit.
+                for name, index in (('replace', 1), ('rename', 1), ('mkdir', 0), ('symlink', 1),
+                                    ('chmod', 0), ('unlink', 0)):
+                    hooks.enter_context(patch.object(os, name, after_write(getattr(os, name), index)))
+                hooks.enter_context(patch.object(shutil, 'copyfileobj', after_write(shutil.copyfileobj, 1, stream=True)))
+                run = machine.run
+                def command(args, **kwargs):
+                    result = run(args, **kwargs)
+                    if args[:1] == ['systemctl'] and args[1] in ('enable', 'disable', 'daemon-reload'):
+                        capture('systemctl ' + args[1])
+                    return result
+                hooks.enter_context(patch.object(machine, 'run', command))
+                self.prepare(registry, entry)
+            labels = [label for label, _, _ in images]
+            for expected in ('recovery-source.json', '.pending-launch.json', '/launch.json', 'recovery.json',
+                             'selection.json', 'boot.json', 'recovery-prepared.json'):
+                self.assertTrue(any(label.endswith(expected) for label in labels), expected)
+            # One closed-site renderer may stay. Two independent reservations let
+            # ordinary cleanup free a slot without changing the fixture's nginx site.
+            manifest = c.read_json(trail / 'recovery.json')['manifest']
+            _, _, inventory, published = lifecycle.load(machine, entry)
+            declaration = release.runtime_declaration(published['declaration'])
+            environments = machine.paths.instance_config(entry['name']) / 'runtime'
+            neighbors = set()
+            with machine.lock('host'), machine.lock(inventory.profile.instance_id):
+                for _ in range(2):
+                    candidate, secrets = lifecycle.resolve(machine, entry, manifest, declaration,
+                        release.release_path(machine, entry, manifest['version']), published['artifact_roots'],
+                        str(uuid.uuid4()), profile=entry['profile'])
+                    lifecycle.save_launch(machine, entry, candidate, declaration, published['artifact_roots'], secrets)
+                    identifier = candidate.resolution.id
+                    neighbors.add(identifier)
+                    for directory in (runtime, environments):
+                        shutil.copytree(directory / identifier, Path(temporary) / directory.relative_to(root) / identifier)
+            for label, image, state in images:
+                for scenario in ('unchanged', 'lower port freed', 'launch directory full'):
+                    with self.subTest(write=label, scenario=scenario):
+                        # This is exclusively the replacement host created by target().
+                        admission.remove_tree(root)
+                        shutil.copytree(image, root, symlinks=True)
+                        vars(machine).update(copy.deepcopy(state))
+                        registry, entry = machine.require_identity(self.project, self.profile)
+                        busy[:] = [] if scenario == 'lower port freed' else [lower]
+                        saved = c.read_json(trail / 'recovery.json') if (trail / 'recovery.json').exists() else None
+                        store = admission.AdmissionStore(machine, self.profile['instance_id'])
+                        full = scenario == 'launch directory full'
+                        fill = full and not store.runtime_resolutions(entry).launches
+                        bound = (len(neighbors) if fill else 1) if full else admission.MAX_RUNTIME_RESOLUTIONS
+                        with machine.lock('host'), patch.object(admission, 'MAX_RUNTIME_RESOLUTIONS', bound):
+                            if fill:
+                                for identifier in neighbors:
+                                    for directory in (runtime, environments):
+                                        shutil.copytree(Path(temporary) / directory.relative_to(root) / identifier, directory / identifier)
+                                with self.assertRaises(c.DeployError) as refused:
+                                    self.prepare(registry, entry)
+                                self.assertEqual('network_inventory', refused.exception.code)
+                                self.assertIn('cleanup', refused.exception.detail)
+                                lifecycle.compact_history(machine, entry, {operation})
+                                self.assertLess(len(store.runtime_resolutions(entry).launches), bound)
+                            self.prepare(registry, entry)
+                        prepared = c.read_json(trail / 'recovery-prepared.json')
+                        if saved:
+                            self.assertEqual(saved['resolution_id'], prepared['resolution_id'])
+                        launches = set(store.runtime_resolutions(entry).launches)
+                        self.assertEqual({prepared['resolution_id']}, launches - neighbors)
+                        self.assertLessEqual(len(launches), bound)
+                        self.assertFalse(machine.running)
 
     def test_wrong_source_release_refuses_before_packages_or_units(self):
         registry, entry = self.target()
