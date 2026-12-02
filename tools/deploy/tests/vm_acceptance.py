@@ -34,8 +34,22 @@ from disposable import ACCEPTANCE_CA, VM_MARKER
 from topology import instance_units, parse_profile, parse_topology, validate_topology
 
 
+# Observed guest boots answer SSH in 12 to 19 s.
+SSH_READINESS_SECONDS = 120
+SSH_PROBE_TIMEOUT_SECONDS = 10
+SSH_READINESS_FAILURE = "Guest SSH readiness deadline exceeded"
+
+
 class Failure(RuntimeError):
     pass
+
+
+class ReadinessTimeout(Failure):
+    """The guest never answered SSH before the readiness deadline."""
+
+    def __init__(self, evidence):
+        super().__init__(f"{SSH_READINESS_FAILURE}: {evidence}")
+        self.evidence = evidence
 
 
 @dataclass
@@ -588,10 +602,7 @@ class Run:
     def remote(self, name, command, **kwargs):
         return self.command(name, [*self.ssh, command], **kwargs)
 
-    def stop_vm(self, guest=None):
-        guest = guest or self.active
-        if guest is None:
-            return
+    def terminate_qemu(self, guest):
         if guest.qemu is not None:
             guest.qemu.terminate()
             try:
@@ -600,6 +611,12 @@ class Run:
                 guest.qemu.kill()
                 guest.qemu.wait()
             guest.qemu = None
+
+    def stop_vm(self, guest=None):
+        guest = guest or self.active
+        if guest is None:
+            return
+        self.terminate_qemu(guest)
         self.guests.remove(guest)
         if self.active is guest:
             self.active = None
@@ -701,11 +718,7 @@ class Run:
         guest = self.private / (mode + "-" + name if name else mode)
         guest.mkdir(mode=0o700)
         port = free_port() if port is None else port
-        (guest / "user-data").write_text("#cloud-config\n" + json.dumps(cloud_config(key.with_suffix(".pub").read_text().strip())))
-        (guest / "meta-data").write_text(json.dumps({"instance-id": "foundry-" + uuid.uuid4().hex,
-                                                   "local-hostname": "foundry-acceptance"}))
-        self.command("seed", ["cloud-localds", guest / "seed.img", guest / "user-data", guest / "meta-data"])
-        self.command("overlay", ["qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", image, guest / "disk.qcow2", "32G"])
+        self.create_guest_disks(guest, image, key)
         config = guest / "ssh_config"
         config.write_text(f"Host *\n  UserKnownHostsFile {guest / 'known_hosts'}\n  GlobalKnownHostsFile /dev/null\n")
         ssh = [shutil.which("ssh"), "-F", str(config), "-o", "StrictHostKeyChecking=accept-new",
@@ -714,7 +727,12 @@ class Run:
         self.active = Guest(guest, port, config, address, ssh)
         self.guests.append(self.active)
         with self.phase("boot"):
-            self.launch()
+            try:
+                self.launch()
+            except ReadinessTimeout as first:
+                # why: the deploy tooling under test runs only after the guest answers SSH, so a retried
+                # boot repeats no product step; a guest that fails twice still fails.
+                self.retry_first_boot(image, key, first)
         with self.phase("cloud-init+upgrade"):
             self.remote("cloud-init", "sudo -n cloud-init status --wait --long", timeout=900, publish=True)
             # Prepare the host as the deployment guide tells operators: current packages, then reboot if required.
@@ -732,6 +750,29 @@ class Run:
                         "systemctl list-timers --all --no-pager", publish=True)
         return self.active
 
+    def create_guest_disks(self, guest, image, key):
+        (guest / "user-data").write_text("#cloud-config\n" + json.dumps(cloud_config(key.with_suffix(".pub").read_text().strip())))
+        (guest / "meta-data").write_text(json.dumps({"instance-id": "foundry-" + uuid.uuid4().hex,
+                                                   "local-hostname": "foundry-acceptance"}))
+        self.command("seed", ["cloud-localds", guest / "seed.img", guest / "user-data", guest / "meta-data"])
+        self.command("overlay", ["qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", image, guest / "disk.qcow2", "32G"])
+
+    def retry_first_boot(self, image, key, first):
+        guest = self.active
+        self.note(f"RETRY {self.scenario}/{self.mode}: {guest.directory.name}: first boot attempt: {first.evidence}")
+        self.terminate_qemu(guest)
+        if guest.serial.exists():
+            value = guest.serial.read_text(errors="replace")
+            (self.logs / f"{guest.directory.name}-attempt1-serial.log").write_text(redact(value, self.values))
+            guest.serial.unlink()
+        for leftover in ("disk.qcow2", "seed.img"):
+            (guest.directory / leftover).unlink(missing_ok=True)
+        self.create_guest_disks(guest.directory, image, key)
+        try:
+            self.launch()
+        except ReadinessTimeout as second:
+            raise ReadinessTimeout(f"{second.evidence}; first attempt: {first.evidence}") from None
+
     def launch(self):
         guest = self.active
         with guest.serial.open("a") as console:
@@ -741,21 +782,33 @@ class Run:
                 "-drive", f"file={guest.directory / 'seed.img'},if=virtio,format=raw,readonly=on",
                 "-netdev", f"user,id=net0,hostfwd=tcp:{guest.address}:{guest.port}-:22", "-device", "virtio-net-pci,netdev=net0"],
                 stdin=subprocess.DEVNULL, stdout=console, stderr=console)
-        self.note("Waiting up to 300s for guest SSH (readiness only)")
-        deadline = time.monotonic() + 300
+        self.note(f"Waiting up to {SSH_READINESS_SECONDS}s for guest SSH (readiness only)")
+        deadline = time.monotonic() + SSH_READINESS_SECONDS
+        probes, outcome, detail = 0, "none", ""
         while time.monotonic() < deadline:
             if guest.qemu.poll() is not None:
                 raise Failure(f"QEMU exited before SSH: exit={guest.qemu.returncode}")
+            probes += 1
             try:
-                result = subprocess.run([*self.ssh, "true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-            except subprocess.TimeoutExpired:
+                result = subprocess.run([*self.ssh, "true"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                        text=True, timeout=SSH_PROBE_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired as expired:
                 # QEMU's forwarder accepts TCP before the guest's sshd answers, so an
                 # early probe can stall in the handshake: not ready yet, probe again.
-                result = None
-            if result is not None and result.returncode == 0:
-                return
+                outcome, stderr = "stalled", expired.stderr
+                if isinstance(stderr, bytes):
+                    stderr = stderr.decode(errors="replace")
+            else:
+                if result.returncode == 0:
+                    return
+                outcome, stderr = f"exit {result.returncode}", result.stderr
+            lines = [line.strip() for line in (stderr or "").splitlines() if line.strip()]
+            if lines:
+                detail = redact(lines[-1], self.values)[:300]
             time.sleep(2)
-        raise Failure("Guest SSH readiness deadline exceeded")
+        evidence = f"probes={probes}, last probe: {outcome}, last stderr: {detail or 'none'}"
+        self.note(f"{SSH_READINESS_FAILURE}: {evidence}")
+        raise ReadinessTimeout(evidence)
 
     def trust(self, certs):
         # Stage via private SSH stdin; no CA keys in cloud-init or serial output.
