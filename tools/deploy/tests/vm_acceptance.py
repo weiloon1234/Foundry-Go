@@ -42,52 +42,79 @@ SSH_READINESS_FAILURE = "Guest SSH readiness deadline exceeded"
 # Guest-side evidence on the serial console, at these seconds of guest uptime (see BOOT_DIAGNOSTIC).
 BOOT_DIAGNOSTIC_MARK = "FOUNDRY-BOOT-DIAG"
 BOOT_DIAGNOSTIC_UPTIMES = (20, 60, 100)
-BOOT_DIAGNOSTIC_MAX_LINES = 400
+BOOT_DIAGNOSTIC_MAX_LINES = 700
 # Boot-repro mode: how long a ready guest stays up (long enough for the first sample), and the
 # number of guests per round (operator shape: 2 sequential; recovery shape: a, b alongside, c after).
 REPRO_HOLD_SECONDS = 25
+# Seed variants of the reproduction: control = the acceptance seed, fixed = the manager re-executes from bootcmd.
+SEED_VARIANTS = ("control", "fixed")
+MANAGER_DROP_IN = "/etc/systemd/system.conf.d/foundry-acceptance.conf"
+MANAGER_DROP_IN_CONTENT = "[Manager]\nDefaultEnvironment=FOUNDRY_DISPOSABLE_HOST=1\n"
 
-# Read-only guest script: no restart, no config edit, no secrets (counts and names, never key or
-# environment contents). It runs niced under systemd-run from cloud-init's bootcmd, writes each
-# sample to the serial console in one write, and ends by itself after the last sample.
+# Read-only guest script: no restart, no config edit, no secrets (names, counts and journal text,
+# never key or environment contents). It runs niced under systemd-run from cloud-init's bootcmd,
+# writes every section to the serial console on its own (short sections first, each with its own
+# line cap, so a long journal cannot starve the others) and ends after the last sample.
 BOOT_DIAGNOSTIC = """#!/bin/sh
 MARK=__MARK__
 out=/dev/ttyS0
 [ -w "$out" ] || out=/dev/console
 q() { timeout 8 "$@" 2>&1 || true; }
+blk() { awk -v t="$t" -v m="$MARK" -v s="$1" '{print m " t=" t " " s ": " substr($0,1,200)}' > "$out"; }
 sample() {
   t=$(cut -d' ' -f1 /proc/uptime)
   {
-    {
-      echo "ssh.socket/ssh.service active: $(q systemctl is-active ssh.socket ssh.service | tr '\\n' ' ')"
-      q systemctl show ssh.socket -p Accept -p ActiveState -p NConnections -p NAccepted -p NRefused
-      q systemctl show ssh.service -p ActiveState -p SubState -p MainPID -p TriggeredBy -p ExecMainStartTimestampMonotonic
-      q ss -ltn 'sport = :22'
-      q ss -tn 'sport = :22'
-    } | head -n 20 | awk -v t="$t" -v m="$MARK" '{print m " t=" t " sshd-socket: " substr($0,1,200)}'
-    q journalctl -b --no-pager -o short-monotonic -n 14 -u ssh.service -u ssh.socket -u sshd.service -u 'ssh@*' |
-      awk -v t="$t" -v m="$MARK" '{print m " t=" t " journal-ssh-units: " substr($0,1,200)}'
-    q journalctl -b --no-pager -o short-monotonic -n 14 -t sshd -t sshd-session -t sshd-auth |
-      awk -v t="$t" -v m="$MARK" '{print m " t=" t " journal-sshd: " substr($0,1,200)}'
-    q journalctl -b --no-pager -o short-monotonic -n 8 -u systemd-logind.service -u dbus.service |
-      awk -v t="$t" -v m="$MARK" '{print m " t=" t " journal-logind-dbus: " substr($0,1,200)}'
-    q sshd -T | grep -E '^(persourcepenalties|persourcemaxstartups|persourcenetblocksize|maxstartups|usedns|usepam|gssapiauthentication|logingracetime|maxauthtries|authenticationmethods) ' |
-      awk -v t="$t" -v m="$MARK" '{print m " t=" t " sshd-settings: " $0}'
-    {
-      echo "account: $(getent passwd acceptance-operator | cut -d: -f1,3,7)"
-      echo "authorized_keys lines: $(wc -l < /home/acceptance-operator/.ssh/authorized_keys 2>/dev/null)"
-      q cloud-init status
-      echo "system: $(q systemctl is-system-running)"
-      echo "logind/dbus/resolved: $(q systemctl is-active systemd-logind dbus systemd-resolved | tr '\\n' ' ')"
-      q systemctl --failed --no-legend --plain
-      echo "loadavg: $(cat /proc/loadavg)"
-      grep -E '^(MemTotal|MemAvailable):' /proc/meminfo
-      echo "entropy_avail: $(cat /proc/sys/kernel/random/entropy_avail 2>/dev/null)"
-      echo "sshd processes: $(pgrep -c -x 'sshd|sshd-session|sshd-auth')"
-      ps -eo pid,etimes,stat,args | grep '[s]shd' | head -n 12
-    } | head -n 40 | awk -v t="$t" -v m="$MARK" '{print m " t=" t " system: " substr($0,1,200)}'
-  } | head -c 6000 > "$out"
+    echo "account: $(getent passwd acceptance-operator | cut -d: -f1,3,7)"
+    echo "authorized_keys lines: $(wc -l < /home/acceptance-operator/.ssh/authorized_keys 2>/dev/null)"
+    q cloud-init status
+    echo "system: $(q systemctl is-system-running)"
+    echo "logind/dbus/resolved: $(q systemctl is-active systemd-logind dbus systemd-resolved | tr '\n' ' ')"
+    q systemctl --failed --no-legend --plain
+    echo "loadavg: $(cat /proc/loadavg)"
+    grep -E '^(MemTotal|MemAvailable):' /proc/meminfo
+    echo "entropy_avail: $(cat /proc/sys/kernel/random/entropy_avail 2>/dev/null)"
+    echo "sshd processes: $(pgrep -c -x 'sshd|sshd-session|sshd-auth')"
+    q systemctl --version | head -n 1
+  } | head -n 24 | blk system
+  {
+    q systemctl list-jobs --no-legend
+  } | head -n 12 | blk jobs
+  {
+    q loginctl list-sessions --no-legend
+    q loginctl list-users --no-legend
+  } | head -n 12 | blk logind-sessions
+  {
+    for unit in user@1000.service user-runtime-dir@1000.service; do
+      echo "$unit"
+      q systemctl show "$unit" -p ActiveState -p SubState -p Job -p ActiveEnterTimestampMonotonic -p InactiveExitTimestampMonotonic
+    done
+  } | head -n 16 | blk user-manager
+  {
+    q journalctl -b --no-pager -o short-monotonic _PID=1 | grep -E 'Reexecut|Reloading|Reload requested' | tail -n 6
+  } | blk manager-reexec
+  {
+    echo "ssh.socket/ssh.service active: $(q systemctl is-active ssh.socket ssh.service | tr '\n' ' ')"
+    q systemctl show ssh.socket -p Accept -p ActiveState -p NConnections -p NAccepted -p NRefused
+    q systemctl show ssh.service -p ActiveState -p SubState -p MainPID -p TriggeredBy -p ExecMainStartTimestampMonotonic
+    q ss -ltn 'sport = :22'
+    q ss -tn 'sport = :22'
+  } | head -n 20 | blk sshd-socket
+  if [ -n "$first" ]; then
+    q sshd -T | grep -E '^(persourcepenalties|persourcemaxstartups|persourcenetblocksize|maxstartups|usedns|usepam|gssapiauthentication|logingracetime|maxauthtries|authenticationmethods) ' | blk sshd-settings
+  fi
+  {
+    for pid in $(pgrep -x sshd-session | head -n 4); do
+      echo "pid $pid: $(ps -o etimes=,stat=,wchan:24= -p "$pid" | tr -s ' ')"
+      q head -n 6 /proc/$pid/stack | sed "s/^/pid $pid stack: /"
+    done
+  } | head -n 32 | blk sshd-session
+  q journalctl -b --no-pager -o short-monotonic -n 8 -u user@1000.service -u user-runtime-dir@1000.service | head -n 8 | blk user-journal
+  q journalctl -b --no-pager -o short-monotonic -n 8 -u systemd-logind.service -u dbus.service | head -n 8 | blk journal-logind-dbus
+  q journalctl -b --no-pager -o short-monotonic -n 10 -t sshd -t sshd-session -t sshd-auth | head -n 10 | blk journal-sshd
+  q journalctl -b --no-pager -o short-monotonic -n 10 -u ssh.service -u ssh.socket -u sshd.service -u 'ssh@*' | head -n 10 | blk journal-ssh-units
+  first=
 }
+first=1
 for target in __UPTIMES__; do
   while [ "$(cut -d. -f1 /proc/uptime)" -lt "$target" ]; do sleep 1; done
   sample
@@ -508,7 +535,7 @@ def failed_deploy_state(output, mode, failed, good, operation):
         raise Failure("Failed deploy status does not prove the expected health failure/recovery") from None
 
 
-def cloud_config(public_key):
+def cloud_config(public_key, variant="control"):
     # No acceptance packages or service suppression in the guest. Missing
     # droplet stock packages are installed by cloud-init, before operator work.
     stock = """set -eu
@@ -524,7 +551,7 @@ apt-get update -qq
 if [ -n "$missing" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y $missing; fi
 """
     flags = "FOUNDRY_DISPOSABLE_HOST=1\nFOUNDRY_ACCEPTANCE_SYNTHETIC_CERT=1\n"
-    return {
+    config = {
         "users": [{"name": "acceptance-operator", "shell": "/bin/bash", "lock_passwd": True,
                    "sudo": "ALL=(ALL) NOPASSWD:ALL", "ssh_authorized_keys": [public_key]}],
         "ssh_pwauth": False, "disable_root": True,
@@ -534,8 +561,7 @@ if [ -n "$missing" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y $mi
             {"path": "/etc/environment", "append": True, "content": "\n" + flags},
             {"path": "/etc/sudoers.d/acceptance-operator-env", "owner": "root:root", "permissions": "0440",
              "content": 'Defaults:acceptance-operator env_keep += "FOUNDRY_DISPOSABLE_HOST FOUNDRY_ACCEPTANCE_SYNTHETIC_CERT"\n'},
-            {"path": "/etc/systemd/system.conf.d/foundry-acceptance.conf", "content":
-             "[Manager]\nDefaultEnvironment=FOUNDRY_DISPOSABLE_HOST=1\n"},
+            {"path": MANAGER_DROP_IN, "content": MANAGER_DROP_IN_CONTENT},
             # pgBackRest verifies only DNS names, so the runner's S3 stand-in needs one.
             {"path": "/etc/hosts", "append": True, "content": "\n10.0.2.2 s3\n"},
         ],
@@ -547,6 +573,18 @@ if [ -n "$missing" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y $mi
             "--property=Nice=19 /usr/local/sbin/foundry-boot-diag"]],
         "runcmd": [["systemctl", "daemon-reexec"], ["sh", "-c", 'missing=""\n' + stock]],
     }
+    if variant == "fixed":
+        # why: runcmd runs in cloud-init's final stage, by which time ssh already admits logins; a manager
+        # re-execution there can overlap the first login's user-manager start. cloud-init-network
+        # (bootcmd) finishes before ssh.service starts (all 168 26.04 serial logs of the first run).
+        config["write_files"] = [row for row in config["write_files"] if row["path"] != MANAGER_DROP_IN]
+        config["runcmd"] = config["runcmd"][1:]
+        config["bootcmd"].insert(0, ["sh", "-c", "mkdir -p " + shlex.quote(str(Path(MANAGER_DROP_IN).parent)) +
+            " && printf %b " + shlex.quote(MANAGER_DROP_IN_CONTENT.replace("\n", "\\n")) + " > " + MANAGER_DROP_IN +
+            " && chmod 0644 " + MANAGER_DROP_IN + " && systemctl daemon-reexec"])
+    elif variant != "control":
+        raise Failure("Unknown seed variant " + variant)
+    return config
 
 
 def fixture_declarations(snapshot, mode, port, *, project_id=None, recovery=False):
@@ -586,6 +624,7 @@ class Run:
         self.project_id = str(uuid.uuid4())
         self.mode = "setup"
         self.first_attempt_stalls = 0
+        self.seed_variant = "control"
 
     @property
     def ssh(self):
@@ -829,7 +868,7 @@ class Run:
         return self.active
 
     def create_guest_disks(self, guest, image, key):
-        (guest / "user-data").write_text("#cloud-config\n" + json.dumps(cloud_config(key.with_suffix(".pub").read_text().strip())))
+        (guest / "user-data").write_text("#cloud-config\n" + json.dumps(cloud_config(key.with_suffix(".pub").read_text().strip(), self.seed_variant)))
         (guest / "meta-data").write_text(json.dumps({"instance-id": "foundry-" + uuid.uuid4().hex,
                                                    "local-hostname": "foundry-acceptance"}))
         self.command("seed", ["cloud-localds", guest / "seed.img", guest / "user-data", guest / "meta-data"])
@@ -860,12 +899,14 @@ class Run:
         except ReadinessTimeout as second:
             raise ReadinessTimeout(f"{second.evidence}; first attempt: {first.evidence}") from None
 
-    def boot_rounds(self, image, key, rounds):
+    def boot_rounds(self, image, key, rounds, variant="control"):
         """Reproduce the 26.04 boot stall: boot the real scenarios' guests in their order, several rounds, and stop.
 
         One round is the operator shape (two sequential guests) and the recovery shape (a, then b alongside
         it, both stopped, then c on its own address). Every guest's serial log and the harness log stay as
         artifacts; no product step runs."""
+        self.seed_variant = variant
+        self.note(f"BOOT-REPRO variant={variant}: {rounds} rounds")
         port, boots, failed = free_port(), 0, 0
         # (guest directory mode, name, port, address); None stops every guest still up.
         shapes = (("op-feature", None, None, "127.0.0.1"), ("op-standard", None, None, "127.0.0.1"),
@@ -889,15 +930,23 @@ class Run:
                     self.stop_vm()
                     continue
                 self.note(f"BOOT-REPRO {label}: ready after {time.monotonic() - started:.1f}s")
+                if variant == "fixed":
+                    # The re-execution exists to give the manager this variable; the fix must keep it.
+                    try:
+                        self.remote("manager-environment", "systemctl show-environment | grep -x FOUNDRY_DISPOSABLE_HOST=1",
+                                    timeout=60, publish=True)
+                    except Failure:
+                        failed += 1
+                        self.note(f"BOOT-REPRO {label}: FOUNDRY_DISPOSABLE_HOST=1 is missing from the manager environment")
                 if name != "b":  # b boots while a is up; the held guests give the healthy comparison blocks
                     time.sleep(REPRO_HOLD_SECONDS)
                     self.note_boot_diagnostics(guest)
                 if name is None:
                     self.stop_vm(guest)
-        self.note(f"BOOT-REPRO summary: boots={boots}, first-attempt stalls={self.first_attempt_stalls}, "
+        self.note(f"BOOT-REPRO summary: variant={variant}, boots={boots}, first-attempt stalls={self.first_attempt_stalls}, "
                   f"failed after retry={failed}")
         if failed:
-            raise Failure(f"{failed} of {boots} boots never answered SSH, even after one retry")
+            raise Failure(f"{failed} of {boots} boots failed: no SSH after one retry, or the manager variable missing")
 
     def launch(self):
         guest = self.active
@@ -1353,6 +1402,8 @@ def main():
     parser.add_argument("--scenario", choices=("operator", "recovery"), default="operator")
     parser.add_argument("--boot-repro", type=int, default=0, metavar="ROUNDS",
                         help="only boot the scenarios' guests in their order, ROUNDS times (diagnostic branch)")
+    parser.add_argument("--boot-repro-variant", choices=SEED_VARIANTS, default="control",
+                        help="seed of the --boot-repro guests: control (the acceptance seed) or fixed")
     args = parser.parse_args()
     pin = image_pin(args.ubuntu)
     if sys.platform != "linux" or os.uname().machine != "x86_64" or not os.access("/dev/kvm", os.R_OK | os.W_OK):
@@ -1381,7 +1432,7 @@ def main():
             key = private / "operator-key"
             run.command("ssh-key", ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key])
             if args.boot_repro:
-                run.boot_rounds(private / "base.img", key, args.boot_repro)
+                run.boot_rounds(private / "base.img", key, args.boot_repro, args.boot_repro_variant)
                 return
             certs = private / "certs"
             containers.create_ca(certs, addresses=("127.0.0.1", "10.0.2.2"))

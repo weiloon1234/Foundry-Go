@@ -1163,7 +1163,10 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(script, vm.boot_diagnostic_script())
         self.assertIn(f"MARK={vm.BOOT_DIAGNOSTIC_MARK}", script)
         self.assertIn("for target in 20 60 100; do", script)
-        for needed in ("ssh.socket", "journal-ssh-units", "journal-sshd", "journal-logind-dbus", "persourcepenalties",
+        for needed in ("manager-reexec", "Reexecut", "list-jobs", "list-sessions", "list-users", "user@1000.service",
+                       "user-runtime-dir@1000.service", "ActiveEnterTimestampMonotonic", "InactiveExitTimestampMonotonic",
+                       "systemctl --version", "/proc/$pid/stack", "head -n 6", "user-journal", "logind-sessions",
+                       "ssh.socket", "journal-ssh-units", "journal-sshd", "journal-logind-dbus", "persourcepenalties",
                        "persourcemaxstartups", "maxstartups", "usedns", "usepam", "gssapiauthentication",
                        "logingracetime", "cloud-init status", "is-system-running", "--failed", "loadavg",
                        "MemAvailable", "pgrep -c", "acceptance-operator", "entropy_avail"):
@@ -1173,7 +1176,98 @@ class RecoveryTests(unittest.TestCase):
                           "sshd_config", "printenv", "env |", "cat /home", "ssh-keygen", "-----BEGIN"):
             self.assertNotIn(forbidden, script)
         self.assertIn("wc -l < /home/acceptance-operator/.ssh/authorized_keys", script)
-        self.assertIn("head -c 6000", script)  # each sample is bounded
+        self.assertNotIn("head -c", script)
+        # Every section has its own line cap; short sections come first and the journals last.
+        sections = [line.rsplit(" blk ", 1)[1] for line in script.splitlines() if line.rstrip().endswith(
+            tuple(" blk " + name for name in ("system", "jobs", "logind-sessions", "user-manager", "manager-reexec",
+                  "sshd-socket", "sshd-settings", "sshd-session", "user-journal", "journal-logind-dbus",
+                  "journal-sshd", "journal-ssh-units")))]
+        self.assertEqual(sections, ["system", "jobs", "logind-sessions", "user-manager", "manager-reexec", "sshd-socket",
+                                    "sshd-settings", "sshd-session", "user-journal", "journal-logind-dbus",
+                                    "journal-sshd", "journal-ssh-units"])
+        for line in script.splitlines():
+            if "journalctl" in line and "_PID=1" not in line:
+                self.assertRegex(line, r"\| head -n \d+ \| blk ")
+        self.assertIn('if [ -n "$first" ]', script)  # the sshd settings go out once
+
+    def test_seed_variants_differ_only_in_where_the_manager_reexecutes(self):
+        control = vm.cloud_config("ssh-ed25519 public-fixture-key")
+        self.assertEqual(vm.cloud_config("ssh-ed25519 public-fixture-key", "control"), control)
+        fixed = vm.cloud_config("ssh-ed25519 public-fixture-key", "fixed")
+        drop_in = {row["path"]: row for row in control["write_files"]}[vm.MANAGER_DROP_IN]
+        self.assertEqual(drop_in["content"], "[Manager]\nDefaultEnvironment=FOUNDRY_DISPOSABLE_HOST=1\n")
+        self.assertEqual(control["runcmd"][0], ["systemctl", "daemon-reexec"])
+        self.assertEqual(len(control["bootcmd"]), 1)
+        # fixed: drop-in and re-execution both in bootcmd (before the diagnostic starts); runcmd keeps only the packages.
+        self.assertEqual([row["path"] for row in fixed["write_files"]],
+                         [row["path"] for row in control["write_files"] if row["path"] != vm.MANAGER_DROP_IN])
+        self.assertEqual(fixed["runcmd"], control["runcmd"][1:])
+        self.assertEqual(len(fixed["bootcmd"]), 2)
+        self.assertEqual(fixed["bootcmd"][1], control["bootcmd"][0])
+        reexec = fixed["bootcmd"][0][2]
+        self.assertIn("printf %b '[Manager]\\nDefaultEnvironment=FOUNDRY_DISPOSABLE_HOST=1\\n' > " + vm.MANAGER_DROP_IN, reexec)
+        self.assertTrue(reexec.endswith("&& systemctl daemon-reexec"))
+        for key in ("users", "ssh_pwauth", "disable_root", "ssh", "manage_etc_hosts"):
+            self.assertEqual(fixed[key], control[key])
+        with self.assertRaises(vm.Failure):
+            vm.cloud_config("k", "other")
+
+    def test_the_variant_selects_the_seed_of_every_guest_including_the_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "key.pub").write_text("ssh-ed25519 AAAA test\n")
+            run = vm.Run(root, root, "operator")
+            run.command = lambda *_args, **_kwargs: (0, "")
+            run.seed_variant = "fixed"
+            (root / "g").mkdir()
+            run.create_guest_disks(root / "g", root / "base.img", root / "key")
+            seed = json.loads((root / "g" / "user-data").read_text().split("\n", 1)[1])
+            self.assertEqual(len(seed["bootcmd"]), 2)
+
+    def test_fixed_arm_checks_the_manager_environment_and_counts_a_miss(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = vm.Run(root, root, "operator")
+            notes, remotes = [], []
+            run.note = notes.append
+            def boot(image, key, mode, **_kwargs):
+                guest = vm.Guest(root / mode, 1, root, "127.0.0.1", [])
+                run.guests.append(guest)
+                run.active = guest
+                return guest
+            def remote(name, command, **_kwargs):
+                remotes.append(command)
+                if len(remotes) == 2:
+                    raise vm.Failure(name + ": exit=1")
+                return 0, ""
+            def stop(guest=None):
+                run.guests.remove(guest or run.active)
+            run.boot, run.remote, run.stop_vm = boot, remote, stop
+            with patch.object(vm.time, "sleep"), patch.object(run, "note_boot_diagnostics"):
+                with self.assertRaisesRegex(vm.Failure, "1 of 5 boots failed"):
+                    run.boot_rounds(root / "base.img", root / "key", 1, "fixed")
+            self.assertEqual(len(remotes), 5)
+            self.assertTrue(all("systemctl show-environment | grep -x FOUNDRY_DISPOSABLE_HOST=1" in c for c in remotes))
+            self.assertEqual(run.seed_variant, "fixed")
+            self.assertTrue(any("FOUNDRY_DISPOSABLE_HOST=1 is missing" in line for line in notes))
+            self.assertTrue(any(line.startswith("BOOT-REPRO summary: variant=fixed, boots=5") for line in notes))
+
+    def test_boot_repro_variant_flag_defaults_to_the_control_seed(self):
+        self.assertEqual(vm.SEED_VARIANTS, ("control", "fixed"))
+        source = (Path(vm.__file__)).read_text()
+        self.assertIn('"--boot-repro-variant", choices=SEED_VARIANTS, default="control"', source)
+
+    def test_repro_workflow_runs_four_control_and_eight_fixed_repetitions_on_the_diag_branch_only(self):
+        root = Path(__file__).resolve().parents[3] / ".github/workflows"
+        text = (root / "vm-boot-repro.yml").read_text()
+        self.assertEqual(text.count("{variant: control, repetition:"), 4)
+        self.assertEqual(text.count("{variant: fixed, repetition:"), 8)
+        self.assertIn("branches: [diag/vm-boot]", text)
+        self.assertIn("--boot-repro 4 --boot-repro-variant '${{ matrix.variant }}'", text)
+        self.assertIn("if: ${{ always() && steps.repro.outputs.logs != '' }}", text)
+        self.assertIn("name: vm-boot-repro-${{ matrix.variant }}-${{ matrix.repetition }}", text)
+        self.assertIn("*-manager-environment.log", text)
+        self.assertIn("branches-ignore: ['diag/**']", (root / "verify.yml").read_text())
 
     def test_boot_diagnostic_lines_are_extracted_redacted_and_bounded(self):
         mark = vm.BOOT_DIAGNOSTIC_MARK
@@ -1258,7 +1352,7 @@ class RecoveryTests(unittest.TestCase):
                 stopped.append(guest.directory.name)
             run.note, run.boot, run.stop_vm = lambda message: None, boot, stop
             with patch.object(vm.time, "sleep") as sleep, patch.object(run, "note_boot_diagnostics") as diagnostics:
-                with self.assertRaisesRegex(vm.Failure, "1 of 10 boots never answered SSH"):
+                with self.assertRaisesRegex(vm.Failure, "1 of 10 boots failed: no SSH after one retry"):
                     run.boot_rounds(root / "base.img", root / "key", 2)
             order = [("op-feature", None, "127.0.0.1"), ("op-standard", None, "127.0.0.1"),
                      ("rec", "a", "127.0.0.1"), ("rec", "b", "127.0.0.2"), ("rec", "c", "127.0.0.3")]
