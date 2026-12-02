@@ -557,7 +557,8 @@ class AdmissionTests(unittest.TestCase):
         for number, view in ((1, views[0]), (2, views[1])):
             self.assertFalse(view.exists())
             self.assertFalse(self.pin_path(number).exists())
-            self.assertTrue((view.parent.parent / "current").is_symlink())
+            # Flipped: the base of an old resolution goes with its last view once nothing alive names it.
+            self.assertFalse(view.parent.parent.exists())
 
     def test_twenty_deploys_each_under_a_new_resolution_leave_a_bounded_record(self):
         for round_ in range(20):

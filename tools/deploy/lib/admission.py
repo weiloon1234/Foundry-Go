@@ -7,6 +7,7 @@ readers hold it shared, then serialize claims with a short per-unit lock.
 """
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+import errno
 import fcntl
 from itertools import islice
 import os
@@ -26,6 +27,7 @@ VALIDATION_PHASES = frozenset({"health"})
 TERMINAL_OUTCOMES = frozenset({"succeeded", "failed", "failed_applied", "reconciled"})
 MAX_PERMITS = 128
 MAX_ADMITTED_INVOCATIONS = 64
+MAX_BASES_REAPED = 64
 MAX_ENTRIES = 4096
 MAX_OPERATION_RECORDS = 1024
 # One request-side history pass removes at most this many operations and this many review trails, and starts no
@@ -200,6 +202,8 @@ class UnitRecords:
     debris: tuple
     reapable: frozenset
     blocked: bool
+    bases: tuple = ()
+    named: frozenset = frozenset()
 
     def view_paths(self, identifier):
         return self.views.get(identifier, ())
@@ -811,6 +815,7 @@ class AdmissionStore:
             # Removing a large view runs under the shared instance lock; an exclusive writer may report admission_busy meanwhile.
             self.reap_exited(invocation)
             resolution = self._authorize(invocation, permit_id)
+            self.reap_bases(invocation, resolution)
             if permit_id is not None:
                 claim = protected_path(self.host, self.runtime / "permits" / permit_id /
                                        (invocation.unit.record_key + ".claim"), "file")
@@ -924,7 +929,8 @@ class AdmissionStore:
                     self.host, self.host.paths.p(RUNTIME_PINS) / self.instance_id / unit.record_key, "directory"))
                 if RECEIPT_ENTRY.fullmatch(path.name)}
         views, currents = {}, {}
-        for resolution, base in self._view_bases(unit):
+        bases = self._view_bases(unit)
+        for resolution, base in bases:
             link = base / "current"
             if link.is_symlink():
                 target = CURRENT_VIEW.fullmatch(os.readlink(link))
@@ -941,7 +947,7 @@ class AdmissionStore:
                         self._refused(unit)
                     views.setdefault(match.group(2), []).append((resolution, path))
         removable = views_removable()
-        reapable, blocked = set(), False
+        reapable, blocked, named = set(), False, set()
         for identifier in sorted((set(receipts) | set(pins) | set(views)) - {calling}):
             try:
                 record = None
@@ -961,13 +967,15 @@ class AdmissionStore:
                     reapable.add(identifier)
             elif (record.boot_id == boot and executor_alive(self.host, record.process)
                   or currents.get(resolution_id) == identifier):
+                named.add(record.resolution_id)
                 continue
             elif mine and not removable:
                 blocked = True
+                named.add(record.resolution_id)
             else:
                 reapable.add(identifier)
         return UnitRecords(unit, receipts, pins, {k: tuple(v) for k, v in views.items()}, currents,
-                           tuple(debris), frozenset(reapable), blocked)
+                           tuple(debris), frozenset(reapable), blocked, tuple(bases), frozenset(named))
 
     def reap_exited(self, invocation):
         """Remove the receipt, pin and view of every earlier invocation of this unit that has exited.
@@ -1003,6 +1011,77 @@ class AdmissionStore:
             path.unlink(missing_ok=True)
         if records.debris:
             _fsync_directory(records.debris[0].parent)
+
+    def _origin_resolutions(self, unit, resolution_id):
+        """Resolutions the retained record of `resolution_id` names as origins of `unit`; none without a record."""
+        from contracts import unit_selection_identities
+        path = protected_path(self.host, self.durable / "retained" / (contract_uuid(resolution_id) + ".json"), "file")
+        if not path.exists():
+            return set()
+        roles = read_owned(self.host, path, lambda value: value)["roles"]
+        origins = dict(zip(unit_selection_identities(self.instance_id, roles), roles.values()))
+        return {contract_uuid(origins[unit]["resolution_id"])} if unit in origins else set()
+
+    def reap_bases(self, invocation, resolution):
+        """Remove the `/run` base of every older resolution of this unit that nothing alive can name.
+
+        Call under the unit lock after `_authorize`. A base stays when its resolution is the caller's, the
+        selected one, an origin of the unit in the retained record of the selected or the previous resolution,
+        names a record `_scan` kept, or holds a view of an invocation `_scan` kept. An unreadable or tampered
+        retained record keeps every base. A reboot drops every base; `boot` and `install_units` recreate only
+        the caller's, selected and origin bases. A partly removed base is read by `_scan` as it is and finished
+        by the next admit. One base that cannot be removed does not stop the next: each candidate fails alone,
+        and at most `MAX_BASES_REAPED` removals and twice as many candidates are handled per admit. A failure
+        never fails the admit.
+        """
+        if not views_removable():
+            return 0
+        unit = invocation.unit
+        removed = examined = failed = 0
+        try:
+            selection, _ = self._selection()
+            records = self._scan(unit, invocation.resolution_id, invocation.process.invocation_id)
+            keep = {invocation.resolution_id, resolution.id} | records.named | self._origin_resolutions(unit, resolution.id)
+            if selection.previous_resolution_id is not None:
+                keep |= self._origin_resolutions(unit, selection.previous_resolution_id)
+            keep |= {viewed for identifier, views in records.views.items() if identifier not in records.reapable
+                     for viewed, _ in views}
+        except (DeployError, OSError, KeyError, TypeError, ValueError):
+            _warn("admission_bases_kept: older resolution bases could not be removed; the start continues")
+            return 0
+        for candidate, base in records.bases:
+            if candidate in keep:
+                continue
+            if removed == MAX_BASES_REAPED or examined == 2 * MAX_BASES_REAPED:
+                break
+            examined += 1
+            directory = base.parent
+            try:
+                if not all(stat.S_ISDIR(info.st_mode) for info in (os.lstat(directory), os.lstat(base))):
+                    continue
+                try:
+                    shutil.rmtree(base)
+                except FileNotFoundError:
+                    pass
+                try:
+                    _fsync_directory(directory)
+                except FileNotFoundError:
+                    continue
+                removed += 1
+                try:
+                    os.rmdir(directory)
+                except OSError as error:
+                    if error.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
+                        raise
+                else:
+                    _fsync_directory(directory.parent)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                failed += 1
+        if failed:
+            _warn("admission_bases_kept: older resolution bases could not be removed; the start continues")
+        return removed
 
     def _permit_directories(self):
         directory = protected_path(self.host, self.runtime / "permits", "directory")

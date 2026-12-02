@@ -722,10 +722,16 @@ def assert_bounded_start_records(host, project, profile, inventory):
         dead = {**live, "process": {"pid": 4_190_000 + number, "start_ticks": 1, "invocation_id": ident}}
         contracts.atomic_json(admitted / (ident + ".json"), dead, mode=0o600)
         seeded.append(ident + ".json")
+    # A dead base of a resolution nothing names: the same restart removes it, never the unit's own base.
+    dead_base = Path(services.ServicePaths.for_unit(identity, str(uuid.UUID(int=0xacc0de, version=4))).base)
+    (dead_base / "invocations").mkdir(parents=True)
+    (dead_base / "view/config").mkdir(parents=True)
     restart()
     settle()
     assert not set(seeded) & set(receipts()), "Dead receipts survived the next start"
     assert len(receipts()) <= 2, receipts()
+    assert not dead_base.exists() and not dead_base.parent.exists(), "A dead resolution base survived the next start"
+    assert (base / "current").is_symlink() and (base / "invocations").is_dir(), "The unit's own base was damaged"
 
 
 def seed_operation_history(host, profile, entry, count=60):
