@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fix: a completed shutdown that exceeded its budget reports `fault.Timeout` also when a cleanup hook
+  returned its own error (for example a database close that observed the expired deadline).
+
 ## v0.61.0 — 2026-12-02
 
 - Breaking: the built-in validation message `validation.after_or_equal_now` is removed. The rule
