@@ -238,7 +238,10 @@ Raw handlers and external native wrappers own their responses. Foundry selects
 strict presentation before a supported global middleware chain on a matched
 typed operation. Pass the strict `*http.Router` itself to `ApplyMiddleware` or server
 assembly. A struct embedding that router is refused because its `ServeHTTP`
-can start another dispatch. Model and private-cause values never become fields in the public failure envelope.
+can start another dispatch. Forwarding through `http.HandlerFunc(router.ServeHTTP)` or
+`struct{ http.Handler }` hides the router from outer middleware. With identity encoding
+refused, outer compression can send a shared-envelope 406 where direct registration
+sends the shaped 409. Model and private-cause values never become fields in the public failure envelope.
 
 The ordinary HTTP adapter preserves HEAD behavior, correlation and policy
 headers, safe cache defaults, and ownership of custom error methods. Error

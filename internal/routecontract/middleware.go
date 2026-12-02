@@ -4,7 +4,10 @@ package routecontract
 // response presentation. Middleware embeds it privately across package boundaries.
 type PresentationMiddleware struct{ audited bool }
 
-func (m *PresentationMiddleware) auditPresentation()         { m.audited = true }
+// AuditedPresentation identifies a framework-owned constructor that preserves strict responses.
+func AuditedPresentation() PresentationMiddleware { return PresentationMiddleware{audited: true} }
+
+func (m *PresentationMiddleware) auditPresentation()         { *m = AuditedPresentation() }
 func (m PresentationMiddleware) preservesPresentation() bool { return m.audited }
 
 // Audited marks a middleware at its framework-owned construction site.

@@ -6,6 +6,7 @@ import (
 	"context"
 	stdhttp "net/http"
 	"net/http/httptest"
+	"reflect"
 	"runtime"
 	"testing"
 
@@ -161,6 +162,42 @@ func TestOrdinaryResponseWrapperAllocations(t *testing.T) {
 			}
 			t.Logf("%.0f allocations, %.1f bytes per request", allocs, bytes)
 			checkRequestBytes(t, bytes, tc.bytes)
+		})
+	}
+}
+
+var declaredMiddleware h.Middleware
+
+func TestOrdinaryMiddlewareStartupAllocations(t *testing.T) {
+	declaration := reflect.TypeFor[h.Middleware]()
+	if declaration.Comparable() || (reflect.TypeFor[uintptr]().Size() == 8 && declaration.Size() != 40) {
+		t.Fatalf("middleware declaration layout changed: comparable %t, size %d", declaration.Comparable(), declaration.Size())
+	}
+	route := h.DefineRoute(h.RouteSpec{ID: "p", Method: h.GET, Access: h.Public}, h.StaticPath("/p"))
+	router, err := h.NewRouter(h.HandleRaw(route, func(w stdhttp.ResponseWriter, _ *stdhttp.Request, _ h.NoPath) { w.WriteHeader(204) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name          string
+		allocs, bytes int
+		run           func()
+	}{
+		{"declaration", 0, 0, func() {
+			declaredMiddleware = h.DefineMiddleware("p", func(next stdhttp.Handler) (stdhttp.Handler, error) { return next, nil })
+		}},
+		{"security_headers", 22, 1320, func() {
+			if _, err := h.ApplyMiddleware(router, h.SecurityHeaders(h.DefaultSecurityHeadersConfig())); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			count, bytes := requestAllocations(1000, tc.run)
+			t.Logf("%.0f allocations, %.1f bytes", count, bytes)
+			if count > float64(tc.allocs) || bytes > float64(tc.bytes)+1 {
+				t.Fatalf("main budget %d allocations, %d bytes", tc.allocs, tc.bytes)
+			}
 		})
 	}
 }

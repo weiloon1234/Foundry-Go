@@ -63,10 +63,11 @@ func (c ServerConfig) permitsMaintenanceRead(request *stdhttp.Request) bool {
 // their global TrustedProxy automatically.
 func WithAdmissionProxy(proxy Middleware) ServerOption {
 	return func(o *serverOptions) error {
-		if proxy.id != TrustedProxyMiddlewareID || proxy.proxy == nil {
+		policy, ok := proxy.factory.(*proxyPolicy)
+		if !ok {
 			return safeerror.NewFault(fault.Invalid, "admission proxy requires a valid TrustedProxy middleware")
 		}
-		o.proxy = proxy.proxy
+		o.proxy = policy
 		return nil
 	}
 }

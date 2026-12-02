@@ -261,7 +261,9 @@ func classifyErrorResponse(ctx context.Context, err error, presenter *errorPrese
 }
 
 // WriteError sends the active operation’s error representation to a fresh response.
-// A strict operation uses its prepared policy body. Other operations use the shared JSON envelope. Call it
+// A strict operation uses its prepared policy body when the writer lookup finds
+// its owner. The lookup inspects at most 64 writers through Unwrap. Exhausting
+// that bound selects the shared JSON envelope. Call it
 // before writing status/body; a response already sent cannot be replaced. Nil
 // errors are rejected. Internal causes are retained by their originating error,
 // never exposed in JSON. Raw handlers may use this explicit transport adapter.

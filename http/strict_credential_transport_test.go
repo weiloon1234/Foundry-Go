@@ -13,7 +13,6 @@ import (
 	"github.com/weiloon1234/Foundry-Go/auth/session"
 	"github.com/weiloon1234/Foundry-Go/auth/token"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
-	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -82,57 +81,8 @@ func TestStrictRefreshCookieTransport(t *testing.T) {
 	}
 }
 
-type strictSessionStore struct {
-	record session.Record
-	session.Backend
-	now time.Time
-}
-
-func (s *strictSessionStore) Create(_ context.Context, address session.Address, creation session.Creation) (session.Record, error) {
-	record, err := creation.At(address, s.now)
-	if err == nil {
-		s.record = record
-	}
-	return record, err
-}
-
-func (s *strictSessionStore) Lookup(_ context.Context, address session.Address, hash session.Digest, _ bool) (value.Optional[session.Record], error) {
-	if s.record.Hash != hash || s.record.Address != address {
-		return value.Optional[session.Record]{}, nil
-	}
-	return value.Set(s.record), nil
-}
-
-func strictBrowserSessions(t *testing.T) (*strictSessionStore, *foundryhttp.BrowserSessions[authAccount, int64]) {
-	t.Helper()
-	now := testkitClock()
-	backend := &strictSessionStore{now: now.Now()}
-	store, err := session.NewStore(backend, session.DefaultConfig(keyspace.Namespace{Application: "session-presentation", Environment: "test"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	provider := auth.DefineProvider("web.accounts", (authAccount{}).reference(), func(_ context.Context, id int64) (value.Optional[authAccount], error) {
-		return value.Set(authAccount{ID: id, Enabled: true}), nil
-	}, func(context.Context, authAccount) (bool, error) { return true, nil })
-	sessions, err := session.New(store, "web.guard", provider, "web.cookie")
-	if err != nil {
-		t.Fatal(err)
-	}
-	registry, err := auth.NewRegistry(auth.DefaultConfig(), sessions.Guard().Registration())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := foundryhttp.DefaultBrowserSessionConfig()
-	cfg.Clock = now
-	browser, err := foundryhttp.NewBrowserSessions(registry, sessions, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return backend, browser
-}
-
 func TestStrictBrowserSessionCredentialFollowsRepresentation(t *testing.T) {
-	_, browser := strictBrowserSessions(t)
+	_, browser := memoryBrowserSessions(t)
 	proof := browserProof(t)
 	// A body-bearing POST lets representation negotiation reject a successful
 	// issuance. A bodyless 204 would be ineligible for that negotiation.
@@ -160,7 +110,7 @@ func TestStrictBrowserSessionCredentialFollowsRepresentation(t *testing.T) {
 }
 
 func TestStrictActorMiddlewareAndOpaqueRejection(t *testing.T) {
-	backend, browser := strictBrowserSessions(t)
+	backend, browser := memoryBrowserSessions(t)
 	binding := authBinding(t, browser.Authentication(), browser.Guard())
 	scope := foundryhttp.Within(foundryhttp.CredentialTestScope(t))
 	guarded := func(path string, m foundryhttp.Middleware) foundryhttp.RouteRegistration {
@@ -265,4 +215,13 @@ func TestStrictTicketHeadRetainsPrivacyAndDoesNotRedeem(t *testing.T) {
 			t.Fatal("ticket HEAD lost the protected 405 headers")
 		}
 	}
+}
+
+func TestStrictBrowserSessionNestedDispatch(t *testing.T) {
+	scope := foundryhttp.Within(foundryhttp.CredentialTestScope(t))
+	t.Run("strict_parent", func(t *testing.T) { checkBrowserSessionNestedDispatch(t, scope) })
+	t.Run("ordinary_parent_with_strict_sibling", func(t *testing.T) {
+		sibling := foundryhttp.ConfigureEndpoint(browserEndpoint("/sibling", foundryhttp.GET, foundryhttp.Public), scope).Handle(func(context.Context, authInput) (foundryhttp.NoContent, error) { return foundryhttp.NoContent{}, nil })
+		checkBrowserSessionNestedDispatch(t, nil, sibling)
+	})
 }

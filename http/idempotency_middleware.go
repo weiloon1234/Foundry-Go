@@ -25,7 +25,7 @@ func presentationAwareMiddleware(id MiddlewareID, construct func(stdhttp.Handler
 }
 
 func presentationMiddlewareFactory(id MiddlewareID, construct func(stdhttp.Handler, bool) (stdhttp.Handler, error)) Middleware {
-	return routecontract.Audited(Middleware{id: id, construct: construct})
+	return Middleware{id: id, factory: presentationFactory(construct), presentationMiddleware: routecontract.AuditedPresentation()}
 }
 
 func validateIdempotentMiddlewares(items []Middleware) error {
