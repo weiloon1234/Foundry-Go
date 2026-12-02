@@ -43,11 +43,6 @@ SSH_READINESS_FAILURE = "Guest SSH readiness deadline exceeded"
 BOOT_DIAGNOSTIC_MARK = "FOUNDRY-BOOT-DIAG"
 BOOT_DIAGNOSTIC_UPTIMES = (20, 60, 100)
 BOOT_DIAGNOSTIC_MAX_LINES = 700
-# Boot-repro mode: how long a ready guest stays up (long enough for the first sample), and the
-# number of guests per round (operator shape: 2 sequential; recovery shape: a, b alongside, c after).
-REPRO_HOLD_SECONDS = 25
-# Seed variants of the reproduction: control = the acceptance seed, fixed = the manager re-executes from bootcmd.
-SEED_VARIANTS = ("control", "fixed")
 MANAGER_DROP_IN = "/etc/systemd/system.conf.d/foundry-acceptance.conf"
 MANAGER_DROP_IN_CONTENT = "[Manager]\nDefaultEnvironment=FOUNDRY_DISPOSABLE_HOST=1\n"
 
@@ -535,7 +530,7 @@ def failed_deploy_state(output, mode, failed, good, operation):
         raise Failure("Failed deploy status does not prove the expected health failure/recovery") from None
 
 
-def cloud_config(public_key, variant="control"):
+def cloud_config(public_key):
     # No acceptance packages or service suppression in the guest. Missing
     # droplet stock packages are installed by cloud-init, before operator work.
     stock = """set -eu
@@ -561,29 +556,21 @@ if [ -n "$missing" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y $mi
             {"path": "/etc/environment", "append": True, "content": "\n" + flags},
             {"path": "/etc/sudoers.d/acceptance-operator-env", "owner": "root:root", "permissions": "0440",
              "content": 'Defaults:acceptance-operator env_keep += "FOUNDRY_DISPOSABLE_HOST FOUNDRY_ACCEPTANCE_SYNTHETIC_CERT"\n'},
-            {"path": MANAGER_DROP_IN, "content": MANAGER_DROP_IN_CONTENT},
             # pgBackRest verifies only DNS names, so the runner's S3 stand-in needs one.
             {"path": "/etc/hosts", "append": True, "content": "\n10.0.2.2 s3\n"},
         ],
         "manage_etc_hosts": False,
-        # Early and per boot, independent of cloud-init's later stages; the script is read-only.
-        "bootcmd": [["sh", "-c", "mkdir -p /usr/local/sbin && printf %s " + shlex.quote(base64.b64encode(
-            boot_diagnostic_script().encode()).decode()) + " | base64 -d > /usr/local/sbin/foundry-boot-diag && "
-            "chmod 0755 /usr/local/sbin/foundry-boot-diag && systemd-run --no-block --unit=foundry-boot-diag "
-            "--property=Nice=19 /usr/local/sbin/foundry-boot-diag"]],
-        "runcmd": [["systemctl", "daemon-reexec"], ["sh", "-c", 'missing=""\n' + stock]],
+        # why: a manager re-execution that overlaps the first login's user-manager start leaves every login
+        # of that user hanging on systemd 259; bootcmd finishes before ssh.service starts, runcmd does not.
+        "bootcmd": [["sh", "-c", "mkdir -p " + shlex.quote(str(Path(MANAGER_DROP_IN).parent)) +
+                     " && printf %b " + shlex.quote(MANAGER_DROP_IN_CONTENT.replace("\n", "\\n")) + " > " + MANAGER_DROP_IN +
+                     " && chmod 0644 " + MANAGER_DROP_IN + " && systemctl daemon-reexec"],
+                    ["sh", "-c", "mkdir -p /usr/local/sbin && printf %s " + shlex.quote(base64.b64encode(
+                        boot_diagnostic_script().encode()).decode()) + " | base64 -d > /usr/local/sbin/foundry-boot-diag && "
+                        "chmod 0755 /usr/local/sbin/foundry-boot-diag && systemd-run --no-block --unit=foundry-boot-diag "
+                        "--property=Nice=19 /usr/local/sbin/foundry-boot-diag"]],
+        "runcmd": [["sh", "-c", 'missing=""\n' + stock]],
     }
-    if variant == "fixed":
-        # why: runcmd runs in cloud-init's final stage, by which time ssh already admits logins; a manager
-        # re-execution there can overlap the first login's user-manager start. cloud-init-network
-        # (bootcmd) finishes before ssh.service starts (all 168 26.04 serial logs of the first run).
-        config["write_files"] = [row for row in config["write_files"] if row["path"] != MANAGER_DROP_IN]
-        config["runcmd"] = config["runcmd"][1:]
-        config["bootcmd"].insert(0, ["sh", "-c", "mkdir -p " + shlex.quote(str(Path(MANAGER_DROP_IN).parent)) +
-            " && printf %b " + shlex.quote(MANAGER_DROP_IN_CONTENT.replace("\n", "\\n")) + " > " + MANAGER_DROP_IN +
-            " && chmod 0644 " + MANAGER_DROP_IN + " && systemctl daemon-reexec"])
-    elif variant != "control":
-        raise Failure("Unknown seed variant " + variant)
     return config
 
 
@@ -623,8 +610,6 @@ class Run:
         self.candidates = []
         self.project_id = str(uuid.uuid4())
         self.mode = "setup"
-        self.first_attempt_stalls = 0
-        self.seed_variant = "control"
 
     @property
     def ssh(self):
@@ -826,7 +811,7 @@ class Run:
             except Exception:
                 self.note("Systemd diagnostic collector unavailable")
 
-    def boot(self, image, key, mode, *, name=None, address="127.0.0.1", port=None, boot_only=False):
+    def boot(self, image, key, mode, *, name=None, address="127.0.0.1", port=None):
         if len(self.guests) >= 2:
             raise Failure("Refusing to run more than two VMs")
         self.mode = mode
@@ -848,9 +833,8 @@ class Run:
                 # why: the deploy tooling under test runs only after the guest answers SSH, so a retried
                 # boot repeats no product step; a guest that fails twice still fails.
                 self.retry_first_boot(image, key, first)
-        if boot_only:
-            return self.active
         with self.phase("cloud-init+upgrade"):
+            self.check_manager_environment()
             self.remote("cloud-init", "sudo -n cloud-init status --wait --long", timeout=900, publish=True)
             # Prepare the host as the deployment guide tells operators: current packages, then reboot if required.
             self.remote("host-upgrade", "sudo -n env DEBIAN_FRONTEND=noninteractive sh -c "
@@ -867,8 +851,15 @@ class Run:
                         "systemctl list-timers --all --no-pager", publish=True)
         return self.active
 
+    def check_manager_environment(self):
+        code, _ = self.remote("manager-environment", "systemctl show-environment | grep -qx FOUNDRY_DISPOSABLE_HOST=1",
+                              check=False)
+        if code:
+            raise Failure("The manager environment lacks FOUNDRY_DISPOSABLE_HOST=1: the seed's bootcmd drop-in and "
+                          "daemon-reexec did not take effect before SSH started")
+
     def create_guest_disks(self, guest, image, key):
-        (guest / "user-data").write_text("#cloud-config\n" + json.dumps(cloud_config(key.with_suffix(".pub").read_text().strip(), self.seed_variant)))
+        (guest / "user-data").write_text("#cloud-config\n" + json.dumps(cloud_config(key.with_suffix(".pub").read_text().strip())))
         (guest / "meta-data").write_text(json.dumps({"instance-id": "foundry-" + uuid.uuid4().hex,
                                                    "local-hostname": "foundry-acceptance"}))
         self.command("seed", ["cloud-localds", guest / "seed.img", guest / "user-data", guest / "meta-data"])
@@ -883,7 +874,6 @@ class Run:
 
     def retry_first_boot(self, image, key, first):
         guest = self.active
-        self.first_attempt_stalls += 1
         self.note(f"RETRY {self.scenario}/{self.mode}: {guest.directory.name}: first boot attempt: {first.evidence}")
         self.terminate_qemu(guest)
         if guest.serial.exists():
@@ -898,55 +888,6 @@ class Run:
             self.launch()
         except ReadinessTimeout as second:
             raise ReadinessTimeout(f"{second.evidence}; first attempt: {first.evidence}") from None
-
-    def boot_rounds(self, image, key, rounds, variant="control"):
-        """Reproduce the 26.04 boot stall: boot the real scenarios' guests in their order, several rounds, and stop.
-
-        One round is the operator shape (two sequential guests) and the recovery shape (a, then b alongside
-        it, both stopped, then c on its own address). Every guest's serial log and the harness log stay as
-        artifacts; no product step runs."""
-        self.seed_variant = variant
-        self.note(f"BOOT-REPRO variant={variant}: {rounds} rounds")
-        port, boots, failed = free_port(), 0, 0
-        # (guest directory mode, name, port, address); None stops every guest still up.
-        shapes = (("op-feature", None, None, "127.0.0.1"), ("op-standard", None, None, "127.0.0.1"),
-                  ("rec", "a", port, "127.0.0.1"), ("rec", "b", port, "127.0.0.2"), None,
-                  ("rec", "c", port, "127.0.0.3"), None)
-        for number in range(1, rounds + 1):
-            for shape in shapes:
-                if shape is None:
-                    for guest in list(self.guests):
-                        self.stop_vm(guest)
-                    continue
-                kind, name, guest_port, address = shape
-                mode, boots = f"r{number}-{kind}", boots + 1
-                label = f"{mode}/{name or 'solo'}"
-                started = time.monotonic()
-                try:
-                    guest = self.boot(image, key, mode, name=name, address=address, port=guest_port, boot_only=True)
-                except Failure as error:
-                    failed += 1
-                    self.note(f"BOOT-REPRO {label}: not ready after two attempts: {error}")
-                    self.stop_vm()
-                    continue
-                self.note(f"BOOT-REPRO {label}: ready after {time.monotonic() - started:.1f}s")
-                if variant == "fixed":
-                    # The re-execution exists to give the manager this variable; the fix must keep it.
-                    try:
-                        self.remote("manager-environment", "systemctl show-environment | grep -x FOUNDRY_DISPOSABLE_HOST=1",
-                                    timeout=60, publish=True)
-                    except Failure:
-                        failed += 1
-                        self.note(f"BOOT-REPRO {label}: FOUNDRY_DISPOSABLE_HOST=1 is missing from the manager environment")
-                if name != "b":  # b boots while a is up; the held guests give the healthy comparison blocks
-                    time.sleep(REPRO_HOLD_SECONDS)
-                    self.note_boot_diagnostics(guest)
-                if name is None:
-                    self.stop_vm(guest)
-        self.note(f"BOOT-REPRO summary: variant={variant}, boots={boots}, first-attempt stalls={self.first_attempt_stalls}, "
-                  f"failed after retry={failed}")
-        if failed:
-            raise Failure(f"{failed} of {boots} boots failed: no SSH after one retry, or the manager variable missing")
 
     def launch(self):
         guest = self.active
@@ -1400,18 +1341,11 @@ def main():
     parser.add_argument("--ubuntu", required=True)
     parser.add_argument("--topology", choices=("feature", "standard", "both"), default="both")
     parser.add_argument("--scenario", choices=("operator", "recovery"), default="operator")
-    parser.add_argument("--boot-repro", type=int, default=0, metavar="ROUNDS",
-                        help="only boot the scenarios' guests in their order, ROUNDS times (diagnostic branch)")
-    parser.add_argument("--boot-repro-variant", choices=SEED_VARIANTS, default="control",
-                        help="seed of the --boot-repro guests: control (the acceptance seed) or fixed")
     args = parser.parse_args()
     pin = image_pin(args.ubuntu)
     if sys.platform != "linux" or os.uname().machine != "x86_64" or not os.access("/dev/kvm", os.R_OK | os.W_OK):
         raise Failure("Requires Linux amd64 and readable/writable /dev/kvm; no emulation fallback. Use the GitHub Actions VM job.")
-    programs = ("qemu-system-x86_64", "qemu-img", "cloud-localds", "ssh", "ssh-keygen", "curl")
-    if not args.boot_repro:
-        programs += ("docker", "go", "gofmt", "openssl", "age", "age-keygen", "rclone")
-    for program in programs:
+    for program in ("qemu-system-x86_64", "qemu-img", "cloud-localds", "ssh", "ssh-keygen", "curl", "docker", "go", "gofmt", "openssl", "age", "age-keygen", "rclone"):
         if shutil.which(program) is None:
             raise Failure("Missing runner prerequisite: " + program)
     logs = Path(os.environ["ACCEPTANCE_LOG_DIR"]).absolute() if os.environ.get("ACCEPTANCE_LOG_DIR") else Path(tempfile.mkdtemp(prefix="foundry-vm-logs-"))
@@ -1431,9 +1365,6 @@ def main():
             (logs / "image.txt").write_text(json.dumps(pin, indent=2) + "\nverified_sha256=" + checksum + "\n")
             key = private / "operator-key"
             run.command("ssh-key", ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key])
-            if args.boot_repro:
-                run.boot_rounds(private / "base.img", key, args.boot_repro, args.boot_repro_variant)
-                return
             certs = private / "certs"
             containers.create_ca(certs, addresses=("127.0.0.1", "10.0.2.2"))
             access, secret = "acceptance-" + secrets.token_hex(8), secrets.token_hex(32)

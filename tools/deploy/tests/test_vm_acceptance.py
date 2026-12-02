@@ -1155,8 +1155,8 @@ class RecoveryTests(unittest.TestCase):
         import base64
         import shlex
         seed = vm.cloud_config("ssh-ed25519 public-fixture-key")
-        self.assertEqual(len(seed["bootcmd"]), 1)
-        command = seed["bootcmd"][0][2]
+        self.assertEqual(len(seed["bootcmd"]), 2)
+        command = seed["bootcmd"][1][2]
         self.assertIn("systemd-run --no-block --unit=foundry-boot-diag", command)
         encoded = shlex.split(command.split("printf %s ", 1)[1])[0]
         script = base64.b64decode(encoded).decode()
@@ -1190,84 +1190,39 @@ class RecoveryTests(unittest.TestCase):
                 self.assertRegex(line, r"\| head -n \d+ \| blk ")
         self.assertIn('if [ -n "$first" ]', script)  # the sshd settings go out once
 
-    def test_seed_variants_differ_only_in_where_the_manager_reexecutes(self):
-        control = vm.cloud_config("ssh-ed25519 public-fixture-key")
-        self.assertEqual(vm.cloud_config("ssh-ed25519 public-fixture-key", "control"), control)
-        fixed = vm.cloud_config("ssh-ed25519 public-fixture-key", "fixed")
-        drop_in = {row["path"]: row for row in control["write_files"]}[vm.MANAGER_DROP_IN]
-        self.assertEqual(drop_in["content"], "[Manager]\nDefaultEnvironment=FOUNDRY_DISPOSABLE_HOST=1\n")
-        self.assertEqual(control["runcmd"][0], ["systemctl", "daemon-reexec"])
-        self.assertEqual(len(control["bootcmd"]), 1)
-        # fixed: drop-in and re-execution both in bootcmd (before the diagnostic starts); runcmd keeps only the packages.
-        self.assertEqual([row["path"] for row in fixed["write_files"]],
-                         [row["path"] for row in control["write_files"] if row["path"] != vm.MANAGER_DROP_IN])
-        self.assertEqual(fixed["runcmd"], control["runcmd"][1:])
-        self.assertEqual(len(fixed["bootcmd"]), 2)
-        self.assertEqual(fixed["bootcmd"][1], control["bootcmd"][0])
-        reexec = fixed["bootcmd"][0][2]
+    def test_seed_re_executes_the_manager_from_the_first_bootcmd_entry_only(self):
+        seed = vm.cloud_config("ssh-ed25519 public-fixture-key")
+        self.assertEqual(len(seed["bootcmd"]), 2)
+        reexec = seed["bootcmd"][0][2]
         self.assertIn("printf %b '[Manager]\\nDefaultEnvironment=FOUNDRY_DISPOSABLE_HOST=1\\n' > " + vm.MANAGER_DROP_IN, reexec)
-        self.assertTrue(reexec.endswith("&& systemctl daemon-reexec"))
-        for key in ("users", "ssh_pwauth", "disable_root", "ssh", "manage_etc_hosts"):
-            self.assertEqual(fixed[key], control[key])
-        with self.assertRaises(vm.Failure):
-            vm.cloud_config("k", "other")
+        self.assertTrue(reexec.endswith("&& chmod 0644 " + vm.MANAGER_DROP_IN + " && systemctl daemon-reexec"))
+        self.assertIn("foundry-boot-diag", seed["bootcmd"][1][2])
+        self.assertNotIn("daemon-reexec", json.dumps(seed["runcmd"]))
+        self.assertEqual(len(seed["runcmd"]), 1)
+        self.assertNotIn(vm.MANAGER_DROP_IN, [row["path"] for row in seed["write_files"]])
+        self.assertNotIn("daemon-reexec", json.dumps(seed["write_files"]))
 
-    def test_the_variant_selects_the_seed_of_every_guest_including_the_retry(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "key.pub").write_text("ssh-ed25519 AAAA test\n")
-            run = vm.Run(root, root, "operator")
-            run.command = lambda *_args, **_kwargs: (0, "")
-            run.seed_variant = "fixed"
-            (root / "g").mkdir()
-            run.create_guest_disks(root / "g", root / "base.img", root / "key")
-            seed = json.loads((root / "g" / "user-data").read_text().split("\n", 1)[1])
-            self.assertEqual(len(seed["bootcmd"]), 2)
-
-    def test_fixed_arm_checks_the_manager_environment_and_counts_a_miss(self):
+    def test_first_ready_guest_must_have_the_disposable_variable_in_the_manager_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             run = vm.Run(root, root, "operator")
-            notes, remotes = [], []
-            run.note = notes.append
-            def boot(image, key, mode, **_kwargs):
-                guest = vm.Guest(root / mode, 1, root, "127.0.0.1", [])
-                run.guests.append(guest)
-                run.active = guest
-                return guest
-            def remote(name, command, **_kwargs):
-                remotes.append(command)
-                if len(remotes) == 2:
-                    raise vm.Failure(name + ": exit=1")
-                return 0, ""
-            def stop(guest=None):
-                run.guests.remove(guest or run.active)
-            run.boot, run.remote, run.stop_vm = boot, remote, stop
-            with patch.object(vm.time, "sleep"), patch.object(run, "note_boot_diagnostics"):
-                with self.assertRaisesRegex(vm.Failure, "1 of 5 boots failed"):
-                    run.boot_rounds(root / "base.img", root / "key", 1, "fixed")
-            self.assertEqual(len(remotes), 5)
-            self.assertTrue(all("systemctl show-environment | grep -x FOUNDRY_DISPOSABLE_HOST=1" in c for c in remotes))
-            self.assertEqual(run.seed_variant, "fixed")
-            self.assertTrue(any("FOUNDRY_DISPOSABLE_HOST=1 is missing" in line for line in notes))
-            self.assertTrue(any(line.startswith("BOOT-REPRO summary: variant=fixed, boots=5") for line in notes))
+            calls = []
+            run.remote = lambda name, command, **kwargs: calls.append((name, command, kwargs)) or (0, "")
+            run.check_manager_environment()
+            self.assertEqual(calls[0][0], "manager-environment")
+            self.assertIn("systemctl show-environment | grep -qx FOUNDRY_DISPOSABLE_HOST=1", calls[0][1])
+            run.remote = lambda *_args, **_kwargs: (1, "")
+            with self.assertRaisesRegex(vm.Failure, "seed's bootcmd"):
+                run.check_manager_environment()
 
-    def test_boot_repro_variant_flag_defaults_to_the_control_seed(self):
-        self.assertEqual(vm.SEED_VARIANTS, ("control", "fixed"))
-        source = (Path(vm.__file__)).read_text()
-        self.assertIn('"--boot-repro-variant", choices=SEED_VARIANTS, default="control"', source)
-
-    def test_repro_workflow_runs_four_control_and_eight_fixed_repetitions_on_the_diag_branch_only(self):
-        root = Path(__file__).resolve().parents[3] / ".github/workflows"
-        text = (root / "vm-boot-repro.yml").read_text()
-        self.assertEqual(text.count("{variant: control, repetition:"), 4)
-        self.assertEqual(text.count("{variant: fixed, repetition:"), 8)
-        self.assertIn("branches: [diag/vm-boot]", text)
-        self.assertIn("--boot-repro 4 --boot-repro-variant '${{ matrix.variant }}'", text)
-        self.assertIn("if: ${{ always() && steps.repro.outputs.logs != '' }}", text)
-        self.assertIn("name: vm-boot-repro-${{ matrix.variant }}-${{ matrix.repetition }}", text)
-        self.assertIn("*-manager-environment.log", text)
-        self.assertIn("branches-ignore: ['diag/**']", (root / "verify.yml").read_text())
+    def test_boot_checks_the_manager_environment_before_cloud_init(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run, commands, qemus, notes, patches = self.boot_harness(root, lambda *_a, **_k: Mock(returncode=0, stderr=""))
+            run.remote = lambda name, command, **_kwargs: commands.append(name) or (0, "no")
+            with patches[0], patches[1], patches[2]:
+                run.boot(root / "base.img", root / "key", "feature", port=2222)
+            self.assertLess(commands.index("manager-environment"), commands.index("cloud-init"))
 
     def test_boot_diagnostic_lines_are_extracted_redacted_and_bounded(self):
         mark = vm.BOOT_DIAGNOSTIC_MARK
@@ -1330,39 +1285,6 @@ class RecoveryTests(unittest.TestCase):
                     self.assertRaises(vm.ReadinessTimeout):
                 run.launch()
             self.assertTrue(notes[-1].endswith("0 lines (the guest wrote none)"))
-
-    def test_boot_rounds_boot_the_scenario_guests_in_order_and_count_stalls(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            run = vm.Run(root, root, "operator")
-            booted, stopped = [], []
-            def boot(image, key, mode, *, name=None, address, port, boot_only):
-                self.assertTrue(boot_only)
-                self.assertLessEqual(len(run.guests), 1)  # never more than two alive after this boot
-                guest = vm.Guest(root / (mode + (("-" + name) if name else "")), port or 1, root, address, [])
-                run.guests.append(guest)
-                run.active = guest
-                booted.append((mode, name, address))
-                if mode == "r2-rec" and name == "c":
-                    raise vm.ReadinessTimeout("probes=1, last probe: stalled, last stderr: none")
-                return guest
-            def stop(guest=None):
-                guest = guest or run.active
-                run.guests.remove(guest)
-                stopped.append(guest.directory.name)
-            run.note, run.boot, run.stop_vm = lambda message: None, boot, stop
-            with patch.object(vm.time, "sleep") as sleep, patch.object(run, "note_boot_diagnostics") as diagnostics:
-                with self.assertRaisesRegex(vm.Failure, "1 of 10 boots failed: no SSH after one retry"):
-                    run.boot_rounds(root / "base.img", root / "key", 2)
-            order = [("op-feature", None, "127.0.0.1"), ("op-standard", None, "127.0.0.1"),
-                     ("rec", "a", "127.0.0.1"), ("rec", "b", "127.0.0.2"), ("rec", "c", "127.0.0.3")]
-            self.assertEqual(booted, [(f"r{number}-{mode}", name, address) for number in (1, 2)
-                                      for mode, name, address in order])
-            self.assertEqual(run.guests, [])
-            self.assertEqual(len(stopped), 10)
-            # Every boot but b is held for the first sample; the failed one stops without a hold.
-            self.assertEqual(sleep.call_count, 7)
-            self.assertEqual(diagnostics.call_count, 7)
 
     def test_serial_failure_still_stops_other_guest(self):
         with tempfile.TemporaryDirectory() as directory:
