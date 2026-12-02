@@ -9,10 +9,12 @@ As root, read `boot_admission` in the host report or `ACTION=status` for the sel
 The manager supplies `result`, `invocation_id` and `exec_main_start_timestamp_monotonic`
 (microseconds since boot, zero for no recorded start). A dependency-blocked opener can
 still show an earlier successful start. These fields alone cannot tie it to this boot transaction.
-Each phase records its last runtime refusal on a best-effort basis. A successful
-retry preserves the record. Unit teardown can interrupt the writer, and power
-loss can discard a recent write. Compare `boot_id` and `failed_at` with the incident. A null `last_failure` means no readable
-runtime refusal is available.
+The unit reports the failure before attempting its best-effort write, which can delay
+exit until the unit's start timeout if the filesystem stalls.
+A successful retry preserves the record. Power loss can discard a recent write.
+Compare `boot_id` and `failed_at` with the incident. A null `last_failure` means no
+readable runtime refusal is available. If the instance name is reused, the old UUID's
+private file (a few hundred bytes) may remain. The replacement reads only its own UUID's file.
 
 A live invocation can refuse with `network_backend_alive` while an earlier closure
 is still current. The coordinator checks for live workloads before withdrawing ingress.

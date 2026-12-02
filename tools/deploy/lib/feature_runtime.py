@@ -8,7 +8,7 @@ import time
 
 import admission
 from contracts import (Deployment, DeployError, HelperInvocation, RuntimeResolution, canonical_digest,
-                       check_path, contract_uuid, digest, read_json, record_document, require, valid_error_code)
+                       check_path, digest, read_json, record_document, require, valid_error_code)
 from host import Host
 import runtime_config
 import services
@@ -60,13 +60,8 @@ def _record_refusal(action, pin, code):
     try:
         sys.stderr.flush()
         if os.geteuid() == 0:
-            # No wait and no inherited output pipes. The writer remains subject to
-            # the unit's cgroup cleanup if persistence stalls.
-            argv = [sys.executable, "-I", "-B", os.path.join(os.path.dirname(__file__), "boot_admission.py"),
-                    action, contract_uuid(pin["unit"]["instance_id"]), contract_uuid(pin["boot_id"]), code]
-            streams = [(os.POSIX_SPAWN_OPEN, fd, os.devnull, mode, 0)
-                       for fd, mode in ((0, os.O_RDONLY), (1, os.O_WRONLY), (2, os.O_WRONLY))]
-            os.posix_spawn(sys.executable, argv, {}, file_actions=streams)
+            from boot_admission import record_failure
+            record_failure(Host(), action, pin["unit"]["instance_id"], pin["boot_id"], code)
     except Exception:
         pass
 

@@ -5,8 +5,6 @@ import importlib.util
 import io
 import json
 import os
-import runpy
-import select
 import subprocess
 import sys
 import tempfile
@@ -28,7 +26,7 @@ import boot_admission as diag
 import report
 
 
-def refusal_process(root, phase, code, mode, gate, done, baseline=None):
+def refusal_process(root, phase, code, mode, baseline=None):
     """Run the frozen trampoline as a oneshot, with only its host paths and root identity mapped."""
     host = Host(Paths(root))
     pin = c.record_document(helper())
@@ -63,41 +61,28 @@ def refusal_process(root, phase, code, mode, gate, done, baseline=None):
             raise RuntimeError("token=private-canary")
         raise c.DeployError(code, "token=private-canary")
     runtime._run = action
-    # Remap the exec'd writer's host filesystem just as the trampoline's is remapped.
-    # Keep its real process boundary and the production stdio file actions.
-    def spawn(executable, argv, env, *, file_actions):
-        if mode == "spawn_error":
+    # Audit the actual OS calls, including process creation through subprocess.
+    def audit(event, args):
+        if event in ("os.fork", "os.forkpty", "os.posix_spawn", "subprocess.Popen", "os.system"):
+            (Path(root) / "unexpected-call").write_text(event)
+            raise AssertionError(event)
+    sys.addaudithook(audit)
+    record_failure = diag.record_failure
+    def record(*args):
+        with (Path(root) / "attempt").open("ab") as attempt:
+            attempt.write((Path(root) / "stderr").read_bytes() + b"\0")
+        def fail_replace(*args):
             raise OSError("private-canary")
-        cmd = [executable, "-B", "-c",
-               "import sys; from test_boot_admission import record_process; "
-               "record_process(sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), *sys.argv[5:])",
-               str(root), mode, str(gate), str(done), *argv[3:]]
-        return os.posix_spawn(executable, cmd, env, file_actions=file_actions)
-    runtime.os.posix_spawn = spawn
+        def fail_fsync(*args):
+            (Path(root) / "unexpected-call").write_text("fsync")
+            raise AssertionError("fsync")
+        with patch.object(os, "fsync", side_effect=fail_fsync), patch.object(
+                os, "replace", side_effect=fail_replace if mode == "error" else os.replace):
+            return record_failure(*args)
+    diag.record_failure = record
     sys.stderr.reconfigure(line_buffering=False, write_through=False)
     return trampoline.main([phase, INSTANCE, "http", "1", pin["resolution_id"],
                             pin["bundle_sha256"], pin["unit_spec_sha256"]])
-
-
-def record_process(root, mode, gate, done, writer, *args):
-    host = Host(Paths(root))
-    entry = fixture()[2]
-    entry["profile"]["instance_id"] = INSTANCE
-    host.read_registry = lambda: {"instances": {INSTANCE: entry}}
-    def fail(*args):
-        raise OSError("private-canary")
-    try:
-        os.write(done, b"F" if (Path(root) / "stderr").stat().st_size else b"E")
-        if mode == "stall":
-            os.read(gate, 1)
-        if mode == "error":
-            diag.os.replace = fail
-        diag.os.fsync = fail
-        sys.argv = [writer, *args]
-        with patch("host.Host", return_value=host), patch.object(os, "geteuid", return_value=0):
-            runpy.run_path(writer, run_name="__main__")
-    finally:
-        os.write(done, b"D")
 
 
 class FailureRecordTests(unittest.TestCase):
@@ -106,57 +91,44 @@ class FailureRecordTests(unittest.TestCase):
         self.host = Host(Paths(self.root))
         self.entry = fixture()[2]
         self.entry["profile"]["instance_id"] = INSTANCE
-        admission.protected_directory(self.host, diag.failure_path(self.host, self.entry, "boot").parent, 0o700)
+        admission.protected_directory(self.host, diag.failure_path(self.host, self.entry["name"], INSTANCE, "boot").parent, 0o700)
         self.host.owned_write(self.host.paths.p("/proc/sys/kernel/random/boot_id"), BOOT)
 
     def invoke(self, phase, code, mode="ok", unit=None, baseline=None):
         from services import admission_units
         name = unit or admission_units(INSTANCE)[int(phase == "open")]
         self.host.owned_write(self.host.paths.p("/proc/self/cgroup"), "0::/system.slice/" + name)
-        expect_record = code != "success" and mode != "spawn_error" and baseline is None
-        gate, release = os.pipe()
-        done, notice = os.pipe()
-        try:
-            with (self.root / "stderr").open("wb") as err:
-                args = [sys.executable, "-B", "-c",
-                        "import sys; from test_boot_admission import refusal_process; "
-                        "sys.exit(refusal_process(*sys.argv[1:5], int(sys.argv[5]), int(sys.argv[6]), *sys.argv[7:]))",
-                        str(self.root), phase, code, mode, str(gate), str(notice)]
-                if baseline:
-                    args.append(str(baseline))
-                result = subprocess.run(args, stdout=subprocess.PIPE, stderr=err, pass_fds=(gate, notice), cwd=TOOLS / "tests", timeout=10)
-            self.assertEqual(result.returncode, int(code != "success"))
-            self.assertEqual(result.stdout, b"")
-            # The service process and its stderr/stdout pipes have exited even if its recorder is stalled.
-            os.close(notice)
-            notice = None
-            if expect_record:
-                self.assertTrue(select.select([done], [], [], 5)[0])
-                self.assertEqual(os.read(done, 1), b"F")
-                if mode == "stall":
-                    os.write(release, b"1")
-                self.assertTrue(select.select([done], [], [], 5)[0])
-                self.assertEqual(os.read(done, 1), b"D")
-            else:
-                self.assertEqual(os.read(done, 1), b"")
-        finally:
-            for fd in (release, gate, done, notice):
-                if fd is not None:
-                    os.close(fd)
-        return (self.root / "stderr").read_bytes()
+        attempt = self.root / "attempt"
+        attempt.unlink(missing_ok=True)
+        args = [sys.executable, "-B", "-c",
+                "import sys; from test_boot_admission import refusal_process; "
+                "sys.exit(refusal_process(*sys.argv[1:]))", str(self.root), phase, code, mode]
+        if baseline:
+            args.append(str(baseline))
+        with (self.root / "stderr").open("wb") as err:
+            result = subprocess.run(args, stdout=subprocess.PIPE, stderr=err, cwd=TOOLS / "tests", timeout=10)
+        self.assertEqual(result.returncode, int(code != "success"))
+        self.assertEqual(result.stdout, b"")
+        self.assertFalse((self.root / "unexpected-call").exists())
+        stderr = (self.root / "stderr").read_bytes()
+        if code != "success" and baseline is None:
+            self.assertEqual(attempt.read_bytes(), stderr + b"\0")
+        else:
+            self.assertFalse(attempt.exists())
+        return stderr
 
-    def test_trampoline_exit_and_stderr_precede_successful_failed_and_stalled_recorder(self):
+    def test_trampoline_flushes_stderr_before_one_synchronous_write(self):
         for phase in ("boot", "open"):
             for code in ("boot_nginx_unavailable", "unexpected", "private-canary"):
                 sanitized = code if c.valid_error_code(code) else "invalid_error_code"
                 message = ("feature_runtime_refused: inspect the owned deployment journal" if code == "unexpected"
                            else f"feature_runtime_refused: {phase}: {sanitized}") + "\n"
-                for mode in ("ok", "error", "spawn_error", "stall"):
+                for mode in ("ok", "error"):
                     with self.subTest(phase=phase, code=code, mode=mode):
-                        path = diag.failure_path(self.host, self.entry, phase)
+                        path = diag.failure_path(self.host, self.entry["name"], INSTANCE, phase)
                         path.unlink(missing_ok=True)
                         self.assertEqual(self.invoke(phase, code, mode), message.encode())
-                        if mode in ("error", "spawn_error"):
+                        if mode == "error":
                             self.assertFalse(path.exists())
                             continue
                         record = c.read_json(path)
@@ -166,6 +138,20 @@ class FailureRecordTests(unittest.TestCase):
                         self.assertTrue(c.valid_timestamp(record["failed_at"]))
                         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
                         self.assertNotIn("private-canary", path.read_text())
+
+    def test_exit_status_and_stderr_match_v0641(self):
+        source = subprocess.run(["git", "show", "dd8db7bc:tools/deploy/lib/feature_runtime.py"], cwd=TOOLS,
+                                capture_output=True)
+        if source.returncode:
+            self.skipTest("Historical v0.64.1 runtime unavailable in this checkout")
+        baseline = self.root / "v0641_runtime.py"
+        baseline.write_bytes(source.stdout)
+        for phase in ("boot", "open"):
+            for code in ("boot_nginx_unavailable", "unexpected"):
+                expected = self.invoke(phase, code, baseline=baseline)
+                for mode in ("ok", "error"):
+                    with self.subTest(phase=phase, code=code, mode=mode):
+                        self.assertEqual(self.invoke(phase, code, mode), expected)
 
     def test_unexpected_exception_propagates_to_trampoline(self):
         exc = RuntimeError("private-canary")
@@ -181,14 +167,42 @@ class FailureRecordTests(unittest.TestCase):
             self.assertEqual(self.invoke(phase, "success"), b"")
         self.host.paths.p("/proc/sys/kernel/random/boot_id").write_text(OLD)
         for phase in ("boot", "open"):
-            record = c.read_json(diag.failure_path(self.host, self.entry, phase))
+            record = c.read_json(diag.failure_path(self.host, self.entry["name"], INSTANCE, phase))
             self.assertEqual((record["error_code"], record["boot_id"]), (phase + "_refused", BOOT))
             self.assertIsNone(diag._failure(record, OLD))
+
+    def test_delayed_writer_cannot_replace_recreated_instances_failure(self):
+        from services import admission_units
+        replacement = {**self.entry, "profile": {**self.entry["profile"], "instance_id": OLD}}
+        registry = {"instances": {INSTANCE: self.entry}}
+        name = self.entry["name"]
+        group = self.host.paths.p("/proc/self/cgroup")
+        publish = os.replace
+        for phase in ("boot", "open"):
+            with self.subTest(phase=phase), patch.object(self.host, "read_registry", return_value=registry):
+                registry["instances"] = {INSTANCE: self.entry}
+                self.host.owned_write(group, "0::/system.slice/" + admission_units(INSTANCE)[int(phase == "open")])
+                current = diag.failure_path(self.host, name, OLD, phase)
+                def reuse_name_then_resume(temp, destination):
+                    registry["instances"] = {OLD: replacement}
+                    group.write_text("0::/system.slice/" + admission_units(OLD)[int(phase == "open")])
+                    with patch.object(os, "replace", publish):
+                        diag.record_failure(self.host, phase, OLD, BOOT, "replacement_refusal")
+                    before = current.read_bytes()
+                    publish(temp, destination)
+                    self.assertEqual(current.read_bytes(), before)
+                with patch.object(os, "replace", side_effect=reuse_name_then_resume):
+                    diag.record_failure(self.host, phase, INSTANCE, BOOT, "old_refusal")
+                prior = diag.failure_path(self.host, name, INSTANCE, phase)
+                self.assertEqual(c.read_json(prior)["error_code"], "old_refusal")
+                with patch.object(diag, "_units", return_value={}):
+                    observed, _ = diag.observe(self.host, replacement, time.monotonic() + 1)
+                self.assertEqual(observed[phase]["last_failure"]["error_code"], "replacement_refusal")
 
     def test_wrong_cgroup_and_unprotected_parent_cannot_publish(self):
         for phase in ("boot", "open"):
             self.invoke(phase, "unexpected", unit="unrelated.service")
-            path = diag.failure_path(self.host, self.entry, phase)
+            path = diag.failure_path(self.host, self.entry["name"], INSTANCE, phase)
             self.assertFalse(path.exists())
             path.parent.chmod(0o777)
             self.invoke(phase, "unexpected")
@@ -278,7 +292,7 @@ class BootObservationTests(FeatureWiringFixture):
         self.rows[0] = ("failed", "exit-code", "100")
         record = {"error_code": "boot_nginx_unavailable", "failed_at": c.now(),
                   "boot_id": admission.boot_id(self.host)}
-        c.atomic_json(diag.failure_path(self.host, self.entry, "boot"), {**record, "instance_id": self.id}, mode=0o600)
+        c.atomic_json(diag.failure_path(self.host, self.entry["name"], self.id, "boot"), {**record, "instance_id": self.id}, mode=0o600)
         status = self.request("status")
         document = self.standalone_report()
         self.assertEqual(document["schema"], 2)
@@ -306,7 +320,7 @@ class BootObservationTests(FeatureWiringFixture):
         self.activate()
         evidence = self.store.boot_closure()
         path = self.store.runtime / "boot.json"
-        failure = diag.failure_path(self.host, self.entry, "open")
+        failure = diag.failure_path(self.host, self.entry["name"], self.id, "open")
         c.atomic_json(failure, {"instance_id": self.id, "error_code": "past_failure", "failed_at": c.now(), "boot_id": OLD})
         def check(state, *codes):
             observed, findings = diag.observe(self.host, self.entry, time.monotonic() + 1)

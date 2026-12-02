@@ -1164,15 +1164,10 @@ class FeatureWiringTests(FeatureWiringFixture):
             yield runtime
 
     def run_coordinator(self, unit, *, refusal=None):
-        import boot_admission
-        def writer(executable, argv, env, *, file_actions):
-            self.assertEqual(argv[1:3], ["-I", "-B"])
-            self.assertEqual(Path(argv[3]).name, "boot_admission.py")
-            boot_admission.record_failure(self.host, *argv[4:])
         content = self.host.paths.p("/etc/systemd/system/" + unit).read_text()
         arguments = shlex.split(next(line.split("=", 1)[1] for line in content.splitlines() if line.startswith("ExecStart=")))[3:]
         with self.trampoline(unit) as runtime, patch.dict(os.environ, INVOCATION_ID=uuid.uuid4().hex):
-            with patch.object(feature_runtime.os, "posix_spawn", side_effect=writer), patch("sys.stderr", new_callable=io.StringIO) as message:
+            with patch("sys.stderr", new_callable=io.StringIO) as message:
                 self.assertEqual(runtime.main(arguments), 1 if refusal else 0, message.getvalue())
                 if refusal:
                     self.assertEqual(message.getvalue().strip(), f"feature_runtime_refused: {arguments[0]}: {refusal}")
@@ -1933,7 +1928,7 @@ class FeatureWiringTests(FeatureWiringFixture):
                 ("network_backend_alive", nullcontext())):
             with self.subTest(code=code), condition:
                 self.run_coordinator(boot, refusal=code)
-                record = c.read_json(failure_path(self.host, entry, "boot"))
+                record = c.read_json(failure_path(self.host, entry["name"], self.profile["instance_id"], "boot"))
                 self.assertEqual(record["error_code"], code)
                 self.assertEqual(record["boot_id"], BOOT)
 

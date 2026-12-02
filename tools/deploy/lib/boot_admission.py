@@ -2,13 +2,8 @@
 import json
 import os
 import re
-import sys
 import tempfile
 import time
-
-if __name__ == "__main__":
-    # The oneshot starts the pinned writer with Python isolated mode.
-    sys.path.insert(0, os.path.dirname(__file__))
 
 import admission
 from contracts import (DeployError, canonical_digest, contract_uuid, instance_paths, now, record_document,
@@ -17,15 +12,15 @@ from host import OperationTimeout, wall_clock_budget
 from services import admission_units
 
 
-def failure_path(host, entry, phase):
+def failure_path(host, name, instance, phase):
     require(phase in ("boot", "open"), "invalid_contract", "Unknown boot admission phase.")
-    return host.paths.p(instance_paths(entry["name"])["private"]) / (phase + "-last-failure.json")
+    return host.paths.p(instance_paths(name)["private"]) / f"{phase}-last-failure.{contract_uuid(instance)}.json"
 
 
 def record_failure(host, phase, instance, expected_boot, code):
     instance = contract_uuid(instance)
     entry = host.read_registry()["instances"][instance]
-    path = admission.protected_path(host, failure_path(host, entry, phase), "file")
+    path = admission.protected_path(host, failure_path(host, entry["name"], instance, phase), "file")
     boot_unit, opener = admission_units(instance)
     expected = boot_unit if phase == "boot" else opener
     boot = admission.boot_id(host)
@@ -134,7 +129,7 @@ def observe(host, entry, deadline):
         remaining(deadline)
         try:
             fields["last_failure"] = admission.read_owned(
-                host, failure_path(host, entry, phase), lambda value: _failure(value, store.instance_id))
+                host, failure_path(host, entry["name"], store.instance_id, phase), lambda value: _failure(value, store.instance_id))
         except OperationTimeout:
             raise
         except (OSError, DeployError):
@@ -158,12 +153,3 @@ def deploy_response(host, instance, receipt):
         problems = [*receipt.get("problems", []), *({"code": code, "instance_id": instance} for code in failed)]
         return {**receipt, "status": "degraded", "problems": problems}
     return receipt
-
-
-if __name__ == "__main__":
-    try:
-        if os.geteuid() == 0 and len(sys.argv) == 5:
-            from host import Host
-            record_failure(Host(), *sys.argv[1:])
-    except Exception:
-        pass
