@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `testkit/websocket/plain.DialURL` dials a plain WebSocket route at an `http`, `https`, `ws` or `wss` URL, such as an application started by `testkit/application.RunHTTP`, and returns the same peer and first handshake response as `Host.Dial`; `plain.WithHTTPClient` supplies a client for TLS roots.
+
 ## v0.63.0 — 2026-12-02
 
 - HTTP supports [typed plain WebSocket endpoints](docs/guides/websocket-plain.md) with typed HTTP admission before upgrade, renewable session deadlines, application-selected private close codes and per-listener connection ownership. Consumers that import only HTTP gain an indirect requirement on `github.com/coder/websocket` when they upgrade with `go get github.com/weiloon1234/Foundry-Go@latest`.
