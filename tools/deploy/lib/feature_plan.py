@@ -1,5 +1,6 @@
 """Private release preparation and public, digest-bound review before admission changes."""
 from pathlib import Path
+import stat
 from dataclasses import asdict
 
 import admission
@@ -75,14 +76,26 @@ def retained_release(host, entry, target):
     return manifest, declaration, path, roots, recorded["archive_sha256"]
 
 
-def plan(host, project, profile, archive, checksum, operation_id, configuration=None, *, target=None, expected_current=None):
+def durable_rollback_pair(trail):
+    for name in ("release-plan.json", "request.json"):
+        try:
+            info = (trail / name).stat(follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        require(stat.S_ISREG(info.st_mode), "unsafe_path", "Rollback replay record must be a regular file.")
+    return True
+
+
+def plan(host, project, profile, archive, checksum, operation_id, configuration=None, *, target=None, expected_current=None, replay_only=False):
     import release
     operation_id = contract_uuid(operation_id)
     with host.lock("host"), host.lock(profile["instance_id"]):
         registry, entry = host.require_identity(project, profile)
         runtime_config.validate_configuration_inputs(host, entry, configuration, archive=archive, checksum=checksum)
         path = operations.directory(host, operation_id) / "release-plan.json"
-        if path.exists():
+        if replay_only and not durable_rollback_pair(path.parent):
+            return None
+        if replay_only or path.exists():
             store = admission.AdmissionStore(host, profile["instance_id"])
             require(store.trail_instance(entry, operation_id, path.parent) == store.instance_id,
                     "operation_identity", "This cached review belongs to another instance.")
@@ -93,7 +106,7 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                     public["action"] == "activate" and checksum == public["archive_sha256"]
                     and digest(Path(archive)) == checksum)
             require(same and not configuration, "operation_identity", "Use a fresh operation UUID for a changed review.")
-            if target is not None:
+            if target is not None and not replay_only:
                 try:
                     path.with_name("request.json").lstat()
                 except FileNotFoundError:

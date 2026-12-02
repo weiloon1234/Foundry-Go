@@ -188,14 +188,25 @@ def operation_uuid(value):
     return str(operation)
 
 
+def operation_path(operation):
+    return ROOT / ".deploy" / "operations" / (operation + ".json")
+
+
 def operation_id(profile, action, arguments):
     """Persist public intent before SSH; an explicit UUID resumes lost responses."""
     supplied = os.environ.get("OPERATION")
     operation = operation_uuid(supplied) if supplied else str(uuid.uuid4())
-    path = ROOT / ".deploy" / "operations" / (operation + ".json")
+    path = operation_path(operation)
     intent = {"instance_id": profile["instance_id"], "host_id": profile["host"]["host_id"],
               "action": action, **arguments}
-    if path.exists() and read_json(path) != intent:
+    if action == "rollback":
+        try:
+            conflict = read_json(path) != intent
+        except FileNotFoundError:
+            conflict = False
+    else:
+        conflict = path.exists() and read_json(path) != intent
+    if conflict:
         raise LocalError("OPERATION already identifies a different public request")
     atomic_json(path, intent, mode=0o600)
     say("Operation: " + operation + " (OPERATION=" + operation + " resumes this request)")
@@ -1294,18 +1305,33 @@ def rollback_observation(ssh, request, *, identity_only=False):
     return observed
 
 
-def rollback_review(ssh, request):
+def rollback_review(ssh, request, *, restore_started=False):
+    def restore(**upload):
+        result = ssh.request("restore", {**request, "operation_id": str(uuid.uuid4()), **upload})
+        if result.get("ok") is not True:
+            raise LocalError("protocol_error: Host did not confirm payload restoration.")
+
     try:
-        return ssh.request("release-plan", request)
+        if not restore_started:
+            return ssh.request("release-plan", request)
+        restore()  # Finish an interrupted publication before ordinary review can select it.
+        missing = False
     except RemoteError as error:
         if error.code != "rollback_payload_absent":
             raise
-    archive, checksum = exact_archive(request["project"], request["profile"], request["target"])
-    with ssh.rollback_upload(archive) as destination:
-        restore = {**request, "operation_id": str(uuid.uuid4()), "archive": destination, "archive_sha256": checksum}
-        result = ssh.request("restore", restore)
-        if result.get("ok") is not True:
-            raise LocalError("protocol_error: Host did not confirm payload restoration.")
+        missing = True
+
+    path = operation_path(request["operation_id"])
+    if missing:
+        archive, checksum = exact_archive(request["project"], request["profile"], request["target"])
+        if not restore_started:
+            atomic_json(path, {**read_json(path), "restore_started": True}, mode=0o600)
+        with ssh.rollback_upload(archive) as destination:
+            restore(archive=destination, archive_sha256=checksum)
+
+    intent = read_json(path)
+    del intent["restore_started"]
+    atomic_json(path, intent, mode=0o600)
     try:
         return ssh.request("release-plan", request)
     except RemoteError as error:
@@ -1330,9 +1356,10 @@ def rollback(ssh, request, pin):
         raise LocalError("Host negotiation returned a different host identity.")
     saved = {}
     if pin:
-        path = ROOT / ".deploy" / "operations" / (pin["operation_id"] + ".json")
-        if path.exists():
-            saved = read_json(path)
+        try:
+            saved = read_json(operation_path(pin["operation_id"]))
+        except FileNotFoundError:
+            pass
     retry = saved.get("action") == "rollback" and valid_version(saved.get("target")) and valid_version(saved.get("expected_current"))
     observed = rollback_observation(ssh, {**request, **pin}, identity_only=retry)
     profile = observed["profile"]
@@ -1345,11 +1372,13 @@ def rollback(ssh, request, pin):
         raise LocalError("rollback requires exact TARGET and EXPECTED_CURRENT release versions")
     arguments = {"target": target, "expected_current": expected}
     say(json.dumps(arguments, indent=2))
-    operation = operation_id(profile, "rollback", arguments)
+    restore_started = saved.get("restore_started") is True
+    intent = {**arguments, "restore_started": True} if restore_started else arguments
+    operation = operation_id(profile, "rollback", intent)
     pinned = {**request, "profile": profile, "operation_id": operation}
     selection = {**pinned, **arguments}
-    if observed["is_feature"]:
-        plan = rollback_review(ssh, selection)
+    if observed["is_feature"] or restore_started:
+        plan = rollback_review(ssh, selection, restore_started=restore_started)
         if (plan.get("operation_id") != operation or plan.get("release") != target or plan.get("expected_current") != expected
                 or plan.get("action") != "rollback" or not plan.get("plan_token")):
             raise LocalError("protocol_error: Host review does not match the requested feature rollback.")

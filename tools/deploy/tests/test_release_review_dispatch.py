@@ -59,7 +59,7 @@ class ReleaseReviewDispatchTests(wiring.FeatureWiringFixture):
                 if action == "restore":
                     if generation == 20:
                         self.assertEqual(reply["error"]["code"], "client_too_old")
-                    elif present and target == "version" and expected:
+                    elif target == "version" and expected:
                         self.assertEqual(reply, {"ok": True})
                     else:
                         self.assertEqual(reply["error"]["code"], "invalid_request")

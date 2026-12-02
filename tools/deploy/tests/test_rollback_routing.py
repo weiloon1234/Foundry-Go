@@ -15,6 +15,7 @@ import contracts as c
 import feature_maintenance
 import operations
 import release
+import rollback_import
 import upgrades
 
 
@@ -83,6 +84,20 @@ class FeatureRoutingTests(wiring.FeatureWiringFixture):
         self.assertEqual(absent.exception.code, "rollback_payload_absent")
         self.assertEqual(imported.RollbackImportTests.restore(self), {"ok": True})
         self.assertTrue(self.request("release-plan", **args)["restoring"])
+
+    def test_nonrollback_actions_never_inspect_archive_absence(self):
+        self.pair()
+        self.build_archive(version="20261118T000000Z-abcdef12", independent=True, copies=2)
+        archive = dict(archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        with patch.object(rollback_import, "payload_missing", side_effect=AssertionError("archive lookup")) as lookup:
+            self.request("release-plan", operation_id=str(uuid.uuid4()), **archive)
+            self.activate()
+            self.request("status")
+            self.request("down", confirm=True)
+            self.request("up", confirm=True)
+            self.request("restart", operation_id=str(uuid.uuid4()))
+            self.request("stop", operation_id=str(uuid.uuid4()))
+            lookup.assert_not_called()
 
     def test_uncertain_request_record_preserves_fully_present_cached_review(self):
         self.pair()

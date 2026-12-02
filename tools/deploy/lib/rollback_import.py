@@ -102,20 +102,31 @@ def _sync_tree(root):
         os.fsync(parent)
 
 
-def payload_missing(host, entry, target):
-    """Route only positive whole-object absence. Other inspection outcomes belong to ordinary review."""
+def payload_missing(host, entry, target) -> bool | None:
+    """True for positive absence, False for present payloads, None for incomplete inspection."""
     try:
         path = release.release_path(host, entry, target)
         if admission._mode(path) is None:
             return True
         manifest = read_json(path / "manifest.json")
-        if not isinstance(manifest, dict) or manifest.get("schema") != 2:
+        if not isinstance(manifest, dict):
+            return None
+        if manifest.get("schema") == 1:
             return False
+        if manifest.get("schema") != 2:
+            return None
         declaration = ReleaseDeclaration.parse(manifest.get("deployment"))
-        return any(admission._mode(artifacts.published_path(host, entry["name"], ref)) is None
-                   for ref in artifacts.references(declaration))
+        refs = artifacts.references(declaration)
     except (DeployError, OSError):
-        return False
+        return None
+    inspection_failed = False
+    for ref in refs:
+        try:
+            if admission._mode(artifacts.published_path(host, entry["name"], ref)) is None:
+                return True
+        except (DeployError, OSError):
+            inspection_failed = True
+    return None if inspection_failed else False
 
 
 def review_if_missing(host, entry, target, expected_current):
@@ -178,6 +189,7 @@ def verify_payload(host, entry, target):
     declaration = ReleaseDeclaration.parse(manifest["deployment"])
     verify_live_release(host, entry, path, manifest, declaration)
     missing = verify_peers(host, entry, declaration)
+    # Like each surviving leaf, the release may be visible just after an interrupted rename.
     admission._fsync_directory(path.parent)
     release_publication.record(host, entry, manifest, best_effort=not missing)
     require(not missing, "rollback_payload_absent",
@@ -188,10 +200,15 @@ def verify_payload(host, entry, target):
 def restore(host, project, profile, request):
     operation = contract_uuid(request.get("operation_id"))
     target, expected = request.get("target"), request.get("expected_current")
-    require(release.valid_version(target) and release.valid_version(expected) and isinstance(request.get("archive"), str)
-            and request["archive"], "invalid_request", "Restore requires an archive, target and expected current release.")
-    checksum = contract_digest(request.get("archive_sha256"))
-    archive = Path(request["archive"])
+    require(release.valid_version(target) and release.valid_version(expected),
+            "invalid_request", "Restore requires a target and expected current release.")
+    archive = request.get("archive")
+    checksum = request.get("archive_sha256")
+    if archive is not None or checksum is not None:
+        require(isinstance(archive, str) and archive and checksum is not None, "invalid_request",
+                "Supply both the restore archive and its checksum.")
+        checksum = contract_digest(checksum)
+        archive = Path(archive)
     with host.lock("host"), host.lock(profile["instance_id"]):
         _, entry = host.require_identity(project, profile)
         require(is_feature(entry), "invalid_request", "Restore requires a feature-managed instance.")
@@ -207,7 +224,7 @@ def restore(host, project, profile, request):
         try:
             declaration = verify_payload(host, entry, target)
         except DeployError as error:
-            if error.code != "rollback_payload_absent":
+            if archive is None or error.code != "rollback_payload_absent":
                 raise
         else:
             _historical_references(host, entry, declaration)

@@ -204,7 +204,7 @@ def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=No
             return
         if rollback_target is not None:
             import rollback_import
-            if rollback_import.payload_missing(host, entry, rollback_target):
+            if rollback_import.payload_missing(host, entry, rollback_target) is not False:
                 return  # Archive review must refuse before any maintenance transition.
     lifecycle.request_operation(host, action, project, profile,
         outer_operation_id=outer_operation_id, maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))

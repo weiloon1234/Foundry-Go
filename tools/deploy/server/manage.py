@@ -135,12 +135,18 @@ def execute(host, action, request):
                     and "secrets" not in request, "invalid_rollback",
                     "Rollback needs exact target and expected current versions and accepts no private changes.")
             # A durable request replays its ordinary plan before maintenance or live payload observations.
+            import feature_plan
             import operations
             trail = operations.directory(host, request.get("operation_id"))
-            if os.path.isfile(trail / "release-plan.json") and os.path.isfile(trail / "request.json"):
-                import feature_plan
-                return feature_plan.plan(host, project, profile, None, None, request["operation_id"],
-                                         target=request["target"], expected_current=request["expected_current"])
+            try:
+                possible_replay = feature_plan.durable_rollback_pair(trail)
+            except OSError:
+                possible_replay = True  # Resolve uncertain existence under the same locks as cached review.
+            if possible_replay:
+                saved = feature_plan.plan(host, project, profile, None, None, request["operation_id"],
+                                          target=request["target"], expected_current=request["expected_current"], replay_only=True)
+                if saved is not None:
+                    return saved
     if "copy" in request:
         operation_selection.units(entry, request["role"], request["copy"])
     changes = None

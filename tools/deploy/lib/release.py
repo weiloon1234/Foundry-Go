@@ -183,12 +183,12 @@ def target_declaration(host, entry, manifest):
 
 
 def indexed_declaration(host, entry, version):
-    from admission import protected_path, read_owned
+    from admission import _mode, protected_path, read_owned
     from contracts import contract_digest
     require(valid_version(version), "invalid_release", "Invalid release version.")
     index = declaration_index(host, entry, {"version": version})
     protected_path(host, index, "file")
-    require(index.exists(), "rollback_declaration_missing",
+    require(_mode(index) is not None, "rollback_declaration_missing",
             "This retained release has no persisted declaration and cannot be rolled back to. Deploy a current release instead.")
     record = read_owned(host, index, lambda v: v)
     checksum = record["archive_key"]

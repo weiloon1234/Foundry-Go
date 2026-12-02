@@ -159,6 +159,11 @@ artifact pins and all peers before publishing missing payloads. It leaves the
 original declaration and archive digest in place. Each new leaf is already sealed
 and synced when its public name appears.
 
+Before uploading, the workstation records that restoration started in the local rollback intent.
+On retry with the same operation UUID, it asks the host to finish restoration first.
+The host verifies the published payloads and syncs their parent directories. It requests
+the archive only if a payload is still missing. If the workstation intent is lost,
+a retry from another workstation does not finish that interrupted sync.
 The workstation then requests the ordinary rollback review with its original
 operation UUID, target and expected current. Only that rollback can select the
 release. If another deploy wins first, the restored bytes stay published and the

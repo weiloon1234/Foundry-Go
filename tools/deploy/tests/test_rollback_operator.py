@@ -1,6 +1,7 @@
 """Single-command rollback using the normal workstation and manager entrypoints."""
 from contextlib import contextmanager
 import copy
+import errno
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import contracts as c
 import operations
 import feature_plan
 import release
+import rollback_import
 
 
 class OperatorRollbackTests(imported.RestoreFixture):
@@ -130,6 +132,106 @@ class OperatorRollbackTests(imported.RestoreFixture):
         with self.deny_peer_execution(self.peers[0]), self.assertRaises(cli.RemoteError) as refused:
             self.operate()
         self.assertEqual(refused.exception.code, "rollback_artifacts_required")
+        self.assertEqual(self.actions(), ["hello", "sync", "release-plan"])
+        self.assertFalse(self.uploads)
+        self.assertEqual(self.host.running, running)
+
+    def retry_after_final_rename(self, *, leaf):
+        self.pair(two=True)
+        local = self.local_archive()
+        missing = self.peers[-1] if leaf else self.tree
+        imported.RollbackImportTests.hide(self, missing)
+        marker = cli.operation_path(self.operation)
+        rename = os.rename
+        def cut(source, destination, *args, **kwargs):
+            rename(source, destination, *args, **kwargs)
+            if destination == missing:
+                self.assertIs(c.read_json(marker)["restore_started"], True)
+                raise InterruptedError("after final rename")
+        with patch.object(os, "rename", cut), self.assertRaisesRegex(InterruptedError, "after final rename"):
+            self.operate()
+        self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(len(self.uploads), 1)
+        local.unlink()
+        self.upload.unlink()
+        self.calls.clear()
+        fsync = os.fsync
+        synced = set()
+        def record(fd):
+            fsync(fd)
+            info = os.fstat(fd)
+            synced.add((info.st_dev, info.st_ino))
+        def restored(action, result):
+            if action == "restore":
+                for payload in [self.tree, *self.peers]:
+                    parent = payload.parent.stat()
+                    self.assertIn((parent.st_dev, parent.st_ino), synced)
+                self.assertEqual(release.current_version(self.host, self.entry), self.current)
+            return result
+        self.reply = restored
+        with patch.object(os, "fsync", record), patch.object(cli, "exact_archive", side_effect=AssertionError("archive reopened")):
+            self.operate()
+        self.assertEqual(self.actions(), ["hello", "sync", "restore", "release-plan", "rollback", "sync", "status"])
+        self.assertNotIn("archive", self.calls[2][1])
+        self.assertEqual(len(self.uploads), 1)
+        self.assertEqual(release.current_version(self.host, self.entry), self.target)
+        self.assertNotIn("restore_started", c.read_json(marker))
+        self.calls.clear()
+        self.operate()
+        self.assertNotIn("restore", self.actions())
+
+    def test_cli_retry_syncs_final_leaf_rename_before_rollback(self):
+        self.retry_after_final_rename(leaf=True)
+
+    def test_cli_retry_syncs_final_release_rename_before_rollback(self):
+        self.retry_after_final_rename(leaf=False)
+
+    def test_interrupted_upload_retries_restore_first_then_uploads_on_absence(self):
+        self.pair()
+        self.local_archive()
+        imported.RollbackImportTests.hide(self, self.tree)
+        marker = cli.operation_path(self.operation)
+        def cut(source):
+            self.assertIs(c.read_json(marker)["restore_started"], True)
+            raise InterruptedError("before upload")
+        with patch.object(type(cli.SSH()), "rollback_upload", side_effect=cut), self.assertRaises(InterruptedError):
+            self.operate()
+        self.calls.clear()
+        self.operate()
+        self.assertEqual(self.actions(), ["hello", "sync", "restore", "restore", "release-plan", "rollback", "sync", "status"])
+        probe, upload = (r for action, r in self.calls if action == "restore")
+        self.assertNotIn("archive", probe)
+        self.assertIn("archive", upload)
+        self.assertNotEqual(probe["operation_id"], upload["operation_id"])
+        self.assertEqual(len(self.uploads), 1)
+        self.assertNotIn("restore_started", c.read_json(marker))
+
+    def test_peer_inspection_error_before_absent_peer_defers_maintenance(self):
+        self.pair(two=True)
+        self.host.maintenance_down = True
+        first, second = self.peers
+        mode = rollback_import.admission._mode
+        inspected = []
+        def unavailable(path):
+            if path in self.peers:
+                inspected.append(path)
+            if path == first:
+                raise OSError(errno.EIO, "fixture inspection failure")
+            return mode(path)
+        running = dict(self.host.running)
+        with patch.object(rollback_import.admission, "_mode", side_effect=unavailable), \
+                patch.object(operations, "launch", side_effect=AssertionError("submitted maintenance")):
+            self.assertIsNone(rollback_import.payload_missing(self.host, self.entry, self.target))
+            plan = self.request("release-plan", operation_id=str(uuid.uuid4()), target=self.target, expected_current=self.current)
+            self.assertTrue(plan["plan_token"])
+            self.assertEqual(self.host.running, running)
+            imported.RollbackImportTests.hide(self, second)
+            inspected.clear()
+            self.assertIs(rollback_import.payload_missing(self.host, self.entry, self.target), True)
+            self.assertEqual(inspected, [first, second])
+            with self.assertRaises(cli.RemoteError) as refused:
+                self.operate()
+        self.assertEqual(refused.exception.code, "maintenance_changed")
         self.assertEqual(self.actions(), ["hello", "sync", "release-plan"])
         self.assertFalse(self.uploads)
         self.assertEqual(self.host.running, running)
@@ -324,8 +426,18 @@ class OperatorRollbackTests(imported.RestoreFixture):
         running, started = dict(self.host.running), list(self.host.started)
         self.calls.clear()
         self.display.reset_mock()
-        with self.assertRaisesRegex(cli.LocalError, "Rollback succeeded.*Refreshing.*current_missing"):
+        request_path = operations.directory(self.host, self.operation) / "request.json"
+        lookup = os.stat
+        locked = []
+        def transient(path, *args, **kwargs):
+            if path == request_path and kwargs.get("follow_symlinks") is False:
+                locked.append(getattr(self.host, "host_lock_fd", None) is not None)
+                if len(locked) == 1:
+                    raise OSError(errno.EIO, "dispatcher inspection failure")
+            return lookup(path, *args, **kwargs)
+        with patch.object(os, "stat", transient), self.assertRaisesRegex(cli.LocalError, "Rollback succeeded.*Refreshing.*current_missing"):
             self.operate(TARGET=None, EXPECTED_CURRENT=None)
+        self.assertEqual(locked[:2], [False, True])
         self.assertEqual(self.actions(), ["hello", "sync", "release-plan", "rollback", "sync"])
         self.assertEqual([call.args[0] for call in self.display.call_args_list], [plan, receipt])
         self.assertEqual((self.host.running, self.host.started), (running, started))
