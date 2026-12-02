@@ -18,6 +18,31 @@ older tools does not know, the client reports `host_upgrade_required` and
 instructs the operator to run `ACTION=tools-plan` then `ACTION=tools-apply`.
 The retired-bundle ledger still prevents selecting an older retired bundle.
 
+Generation 21 uses wire version 2.0 and stores a minimum generation of 20 in new
+selections. The two mixed directions have different operator messages.
+
+| Workstation and host | Operator-visible behavior |
+| --- | --- |
+| 20 on 21 | `hello` advertises generations 20 through 21. Existing eligible requests and continuations work. Feature rollback review for proved absence returns `rollback_payload_absent` and asks for a workstation upgrade. A generation-20 historical archive-plus-target request gets `client_too_old`; a standard instance rejects that combination as `invalid_request`. The old CLI's preliminary status can still reconcile maintenance. |
+| 21 on 20 | Rollback stops after `hello` with `host_upgrade_required` and directs the operator to `ACTION=tools-plan` then `ACTION=tools-apply`. Existing supported reads and the upgrade workflow remain available. Other supported mutations reaching the old manager receive its existing `host_upgrade_required` refusal. An unknown installed command such as `migrate-status` on a bundle predating that action now identifies the 20/21 mismatch and both upgrade commands. |
+
+On a generation-20 manager the ordinary mutation gate covers `bootstrap-plan`,
+`bootstrap-apply`, `recover-apply`, `release-plan`, `activate`, `rollback`,
+`restart`, `stop`, `down`, `up`, `capacity-apply`, `config-set`, `keys-rotate`,
+`backup-keys-rotate`, `backup-recipients-rotate`, `dns-token-rotate`,
+`backup-configure`, `backup-run`, `restore-drill` and `reconcile`. Earlier
+capability, identity and pending-operation checks still apply. The workstation
+uses the dedicated preflight message for rollback. Reads such as `status`,
+`sync`, `inspect`, `logs`, `config-keys`, `migrate-status`, `capacity-plan` and
+`recover-plan` keep the installed host's capabilities and response shape.
+
+`tools-plan`, `tools-apply`, `upgrade-resume` and bootstrap planning use the
+new generation and bundle digest. Review a new token when the bundle changes.
+A generation-20 candidate against a generation-21 installation is a
+`tools_downgrade`. Resume a pending upgrade with the candidate that owns its
+journal. Feature hosts retain their helper-bundle notice. Generation 21 adds
+no collector lock or corresponding wait to standalone planners.
+
 Tool upgrades require an installed host generation of at least 20. `tools-plan`
 checks the installed host's generation through `hello` before
 staging anything. The candidate also enforces this floor before planning or
@@ -108,20 +133,50 @@ access to another account's executable link. In that case it reports
 report must prove the executable identity; a matching unit configuration alone
 does not establish which release is running.
 
-Rollback requires an explicit retained `TARGET`, `EXPECTED_CURRENT`, and durable
-operation UUID. The local CLI records the operation under `.deploy/operations/`
-and prints its ID before sending the request. A feature rollback can replay the same intent
-and UUID while its request and result remain together. After that trail retires, a new feature
-rollback requires a fresh UUID. Changing the intent refuses. Rollback selects code
-and does not reverse database migrations. `ACTION=reconcile` inspects interrupted
-operations and requires process identity evidence before adopting a live release.
-An unproven outcome remains blocked for reconciliation.
+### Reviewing and retrying a rollback
 
-Feature rollback can review any retained target with its recorded declaration and published artifact
-trees, including after its last launch record has been cleaned. Review verifies each tree against
-the target's member inventory. If review returns `rollback_artifacts_required`, upload the
-original archive to recreate an absent tree. If a member could not be read, check access and
-retry. An administrator must restore a publication that failed content verification.
+Use `ACTION=rollback TARGET=V EXPECTED_CURRENT=C make deploy`. With interactive
+input the CLI shows the server's previous version, asks for the exact target and
+defaults the expected version to the observed current selection. The host identifies
+feature-managed instances even when their current release has a schema-1 manifest.
+
+Feature review first asks the host about `V` without a pathname. Only
+`rollback_payload_absent` triggers an upload. The CLI reads exactly
+`dist/releases/<project-id>/<instance-id>/<V>/app.tar.gz` and its adjacent
+`manifest.json`. Restore both from independent custody if missing. A repack with
+an identical embedded manifest and matching members is accepted on a fresh review.
+Once an upload is bound to a UUID, retries must supply the same bytes. The host
+verifies the archive and all surviving peers before publishing a missing object.
+A reviewed-only release qualifies if it was published. An identity index alone
+cannot authorize restoration. For `rollback_declaration_missing`, deploy a current release. For `rollback_artifacts_required`, have the
+administrator check access and restore the verified peer. An index without proof of publication gets
+`rollback_publication_unproved`. A missing managed releases directory gets
+`rollback_release_directory`. A mismatched target manifest or publication record
+gets `release_conflict`. A stale expected current refuses before withdrawal. If maintenance needs reconciliation, run
+`ACTION=status`, inspect the result, then request a fresh review.
+
+Confirm the reviewed rollback once. The CLI prints its operation UUID and saves
+the intent in `.deploy/operations/`. After a lost response, retry with
+`ACTION=rollback OPERATION=<same-uuid>`. The original target and expected
+current remain bound. An intact matching request and result replay the historical
+success or failure even after the local archive and temporary upload disappear.
+A successful replay refreshes the saved workstation profile and release cache
+from today's selection. A refresh failure identifies the rollback as successful.
+An unexecuted review can expire. If refusal preceded a durable attempt and every
+operation record has retired, using that UUID starts a new review with fresh
+checks and confirmation. A durable attempt permanently consumes its UUID. After
+its replay pair retires, inspect status and attempt history for its outcome.
+`ACTION=reconcile` inspects interrupted operations and requires process identity
+evidence before adopting a live release. An unproven outcome stays blocked.
+Rolling back code leaves applied database migrations in place.
+
+Ordinary feature deploy review records publication after verifying the release
+and syncing its parent. Replacement `recover-apply` does the same with the
+replacement's identity and saved effective placement. If only the evidence write
+fails, the command can succeed with a warning. A verified review can backfill the
+record. Forward deploy still runs its usual migrations and seeds, and
+reactivation of a previously selected release keeps its existing behavior.
+Recovery still needs its matching release archive and the same backup contents.
 
 Configuration edits accept 1 through 16 string-valued settings in one revision.
 The current application's `config:inspect` and `config:check` commands own key

@@ -1865,7 +1865,8 @@ def use(host, instance_id, inventory):
 
 def use_high(block):
     """Entries at three quarters of their bound; a healthy host holds one or two per unit."""
-    named = [(f"{key} {name}", item) for key, unit in block["units"].items() for name, item in unit.items()]
+    named = [(f"{key} {name}", item) for key, unit in block.get("units", {}).items() for name, item in unit.items()]
     named += [(name.replace("_", " "), block[name]) for name in ("permits", "operations", "cleanup_owners",
-                                                               "service_secret_intents", "configuration_intents", "runtime_resolutions")]
-    return [f"{label}: {item['used']} of {item['bound']}" for label, item in named if item["used"] * 4 >= item["bound"] * 3]
+                                                               "service_secret_intents", "configuration_intents", "runtime_resolutions") if name in block]
+    return [f"{label}: {item['used']} of {item['bound']}" for label, item in named
+            if item["bound"] is not None and item["used"] * 4 >= item["bound"] * 3]

@@ -169,10 +169,20 @@ role on a stopped or degraded instance is still enabled and would start on reboo
 On a degraded instance, use `ACTION=stop ROLE=<role>` for that inactive role
 to preserve the roles that are running.
 
-Rollback requires the target release's persisted declaration. A retained release
-without it refuses with `rollback_declaration_missing` before stopping services;
-deploy a current release instead. Rollback cannot reconstruct a declaration from
-a supplied topology or the current release.
+Run `ACTION=rollback TARGET=V EXPECTED_CURRENT=C make deploy` to select version `V`
+while `C` is current. A standard instance sends the direct rollback request. On a
+feature-managed instance, the workstation reviews the exact target, even when a
+schema-1 release is currently selected. A published version can be rolled back to
+after review alone, before its first activation. If a whole release or declared
+artifact leaf is absent, the workstation can supply the archived release during
+that same review. Keep an independent copy of the archive and its manifest.
+
+The host requires the target's saved declaration (`rollback_declaration_missing`
+when missing). For archive import it also needs evidence of completed publication.
+Review compares the expected current version, checks surviving payloads and uses
+the saved target placement and today's credentials. Confirm once. Rollback skips
+migrations and seeds, preserves disabled copies and honors maintenance holds.
+[Archive location, refusal codes and replay](deployment-releases.md#reviewing-and-retrying-a-rollback).
 
 Config changes, encryption key rotation, and rollback preserve enablement. They
 apply their change and restart only enabled roles, including during failure

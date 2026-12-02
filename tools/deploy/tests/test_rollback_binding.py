@@ -42,8 +42,7 @@ class RollbackBindingTests(wiring.FeatureWiringFixture):
                                self.archive, c.digest(self.archive))[0]
 
     def lookup(self):
-        return feature_plan.plan(self.host, self.project, self.profile, None, None, self.operation,
-                                 target=self.version, expected_current=self.current, historical_review=True)
+        return self.request("release-plan", operation_id=self.operation, target=self.version, expected_current=self.current)
 
     def test_archive_binding_blocks_other_actions_and_foreign_instance(self):
         self.setup_target()

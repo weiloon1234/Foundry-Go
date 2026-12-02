@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 import maintenance
 
-from contracts import BACKUP_FRESH_SECONDS, BACKUP_POLICY, DeployError, INSTANCE_STATUSES, PREFIX, SCHEMA, SLUG_PATTERN, check_path, instance_paths, now, parse_json, valid_uuid
+from contracts import BACKUP_FRESH_SECONDS, BACKUP_POLICY, DeployError, INSTANCE_STATUSES, PREFIX, SCHEMA, SLUG_PATTERN, check_path, is_feature, instance_paths, now, parse_json, valid_uuid
 from topology import instance_units, selected_units
 from contracts import unit_selection_identities
 from release import MIGRATION_REPORT_TIMEOUT, enabled_roles, readiness_body, service as role_service
@@ -706,6 +706,9 @@ def instance_report(host, entry, deadline, problems, *, host_claims=(), host_con
             result["admission_use"] = None
         for detail in use_high(result["admission_use"]) if result["admission_use"] else ():
             problem(problems, "admission_use_high", instance_id, detail=detail)
+    if os.geteuid() == 0 and is_feature(entry):
+        import payload_inventory
+        payload_inventory.add(host, entry, state, result, deadline=deadline)
     copy_report_details(host, entry, topology, selected, result.get("network"), problems, deadline)
     result["services"] = services_document(topology)
     if not rehearsal and result["status"] != "stopped" and any(

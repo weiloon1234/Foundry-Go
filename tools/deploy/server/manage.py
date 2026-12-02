@@ -278,6 +278,9 @@ def execute(host, action, request):
             except Exception:
                 # Optional observation: whatever fails here must not break the status answer.
                 result["admission_use"] = None
+        if is_feature(entry):
+            import payload_inventory
+            payload_inventory.add(host, entry, state, result)
         return result
     if action in ("down", "up"):
         require(request.get("confirm") is True, "confirmation_required", "Confirm the maintenance change.")

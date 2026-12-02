@@ -57,7 +57,7 @@ configuration:
    starts no roles and does not claim that the failed release passed health.
    Repeating this command is safe, including after an interrupted reconciliation.
 
-5. Review and roll back to an exact retained release:
+5. Review and roll back to an exact published release:
 
    ```sh
    ENVIRONMENT=production ACTION=rollback TARGET='<previous-release>' \
@@ -179,6 +179,11 @@ record, so after cleanup retires its trail the same ID can be reviewed and submi
 If the ID is reused for an identical request, a delayed caller can receive the later execution's receipt.
 When the live receipt is no longer available, use `ACTION=status` to see the current state and recent attempts.
 An unexecuted review can age out. A new review using its UUID gets a fresh candidate and confirmation token.
+For an interrupted archive rollback, repeat `ACTION=rollback OPERATION=<uuid>`.
+If preparation asks for bytes again, supply the identical archive at the recorded
+version's local release directory. If the result is already durable, replay needs
+only the intact request and result. Check status after any workstation refresh
+failure. [Rollback recovery and refusals](deployment-releases.md#reviewing-and-retrying-a-rollback).
 
 A start that exceeds its receipt or view bound refuses with `admission_retained` or
 `service_preparation_retained` and identifies the unit and bound. A receipt or pin that matches its file name but cannot be read, or that names
@@ -200,6 +205,33 @@ A `used` count near the bound means the retained entries account for most of the
 the same block and the problem `admission_use_high` when a `used` count reaches three
 quarters of its bound. An unprivileged report cannot read the private admission files
 and shows neither.
+
+Feature status and the root report also count physical version directories
+(`admission_use.releases`) and published tuple leaves (`artifact_trees`), including
+before the first selection. A leaf shared by several releases counts once.
+`observed` and `used` are the enumerated counts. `metadata_eligible` counts objects
+passing cheap metadata filters. `unknown` includes unwitnessed orphans.
+`inventory_incomplete` marks lower bounds, including a partial count of zero.
+`oversized_count` and `oversized_declared_bytes` describe objects known to exceed
+4,096 entries or 256 MiB from their declarations. `size_incomplete` marks missing
+size evidence. Both families have `reclaimable: 0`, `detached: 0` and `bound: null`.
+The separate `server_releases` value is the configured retention window. These
+counts have no numeric high-water alert. The unprivileged report omits this
+inventory. Counts use bounded namespace listings and protected metadata reads.
+
+Raw `sync` adds `is_feature`, `current` and `previous`. The workstation's
+`ACTION=sync` still compares only profile and topology. `down`, `up`, `restart`
+and `stop` can display the inventory in their preliminary status.
+
+Generation 21 retires zero published releases or artifact leaves. A retry can
+clear positively owned unpublished scratch from the same preparation. Existing
+review compaction and staging cleanup continue. Release and artifact retirement,
+detached namespaces, evidence written before the first leaf for future deletion,
+cutover markers, restrictions on continuation input locations, probe lifetime
+pins, process and mount scans for collection, and collector planning locks belong
+to later work. Secret snapshots, tool bundles, upgrade journals, copied source
+maps, the selected-release ledger, attempt history and permanent operation records
+remain with their existing owners.
 
 Apply the tools with `ACTION=tools-plan` and `ACTION=tools-apply` before the first
 deploy with a pin that carries them: a host whose tools do not carry this cleanup never removes receipts. A host

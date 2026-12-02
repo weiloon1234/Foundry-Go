@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -138,6 +139,17 @@ func Run(ctx context.Context, arguments []string, streams cli.Streams) error {
 		}
 		return json.NewEncoder(streams.Out).Encode(inventory)
 	case "migrate:status", "migrate", "db:seed":
+		// The rollback drill creates this directory before first deployment.
+		if args[0] != "migrate:status" {
+			f, err := os.CreateTemp("hostdrill/observed-commands", args[0]+".*")
+			if err == nil {
+				if err := f.Close(); err != nil {
+					return err
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
 		prefix := []string{"migrate", "up"}
 		if args[0] == "migrate:status" {
 			prefix[1] = "status"

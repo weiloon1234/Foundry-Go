@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+
+import acceptance_rollback_archive as rollback_archive
 from unittest.mock import patch
 
 DEPLOY = Path(__file__).resolve().parents[1]
@@ -34,7 +36,7 @@ def prepare_fixture(source, *, bound=False):
         # Namespace resources live only for this disposable container's lifetime.
         network.prepare_peer(host, lambda *args: None)
         network.prepare_firewall(host)
-    project, profile, topology, disks = feature_archive(source, destination / "app.tar.gz", host_id)
+    project, profile, topology, disks = feature_archive(source, destination / "app.tar.gz", host_id, copies=2)
     if not bound:
         private_json(destination / "project.json", project)
         private_json(destination / "profile.json", profile)
@@ -42,7 +44,10 @@ def prepare_fixture(source, *, bound=False):
         shared.WORK.mkdir(mode=0o700, exist_ok=True)
         private = shared.bootstrap_secrets(disks)
         private["cloudflare_dns_token"] = "acceptance-synthetic-token"
-        private.setdefault("configuration", {})["FOUNDRY_SERVICE_SECRET__RELAY_TEMPLATE_TOKEN"] = secrets.token_urlsafe(32)
+        import runtime_config
+        from topology import parse_profile
+        for key in runtime_config.service_secret_keys(topology, parse_profile(profile, topology)):
+            private.setdefault("configuration", {})[key] = secrets.token_urlsafe(32)
         for name, value in private.items():
             name = "config" if name == "configuration" else name
             (destination / (name + ".secret")).write_text(value if isinstance(value, str) else json.dumps(value))
@@ -97,9 +102,14 @@ def operator(host, env_file):
             release.mkdir(parents=True)
             (root / "app.tar.gz").rename(release / "app.tar.gz")
             cli.atomic_json(release / "manifest.json", manifest)
+            remote = DockerSSH(profile, {})
+            remote.command("rm -- " + REMOTE + "/app.tar.gz")
+            drill = rollback_archive.Scenarios(cli, remote, project, profile, release)
+            drill.preselection()
+            deploy_start = len(calls)
             with patch.dict(os.environ, ACTION="deploy", RELEASE=manifest["version"]):
                 cli.deploy(project, profile, {})
-            assert [a for a, _ in calls[4:]] == ["sync", "status", "hello", "release-plan", "activate", "status"]
+            assert [a for a, _ in calls[deploy_start:]] == ["sync", "status", "hello", "release-plan", "activate", "status"]
             for action in ("status", "logs", "report"):
                 with patch.dict(os.environ, {"ACTION": action, **({"LINES": "10"} if action == "logs" else {})}):
                     cli.deploy(project, profile, {})
@@ -110,6 +120,9 @@ def operator(host, env_file):
             assert status["state"]["status"] == "healthy"
             assert status["state"]["current"]["version"] == manifest["version"]
             assert "logs" in remote.request("logs", {"project": project, "profile": profile, "role": "relay", "lines": 10})
+            drill.reviewed_rollback()
+            drill.lost_response()
+            drill.inventory()
     print("PASS operator bootstrap inspect/prepare, reviewed deploy, status, logs and report")
 
 

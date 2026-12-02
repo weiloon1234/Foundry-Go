@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Generation 21 adds archive-backed feature rollback through `ACTION=rollback TARGET=V EXPECTED_CURRENT=C`. Previously published reviewed-only and selected releases use the same rollback, preserving credentials, placement, enablement and maintenance holds. A retry can replay a completed result after both upload copies disappear and refresh the workstation from the current host selection. See [rollback and mixed-generation behavior](docs/guides/deployment-releases.md#reviewing-and-retrying-a-rollback).
+- Feature deploy review and replacement recovery record evidence of publication. A failure confined to that write warns and leaves fallback unproved until verified backfill. Generation 20 clients see an upgrade hint for proved absence. Generation 21 clients ask to upgrade a generation 20 host before rollback. Tool upgrade and bootstrap plans identify the new bundle.
+- Feature status and root report now count physical releases and artifact leaves, including before first selection. Preliminary status on maintenance, restart and stop can show those counts. Raw sync adds the feature classification and observed current and previous releases. The [inventory fields and scope](docs/guides/host-capabilities-troubleshooting.md) distinguish incomplete and oversized observations. This slice retires zero published payloads.
+
 ## v0.63.0 — 2026-12-02
 
 - HTTP supports [typed plain WebSocket endpoints](docs/guides/websocket-plain.md) with typed HTTP admission before upgrade, renewable session deadlines, application-selected private close codes and per-listener connection ownership. Consumers that import only HTTP gain an indirect requirement on `github.com/coder/websocket` when they upgrade with `go get github.com/weiloon1234/Foundry-Go@latest`.
