@@ -25,7 +25,7 @@ MAX_RESPONSE = 256 * 1024
 MAX_COMMENT = 100
 APPLY_SECONDS = 300
 API = "https://api.cloudflare.com/client/v4"
-# Evidence and deliberately excluded codes: host-capabilities.md, managed DNS failures.
+# Evidence and deliberately excluded codes: host-capabilities-public-listeners.md, managed DNS failures.
 VALIDATION_REJECTIONS = {
     9005: "Invalid IPv4 record content.",
     9313: "DNS record comment exceeds the provider limit.",

@@ -389,7 +389,7 @@ pipeline owns their values. Pass `settings.App.HTTP.Uploads` to `LargeRouter` in
 that example. Its service receives an ordinary request-owned `UploadedFile`.
 Production applications use their existing guarded endpoint adapter for the same
 multipart declaration. Attachment and local-storage work use their own sublimits;
-see the [deployment owner wiring](deployment.md#large-upload-ingress). Reserve
+see the [deployment owner wiring](deployment-uploads.md#large-upload-ingress). Reserve
 a separate small-publication disk when large-volume exhaustion must leave small
 attachment writes available.
 
@@ -466,7 +466,7 @@ not measured capacity guarantees.
 `Timeout` is a total route deadline from kernel admission. It includes capture,
 publication, and response work, and extends native connection deadlines for a
 longer route. Nginx idle timers measure gaps in progress, not total duration.
-Use the [upload deployment profile](deployment.md#large-upload-ingress) to keep
+Use the [upload deployment profile](deployment-uploads.md#large-upload-ingress) to keep
 those settings and the writable sandbox paths consistent.
 
 The acceptance scenarios
