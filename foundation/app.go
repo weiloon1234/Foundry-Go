@@ -10,6 +10,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
+	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 	"github.com/weiloon1234/Foundry-Go/internal/lifecycle"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/maintenance"
@@ -503,14 +504,16 @@ func (a *App) stop(delay time.Duration) {
 		} else {
 			err = closeResource(ctx, resource)
 		}
-		timedOut := err == nil && ctx.Err() != nil
-		if timedOut {
-			err = safeerror.WrapFault(fault.Timeout, "cleanup exceeded its deadline: "+resource.name, ctx.Err())
+		expired := ctx.Err() != nil
+		hookFailed := err != nil
+		if expired && !(hookFailed && carriesTimeout(err)) {
+			timeout := safeerror.WrapFault(fault.Timeout, "cleanup exceeded its deadline: "+resource.name, ctx.Err())
+			err = safeerror.Join("operation failed", err, timeout)
 		}
 		cancel()
 		if err != nil {
 			message := "application cleanup failed"
-			if timedOut {
+			if expired && !hookFailed {
 				message = "application cleanup timed out"
 			}
 			a.settings.logger.LogAttrs(context.Background(), slog.LevelError, message, slog.String("resource", resource.name), slog.Any("diagnostic", errordiag.Describe(err)))
@@ -541,6 +544,21 @@ func (a *App) stop(delay time.Duration) {
 	a.state = Stopped
 	close(a.done)
 	a.mu.Unlock()
+}
+
+// carriesTimeout reports whether a cleanup's own error already is a framework
+// timeout. Inspection is bounded and never runs application Is methods; an
+// incomplete walk without a match answers false so the budget's timeout is added.
+func carriesTimeout(err error) bool {
+	found := false
+	errorgraph.Walk(err, func(current error) bool {
+		if failure, ok := current.(*fault.Error); ok && failure.Code() == fault.Timeout {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 // Isolate cleanup Goexit as well as panic. The coordinator still waits for the

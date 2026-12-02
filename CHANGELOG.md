@@ -10,6 +10,8 @@
   `minimum_generation` fields of its JSON result. The `hello` response no longer carries
   `supported_protocols`, `archive_schema`, `inspection_schema` or `capabilities`. The container
   acceptance upgrade phase starts from the oldest published release at the floor (v0.56.0).
+- Fix: a completed shutdown that exceeded its budget reports `fault.Timeout` also when a cleanup hook
+  returned its own error (for example a database close that observed the expired deadline).
 
 ## v0.61.0 — 2026-12-02
 

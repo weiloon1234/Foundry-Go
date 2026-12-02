@@ -51,7 +51,9 @@ Build rejects a budget where `StopDelay` plus an enabled listener's grace (plus 
 WebSocket drain for a dedicated realtime listener) is not shorter than
 `ShutdownTimeout`. `StartupTimeout` optionally bounds provider boot. Lifecycle
 events (starting, ready, shutdown started, cleanup failures, stopped) are logged
-through the default logger with redacted diagnostics.
+through the default logger with redacted diagnostics. A shutdown that exceeded its
+budget reports `fault.Timeout` when it completes, also when a cleanup returned its own
+error.
 
 Its [Build function](../../tests/fixtures/consumer/bootstrap/settings.go) calls
 `application.New(settings.App).HTTP(...)`. The HTTP callback constructs domain

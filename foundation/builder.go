@@ -60,7 +60,9 @@ func WithLogger(logger *slog.Logger) Option {
 // WithShutdownTimeout sets the whole shutdown budget. It starts when shutdown
 // begins and covers the stop delay, kernel drain and all cleanups, which share
 // its remaining deadline. Run waits for this budget; manual Shutdown calls also
-// respect the deadline on the caller's context. Configure kernel drain periods
+// respect the deadline on the caller's context. A shutdown that exceeded the budget
+// reports fault.Timeout when it completes, also when a cleanup returned its own
+// error. Configure kernel drain periods
 // (for example the HTTP shutdown grace) below it.
 func WithShutdownTimeout(timeout time.Duration) Option {
 	return func(s *settings) error {
