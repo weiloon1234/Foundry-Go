@@ -183,8 +183,9 @@ func (d *plainDeclaration) upgrade(w stdhttp.ResponseWriter, r *stdhttp.Request,
 	wire, err := ws.Accept(handshake, r, nil)
 	joinWatchdog()
 	if err != nil {
-		// Middleware can still be buffering the HTTP response when Accept returns.
-		abort = final.committed101 || h.hijackAttempted
+		// HTTP keeps ordinary refusals. Once we write 101 toward middleware,
+		// even a buffered switch makes the handoff uncertain and requires an abort.
+		abort = h.accepted || final.committed101 || h.hijackAttempted
 		reason := plainsocket.Transport
 		if h.decided {
 			reason = plainsocket.Handoff

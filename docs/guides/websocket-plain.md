@@ -109,6 +109,8 @@ The manifest lists the endpoint as a raw GET with its access and middleware. Typ
 
 Apply trusted-proxy middleware before the host allowlist and IP rate limit. Configure the forwarded address and public scheme/authority sources for the actual proxy. The per-IP connection ceiling applies to the resolved client address. Size it for workers behind one shared address. Reserve headroom for reconnect proofs while older sessions drain, and include ordinary HTTP requests and co-mounted hub connections in the listener’s TCP and request limits.
 
+For a successful upgrade, response middleware must forward the 101 status line immediately and support hijacking. If middleware buffers the 101, the binder closes the connection before the middleware can publish that response or substitute another status. Ordinary refusals before the binder writes 101 remain with HTTP. A writer panic during a reserved handshake also closes the connection, even before 101. In that case the peer receives EOF even if outer recovery middleware writes a 500.
+
 Build the worker registry once per application and supply it at assembly. Run the HTTP kernel. Each process owns its own registry, including approval revisions and pending work. A deployment relying on a single registry must avoid overlapping process owners.
 
 <!-- compiled-source: tests/fixtures/consumer/devicesocket/assembly.go#plain-assembly -->

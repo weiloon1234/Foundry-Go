@@ -533,3 +533,72 @@ func TestPlainHijackAbnormalExitReleasesPhysicalPermit(t *testing.T) {
 		})
 	}
 }
+
+type bufferedUpgradeWriter struct {
+	stdhttp.ResponseWriter
+	pending int
+	replace bool
+}
+
+func (w *bufferedUpgradeWriter) WriteHeader(code int) {
+	if w.pending == 0 {
+		w.pending = code
+	}
+}
+
+func (w *bufferedUpgradeWriter) publish() {
+	if w.pending == 0 {
+		return
+	}
+	code := w.pending
+	w.pending = 0
+	if w.replace {
+		code = stdhttp.StatusAccepted
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *bufferedUpgradeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	w.publish()
+	return stdhttp.NewResponseController(w.ResponseWriter).Hijack()
+}
+
+func TestPlainBufferedUpgradeAbortsHandoff(t *testing.T) {
+	for _, status := range []int{stdhttp.StatusSwitchingProtocols, stdhttp.StatusAccepted} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				mw := DefineMiddleware("workers.buffer", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+					return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+						buffer := &bufferedUpgradeWriter{ResponseWriter: w, replace: status == stdhttp.StatusAccepted}
+						next.ServeHTTP(buffer, r)
+						if buffer.pending != 101 || buffer.Header().Get("Sec-WebSocket-Accept") == "" {
+							t.Error("expected a buffered switching response with handshake headers")
+						}
+						buffer.publish()
+					}), nil
+				})
+				var calls atomic.Int32
+				router, err := NewRouter(socketRoute(plain.DefaultLimits(), func(context.Context, plainTestSocket) error { calls.Add(1); return nil }, Use(mw)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg := DefaultServerConfig()
+				cfg.MaxConnections = 1
+				pipe, _ := runConfiguredPipeServer(t, t.Context(), router, cfg, slog.New(slog.DiscardHandler))
+				p := openWire(t, pipe)
+				if _, err := io.WriteString(p.Conn, "GET /workers/connect HTTP/1.1\r\nHost: worker.test\r\n"+upgradeHeaders+"\r\n"); err != nil {
+					t.Fatal(err)
+				}
+				if first, err := p.Reader.ReadByte(); !errors.Is(err, io.EOF) {
+					t.Fatalf("expected EOF before any response bytes, got byte %q, error %v", first, err)
+				}
+				if res := openWire(t, pipe).request(t, "GET", "/missing", ""); res.StatusCode != 404 {
+					t.Fatal("new connection failed after buffered handoff", res.Status)
+				}
+				if calls.Load() != 0 {
+					t.Fatal("buffered handoff started the socket handler")
+				}
+			})
+		})
+	}
+}
