@@ -593,6 +593,32 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(result["outcome"], "succeeded")
         self.assertTrue((upgrades._installed(self.host, self.host.read_registry()["tools"]) / "lib/boot_admission.py").is_file())
 
+    def test_v0642_install_upgrades_to_complete_payload_inventory_candidate(self):
+        modules = [self.source / name for name in ("lib/payload_inventory.py", "lib/release_publication.py")]
+        for module in modules:
+            with self.subTest(module=module.name):
+                data = module.read_bytes()
+                module.unlink()
+                with self.assertRaises(DeployError) as incomplete:
+                    self.install()
+                self.assertEqual(incomplete.exception.code, "tools_incomplete")
+                self.assertFalse(self.host.paths.tools.exists())
+                module.write_bytes(data)
+        contents = [module.read_bytes() for module in modules]
+        for module in modules:
+            module.unlink()
+        with patch.object(upgrades, "REQUIRED_FILES", upgrades.INSTALLED_REQUIRED_FILES | {"lib/boot_admission.py"}):
+            old = upgrades.tool_bundle(self.source)[2]
+            self.host.registry["tools"] = upgrades._active_record(self.source, old, None)
+            self.install()
+        for module, data in zip(modules, contents):
+            module.write_bytes(data)
+        plan = upgrades.plan_upgrade(self.host, self.source)
+        self.assertEqual(plan["upgrade"]["from_digest"], old)
+        result = upgrades.apply_upgrade(self.host, self.source, plan["plan_token"], str(uuid.uuid4()))
+        self.assertEqual(result["outcome"], "succeeded")
+        self.assertEqual(self.host.read_registry()["tools"]["generation"], 20)
+
     def test_supported_bundle_requires_upload_files(self):
         (self.source / "protocol.json").write_text(json.dumps(self.metadata))
         for name in ("lib/uploads.py", "server/templates/nginx-upload.conf"):

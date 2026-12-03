@@ -37,7 +37,7 @@ REHEARSAL_FILES = frozenset({
     'local/rehearsal_probe.py',
 })
 
-# Installed generation-20 bundles can predate boot diagnostics. Their registered digest
+# Installed generation-20 bundles can predate boot diagnostics and payload inventory. Their registered digest
 # and manifest still authenticate every file they shipped.
 INSTALLED_REQUIRED_FILES = frozenset({
     'lib/admission.py',
@@ -106,7 +106,9 @@ INSTALLED_REQUIRED_FILES = frozenset({
     'server/templates/nginx-upload.conf',
     'server/templates/redis-server@foundry.service',
 }) | REHEARSAL_FILES
-REQUIRED_FILES = INSTALLED_REQUIRED_FILES | {"lib/boot_admission.py"}
+REQUIRED_FILES = INSTALLED_REQUIRED_FILES | {
+    "lib/boot_admission.py", "lib/payload_inventory.py", "lib/release_publication.py",
+}
 
 
 def _hash(value: object) -> str:

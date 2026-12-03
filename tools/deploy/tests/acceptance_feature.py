@@ -1290,6 +1290,33 @@ def boot_report_instance(document, instance):
                 if item["instance_id"] == instance)
 
 
+def assert_payload_inventory(project, profile, count):
+    payload = json.dumps(request(project, profile))
+    report = json.loads(run([LAUNCHER, "report"], input=payload).stdout)
+    item, = report["projects"][0]["instances"]
+    assert item["instance_id"] == profile["instance_id"]
+    assert item["admission_use"]["server_releases"] == profile["retention"]["server_releases"]
+    for family in ("releases", "artifact_trees"):
+        block = item["admission_use"][family]
+        assert block["used"] == block["observed"] == count and not block["inventory_incomplete"]
+        assert block["reclaimable"] == block["detached"] == 0 and block["bound"] is None
+    public = json.loads(run(["runuser", "-u", "nobody", "--", HOST_PATHS["report"]], check=False).stdout)
+    item, = public["projects"][0]["instances"]
+    assert item["instance_id"] == profile["instance_id"] and "admission_use" not in item
+
+
+def assert_publication(host, entry, version):
+    import release
+    import release_publication
+    from contracts import canonical_digest
+    proof = release_publication.path(host, entry, version)
+    info = proof.stat()
+    assert info.st_uid == 0 and info.st_mode & 0o7777 == 0o600 and info.st_nlink == 1
+    manifest = read_json(release.release_path(host, entry, version) / "manifest.json")
+    assert read_json(proof) == release_publication.document(entry, version, canonical_digest(manifest))
+    return manifest
+
+
 def assert_refusal_reports(host, project, profile, root_report):
     import admission
     instance = profile["instance_id"]
@@ -1364,12 +1391,16 @@ def main():
         assert firewall.observe(host, profile["instance_id"], claims, integrated=False).closed
         peer_reachable(host, opened=False)
         shared.prepare(host, (project, profile), private)
+        assert_payload_inventory(project, profile, 0)
         public_observation(host, topology, profile)
         activation = request(project, profile, archive=str(archive), archive_sha256=digest(archive), operation_id=str(uuid.uuid4()))
         review = action("release-plan", activation)
         assert review["ok"]
+        _, entry = host.require_identity(project, profile)
+        assert_publication(host, entry, review["release"])
         result = action("activate", {**activation, "plan_token": review["plan_token"]})
         assert result["ok"]
+        assert_payload_inventory(project, profile, 1)
         from feature_lifecycle import load
         _, entry = host.require_identity(project, profile)
         _, _, inventory, _ = load(host, entry)

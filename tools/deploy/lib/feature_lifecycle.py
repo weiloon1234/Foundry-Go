@@ -26,6 +26,7 @@ from contracts import (AdmissionDisposition, AdmissionRecord, Deployment,
                        ResolvedExecutableBinding, RoleBindings, RuntimeResolution, UnitIdentity, UnitSpec,
                        ValidationPermit, atomic_json, atomic_write, canonical_digest, check_path, contract_uuid,
                        digest, is_feature, marker, read_json, record_document, require)
+from host import OperationTimeout
 from topology import (ApplicationExecutable, ArtifactExecutable, BuiltinRole, BundleDirectoryBinding,
                       CopiesBinding, EndpointBinding, ExecutableBinding, ExecutableRole, PackageExecutable, PublicListenerReference, parse_profile, parse_topology, expand_placement)
 
@@ -976,7 +977,8 @@ def prepare_release(host, entry, request, manifest, declaration, topology, profi
                                     observed_service_abi=abi, uid=os.geteuid())
         roots[prepared_artifact.payload.artifact] = (absolute(host, tree), prepared_artifact.payload.sha256)
     release_path = release.release_path(host, entry, manifest["version"])
-    if release_path.exists():
+    reused = release_path.exists()
+    if reused:
         release.verified_release(host, entry, manifest, reviewed=True)
     else:
         os.rename(staging, release_path)
@@ -985,6 +987,13 @@ def prepare_release(host, entry, request, manifest, declaration, topology, profi
             os.fsync(fd)
         finally:
             os.close(fd)
+    try:
+        import release_publication
+        release_publication.record(host, entry, manifest, release_path, reused=reused, staging=staging)
+    except OperationTimeout:
+        raise
+    except Exception:
+        pass  # Optional evidence cannot change the outcome of publication.
     return release_path, roots
 
 

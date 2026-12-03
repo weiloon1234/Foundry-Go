@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import asdict, dataclass
 import datetime as dt
 import ipaddress
 import os
@@ -15,7 +16,7 @@ import urllib.error
 import urllib.request
 import maintenance
 
-from contracts import BACKUP_FRESH_SECONDS, BACKUP_POLICY, DeployError, INSTANCE_STATUSES, PREFIX, SCHEMA, SLUG_PATTERN, check_path, instance_paths, now, parse_json, valid_uuid
+from contracts import BACKUP_FRESH_SECONDS, BACKUP_POLICY, DeployError, INSTANCE_STATUSES, PREFIX, SCHEMA, SLUG_PATTERN, check_path, instance_paths, is_feature, now, parse_json, valid_uuid
 from topology import instance_units, selected_units
 from contracts import unit_selection_identities
 from release import MIGRATION_REPORT_TIMEOUT, enabled_roles, readiness_body, service as role_service
@@ -500,7 +501,7 @@ def backup_freshness(entry, problems, instance_id):
             "restore_drill_outcome": drill_outcome}
 
 
-def instance_report(host, entry, deadline, problems, *, host_claims=(), host_confinement=None):
+def instance_report(host, entry, deadline, problems, *, payload_rows, host_claims=(), host_confinement=None):
     name = entry.get("name")
     instance_id = identifier(entry.get("profile", {}).get("instance_id"))
     if not isinstance(name, str) or len(name) > 31 or not SLUG_PATTERN.fullmatch(name) or not instance_id:
@@ -713,6 +714,8 @@ def instance_report(host, entry, deadline, problems, *, host_claims=(), host_con
             (not item.get("enabled") or not (item.get("readiness") or {}).get("ready")) for item in topology.values()):
         result["status"] = "degraded"
         problem(problems, "instance_degraded", instance_id)
+    if os.geteuid() == 0 and is_feature(entry) and result.get("admission_use", {}) is not None:
+        payload_rows.append((entry, state, result))
     return result
 
 
@@ -948,6 +951,54 @@ def publish_boot_admission(host, entry, row, problems, deadline=None):
         problem(problems, code, entry["profile"]["instance_id"])
 
 
+@dataclass
+class PayloadStock:
+    observed: int = 0
+    metadata_eligible: int = 0
+    unknown: int = 0
+    oversized_count: int = 0
+    oversized_declared_bytes: int = 0
+    size_incomplete: bool = False
+    inventory_incomplete: bool = False
+
+    def block(self):
+        return dict(asdict(self), used=self.observed, reclaimable=0, detached=0, bound=None)
+
+
+def enrich_payload_rows(host, rows, deadline):
+    try:
+        pending = []
+        incomplete = {"observed": 0, "used": 0, "metadata_eligible": 0, "unknown": 0,
+                      "oversized_count": 0, "oversized_declared_bytes": 0, "reclaimable": 0,
+                      "detached": 0, "bound": None, "inventory_incomplete": True, "size_incomplete": True}
+        for entry, state, row in rows:
+            try:
+                retention = entry["profile"].get("retention", {})
+                row["admission_use"] = {**row.get("admission_use", {}),
+                                        "server_releases": retention.get("server_releases") if isinstance(retention, dict) else None,
+                                        "releases": incomplete.copy(), "artifact_trees": incomplete.copy()}
+            except Exception:
+                continue  # A single assignment leaves the baseline intact if building the default fails.
+            pending.append((entry, state, row))
+
+        seconds = deadline - time.monotonic()
+        if not pending or seconds <= 0:
+            return
+        with wall_clock_budget(seconds):
+            from payload_inventory import observe
+            for entry, state, row in pending:
+                if time.monotonic() >= deadline:
+                    return
+                releases, trees = PayloadStock(), PayloadStock()
+                observe(host, entry, state, releases, trees, deadline=deadline)
+                measured = {**row["admission_use"], "releases": releases.block(), "artifact_trees": trees.block()}
+                if time.monotonic() >= deadline:
+                    return
+                row["admission_use"] = measured
+    except Exception:
+        pass  # A failed observation or formatter leaves this and later rows at their defaults.
+
+
 def collect_report(host):
     """Collect on the main Unix thread, retaining partial results at the deadline."""
     deadline = time.monotonic() + REPORT_BUDGET
@@ -957,9 +1008,10 @@ def collect_report(host):
                        "registry_updated_at": None, "failed_units": None, "network": None, "ssh": None,
                        "resources": dict.fromkeys(("cpu_count", "load_average", "memory_total_bytes", "memory_available_bytes", "disk_total_bytes", "disk_available_bytes", "uptime_seconds"))},
               "shared_services": dict.fromkeys(("postgresql", "redis", "nginx")), "projects": [], "problems": problems}
+    payload_rows = []
     try:
         with wall_clock_budget(REPORT_BUDGET):
-            collect_inventory(host, result, deadline)
+            collect_inventory(host, result, deadline, payload_rows)
     except ReportBudgetExceeded:
         problem(problems, "report_budget_exhausted")
     if time.monotonic() >= deadline:
@@ -969,10 +1021,11 @@ def collect_report(host):
     for project in result["projects"]:
         project["instances"].sort(key=lambda i: (i["environment"] or "", i["instance_id"]))
     result["complete"] = not problems
+    enrich_payload_rows(host, payload_rows, deadline)
     return result
 
 
-def collect_inventory(host, result, deadline):
+def collect_inventory(host, result, deadline, payload_rows):
     problems = result["problems"]
     result["host"]["hostname"] = string(checked(problems, "hostname_unavailable", None, socket.gethostname))
     resources(host, problems, result["host"]["resources"])
@@ -1008,7 +1061,8 @@ def collect_inventory(host, result, deadline):
         if not isinstance(entry, dict) or not identifier(entry.get("project_id")) or entry.get("host_id") != registry["host_id"]:
             problem(problems, "instance_identity_invalid")
             continue
-        item = instance_report(host, entry, deadline, problems, host_claims=claims, host_confinement=confinement)
+        item = instance_report(host, entry, deadline, problems, payload_rows=payload_rows,
+                               host_claims=claims, host_confinement=confinement)
         if item is None:
             continue
         project = projects.get(entry["project_id"])
