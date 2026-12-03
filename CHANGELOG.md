@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.64.3 — 2026-12-03
 
 - Root `ACTION=report` counts feature release directories and shared artifact leaves, including before the first selection, using the time left after ordinary report collection. Feature deploy review and replacement recovery silently record verified publication when possible. Releases without matching evidence count as unknown until a verified review writes or repairs their publication record. On hosts with feature instances, run `ACTION=tools-plan` and then `ACTION=tools-apply`.
 
