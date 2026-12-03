@@ -1,20 +1,24 @@
 """Publication evidence under the host and instance locks.
 
 A visible record follows a synced release name. The base publisher syncs the
-release parent on fresh publication. On reuse, repair requires exact verification
+release parent after renaming the verified staged manifest into place. On reuse,
+new evidence requires the live manifest digest, exact inventory verification
 and a release-parent sync. A matching protected record needs no repair. Before
 each installation we sync the parent of published/. The rename makes the
 single-link record visible, even if the final directory sync fails.
 """
 from itertools import chain
+import json
 import os
 from pathlib import Path
 import stat
+from tempfile import mkstemp
 
 import admission
 import artifacts
 import release
-from contracts import DeployError, atomic_json, canonical_digest, read_json, require
+from contracts import DeployError, canonical_digest, read_json, require
+from host import OperationTimeout
 
 
 def path(host, entry, version):
@@ -34,15 +38,12 @@ def matches(value, expected):
 
 
 def _existing(host, record, expected):
-    """Return None for a missing name, or whether the existing record is usable."""
     try:
         admission.protected_path(host, record, "file")
         info = record.lstat()
         return (stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1
                 and matches(read_json(record), expected))
-    except FileNotFoundError:
-        return None
-    except (DeployError, PermissionError):
+    except (FileNotFoundError, DeployError, PermissionError):
         return False
 
 
@@ -82,26 +83,41 @@ def _verify_reused(host, root, staging, manifest):
     require(seen == files | directories, "release_conflict", "Release inventory is incomplete.")
 
 
+def _write_record(record_path, value):
+    data = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    fd, temporary = mkstemp(prefix=".publication-", dir=record_path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, record_path)
+        temporary = None
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OperationTimeout:
+                raise
+            except OSError:
+                pass
+    admission._fsync_directory(record_path.parent)
+
+
 def record(host, entry, manifest, *, reused_at=None, staging=None):
     """Both locks are held. A fresh rename has already been synced by the publisher."""
     record_path = path(host, entry, manifest["version"])
     expected = document(entry, manifest["version"], canonical_digest(manifest))
-    existing = _existing(host, record_path, expected)
-    if existing:
+    if _existing(host, record_path, expected):
         return
     if reused_at is not None:
+        live_digest = admission.read_owned(host, reused_at / "manifest.json", canonical_digest)
+        require(live_digest == expected["manifest_sha256"], "release_conflict",
+                "Live manifest digest differs from the reviewed manifest.")
         _verify_reused(host, reused_at, staging, manifest)
         admission._fsync_directory(reused_at.parent)
 
     admission.protected_directory(host, record_path.parent, 0o700)
     admission._fsync_directory(record_path.parent.parent)
-    if existing is None:
-        atomic_json(record_path, expected, mode=0o600)
-        return
-
-    # atomic_json skips equal bytes and mode even for a multiply linked inode.
-    # Both locks serialize this private staging name, including retries after a cut.
-    repair = record_path.with_name(".publication-repair")
-    atomic_json(repair, expected, mode=0o600)
-    os.replace(repair, record_path)
-    admission._fsync_directory(record_path.parent)
+    _write_record(record_path, expected)

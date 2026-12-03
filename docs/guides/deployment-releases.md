@@ -132,16 +132,21 @@ selection. An absent record leaves publication status unknown. A future reader
 must verify publication before treating an older preparation as proof.
 
 A matching root-owned, single-link `0600` record ends the evidence check immediately.
-The publisher syncs a newly renamed release's parent before writing evidence. On
-reuse, it checks the live release's exact inventory, ownership and Unix modes,
-then syncs the release parent before issuing missing evidence or repairing a
-conflicting or damaged record. Before each write it verifies the protected
-`published/` directory and syncs `release-declarations/`, including on retry.
-The rename makes the correct single-link record visible. A later sync failure
-leaves its durability uncertain. If a crash loses the record, the release counts
-as unknown until the next successful verified review. A release that fails
-verification stays unknown. Verification and evidence I/O failures leave
-ordinary review or recovery free to continue silently.
+A fresh publication renames the verified staged release into place and syncs its
+parent. Before issuing or repairing evidence on reuse, the publisher compares
+the live manifest's canonical SHA-256 with the reviewed digest, checks the exact
+inventory, ownership and Unix modes, then syncs the release parent.
+Before each write it verifies the protected `published/` directory and syncs
+`release-declarations/`, including on retry. It writes and syncs a fresh temporary
+file. A crash before the rename can leave one hidden temporary file. The rename
+makes the single-link record visible. A later sync failure leaves its durability
+uncertain. If a crash loses the record, the release counts as unknown until the
+next successful verified review. Evidence-check or write failures leave ordinary
+review or recovery free to continue silently.
+
+The counters describe recorded publication. A release with a matching record
+still counts as known if a payload file is later damaged. Ordinary review checks
+the live files and refuses that release with `release_conflict`.
 
 Configuration edits accept 1 through 16 string-valued settings in one revision.
 The current application's `config:inspect` and `config:check` commands own key

@@ -1,12 +1,13 @@
 """Publication authority for reviewed releases, including replacement hosts."""
 import builtins
 import errno
+import hashlib
 import io
 import os
 from pathlib import Path
 import stat
 import uuid
-from contextlib import nullcontext, redirect_stderr
+from contextlib import ExitStack, nullcontext, redirect_stderr
 from unittest.mock import patch
 
 import test_feature_wiring as wiring
@@ -29,6 +30,11 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
     def review(self, operation=None):
         return self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
                             operation_id=operation or str(uuid.uuid4()))
+
+    def release_counts(self):
+        with patch.object(os, "geteuid", return_value=0):
+            row, = report.collect_report(self.host)["projects"][0]["instances"]
+        return row["admission_use"]["releases"]
 
     def test_failed_index_is_not_publication(self):
         entry = self.bootstrap()
@@ -89,7 +95,7 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
                 if not has_proof:
                     proof.unlink()
                 with patch.object(admission, "_fsync_directory", side_effect=inject), \
-                        patch.object(publication, "atomic_json", wraps=c.atomic_json) as write, redirect_stderr(io.StringIO()) as stderr:
+                        patch.object(publication, "_write_record", wraps=publication._write_record) as write, redirect_stderr(io.StringIO()) as stderr:
                     plan = self.review()
                 write.assert_not_called()
                 self.assertEqual(stderr.getvalue(), "")
@@ -115,7 +121,7 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         self.assertTrue(target.is_dir())
         self.assertFalse(proof.exists())
         inode = target.stat().st_ino
-        with patch.object(publication, "atomic_json", side_effect=OSError()), redirect_stderr(io.StringIO()) as stderr:
+        with patch.object(publication, "_write_record", side_effect=OSError()), redirect_stderr(io.StringIO()) as stderr:
             reviewed = self.review()
             self.assertTrue(reviewed["ok"])
         self.assertEqual(stderr.getvalue(), "")
@@ -139,7 +145,7 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         target = release.release_path(self.host, entry, self.version)
         manifest = c.read_json(target / "manifest.json")
         with patch.object(publication, "_verify_reused") as verify, patch.object(os, "fsync") as sync, \
-                patch.object(publication, "atomic_json") as write, patch.object(os, "replace") as rename:
+                patch.object(publication, "_write_record") as write, patch.object(os, "replace") as rename:
             publication.record(self.host, entry, manifest, reused_at=target)
         for call in (verify, sync, write, rename):
             call.assert_not_called()
@@ -156,15 +162,16 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
                 if len(events) == 1:
                     raise OSError("injected declarations sync failure")
             sync(fd)
-        def write(path, value, **kwargs):
+        write_record = publication._write_record
+        def write(path, value):
             events.append("write proof")
-            return c.atomic_json(path, value, **kwargs)
+            return write_record(path, value)
         def publish(source, destination):
             if destination == proof:
                 events.append("rename proof")
             replace(source, destination)
         with patch.object(os, "fsync", side_effect=sync_declarations), patch.object(os, "replace", side_effect=publish), \
-                patch.object(publication, "atomic_json", side_effect=write):
+                patch.object(publication, "_write_record", side_effect=write):
             self.assertTrue(self.review()["ok"])
             self.assertEqual(events, ["sync declarations"])
             self.assertTrue(proof.parent.is_dir())
@@ -231,11 +238,107 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
                 self.assertNotEqual(info.st_ino, before)
                 self.assertEqual((stat.S_IMODE(info.st_mode), info.st_nlink, info.st_uid), (0o600, 1, os.geteuid()))
                 self.assertEqual(c.read_json(proof), expected)
-                with patch.object(os, "geteuid", return_value=0):
-                    row, = report.collect_report(self.host)["projects"][0]["instances"]
-                releases = row["admission_use"]["releases"]
+                releases = self.release_counts()
                 self.assertEqual((releases["observed"], releases["unknown"], releases["inventory_incomplete"]),
                                  (1, 0, False))
+
+    def test_reuse_requires_live_canonical_manifest_digest_before_creating_or_repairing_proof(self):
+        entry = self.bootstrap()
+        self.review()
+        proof = publication.path(self.host, entry, self.version)
+        live = release.release_path(self.host, entry, self.version) / "manifest.json"
+        original = c.read_json(live)
+        for field in ("schema", "deployment.schema"):
+            changed = {**original, "schema": 2.0} if field == "schema" else {
+                **original, "deployment": {**original["deployment"], "schema": 2.0}}
+            self.assertEqual(changed, original)
+            self.assertNotEqual(c.canonical_digest(changed), c.canonical_digest(original))
+            c.atomic_json(live, changed)
+            for damaged in (False, True):
+                with self.subTest(field=field, damaged=damaged):
+                    if damaged:
+                        proof.write_bytes(b"{")
+                        proof.chmod(0o600)
+                        before = proof.stat()
+                    else:
+                        proof.unlink(missing_ok=True)
+                    with redirect_stderr(io.StringIO()) as stderr:
+                        plan = self.review()
+                    self.assertEqual((plan["ok"], plan["action"], plan["release"]), (True, "activate", self.version))
+                    self.assertTrue(plan["plan_token"])
+                    self.assertEqual(stderr.getvalue(), "")
+                    if damaged:
+                        self.assertEqual((proof.stat().st_ino, proof.stat().st_mtime_ns, proof.read_bytes()),
+                                         (before.st_ino, before.st_mtime_ns, b"{"))
+                    else:
+                        self.assertFalse(proof.exists())
+                    releases = self.release_counts()
+                    self.assertEqual((releases["observed"], releases["unknown"]), (1, 1))
+
+    def test_hardlinked_stale_names_survive_single_link_record_repair(self):
+        entry = self.bootstrap()
+        self.review()
+        proof = publication.path(self.host, entry, self.version)
+        expected = c.read_json(proof)
+        for name in (".publication-repair", ".publication-oldtemp"):
+            with self.subTest(name=name):
+                stale = proof.with_name(name)
+                os.link(proof, stale)
+                old = stale.stat()
+                self.assertEqual(old.st_nlink, 2)
+                self.assertTrue(self.review()["ok"])
+                info = proof.stat()
+                self.assertNotEqual(info.st_ino, old.st_ino)
+                self.assertEqual((info.st_nlink, stat.S_IMODE(info.st_mode)), (1, 0o600))
+                self.assertEqual((stale.stat().st_ino, stale.stat().st_nlink), (old.st_ino, 1))
+                self.assertEqual(c.read_json(proof), expected)
+                self.assertEqual(hashlib.sha256(proof.read_bytes()).hexdigest(), c.canonical_digest(expected))
+                self.assertEqual(self.release_counts()["unknown"], 0)
+
+    def test_large_wrong_mode_staging_file_is_never_opened_for_issue_or_repair(self):
+        entry = self.bootstrap()
+        self.review()
+        proof = publication.path(self.host, entry, self.version)
+        stale = proof.with_name(".publication-repair")
+        with stale.open("xb") as stream:
+            stream.truncate(64 * 1024 * 1024)
+        stale.chmod(0o666)
+        before = stale.stat()
+        opened = []
+        def guard(opener):
+            def open_file(file, *args, **kwargs):
+                if not isinstance(file, int) and Path(file) == stale:
+                    opened.append(file)
+                    raise AssertionError("opened stale staging file")
+                return opener(file, *args, **kwargs)
+            return open_file
+        for missing in (True, False):
+            with self.subTest(missing=missing):
+                if missing:
+                    proof.unlink()
+                else:
+                    proof.write_bytes(b"{")
+                with ExitStack() as stack:
+                    for owner in (builtins, io, os):
+                        stack.enter_context(patch.object(owner, "open", guard(owner.open)))
+                    self.assertTrue(self.review()["ok"])
+                self.assertEqual(opened, [])
+                self.assertEqual(proof.stat().st_nlink, 1)
+                self.assertEqual(self.release_counts()["unknown"], 0)
+                info = stale.stat()
+                self.assertEqual((info.st_ino, info.st_size, info.st_mode, info.st_mtime_ns),
+                                 (before.st_ino, before.st_size, before.st_mode, before.st_mtime_ns))
+
+    def test_damaged_payload_with_matching_publication_counts_as_known_and_review_refuses(self):
+        entry = self.bootstrap()
+        self.review()
+        artisan = release.release_path(self.host, entry, self.version) / "artisan"
+        artisan.write_bytes(b"damaged after publication")
+        with self.assertRaises(c.DeployError) as refused:
+            self.review()
+        self.assertEqual(refused.exception.code, "release_conflict")
+        releases = self.release_counts()
+        self.assertEqual((releases["observed"], releases["unknown"]), (1, 0))
 
     def test_interrupted_repair_leaves_old_record_until_successful_retry(self):
         entry = self.bootstrap()
@@ -253,7 +356,7 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
             for _ in range(2):
                 self.assertTrue(self.review()["ok"])
                 self.assertEqual((proof.read_bytes(), proof.stat().st_ino), (b"{", damaged_inode))
-                self.assertEqual(len(list(proof.parent.iterdir())), 2)
+                self.assertEqual(list(proof.parent.iterdir()), [proof])
         self.assertTrue(self.review()["ok"])
         self.assertEqual(c.read_json(proof), expected)
         self.assertEqual(proof.stat().st_nlink, 1)
@@ -298,13 +401,13 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         self.assertEqual(stderr.getvalue(), "")
         self.assertFalse(proof.exists())
         timeout = OperationTimeout("operation budget exhausted")
-        with patch.object(publication, "atomic_json", side_effect=timeout), self.assertRaises(OperationTimeout) as raised:
+        with patch.object(publication, "_write_record", side_effect=timeout), self.assertRaises(OperationTimeout) as raised:
             self.review()
         self.assertIs(raised.exception, timeout)
         self.assertFalse(proof.exists())
 
     def test_evidence_write_failure_preserves_deploy_and_recovery(self):
-        with patch.object(publication, "atomic_json", side_effect=ValueError("private canary")), redirect_stderr(io.StringIO()) as stderr:
+        with patch.object(publication, "_write_record", side_effect=ValueError("private canary")), redirect_stderr(io.StringIO()) as stderr:
             registry, entry = recovery.FeatureRecoveryTests.target(self)
             with self.host.lock("host"):
                 recovery.FeatureRecoveryTests.prepare(self, registry, entry)
