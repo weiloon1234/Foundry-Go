@@ -1,9 +1,9 @@
 """Publication evidence under the host and instance locks.
 
 A visible record follows a synced release name. The base publisher syncs the
-release parent after renaming the verified staged manifest into place. On reuse,
-new evidence requires the live manifest digest, exact inventory verification
-and a release-parent sync. A matching protected record needs no repair. Before
+release parent on fresh publication. Every issue or repair requires the on-disk
+manifest digest to match the reviewed digest. Reuse also requires exact inventory
+verification and a release-parent sync. A matching protected record needs no repair. Before
 each installation we sync the parent of published/. The rename makes the
 single-link record visible, even if the final directory sync fails.
 """
@@ -105,18 +105,18 @@ def _write_record(record_path, value):
     admission._fsync_directory(record_path.parent)
 
 
-def record(host, entry, manifest, *, reused_at=None, staging=None):
+def record(host, entry, manifest, release_path, *, reused, staging):
     """Both locks are held. A fresh rename has already been synced by the publisher."""
     record_path = path(host, entry, manifest["version"])
     expected = document(entry, manifest["version"], canonical_digest(manifest))
     if _existing(host, record_path, expected):
         return
-    if reused_at is not None:
-        live_digest = admission.read_owned(host, reused_at / "manifest.json", canonical_digest)
-        require(live_digest == expected["manifest_sha256"], "release_conflict",
-                "Live manifest digest differs from the reviewed manifest.")
-        _verify_reused(host, reused_at, staging, manifest)
-        admission._fsync_directory(reused_at.parent)
+    live_digest = admission.read_owned(host, release_path / "manifest.json", canonical_digest)
+    require(live_digest == expected["manifest_sha256"], "release_conflict",
+            "Live manifest digest differs from the reviewed manifest.")
+    if reused:
+        _verify_reused(host, release_path, staging, manifest)
+        admission._fsync_directory(release_path.parent)
 
     admission.protected_directory(host, record_path.parent, 0o700)
     admission._fsync_directory(record_path.parent.parent)

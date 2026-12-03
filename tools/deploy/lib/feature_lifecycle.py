@@ -989,7 +989,7 @@ def prepare_release(host, entry, request, manifest, declaration, topology, profi
             os.close(fd)
     try:
         import release_publication
-        release_publication.record(host, entry, manifest, reused_at=release_path if reused else None, staging=staging)
+        release_publication.record(host, entry, manifest, release_path, reused=reused, staging=staging)
     except OperationTimeout:
         raise
     except Exception:

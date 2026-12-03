@@ -132,10 +132,11 @@ selection. An absent record leaves publication status unknown. A future reader
 must verify publication before treating an older preparation as proof.
 
 A matching root-owned, single-link `0600` record ends the evidence check immediately.
-A fresh publication renames the verified staged release into place and syncs its
-parent. Before issuing or repairing evidence on reuse, the publisher compares
-the live manifest's canonical SHA-256 with the reviewed digest, checks the exact
-inventory, ownership and Unix modes, then syncs the release parent.
+Before issuing or repairing evidence, ordinary review and replacement recovery
+read the published release's `manifest.json` and require its canonical SHA-256
+to match the reviewed digest. Fresh publication syncs the release parent after
+the rename. On reuse, the publisher checks the exact inventory, ownership and
+Unix modes, then syncs the release parent.
 Before each write it verifies the protected `published/` directory and syncs
 `release-declarations/`, including on retry. It writes and syncs a fresh temporary
 file. A crash before the rename can leave one hidden temporary file. The rename

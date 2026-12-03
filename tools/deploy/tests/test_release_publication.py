@@ -146,8 +146,9 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         manifest = c.read_json(target / "manifest.json")
         with patch.object(publication, "_verify_reused") as verify, patch.object(os, "fsync") as sync, \
                 patch.object(publication, "_write_record") as write, patch.object(os, "replace") as rename:
-            publication.record(self.host, entry, manifest, reused_at=target)
-        for call in (verify, sync, write, rename):
+            with patch.object(admission, "read_owned") as read_live:
+                publication.record(self.host, entry, manifest, target, reused=True, staging=None)
+        for call in (read_live, verify, sync, write, rename):
             call.assert_not_called()
 
     def test_retry_syncs_declarations_directory_before_writing_publication(self):
@@ -241,6 +242,48 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
                 releases = self.release_counts()
                 self.assertEqual((releases["observed"], releases["unknown"], releases["inventory_incomplete"]),
                                  (1, 0, False))
+
+    def refreshed_upload(self):
+        """Model the inspected and extracted manifests from the two upload revisions."""
+        unpack = release.unpack_archive
+        def unpack_revision(host, archive, destination, entry, checksum, **kwargs):
+            manifest = unpack(host, archive, destination, entry, checksum, **kwargs)
+            if destination is None:
+                return {**manifest, "build_number": 1}
+            extracted = {**manifest, "build_number": 1.0}
+            c.atomic_json(destination / "manifest.json", extracted)
+            return extracted
+        return patch.object(release, "unpack_archive", side_effect=unpack_revision)
+
+    def assert_refreshed_release_unknown(self, entry):
+        live = c.read_json(release.release_path(self.host, entry, self.version) / "manifest.json")
+        inspected = {**live, "build_number": 1}
+        self.assertEqual(inspected, live)
+        index = c.read_json(release.declaration_index(self.host, entry, live))
+        self.assertEqual(index["manifest_sha256"], c.canonical_digest(inspected))
+        self.assertNotEqual(index["manifest_sha256"], c.canonical_digest(live))
+        self.assertFalse(publication.path(self.host, entry, self.version).exists())
+        counts = self.release_counts()
+        self.assertEqual((counts["observed"], counts["unknown"], counts["inventory_incomplete"]), (1, 1, False))
+
+    def test_fresh_review_of_refreshed_upload_returns_activate_plan_without_proof(self):
+        entry = self.bootstrap()
+        with self.refreshed_upload(), redirect_stderr(io.StringIO()) as stderr:
+            plan = self.review()
+        self.assertEqual((plan["ok"], plan["action"], plan["release"]), (True, "activate", self.version))
+        self.assertTrue(plan["plan_token"])
+        self.assertEqual(stderr.getvalue(), "")
+        self.assert_refreshed_release_unknown(entry)
+
+    def test_replacement_recovery_of_refreshed_upload_activates_without_proof(self):
+        registry, entry = recovery.FeatureRecoveryTests.target(self)
+        with self.host.lock("host"), self.refreshed_upload(), redirect_stderr(io.StringIO()) as stderr:
+            recovery.FeatureRecoveryTests.prepare(self, registry, entry)
+            result = recovery.lifecycle.activate_recovery(self.host, registry, entry, self.journal)
+            self.assertTrue(recovery.lifecycle.recovery_ready(self.host, entry, self.journal))
+        self.assertEqual(result, {"version": self.version})
+        self.assertEqual(stderr.getvalue(), "")
+        self.assert_refreshed_release_unknown(entry)
 
     def test_reuse_requires_live_canonical_manifest_digest_before_creating_or_repairing_proof(self):
         entry = self.bootstrap()
