@@ -123,6 +123,21 @@ the target's member inventory. If review returns `rollback_artifacts_required`, 
 original archive to recreate an absent tree. If a member could not be read, check access and
 retry. An administrator must restore a publication that failed content verification.
 
+Ordinary feature deploy review and replacement recovery record a verified publication
+under `/var/lib/foundry/instances/<name>/release-declarations/published/<version>.json`.
+The root-owned file has mode `0600` and records schema 1, host and instance IDs,
+release version, release schema 2 and the canonical manifest SHA-256. Recovery
+uses the replacement host's identity. A review can publish a release before
+selection. An absent record leaves publication status unknown. A future reader
+must verify publication before treating an older preparation as proof.
+
+The publisher syncs a newly renamed release's parent before writing evidence.
+To issue missing evidence on reuse, it also checks the live release's exact
+inventory, ownership and Unix modes. If verification or evidence I/O fails,
+ordinary review or recovery continues silently. The publisher leaves conflicting
+or unsafe records untouched. A later verified review can create missing evidence
+or sync an existing matching record.
+
 Configuration edits accept 1 through 16 string-valued settings in one revision.
 The current application's `config:inspect` and `config:check` commands own key
 validation, including supported `_FILE` aliases. Supply configuration files, service-secret aliases

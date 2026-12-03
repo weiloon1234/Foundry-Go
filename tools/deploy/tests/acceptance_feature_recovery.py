@@ -341,6 +341,10 @@ def takeover():
         assert profile["listeners"]["relay.control"]["dns"]["public_addresses"] == list(TARGET_ADDRESSES)
         _, entry = host.require_identity(source["project"], profile)
         _, selection, inventory, launch = feature_lifecycle.load(host, entry)
+        import release
+        assert profile["host"]["host_id"] != metadata["host_id"]
+        manifest = feature.assert_publication(host, entry, result["version"])
+        assert release.target_declaration(host, entry, manifest)["profile"] == profile
         assert launch["declaration"] == metadata["feature_recovery"]["declaration"]
         assert read_json(Path(recover.JOURNAL).with_name("source-deployment.json")) == metadata["feature_recovery"]
         assert set(inventory.units) == set(archived_inventory.units)

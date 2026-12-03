@@ -231,6 +231,30 @@ the same block and the problem `admission_use_high` when a `used` count reaches 
 quarters of its bound. An unprivileged report cannot read the private admission files
 and shows neither.
 
+Feature status and the root report count physical release version directories
+(`admission_use.releases`) and distinct published artifact/version/platform/digest
+directories (`admission_use.artifact_trees`), including before the first selection.
+Several releases can share one artifact leaf. `admission_use.server_releases` is
+the configured number of newest release versions to retain.
+
+For each family, `observed` and `used` count the names seen. `inventory_incomplete`
+marks a partial inventory, including a lower bound of zero. `unknown` counts
+objects whose metadata cannot establish their classification. A missing,
+conflicting, unsafe, unreadable or malformed publication record increments
+`releases.unknown` for that release alone and preserves the completeness of an
+otherwise complete inventory. Releases published before this tooling count as
+unknown until an ordinary verified review reuses them and records publication.
+`metadata_eligible`
+counts witnessed, within-envelope releases outside the retention window, current
+and previous selections, last attempt and unfinished reviews. It is zero for
+artifact trees. Both families report `reclaimable: 0`, `detached: 0` and
+`bound: null`. The high-water alert applies only to families with numeric bounds.
+
+`oversized_count` counts objects whose declarations exceed 4,096 entries or
+256 MiB. `oversized_declared_bytes` sums their known declared file sizes.
+`size_incomplete` flags missing size evidence. These observations read bounded
+directory listings and metadata. They leave the payloads in place.
+
 Apply the tools with `ACTION=tools-plan` and `ACTION=tools-apply` before the first
 deploy with a pin that carries them: a host whose tools do not carry this cleanup never removes receipts. A host
 that already refuses at the bound recovers without a reboot:

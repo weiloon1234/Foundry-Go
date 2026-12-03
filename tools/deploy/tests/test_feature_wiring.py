@@ -1359,7 +1359,8 @@ class FeatureWiringTests(FeatureWiringFixture):
         block = status["admission_use"]
         self.assertEqual(64, block["units"]["relay"]["receipts"]["bound"])
         self.assertEqual(1, block["units"]["relay"]["receipts"]["used"])
-        self.assertEqual({"permits", "operations", "cleanup_owners", "units", "service_secret_intents", "configuration_intents", "runtime_resolutions"}, set(block))
+        self.assertEqual({"permits", "operations", "cleanup_owners", "units", "service_secret_intents", "configuration_intents", "runtime_resolutions",
+                          "server_releases", "releases", "artifact_trees"}, set(block))
         self.assertLessEqual(block["operations"]["used"], block["operations"]["bound"])
 
     def seed_finished_operations(self, store, count, *, started="2099-01-01T00:00:00Z", first=50_000):

@@ -256,6 +256,9 @@ def execute(host, action, request):
                 publish_boot_admission(host, entry, result, findings)
                 if findings:
                     result["problems"] = findings
+        if is_feature(entry):
+            import payload_inventory
+            payload_inventory.add(host, entry, state, result)
         return result
     if action in ("down", "up"):
         require(request.get("confirm") is True, "confirmation_required", "Confirm the maintenance change.")
