@@ -135,8 +135,11 @@ The publisher syncs a newly renamed release's parent before writing evidence.
 To issue missing evidence on reuse, it also checks the live release's exact
 inventory, ownership and Unix modes. If verification or evidence I/O fails,
 ordinary review or recovery continues silently. The publisher leaves conflicting
-or unsafe records untouched. A later verified review can create missing evidence
-or sync an existing matching record.
+or unsafe records untouched. A matching, safely owned record ends the evidence
+check immediately. The publisher links its synced temporary file into place
+without replacing an existing record. A failure after the link leaves the record
+visible with indeterminate durability. If a crash loses it, the release counts
+as unknown again.
 
 Configuration edits accept 1 through 16 string-valued settings in one revision.
 The current application's `config:inspect` and `config:check` commands own key

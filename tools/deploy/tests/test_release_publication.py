@@ -1,4 +1,5 @@
 """Publication authority for reviewed releases, including replacement hosts."""
+import builtins
 import errno
 import io
 import os
@@ -87,7 +88,7 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
                 if not has_proof:
                     proof.unlink()
                 with patch.object(admission, "_fsync_directory", side_effect=inject), \
-                        patch.object(publication, "atomic_json", wraps=c.atomic_json) as write, redirect_stderr(io.StringIO()) as stderr:
+                        patch.object(publication.os, "link", wraps=os.link) as write, redirect_stderr(io.StringIO()) as stderr:
                     plan = self.review()
                 write.assert_not_called()
                 self.assertEqual(stderr.getvalue(), "")
@@ -113,26 +114,90 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         self.assertTrue(target.is_dir())
         self.assertFalse(proof.exists())
         inode = target.stat().st_ino
-        with patch.object(publication, "atomic_json", side_effect=OSError()), redirect_stderr(io.StringIO()) as stderr:
+        with patch.object(publication, "mkstemp", side_effect=OSError()), redirect_stderr(io.StringIO()) as stderr:
             reviewed = self.review()
             self.assertTrue(reviewed["ok"])
         self.assertEqual(stderr.getvalue(), "")
         self.assertFalse(proof.exists())
         def fail_evidence_parent(fd):
             if proof.exists() and os.path.samestat(proof.parent.stat(), os.fstat(fd)):
-                raise OSError("injected evidence directory sync failure after rename")
+                raise OSError("injected evidence directory sync failure after link")
             sync(fd)
         with patch.object(os, "fsync", side_effect=fail_evidence_parent), redirect_stderr(io.StringIO()) as stderr:
             self.assertTrue(self.review()["ok"])
         self.assertEqual(stderr.getvalue(), "")
-        self.assertFalse(proof.exists())
-        self.assertTrue(self.review()["ok"])
-        self.assertTrue(proof.exists())
-        with patch.object(admission, "_fsync_directory", wraps=admission._fsync_directory) as sync_retry:
-            self.assertTrue(self.review()["ok"])
-        for directory in (target.parent, proof.parent, proof.parent.parent):
-            sync_retry.assert_any_call(directory)
+        self.assertTrue(proof.is_file())
+        self.assertEqual(c.read_json(proof), publication.document(entry, self.version,
+                         c.canonical_digest(c.read_json(target / "manifest.json"))))
         self.assertEqual(inode, target.stat().st_ino)
+
+    def test_matching_evidence_reuse_performs_no_walk_sync_or_write(self):
+        entry = self.bootstrap()
+        self.review()
+        target = release.release_path(self.host, entry, self.version)
+        manifest = c.read_json(target / "manifest.json")
+        with patch.object(publication, "_verify_reused") as verify, patch.object(os, "fsync") as sync, \
+                patch.object(publication, "mkstemp") as create, patch.object(os, "link") as link:
+            publication.record(self.host, entry, manifest, reused_at=target)
+        for call in (verify, sync, create, link):
+            call.assert_not_called()
+
+    def test_independent_record_wins_link_race_and_retains_its_inode(self):
+        entry = self.bootstrap()
+        self.review()
+        proof = publication.path(self.host, entry, self.version)
+        matching = proof.read_bytes()
+        link = os.link
+        for data in (matching, b'{"schema": 9}'):
+            with self.subTest(matching=data == matching):
+                proof.unlink()
+                installed = []
+                def race(source, destination):
+                    self.assertEqual(Path(source).stat().st_mode & 0o777, 0o600)
+                    self.assertEqual(Path(source).read_bytes(), matching)
+                    with open(destination, "xb") as stream:
+                        os.fchmod(stream.fileno(), 0o600)
+                        stream.write(data)
+                        installed.append(os.fstat(stream.fileno()).st_ino)
+                    return link(source, destination)
+                with patch.object(os, "link", side_effect=race), redirect_stderr(io.StringIO()) as stderr:
+                    self.assertTrue(self.review()["ok"])
+                self.assertEqual(stderr.getvalue(), "")
+                self.assertEqual(installed, [proof.stat().st_ino])
+                self.assertEqual(proof.read_bytes(), data)
+                self.assertEqual(list(proof.parent.iterdir()), [proof])
+
+    def test_unexpected_evidence_errors_return_the_ordinary_activate_plan(self):
+        entry = self.bootstrap()
+        for i, (name, fault) in enumerate((("path", KeyError()), ("document", TypeError()),
+                                           ("_existing", RuntimeError()))):
+            with self.subTest(name=name):
+                self.build_archive(version=f"20261116T00000{i}Z-abcdef12")
+                proof = publication.path(self.host, entry, self.version)
+                with patch.object(publication, name, side_effect=fault), redirect_stderr(io.StringIO()) as stderr:
+                    plan = self.review()
+                self.assertEqual((plan["ok"], plan["action"], plan["release"]), (True, "activate", self.version))
+                self.assertTrue(plan["plan_token"])
+                self.assertEqual(stderr.getvalue(), "")
+                self.assertTrue(release.release_path(self.host, entry, self.version).is_dir())
+                self.assertFalse(proof.exists())
+
+    def test_evidence_import_is_optional_and_process_interruption_propagates(self):
+        entry = self.bootstrap()
+        proof = publication.path(self.host, entry, self.version)
+        original_import = builtins.__import__
+        def unavailable(name, *args, **kwargs):
+            if name == "release_publication":
+                raise ImportError(name)
+            return original_import(name, *args, **kwargs)
+        with patch.object(builtins, "__import__", unavailable), redirect_stderr(io.StringIO()) as stderr:
+            plan = self.review()
+        self.assertTrue(plan["ok"] and plan["plan_token"])
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertTrue(release.release_path(self.host, entry, self.version).is_dir())
+        self.assertFalse(proof.exists())
+        with patch.object(publication, "_existing", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.review()
 
     def test_conflicting_or_unsafe_evidence_preserved_by_ordinary_review(self):
         entry = self.bootstrap()
@@ -179,13 +244,13 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         self.assertEqual(stderr.getvalue(), "")
         self.assertFalse(proof.exists())
         timeout = OperationTimeout("operation budget exhausted")
-        with patch.object(publication, "atomic_json", side_effect=timeout), self.assertRaises(OperationTimeout) as raised:
+        with patch.object(publication, "mkstemp", side_effect=timeout), self.assertRaises(OperationTimeout) as raised:
             self.review()
         self.assertIs(raised.exception, timeout)
         self.assertFalse(proof.exists())
 
     def test_evidence_write_failure_preserves_deploy_and_recovery(self):
-        with patch.object(publication, "atomic_json", side_effect=ValueError("private canary")), redirect_stderr(io.StringIO()) as stderr:
+        with patch.object(publication, "mkstemp", side_effect=ValueError("private canary")), redirect_stderr(io.StringIO()) as stderr:
             registry, entry = recovery.FeatureRecoveryTests.target(self)
             with self.host.lock("host"):
                 recovery.FeatureRecoveryTests.prepare(self, registry, entry)

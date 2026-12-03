@@ -26,6 +26,7 @@ from contracts import (AdmissionDisposition, AdmissionRecord, Deployment,
                        ResolvedExecutableBinding, RoleBindings, RuntimeResolution, UnitIdentity, UnitSpec,
                        ValidationPermit, atomic_json, atomic_write, canonical_digest, check_path, contract_uuid,
                        digest, is_feature, marker, read_json, record_document, require)
+from host import OperationTimeout
 from topology import (ApplicationExecutable, ArtifactExecutable, BuiltinRole, BundleDirectoryBinding,
                       CopiesBinding, EndpointBinding, ExecutableBinding, ExecutableRole, PackageExecutable, PublicListenerReference, parse_profile, parse_topology, expand_placement)
 
@@ -986,8 +987,13 @@ def prepare_release(host, entry, request, manifest, declaration, topology, profi
             os.fsync(fd)
         finally:
             os.close(fd)
-    import release_publication
-    release_publication.record(host, entry, manifest, reused_at=release_path if reused else None, staging=staging)
+    try:
+        import release_publication
+        release_publication.record(host, entry, manifest, reused_at=release_path if reused else None, staging=staging)
+    except OperationTimeout:
+        raise
+    except Exception:
+        pass  # Optional evidence cannot change the outcome of publication.
     return release_path, roots
 
 

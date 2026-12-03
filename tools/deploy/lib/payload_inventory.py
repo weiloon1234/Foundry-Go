@@ -1,6 +1,4 @@
 """Bounded observations of published names and their declared sizes. No retirement authority."""
-from contextlib import nullcontext
-from dataclasses import asdict, dataclass
 import os
 from pathlib import Path
 import stat
@@ -10,7 +8,7 @@ import admission
 from artifacts import ArtifactReference
 from contracts import (ArtifactPayload, DeployError, MAX_JSON, PayloadMember, contract_digest, contract_name,
                        contract_path, parse_json, valid_uuid)
-from host import OperationTimeout, operation_trails, wall_clock_budget
+from host import OperationTimeout, operation_trails
 import release
 import release_publication
 
@@ -20,27 +18,14 @@ BYTE_ENVELOPE = 256 * 1024 * 1024
 METADATA_BUDGET = 8 * MAX_JSON
 
 
-@dataclass
-class Stock:
-    observed: int = 0
-    metadata_eligible: int = 0
-    unknown: int = 0
-    oversized_count: int = 0
-    oversized_declared_bytes: int = 0
-    size_incomplete: bool = False
-    inventory_incomplete: bool = False
-
-    def block(self):
-        return dict(asdict(self), used=self.observed, reclaimable=0, detached=0, bound=None)
-
-    def measure(self, count, size):
-        if size is None:
-            self.size_incomplete = True
-        if count > ENTRY_ENVELOPE or (size is not None and size > BYTE_ENVELOPE):
-            self.oversized_count += 1
-            self.oversized_declared_bytes += size or 0
-            return True
-        return False
+def measure(stock, count, size):
+    if size is None:
+        stock.size_incomplete = True
+    if count > ENTRY_ENVELOPE or (size is not None and size > BYTE_ENVELOPE):
+        stock.oversized_count += 1
+        stock.oversized_declared_bytes += size or 0
+        return True
+    return False
 
 
 class Incomplete(ValueError):
@@ -50,13 +35,13 @@ class Incomplete(ValueError):
 class Observation:
     def __init__(self, host, deadline):
         self.host = host
-        self.deadline = time.monotonic() + admission.PASS_SECONDS if deadline is None else deadline
+        self.deadline = deadline
         self.names = admission.MAX_ENTRIES
         self.bytes = METADATA_BUDGET
 
     def checkpoint(self):
         if time.monotonic() >= self.deadline:
-            raise Incomplete
+            raise OperationTimeout("payload inventory deadline expired")
 
     def directories(self, directory, stock):
         try:
@@ -74,9 +59,7 @@ class Observation:
                         stock.inventory_incomplete = True
         except FileNotFoundError:
             return
-        except OperationTimeout:
-            raise
-        except (OSError, DeployError, Incomplete):
+        except Incomplete:
             stock.inventory_incomplete = True
 
     def read(self, path, *, private=False):
@@ -187,8 +170,7 @@ def tuple_leaves(scan, base, stock):
                     yield leaf.relative_to(base).as_posix()
 
 
-def observe(host, entry, state, *, deadline=None):
-    releases, trees = Stock(), Stock()
+def observe(host, entry, state, releases, trees, *, deadline):
     window = entry["profile"]["retention"]["server_releases"]
     scan = Observation(host, deadline)
     base = host.paths.opt(entry["name"])
@@ -200,19 +182,19 @@ def observe(host, entry, state, *, deadline=None):
     for path in versions:
         try:
             count, size, references, witnessed = release_metadata(scan, entry, path)
-            oversized = releases.measure(count, size)
+            oversized = measure(releases, count, size)
             if witnessed and not oversized:
                 candidates.add(path.name)
             elif not witnessed:
                 releases.unknown += 1
-            for key, measure in references.items():
-                if key in leaves and leaves[key] != measure:
+            for key, leaf_size in references.items():
+                if key in leaves and leaves[key] != leaf_size:
                     leaves[key] = None
                 else:
-                    leaves[key] = measure
+                    leaves[key] = leaf_size
         except OperationTimeout:
             raise
-        except (OSError, DeployError, ValueError, KeyError, TypeError, AttributeError):
+        except (DeployError, ValueError, KeyError, TypeError, AttributeError):
             releases.inventory_incomplete = releases.size_incomplete = True
             releases.unknown += 1
     protected = set() if releases.inventory_incomplete else {p.name for p in versions[:window]}
@@ -223,7 +205,7 @@ def observe(host, entry, state, *, deadline=None):
             protected.update(review_targets(scan, entry, releases))
     except OperationTimeout:
         raise
-    except (OSError, DeployError, ValueError, KeyError, TypeError, AttributeError):
+    except (DeployError, ValueError, KeyError, TypeError, AttributeError):
         releases.inventory_incomplete = True
     if releases.inventory_incomplete:
         releases.unknown += len(candidates - protected)
@@ -232,31 +214,10 @@ def observe(host, entry, state, *, deadline=None):
 
     for key in tuple_leaves(scan, base / "artifacts", trees):
         trees.observed += 1
-        measure = leaves.get(key)
-        if measure is None:
+        leaf_size = leaves.get(key)
+        if leaf_size is None:
             trees.unknown += 1
             trees.size_incomplete = True
         else:
-            trees.measure(*measure)  # Every witnessed live release still retains its leaves.
+            measure(trees, *leaf_size)  # Every witnessed live release still retains its leaves.
     trees.inventory_incomplete |= releases.inventory_incomplete
-    return {"server_releases": window, "releases": releases.block(), "artifact_trees": trees.block()}
-
-
-def add(host, entry, state, result, *, deadline=None):
-    # Keep a failed baseline admission observation unavailable on its existing terms.
-    block = result.setdefault("admission_use", {})
-    if block is None:
-        return
-    try:
-        # Root report already owns its wall-clock timer. Status bounds its own metadata I/O.
-        with wall_clock_budget(admission.PASS_SECONDS) if deadline is None else nullcontext():
-            block.update(observe(host, entry, state, deadline=deadline))
-        return
-    except OperationTimeout:
-        if deadline is not None:
-            raise
-    except Exception:
-        pass
-    partial = Stock(inventory_incomplete=True, size_incomplete=True)
-    block.update(server_releases=entry["profile"]["retention"]["server_releases"],
-                 releases=partial.block(), artifact_trees=partial.block())

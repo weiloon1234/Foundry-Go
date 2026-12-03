@@ -231,7 +231,7 @@ the same block and the problem `admission_use_high` when a `used` count reaches 
 quarters of its bound. An unprivileged report cannot read the private admission files
 and shows neither.
 
-Feature status and the root report count physical release version directories
+For feature instances, the root report counts physical release version directories
 (`admission_use.releases`) and distinct published artifact/version/platform/digest
 directories (`admission_use.artifact_trees`), including before the first selection.
 Several releases can share one artifact leaf. `admission_use.server_releases` is
@@ -253,7 +253,10 @@ artifact trees. Both families report `reclaimable: 0`, `detached: 0` and
 `oversized_count` counts objects whose declarations exceed 4,096 entries or
 256 MiB. `oversized_declared_bytes` sums their known declared file sizes.
 `size_incomplete` flags missing size evidence. These observations read bounded
-directory listings and metadata. They leave the payloads in place.
+directory listings and metadata. The report collects payload counts last, after
+its rows, problems and boot diagnostics are final. If the remaining time expires
+or the scan fails, the interrupted and remaining rows carry incomplete lower
+bounds. Feature status skips the scan. The payloads stay in place.
 
 Apply the tools with `ACTION=tools-plan` and `ACTION=tools-apply` before the first
 deploy with a pin that carries them: a host whose tools do not carry this cleanup never removes receipts. A host

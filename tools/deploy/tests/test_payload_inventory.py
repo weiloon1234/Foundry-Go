@@ -2,6 +2,7 @@
 from contextlib import ExitStack
 from pathlib import Path
 import os
+import time
 from unittest.mock import patch
 import uuid
 
@@ -38,25 +39,28 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
         self.build_archive(version="20261116T000000Z-abcdef12", independent=True, copies=2)
         self.activate()
 
-    def observation(self, **kwargs):
-        return payload.observe(self.host, self.entry, self.host.load_state(self.entry), **kwargs)
+    def observation(self, entry=None, state=None):
+        entry = self.entry if entry is None else entry
+        state = self.host.load_state(entry) if state is None else state
+        row = {}
+        report.enrich_payload_rows(self.host, [(entry, state, row)], time.monotonic() + report.REPORT_BUDGET)
+        return row["admission_use"]
 
     def reported(self, uid):
         with patch.object(report.os, "geteuid", return_value=uid):
             return report.collect_report(self.host)["projects"][0]["instances"][0]
 
-    def test_status_inventory_before_first_selection(self):
+    def test_root_report_inventory_before_first_selection(self):
         self.bootstrap()
-        empty = self.request("status")["admission_use"]
+        empty = self.reported(0)["admission_use"]
         self.assertEqual(empty["releases"]["observed"], 0)
         self.assertEqual(empty["artifact_trees"]["observed"], 0)
         self.assertEqual(set(empty), {"releases", "artifact_trees", "server_releases"})
         self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive), operation_id=str(uuid.uuid4()))
-        observed = self.request("status")["admission_use"]
+        observed = self.reported(0)["admission_use"]
         self.assertEqual(observed["releases"]["observed"], 1)
         self.assertEqual(observed["artifact_trees"]["used"], 1)
         self.assertEqual(observed["server_releases"], self.profile["retention"]["server_releases"])
-        self.assertEqual(observed, self.reported(0)["admission_use"])
         self.assertNotIn("units", observed)
 
     def test_root_report_partial_inventory_keeps_other_blocks(self):
@@ -75,29 +79,74 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
             self.assertTrue(observed["artifact_trees"]["inventory_incomplete"])
             self.assertEqual(observed["artifact_trees"]["observed"], 0)
             self.assertEqual(observed["releases"]["observed"], 2)
+            for family in ("releases", "artifact_trees"):
+                self.assertTrue(observed[family]["inventory_incomplete"] and observed[family]["size_incomplete"])
         with patch.object(payload, "METADATA_BUDGET", 1):
             partial = self.observation()["releases"]
             self.assertEqual((partial["observed"], partial["unknown"]), (2, 2))
             self.assertTrue(partial["size_incomplete"] and partial["inventory_incomplete"])
-        with patch.object(admission, "PASS_SECONDS", 0):
-            self.assertTrue(self.request("status")["admission_use"]["releases"]["inventory_incomplete"])
-        with patch.object(payload, "observe", side_effect=payload.OperationTimeout):
-            result = self.request("status")
-            self.assertTrue(result["admission_use"]["releases"]["inventory_incomplete"])
-            self.assertIn("operations", result["admission_use"])
-            with self.assertRaises(payload.OperationTimeout):
-                payload.add(self.host, self.entry, {}, {}, deadline=1)
-        expired = self.observation(deadline=0)
-        self.assertTrue(expired["releases"]["inventory_incomplete"])
-        self.assertTrue(expired["artifact_trees"]["inventory_incomplete"])
-        self.assertEqual(expired["releases"]["used"], 0)
 
-    def test_nonroot_report_never_opens_private_inventory(self):
+    def test_status_and_nonroot_report_never_scan_payloads(self):
         self.bootstrap()
-        with patch.object(payload, "add", side_effect=AssertionError("opened payload inventory")):
+        with patch.object(payload, "observe") as scan:
+            self.assertNotIn("admission_use", self.request("status"))
             self.assertNotIn("admission_use", self.reported(1000))
             self.activate()
+            block = self.request("status")["admission_use"]
+            self.assertIn("units", block)
+            self.assertTrue(block.keys().isdisjoint(("releases", "artifact_trees", "server_releases")))
             self.assertNotIn("admission_use", self.reported(1000))
+            scan.assert_not_called()
+
+    def test_slow_release_enumeration_preserves_finished_report_and_boot_diagnostics(self):
+        self.pair()
+        releases = self.host.paths.opt(self.entry["name"]) / "releases"
+        scanned = []
+        scandir = os.scandir
+        def slow(directory):
+            if directory == releases:
+                scanned.append(directory)
+                time.sleep(report.REPORT_BUDGET + 2)
+                scanned.append("enumeration finished")
+            return scandir(directory)
+        with patch.object(os, "geteuid", return_value=0):
+            with patch.object(report, "enrich_payload_rows"):
+                baseline = report.collect_report(self.host)
+            with patch.object(os, "scandir", side_effect=slow):
+                actual = report.collect_report(self.host)
+        self.assertEqual(scanned, [releases])
+        row, = actual["projects"][0]["instances"]
+        self.assertIn("boot_admission", row)
+        for family in ("releases", "artifact_trees"):
+            block = row["admission_use"].pop(family)
+            self.assertTrue(block["inventory_incomplete"] and block["size_incomplete"])
+            self.assertEqual(block["used"], 0)
+        self.assertEqual(row["admission_use"].pop("server_releases"), self.profile["retention"]["server_releases"])
+        self.assertEqual(actual["projects"], baseline["projects"])
+        self.assertEqual(actual["problems"], baseline["problems"])
+        self.assertEqual(actual["complete"], baseline["complete"])
+        self.assertNotIn({"code": "report_budget_exhausted"}, actual["problems"])
+
+    def test_expired_or_failed_enrichment_leaves_remaining_rows_incomplete(self):
+        self.bootstrap()
+        for expired in (True, False):
+            with self.subTest(expired=expired):
+                rows = [(self.entry, {}, {"admission_use": {"units": {}}}) for _ in range(3)]
+                def scan_row(host, entry, state, releases, trees, **kwargs):
+                    if scan.call_count == 2:
+                        raise RuntimeError("injected scan failure")
+                    releases.observed = trees.observed = 2
+                deadline = 0 if expired else time.monotonic() + report.REPORT_BUDGET
+                with patch.object(payload, "observe", side_effect=scan_row) as scan:
+                    report.enrich_payload_rows(self.host, rows, deadline)
+                self.assertEqual(scan.call_count, 0 if expired else 2)
+                for index, (_, _, row) in enumerate(rows):
+                    self.assertEqual(row["admission_use"]["units"], {})
+                    for family in ("releases", "artifact_trees"):
+                        block = row["admission_use"][family]
+                        incomplete = expired or index != 0
+                        self.assertEqual((block["inventory_incomplete"], block["size_incomplete"]), (incomplete, incomplete))
+                        self.assertEqual(block["used"], 0 if incomplete else 2)
 
     def test_unusable_publication_record_counts_only_its_release_as_unknown(self):
         self.pair()
@@ -120,7 +169,7 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
                         raise PermissionError
                     return original_open(path, *args, **kwargs)
                 with patch.object(Path, "open", open_metadata):
-                    block = self.request("status")["admission_use"]
+                    block = self.reported(0)["admission_use"]
                 self.assertEqual((block["releases"]["observed"], block["releases"]["unknown"]), (2, 1))
                 self.assertEqual((block["artifact_trees"]["observed"], block["artifact_trees"]["unknown"]), (1, 0))
                 for family in ("releases", "artifact_trees"):
@@ -128,7 +177,7 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
                 if damage != "missing":
                     c.atomic_json(proof, document, mode=0o600)
         self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive), operation_id=str(uuid.uuid4()))
-        self.assertEqual(self.request("status")["admission_use"]["releases"]["unknown"], 0)
+        self.assertEqual(self.reported(0)["admission_use"]["releases"]["unknown"], 0)
 
     def test_oversized_unknown_and_proved_counts_are_separate(self):
         self.pair()
@@ -154,13 +203,13 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
         self.pair()
         entry = {**self.entry, "profile": {**self.profile, "retention": {**self.profile["retention"], "server_releases": 1}}}
         state = self.host.load_state(entry)
-        self.assertEqual(payload.observe(self.host, entry, state)["releases"]["metadata_eligible"], 0)
+        self.assertEqual(self.observation(entry, state)["releases"]["metadata_eligible"], 0)
         from host import operation_trails
         for trail in operation_trails(self.host).iterdir():
             plan = trail / "release-plan.json"
             if plan.is_file() and c.read_json(plan)["public"]["release"] == self.target:
                 trail.rename(trail.with_suffix(".fixture"))
-        observed = payload.observe(self.host, entry, state)
+        observed = self.observation(entry, state)
         self.assertEqual((observed["releases"]["metadata_eligible"], observed["releases"]["reclaimable"]), (1, 0))
 
     def test_inventory_adds_no_hash_size_proc_or_probe_calls(self):
@@ -179,7 +228,7 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
                               (release, "app"), (artifacts, "verify_tree"), (wiring.services, "probe")):
                 stack.enter_context(patch.object(obj, name, side_effect=AssertionError(name)))
             stack.enter_context(patch.object(Path, "open", metadata))
-            observed = payload.observe(self.host, self.entry, state)
+            observed = self.observation(self.entry, state)
         self.assertEqual(observed["releases"]["used"], 2)
         self.assertFalse(observed["releases"]["inventory_incomplete"])
         self.assertIn(self.tree / "manifest.json", files)
@@ -192,7 +241,7 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
                     for name in ("releases", "artifacts") for p in (base / name).rglob("*")}
         before = stock()
         for _ in range(2):
-            observed = self.request("status")["admission_use"]
+            observed = self.reported(0)["admission_use"]
             self.assertEqual(observed["artifact_trees"]["observed"], 1)
-            self.assertEqual(self.reported(0)["admission_use"]["releases"], observed["releases"])
+            self.assertEqual(observed["releases"]["observed"], 2)
         self.assertEqual(stock(), before)

@@ -1,13 +1,17 @@
-"""Post-publication evidence owned by the feature release publisher."""
+"""A visible record always follows a synced release name: the publisher syncs the release's
+parent on fresh publication, and record() syncs it after exact verification on reuse.
+"""
 from itertools import chain
+import json
 import os
 from pathlib import Path
 import stat
+from tempfile import mkstemp
 
 import admission
 import artifacts
 import release
-from contracts import DeployError, atomic_json, canonical_digest, require
+from contracts import canonical_digest, require
 from host import OperationTimeout
 
 
@@ -36,16 +40,6 @@ def _existing(host, record, expected):
             matches(admission.read_owned(host, record, lambda v: v), expected),
             "release_conflict", "Release publication evidence conflicts with the target.")
     return True
-
-
-def _sync_evidence(record):
-    fd = os.open(record, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    admission._fsync_directory(record.parent)
-    admission._fsync_directory(record.parent.parent)
 
 
 def _tree_members(root):
@@ -86,31 +80,32 @@ def _verify_reused(host, root, staging, manifest):
 
 def record(host, entry, manifest, *, reused_at=None, staging=None):
     """Both locks are held. A fresh rename has already been synced by the publisher."""
+    record_path = path(host, entry, manifest["version"])
+    expected = document(entry, manifest["version"], canonical_digest(manifest))
+    if _existing(host, record_path, expected):
+        return
+    if reused_at is not None:
+        _verify_reused(host, reused_at, staging, manifest)
+        admission._fsync_directory(reused_at.parent)
+
+    admission.protected_directory(host, record_path.parent, 0o700)
+    fd, temporary = mkstemp(prefix=".publication-", dir=record_path.parent)
     try:
-        record_path = path(host, entry, manifest["version"])
-        expected = document(entry, manifest["version"], canonical_digest(manifest))
-        exists = _existing(host, record_path, expected)
-        if reused_at is not None:
-            if not exists:
-                # Ordinary reuse has already passed its original declared-file checks.
-                _verify_reused(host, reused_at, staging, manifest)
-            admission._fsync_directory(reused_at.parent)
-        if exists:
-            _sync_evidence(record_path)
-            return
-        admission.protected_directory(host, record_path.parent, 0o700)
-        admission._fsync_directory(record_path.parent.parent)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            json.dump(expected, stream, sort_keys=True, indent=2, allow_nan=False)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
         try:
-            atomic_json(record_path, expected, mode=0o600)
+            os.link(temporary, record_path)
+        except FileExistsError:
+            return
+    finally:
+        try:
+            os.unlink(temporary)
         except OperationTimeout:
             raise
-        except (DeployError, OSError, ValueError):
-            # atomic_json can fail its directory fsync after the rename. Both locks
-            # are still held and this name was absent before our write.
-            if _existing(host, record_path, expected):
-                record_path.unlink()
-                admission._fsync_directory(record_path.parent)
-    except OperationTimeout:
-        raise
-    except (DeployError, OSError, ValueError):
-        return
+        except OSError:
+            pass
+    admission._fsync_directory(record_path.parent)

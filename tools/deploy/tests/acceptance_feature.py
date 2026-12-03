@@ -1292,14 +1292,12 @@ def boot_report_instance(document, instance):
 
 def assert_payload_inventory(project, profile, count):
     payload = json.dumps(request(project, profile))
-    status = json.loads(run([LAUNCHER, "status"], input=payload).stdout)["admission_use"]
     report = json.loads(run([LAUNCHER, "report"], input=payload).stdout)
     item, = report["projects"][0]["instances"]
     assert item["instance_id"] == profile["instance_id"]
-    assert status["server_releases"] == item["admission_use"]["server_releases"] == profile["retention"]["server_releases"]
+    assert item["admission_use"]["server_releases"] == profile["retention"]["server_releases"]
     for family in ("releases", "artifact_trees"):
-        block = status[family]
-        assert block == item["admission_use"][family]
+        block = item["admission_use"][family]
         assert block["used"] == block["observed"] == count and not block["inventory_incomplete"]
         assert block["reclaimable"] == block["detached"] == 0 and block["bound"] is None
     public = json.loads(run(["runuser", "-u", "nobody", "--", HOST_PATHS["report"]], check=False).stdout)
