@@ -966,36 +966,37 @@ class PayloadStock:
 
 
 def enrich_payload_rows(host, rows, deadline):
-    if not rows:
-        return
-    observations = [(entry, state, row, PayloadStock(), PayloadStock()) for entry, state, row in rows]
-    completed = 0
-    seconds = deadline - time.monotonic()
-    if seconds > 0:
-        try:
-            with wall_clock_budget(seconds):
-                from payload_inventory import observe
-                for entry, state, _, releases, trees in observations:
-                    if time.monotonic() >= deadline:
-                        break
-                    observe(host, entry, state, releases, trees, deadline=deadline)
-                    if time.monotonic() >= deadline:
-                        break
-                    completed += 1
-        except Exception:
-            pass  # Baseline collection and its timer have already finished.
+    try:
+        pending = []
+        incomplete = {"observed": 0, "used": 0, "metadata_eligible": 0, "unknown": 0,
+                      "oversized_count": 0, "oversized_declared_bytes": 0, "reclaimable": 0,
+                      "detached": 0, "bound": None, "inventory_incomplete": True, "size_incomplete": True}
+        for entry, state, row in rows:
+            try:
+                retention = entry["profile"].get("retention", {})
+                row["admission_use"] = {**row.get("admission_use", {}),
+                                        "server_releases": retention.get("server_releases") if isinstance(retention, dict) else None,
+                                        "releases": incomplete.copy(), "artifact_trees": incomplete.copy()}
+            except Exception:
+                continue  # A single assignment leaves the baseline intact if building the default fails.
+            pending.append((entry, state, row))
 
-    # Publish counters after the optional timer is disarmed, including any
-    # lower bounds reached before the current observation was interrupted.
-    for index, (entry, _, row, releases, trees) in enumerate(observations):
-        if index >= completed:
-            for stock in (releases, trees):
-                stock.inventory_incomplete = stock.size_incomplete = True
-                stock.metadata_eligible = 0
-        retention = entry["profile"].get("retention", {})
-        row.setdefault("admission_use", {}).update(
-            server_releases=retention.get("server_releases") if isinstance(retention, dict) else None,
-            releases=releases.block(), artifact_trees=trees.block())
+        seconds = deadline - time.monotonic()
+        if not pending or seconds <= 0:
+            return
+        with wall_clock_budget(seconds):
+            from payload_inventory import observe
+            for entry, state, row in pending:
+                if time.monotonic() >= deadline:
+                    return
+                releases, trees = PayloadStock(), PayloadStock()
+                observe(host, entry, state, releases, trees, deadline=deadline)
+                measured = {**row["admission_use"], "releases": releases.block(), "artifact_trees": trees.block()}
+                if time.monotonic() >= deadline:
+                    return
+                row["admission_use"] = measured
+    except Exception:
+        pass  # A failed observation or formatter leaves this and later rows at their defaults.
 
 
 def collect_report(host):

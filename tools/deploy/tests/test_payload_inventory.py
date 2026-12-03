@@ -78,7 +78,7 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
             self.assertIn("operations", observed)
             self.assertTrue(observed["artifact_trees"]["inventory_incomplete"])
             self.assertEqual(observed["artifact_trees"]["observed"], 0)
-            self.assertEqual(observed["releases"]["observed"], 2)
+            self.assertEqual(observed["releases"]["observed"], 0)
             for family in ("releases", "artifact_trees"):
                 self.assertTrue(observed[family]["inventory_incomplete"] and observed[family]["size_incomplete"])
         with patch.object(payload, "METADATA_BUDGET", 1):
@@ -147,6 +147,35 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
                         incomplete = expired or index != 0
                         self.assertEqual((block["inventory_incomplete"], block["size_incomplete"]), (incomplete, incomplete))
                         self.assertEqual(block["used"], 0 if incomplete else 2)
+
+    def test_formatter_failure_keeps_finished_root_report_and_incomplete_defaults(self):
+        self.pair()
+        with patch.object(os, "geteuid", return_value=0):
+            with patch.object(report, "enrich_payload_rows"):
+                baseline = report.collect_report(self.host)
+            # The second formatter fails after the first block is ready.
+            with patch.object(report.PayloadStock, "block", side_effect=[{"used": 2}, RuntimeError()]):
+                actual = report.collect_report(self.host)
+        use = actual["projects"][0]["instances"][0]["admission_use"]
+        for family in ("releases", "artifact_trees"):
+            block = use.pop(family)
+            self.assertEqual((block["used"], block["inventory_incomplete"], block["size_incomplete"]), (0, True, True))
+        self.assertEqual(use.pop("server_releases"), self.profile["retention"]["server_releases"])
+        for key in ("projects", "problems", "complete"):
+            self.assertEqual(actual[key], baseline[key])
+
+    def test_failed_default_assignment_preserves_base_row_and_other_rows_are_observed(self):
+        self.bootstrap()
+        class RefuseDefault(dict):
+            def __setitem__(self, key, value):
+                raise RuntimeError("injected row write failure")
+        for initial in ({}, {"admission_use": {"units": {}}}):
+            with self.subTest(initial=initial):
+                failed, other = RefuseDefault(initial), {}
+                rows = [(self.entry, self.host.load_state(self.entry), row) for row in (failed, other)]
+                report.enrich_payload_rows(self.host, rows, time.monotonic() + report.REPORT_BUDGET)
+                self.assertEqual(failed, initial)
+                self.assertFalse(other["admission_use"]["releases"]["inventory_incomplete"])
 
     def test_unusable_publication_record_counts_only_its_release_as_unknown(self):
         self.pair()

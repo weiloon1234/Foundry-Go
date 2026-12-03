@@ -244,6 +244,7 @@ conflicting, unsafe, unreadable or malformed publication record increments
 `releases.unknown` for that release alone and preserves the completeness of an
 otherwise complete inventory. Releases published before this tooling count as
 unknown until an ordinary verified review reuses them and records publication.
+The same review repairs conflicting or damaged evidence after verifying the live release.
 `metadata_eligible`
 counts witnessed, within-envelope releases outside the retention window, current
 and previous selections, last attempt and unfinished reviews. It is zero for
@@ -255,8 +256,8 @@ artifact trees. Both families report `reclaimable: 0`, `detached: 0` and
 `size_incomplete` flags missing size evidence. These observations read bounded
 directory listings and metadata. The report collects payload counts last, after
 its rows, problems and boot diagnostics are final. If the remaining time expires
-or the scan fails, the interrupted and remaining rows carry incomplete lower
-bounds. Feature status skips the scan. The payloads stay in place.
+or observing or formatting a row fails, that row and later rows retain their
+incomplete zero lower bounds. Feature status skips the scan. The payloads stay in place.
 
 Apply the tools with `ACTION=tools-plan` and `ACTION=tools-apply` before the first
 deploy with a pin that carries them: a host whose tools do not carry this cleanup never removes receipts. A host

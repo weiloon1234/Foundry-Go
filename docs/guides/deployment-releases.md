@@ -131,15 +131,17 @@ uses the replacement host's identity. A review can publish a release before
 selection. An absent record leaves publication status unknown. A future reader
 must verify publication before treating an older preparation as proof.
 
-The publisher syncs a newly renamed release's parent before writing evidence.
-To issue missing evidence on reuse, it also checks the live release's exact
-inventory, ownership and Unix modes. If verification or evidence I/O fails,
-ordinary review or recovery continues silently. The publisher leaves conflicting
-or unsafe records untouched. A matching, safely owned record ends the evidence
-check immediately. The publisher links its synced temporary file into place
-without replacing an existing record. A failure after the link leaves the record
-visible with indeterminate durability. If a crash loses it, the release counts
-as unknown again.
+A matching root-owned, single-link `0600` record ends the evidence check immediately.
+The publisher syncs a newly renamed release's parent before writing evidence. On
+reuse, it checks the live release's exact inventory, ownership and Unix modes,
+then syncs the release parent before issuing missing evidence or repairing a
+conflicting or damaged record. Before each write it verifies the protected
+`published/` directory and syncs `release-declarations/`, including on retry.
+The rename makes the correct single-link record visible. A later sync failure
+leaves its durability uncertain. If a crash loses the record, the release counts
+as unknown until the next successful verified review. A release that fails
+verification stays unknown. Verification and evidence I/O failures leave
+ordinary review or recovery free to continue silently.
 
 Configuration edits accept 1 through 16 string-valued settings in one revision.
 The current application's `config:inspect` and `config:check` commands own key

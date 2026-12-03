@@ -16,6 +16,7 @@ import artifacts
 import contracts as c
 from host import OperationTimeout
 import release
+import report
 import release_publication as publication
 
 
@@ -88,7 +89,7 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
                 if not has_proof:
                     proof.unlink()
                 with patch.object(admission, "_fsync_directory", side_effect=inject), \
-                        patch.object(publication.os, "link", wraps=os.link) as write, redirect_stderr(io.StringIO()) as stderr:
+                        patch.object(publication, "atomic_json", wraps=c.atomic_json) as write, redirect_stderr(io.StringIO()) as stderr:
                     plan = self.review()
                 write.assert_not_called()
                 self.assertEqual(stderr.getvalue(), "")
@@ -114,19 +115,20 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         self.assertTrue(target.is_dir())
         self.assertFalse(proof.exists())
         inode = target.stat().st_ino
-        with patch.object(publication, "mkstemp", side_effect=OSError()), redirect_stderr(io.StringIO()) as stderr:
+        with patch.object(publication, "atomic_json", side_effect=OSError()), redirect_stderr(io.StringIO()) as stderr:
             reviewed = self.review()
             self.assertTrue(reviewed["ok"])
         self.assertEqual(stderr.getvalue(), "")
         self.assertFalse(proof.exists())
         def fail_evidence_parent(fd):
             if proof.exists() and os.path.samestat(proof.parent.stat(), os.fstat(fd)):
-                raise OSError("injected evidence directory sync failure after link")
+                raise OSError("injected evidence directory sync failure after rename")
             sync(fd)
         with patch.object(os, "fsync", side_effect=fail_evidence_parent), redirect_stderr(io.StringIO()) as stderr:
             self.assertTrue(self.review()["ok"])
         self.assertEqual(stderr.getvalue(), "")
         self.assertTrue(proof.is_file())
+        self.assertEqual(proof.stat().st_nlink, 1)
         self.assertEqual(c.read_json(proof), publication.document(entry, self.version,
                          c.canonical_digest(c.read_json(target / "manifest.json"))))
         self.assertEqual(inode, target.stat().st_ino)
@@ -137,35 +139,39 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         target = release.release_path(self.host, entry, self.version)
         manifest = c.read_json(target / "manifest.json")
         with patch.object(publication, "_verify_reused") as verify, patch.object(os, "fsync") as sync, \
-                patch.object(publication, "mkstemp") as create, patch.object(os, "link") as link:
+                patch.object(publication, "atomic_json") as write, patch.object(os, "replace") as rename:
             publication.record(self.host, entry, manifest, reused_at=target)
-        for call in (verify, sync, create, link):
+        for call in (verify, sync, write, rename):
             call.assert_not_called()
 
-    def test_independent_record_wins_link_race_and_retains_its_inode(self):
+    def test_retry_syncs_declarations_directory_before_writing_publication(self):
         entry = self.bootstrap()
-        self.review()
         proof = publication.path(self.host, entry, self.version)
-        matching = proof.read_bytes()
-        link = os.link
-        for data in (matching, b'{"schema": 9}'):
-            with self.subTest(matching=data == matching):
-                proof.unlink()
-                installed = []
-                def race(source, destination):
-                    self.assertEqual(Path(source).stat().st_mode & 0o777, 0o600)
-                    self.assertEqual(Path(source).read_bytes(), matching)
-                    with open(destination, "xb") as stream:
-                        os.fchmod(stream.fileno(), 0o600)
-                        stream.write(data)
-                        installed.append(os.fstat(stream.fileno()).st_ino)
-                    return link(source, destination)
-                with patch.object(os, "link", side_effect=race), redirect_stderr(io.StringIO()) as stderr:
-                    self.assertTrue(self.review()["ok"])
-                self.assertEqual(stderr.getvalue(), "")
-                self.assertEqual(installed, [proof.stat().st_ino])
-                self.assertEqual(proof.read_bytes(), data)
-                self.assertEqual(list(proof.parent.iterdir()), [proof])
+        declarations = proof.parent.parent
+        sync, replace = os.fsync, os.replace
+        events = []
+        def sync_declarations(fd):
+            if proof.parent.is_dir() and os.path.samestat(declarations.stat(), os.fstat(fd)):
+                events.append("sync declarations")
+                if len(events) == 1:
+                    raise OSError("injected declarations sync failure")
+            sync(fd)
+        def write(path, value, **kwargs):
+            events.append("write proof")
+            return c.atomic_json(path, value, **kwargs)
+        def publish(source, destination):
+            if destination == proof:
+                events.append("rename proof")
+            replace(source, destination)
+        with patch.object(os, "fsync", side_effect=sync_declarations), patch.object(os, "replace", side_effect=publish), \
+                patch.object(publication, "atomic_json", side_effect=write):
+            self.assertTrue(self.review()["ok"])
+            self.assertEqual(events, ["sync declarations"])
+            self.assertTrue(proof.parent.is_dir())
+            self.assertFalse(proof.exists())
+            self.assertTrue(self.review()["ok"])
+        self.assertEqual(events, ["sync declarations", "sync declarations", "write proof", "rename proof"])
+        self.assertEqual(proof.stat().st_nlink, 1)
 
     def test_unexpected_evidence_errors_return_the_ordinary_activate_plan(self):
         entry = self.bootstrap()
@@ -199,37 +205,85 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         with patch.object(publication, "_existing", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.review()
 
-    def test_conflicting_or_unsafe_evidence_preserved_by_ordinary_review(self):
+    def test_verified_review_repairs_damaged_record_and_root_report_witnesses_release(self):
         entry = self.bootstrap()
         self.review()
         proof = publication.path(self.host, entry, self.version)
-        value = c.read_json(proof)
-        for changes, mode in (({"release_schema": 1}, 0o600), ({"schema": True}, 0o600), ({}, 0o644), ({}, 0o666)):
-            with self.subTest(changes=changes, mode=mode):
-                c.atomic_json(proof, {**value, **changes}, mode=mode)
-                before, data = proof.stat(), proof.read_bytes()
+        expected = c.read_json(proof)
+        for damage in ("malformed", "conflict", "boolean_schema", "wrong_mode", "unsafe_mode", "two_links"):
+            with self.subTest(damage=damage):
+                if damage == "malformed":
+                    proof.write_bytes(b"{")
+                elif damage in ("conflict", "boolean_schema"):
+                    change = {"release_schema": 1} if damage == "conflict" else {"schema": True}
+                    c.atomic_json(proof, {**expected, **change}, mode=0o600)
+                elif damage == "two_links":
+                    os.link(proof, proof.with_suffix(".alias"))
+                else:
+                    proof.chmod(0o644 if damage == "wrong_mode" else 0o666)
+                before = proof.stat().st_ino
                 with redirect_stderr(io.StringIO()) as stderr:
                     plan = self.review()
                 self.assertEqual((plan["ok"], plan["action"], plan["release"]), (True, "activate", self.version))
                 self.assertTrue(plan["plan_token"])
                 self.assertEqual(stderr.getvalue(), "")
-                self.assertEqual(proof.read_bytes(), data)
-                after = proof.stat()
-                self.assertEqual((after.st_ino, after.st_mode, after.st_mtime_ns),
-                                 (before.st_ino, before.st_mode, before.st_mtime_ns))
+                info = proof.stat()
+                self.assertNotEqual(info.st_ino, before)
+                self.assertEqual((stat.S_IMODE(info.st_mode), info.st_nlink, info.st_uid), (0o600, 1, os.geteuid()))
+                self.assertEqual(c.read_json(proof), expected)
+                with patch.object(os, "geteuid", return_value=0):
+                    row, = report.collect_report(self.host)["projects"][0]["instances"]
+                releases = row["admission_use"]["releases"]
+                self.assertEqual((releases["observed"], releases["unknown"], releases["inventory_incomplete"]),
+                                 (1, 0, False))
 
-    def test_conflicting_evidence_preserved_by_replacement_recovery(self):
+    def test_interrupted_repair_leaves_old_record_until_successful_retry(self):
+        entry = self.bootstrap()
+        self.review()
+        proof = publication.path(self.host, entry, self.version)
+        expected = c.read_json(proof)
+        proof.write_bytes(b"{")
+        damaged_inode = proof.stat().st_ino
+        replace = os.replace
+        def interrupt(source, destination):
+            if destination == proof:
+                raise OSError("injected before final rename")
+            replace(source, destination)
+        with patch.object(os, "replace", side_effect=interrupt):
+            for _ in range(2):
+                self.assertTrue(self.review()["ok"])
+                self.assertEqual((proof.read_bytes(), proof.stat().st_ino), (b"{", damaged_inode))
+                self.assertEqual(len(list(proof.parent.iterdir())), 2)
+        self.assertTrue(self.review()["ok"])
+        self.assertEqual(c.read_json(proof), expected)
+        self.assertEqual(proof.stat().st_nlink, 1)
+        self.assertEqual(list(proof.parent.iterdir()), [proof])
+
+    def test_replacement_recovery_repairs_conflicting_evidence(self):
         registry, entry = recovery.FeatureRecoveryTests.target(self)
         proof = publication.path(self.host, entry, self.version)
         admission.protected_directory(self.host, proof.parent, 0o700)
         c.atomic_json(proof, {"host_id": self.journal["intent"]["source_profile"]["host"]["host_id"]}, mode=0o600)
-        before, data = proof.stat(), proof.read_bytes()
+        before = proof.stat().st_ino
         with self.host.lock("host"), redirect_stderr(io.StringIO()) as stderr:
             recovery.FeatureRecoveryTests.prepare(self, registry, entry)
-        self.assertTrue(release.release_path(self.host, entry, self.version).is_dir())
+        target = release.release_path(self.host, entry, self.version)
         self.assertEqual(stderr.getvalue(), "")
-        self.assertEqual(proof.read_bytes(), data)
-        self.assertEqual(proof.stat().st_ino, before.st_ino)
+        self.assertNotEqual(proof.stat().st_ino, before)
+        self.assertEqual(c.read_json(proof), publication.document(entry, self.version,
+                         c.canonical_digest(c.read_json(target / "manifest.json"))))
+
+    def test_unsafe_publication_directory_preserves_existing_record(self):
+        entry = self.bootstrap()
+        self.review()
+        proof = publication.path(self.host, entry, self.version)
+        proof.write_bytes(b"{")
+        before = proof.stat()
+        proof.parent.chmod(0o777)
+        with redirect_stderr(io.StringIO()) as stderr:
+            self.assertTrue(self.review()["ok"])
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual((proof.read_bytes(), proof.stat().st_ino), (b"{", before.st_ino))
 
     def test_evidence_directory_error_is_silent_and_operation_timeout_propagates(self):
         entry = self.bootstrap()
@@ -244,13 +298,13 @@ class ReleasePublicationTests(wiring.FeatureWiringFixture):
         self.assertEqual(stderr.getvalue(), "")
         self.assertFalse(proof.exists())
         timeout = OperationTimeout("operation budget exhausted")
-        with patch.object(publication, "mkstemp", side_effect=timeout), self.assertRaises(OperationTimeout) as raised:
+        with patch.object(publication, "atomic_json", side_effect=timeout), self.assertRaises(OperationTimeout) as raised:
             self.review()
         self.assertIs(raised.exception, timeout)
         self.assertFalse(proof.exists())
 
     def test_evidence_write_failure_preserves_deploy_and_recovery(self):
-        with patch.object(publication, "mkstemp", side_effect=ValueError("private canary")), redirect_stderr(io.StringIO()) as stderr:
+        with patch.object(publication, "atomic_json", side_effect=ValueError("private canary")), redirect_stderr(io.StringIO()) as stderr:
             registry, entry = recovery.FeatureRecoveryTests.target(self)
             with self.host.lock("host"):
                 recovery.FeatureRecoveryTests.prepare(self, registry, entry)

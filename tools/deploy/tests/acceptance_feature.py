@@ -1310,7 +1310,8 @@ def assert_publication(host, entry, version):
     import release_publication
     from contracts import canonical_digest
     proof = release_publication.path(host, entry, version)
-    assert proof.stat().st_uid == 0 and proof.stat().st_mode & 0o7777 == 0o600
+    info = proof.stat()
+    assert info.st_uid == 0 and info.st_mode & 0o7777 == 0o600 and info.st_nlink == 1
     manifest = read_json(release.release_path(host, entry, version) / "manifest.json")
     assert read_json(proof) == release_publication.document(entry, version, canonical_digest(manifest))
     return manifest
