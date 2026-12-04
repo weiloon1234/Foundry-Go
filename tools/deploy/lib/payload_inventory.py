@@ -11,6 +11,7 @@ from contracts import (ArtifactPayload, DeployError, HostTransition, MAX_JSON, P
                        contract_digest, contract_name, contract_path, parse_json, require, valid_uuid)
 from host import OperationTimeout, operation_trails
 import release
+from topology import parse_profile, parse_topology
 
 ENTRY_ENVELOPE = 4096
 BYTE_ENVELOPE = 256 * 1024 * 1024
@@ -137,19 +138,25 @@ def release_manifest(scan, entry, path):
 
 
 def attest_declaration(scan, entry, manifest):
-    # The rollback reader checks the manifest digest against both records. Inspect
+    # The review reader checks the manifest digest against both records. Inspect
     # the index separately for the collector's stricter archive and topology check.
     index = scan.read(release.declaration_index(scan.host, entry, manifest), private=True)
     backing = release.target_declaration(scan.host, entry, manifest)
     scan.checkpoint()
-    topology = index["topology_sha256"]
+    topology = parse_topology(backing["topology"])
+    profile = parse_profile(backing["profile"], topology)
+    topology_digest = index["topology_sha256"]
     archive = backing["archive_sha256"]
     require(type(backing["schema"]) is int and backing["schema"] == 1
             and backing["manifest_sha256"] == index["manifest_sha256"]
-            and backing["topology_sha256"] == topology
-            and (manifest["schema"] != 2 or manifest["deployment"]["topology_sha256"] == topology)
+            and topology.sha256 == backing["topology_sha256"] == topology_digest
+            and backing["topology"] == topology.projection() and backing["profile"] == profile.projection()
+            and (manifest["schema"] != 2 or manifest["deployment"]["topology_sha256"] == topology_digest)
             and index["archive_key"] == (archive if archive is not None else "manifest-" + index["manifest_sha256"]),
             "release_conflict", "Declaration evidence differs from its index.")
+    require(release.legacy_profile(backing["profile"]) == release.legacy_profile(entry["profile"]),
+            "release_identity", "Target profile belongs to different host infrastructure.")
+    scan.checkpoint()
 
 
 def version_entries(scan, directory):
@@ -325,7 +332,7 @@ def observe(host, entry, state, releases, trees, *, deadline):
                 releases.metadata_eligible += 1
             except OperationTimeout:
                 raise
-            except METADATA_ERRORS:
+            except Exception:
                 releases.inventory_incomplete = True
                 releases.unknown += 1
     try:

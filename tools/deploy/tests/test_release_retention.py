@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from dataclasses import asdict
 import errno
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -14,6 +15,7 @@ from test_feature_wiring import FeatureWiringFixture
 from test_release import ProcessHost
 from test_contracts import fixture
 import admission
+import boot_admission
 import contracts as c
 import feature_lifecycle
 import operations
@@ -22,6 +24,8 @@ import recover
 import release
 import release_retention as retention
 import services
+from host import OperationTimeout
+from topology import parse_profile
 
 
 def version(index):
@@ -58,25 +62,41 @@ class RemovalTests(unittest.TestCase):
             manifest["project_id"] = str(uuid.uuid4())
         c.atomic_json(path / "manifest.json", manifest)
         if declaration:
-            index = release.declaration_index(self.host, self.entry, manifest)
-            checksum, topology = f"{number:064x}", "b" * 64
-            digest = c.canonical_digest(manifest)
-            index.parent.mkdir(parents=True, exist_ok=True)
-            c.atomic_json(index, {"archive_key": checksum, "topology_sha256": topology, "manifest_sha256": digest}, 0o600)
-            backing = index.parents[1] / checksum / (topology + ".json")
-            backing.parent.mkdir(exist_ok=True)
-            c.atomic_json(backing, {"schema": 1, "archive_sha256": checksum,
-                                    "topology_sha256": topology, "manifest_sha256": digest}, 0o600)
+            release.persist_declaration(self.host, self.entry, manifest, self.entry["topology"],
+                                        self.entry["profile"], f"{number:064x}")
         return path
 
     def collect(self, pins=(), *, observe=None):
         def scan(host, request, owner, receipt, scan, result, deadline):
-            return payload.detach_parent(host, self.entry), retention.eligible(scan, self.entry, set(pins), result)
+            canonical = retention.canonical_releases(scan, self.entry)
+            return payload.detach_parent(host, self.entry), retention.eligible(scan, self.entry, canonical, set(pins), result)
         with patch.object(retention, "scan_pass", side_effect=observe or scan):
             return retention.collect(self.host, self.request, {}, {"ok": True})
 
     def membership(self):
         return {path.name for path in self.canonical.iterdir()}
+
+    def test_acceptance_release_window_uses_actual_canonical_directories(self):
+        from acceptance_feature import seed_release_removal_window
+
+        for i in (1, 2, 3, 4, 5):
+            (self.canonical / version(i)).mkdir()
+        (self.canonical / version(10)).symlink_to(self.canonical / version(5))
+        (self.canonical / version(11)).touch()
+        self.entry["profile"]["retention"]["server_releases"] = 4
+        keep = self.entry["profile"]["retention"]["server_releases"]
+        outside = dict(control=version(1), held=version(2), continuing=version(3))
+        published = []
+
+        def prepare(name):
+            (self.canonical / name).mkdir()
+            published.append(name)
+
+        names = seed_release_removal_window(self.canonical, keep, outside, prepare)
+        self.assertEqual(published, [version(6), version(7)])
+        self.assertEqual(names[:keep], [version(i) for i in (7, 6, 5, 4)])
+        seed_release_removal_window(self.canonical, keep, outside, prepare)
+        self.assertEqual(published, [version(6), version(7)])
 
     def test_literal_parity_window_and_reader_at_e(self):
         keep = {version(i) for i in (2, 3, 4)}
@@ -287,10 +307,41 @@ class RemovalTests(unittest.TestCase):
         self.assertEqual(response, dict(removed=2, remaining_removable=0, detached=4, inventory_incomplete=True))
         self.assertEqual(len(list(parent.iterdir())), 7)
 
+    def test_mountinfo_raw_tab_in_either_path_refuses_all_jobs(self):
+        for i in range(1, 5):
+            self.tree(i)
+        mountinfo = self.host.paths.p("/proc/self/mountinfo")
+        for root, mount in (("/bad\troot", "/fixture"), ("/", "/bad\tmount")):
+            with self.subTest(root=root, mount=mount):
+                mountinfo.write_text(f"1 0 0:1 {root} {mount} rw - ext4 /dev/fixture rw\n")
+                response = self.collect()["release_retention"]
+                self.assertEqual(response, dict(removed=0, remaining_removable=None, detached=0, inventory_incomplete=True))
+                self.assertEqual(self.membership(), {version(i) for i in range(1, 5)})
+
+    def test_started_rename_finishes_parent_syncs_after_deadline(self):
+        for i in range(1, 5):
+            self.tree(i)
+        synced = []
+        sync = admission._fsync_directory
+
+        def slow(path):
+            self.assertIsNotNone(self.host.host_lock_fd)
+            if path == self.canonical:
+                time.sleep(0.65)
+            sync(path)
+            synced.append(path)
+
+        with patch.object(retention, "PASS_SECONDS", 0.5), patch.object(admission, "_fsync_directory", side_effect=slow):
+            response = self.collect()["release_retention"]
+        self.assertEqual(synced, [self.detached, self.canonical])
+        self.assertEqual(response, dict(removed=1, remaining_removable=1, detached=0, inventory_incomplete=True))
+        self.assertEqual(self.membership(), {version(i) for i in (2, 3, 4)})
+
 
 class ReaderTests(FeatureWiringFixture):
     def setUp(self):
         super().setUp()
+        self.profile["retention"]["server_releases"] = 1
         self.build_archive(independent=True)
         plan = self.request("bootstrap-plan", topology=self.topology.projection())
         self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
@@ -315,6 +366,20 @@ class ReaderTests(FeatureWiringFixture):
     def collect(self):
         return retention.collect(self.host, self.saved, self.owner, self.receipt)
 
+    def archive_request(self, number):
+        self.build_archive(version=version(number), independent=True)
+        return {"archive": str(self.archive), "archive_sha256": c.digest(self.archive), "operation_id": str(uuid.uuid4())}
+
+    def publish(self, number):
+        request = self.archive_request(number)
+        with self.host.lock("host"), self.host.lock(self.store.instance_id):
+            manifest = release.unpack_archive(self.host, self.archive, None, self.entry, request["archive_sha256"], reviewed=True)
+            declaration = c.ReleaseDeclaration.parse(manifest["deployment"])
+            target, _ = feature_lifecycle.prepare_release(self.host, self.entry, request, manifest, declaration,
+                                                         self.topology, parse_profile(self.profile, self.topology))
+            operations.clean_staging(self.host, self.entry, request["operation_id"])
+        return target
+
     def refused(self):
         result = self.collect()
         self.assertTrue(result["ok"])
@@ -324,6 +389,33 @@ class ReaderTests(FeatureWiringFixture):
     def test_replay_returns_durable_receipt_without_retention(self):
         with patch.object(retention, "collect", side_effect=AssertionError("replayed receipt started retention")):
             self.assertEqual(self.request("activate", **self.activation), self.receipt)
+
+    def test_collector_initialization_error_preserves_committed_response(self):
+        for number, error in enumerate((OSError("initialization failed"), OperationTimeout("retention timed out")), 1):
+            with self.subTest(error=type(error).__name__):
+                request = self.archive_request(number)
+                request["plan_token"] = self.request("release-plan", **request)["plan_token"]
+                with patch.object(retention, "Result", side_effect=error):
+                    response = self.request("activate", **request)
+                receipt = c.read_json(operations.directory(self.host, request["operation_id"]) / "result.json")
+                self.assertTrue(receipt["ok"])
+                self.assertEqual(response, {**receipt, "warnings": [*receipt.get("warnings", ()), "retention_incomplete"]})
+                self.assertEqual(self.request("activate", **request), receipt)
+
+    def test_boot_failure_during_collection_preserves_response_health(self):
+        boot, _ = services.admission_units(self.store.instance_id)
+        original = retention.collect
+
+        def collect(*args):
+            self.host.failed.add(boot)
+            return original(*args)
+
+        with patch.object(retention, "collect", side_effect=collect):
+            response = self.request("activate", **self.archive_request(1))
+        self.assertEqual(response["status"], "healthy")
+        self.assertNotIn("problems", response)
+        self.assertIn("release_retention", response)
+        self.assertEqual(boot_admission.deploy_response(self.host, self.store.instance_id, self.receipt)["status"], "degraded")
 
     def test_post_success_removal_failure_warns_once_and_receipt_replays(self):
         old = release.release_path(self.host, self.entry, version(1))
@@ -416,6 +508,66 @@ class ReaderTests(FeatureWiringFixture):
         c.atomic_json(pin, {"helper": dead, "launch_file": "foreign"}, 0o444)
         self.refused()
 
+    def test_unsettled_copy_with_zero_invocation_keeps_older_origin(self):
+        request = self.archive_request(1)
+        plan = self.request("release-plan", **request)
+        origin = feature_lifecycle.load_resolution(self.host, self.entry, plan["candidate_resolution"])[0]
+        admission.remove_tree(operations.directory(self.host, request["operation_id"]))
+        old = release.release_path(self.host, self.entry, version(1))
+        unit = origin.identity("relay")
+        name = origin.units[unit]
+        invocation = uuid.uuid4().hex
+        record = c.HelperInvocation(admission.boot_id(self.host), unit,
+            c.ProcessIdentity(999999, 1, invocation), self.owner["bundle_sha256"],
+            c.canonical_digest(c.record_document(origin.specs[unit])), origin.resolution.id, 1, None)
+        self.store._write(self.store.runtime / "admitted" / unit.record_key / (invocation + ".json"), record)
+        launch_file = f"{self.entry['allocations']['paths']['application']}/runtime/{origin.resolution.id}/launch.json"
+        pin = self.host.paths.p(admission.RUNTIME_PINS) / self.store.instance_id / unit.record_key / (invocation + ".json")
+        admission.protected_directory(self.host, pin.parent)
+        c.atomic_json(pin, {"helper": c.record_document(record), "launch_file": launch_file}, mode=0o444)
+        show = self.host.show_unit
+
+        def unsettled(n):
+            row = show(n)
+            if n == name:
+                row.update(changes)
+                if unreadable:
+                    del row["SubState"]
+            return row
+
+        for changes, unreadable in (
+            (dict(ActiveState="activating", SubState="start", Job="21", InvocationID="0" * 32, MainPID="0"), False),
+            (dict(Job="21"), False),
+            (dict(ActiveState="activating", SubState="auto-restart"), False),
+            (dict(ActiveState="deactivating", SubState="stop-sigterm"), False),
+            (dict(ActiveState="reloading", SubState="reload"), False),
+            ({}, True),
+        ):
+            with self.subTest(changes=changes, unreadable=unreadable), patch.object(self.host, "show_unit", side_effect=unsettled):
+                self.refused()
+            self.assertTrue(old.is_dir())
+        self.assertEqual(self.collect()["release_retention"]["removed"], 1)
+        self.assertFalse(old.exists())
+
+    def test_generation_budget_stops_before_reading_another_installed_unit(self):
+        now = time.monotonic
+        elapsed = 0
+        read_text = Path.read_text
+        unit_dir = self.host.paths.p("/etc/systemd/system")
+        reads = []
+
+        def slow(path, *args, **kwargs):
+            nonlocal elapsed
+            text = read_text(path, *args, **kwargs)
+            if path.parent == unit_dir and path.suffix == ".service":
+                reads.append(path)
+                elapsed = retention.SCAN_SECONDS + 1
+            return text
+
+        with patch.object(time, "monotonic", side_effect=lambda: now() + elapsed), patch.object(Path, "read_text", slow):
+            self.refused()
+        self.assertEqual(len(reads), 1)
+
     def test_required_launch_generation_retained_and_boot_failures(self):
         paths = [self.host.paths.opt(self.entry["name"]) / "runtime" / self.inventory.resolution.id / "launch.json",
                  self.store.runtime / "boot.json", next((self.store.durable / "generations").iterdir())]
@@ -492,7 +644,7 @@ class ReaderTests(FeatureWiringFixture):
         self.request("release-plan", **arguments)
         cached = operations.directory(self.host, arguments["operation_id"])
         scan = payload.Observation(self.host, time.monotonic() + 10)
-        roots = retention.ReaderRoots(scan, self.entry, self.store, retention.Result())
+        roots = retention.ReaderRoots(scan, self.entry, self.store, retention.Result(), set())
         roots.reviews(self.store._operations(), self.store.cleanup_records(), None)
         self.assertEqual(roots.versions, {version(1)})
         (cached / "release-plan.json").unlink()
@@ -509,12 +661,77 @@ class ReaderTests(FeatureWiringFixture):
         (cached / "prepared-release.json").write_bytes(b"{")
         self.refused()
 
-    def test_embedded_paths_use_full_version_and_permit_failures_stop(self):
+    def test_frozen_launch_arguments_pin_canonical_substrings_in_full_pass(self):
+        protected = [self.publish(i) for i in range(1, 7)]
+        control = self.publish(7)
+        request = self.archive_request(8)
+        self.request("release-plan", **request)
+        cache = operations.directory(self.host, request["operation_id"]) / "release-plan.json"
+        review = c.read_json(cache)
+        deployment = review["launch"]["deployment"]
         base = self.entry["allocations"]["paths"]["application"]
-        roots = retention.ReaderRoots(payload.Observation(self.host, time.monotonic() + 10), self.entry, self.store, retention.Result())
-        roots.keep_launch(self.inventory, {"argv": [f"--from={base}/releases/{version(1)}/public/",
-                          f"{base}/releases/{version(2)}.backup", f"{base}/current/public/"]})
-        self.assertEqual(roots.versions, {self.version, version(1)})
+        prefix = base + "/releases/"
+        deployment["units"][0]["arguments"].extend((f"--search={prefix}{version(1)}:/usr/share",
+            f"{prefix}{version(2)},x", f"{prefix}{version(3)}", f"{prefix}{version(4)}", f"{prefix}{version(5)}.backup"))
+        review["launch"][f"{prefix}{version(6)}"] = None
+        review["launch"]["resolution"]["deployment_sha256"] = c.canonical_digest(deployment)
+        public = review["public"]
+        public["deployment_sha256"] = c.canonical_digest(deployment)
+        del public["plan_token"]
+        public["plan_token"] = c.canonical_digest(public)
+        encoded = json.dumps(review).replace(f"{prefix}{version(4)}", prefix.replace("/", r"\u002f") + version(4))
+        cache.write_text(encoded)
+        response = self.collect()["release_retention"]
+        self.assertEqual(response, dict(removed=1, remaining_removable=0, detached=0, inventory_incomplete=False))
+        self.assertFalse(control.exists())
+        self.assertTrue(all(path.is_dir() for path in protected))
+
+    def test_damaged_backing_declaration_keeps_release_and_reports_unknown(self):
+        old = self.publish(1)
+        control = self.publish(2)
+        manifest = c.read_json(old / "manifest.json")
+        index = release.declaration_index(self.host, self.entry, manifest)
+        row = c.read_json(index)
+        backing = index.parents[1] / row["archive_key"] / (row["topology_sha256"] + ".json")
+        record = c.read_json(backing)
+        del record["profile"], record["topology"]
+        c.atomic_json(backing, record, mode=0o600)
+        response = self.collect()["release_retention"]
+        self.assertEqual(response, dict(removed=1, remaining_removable=0, detached=0, inventory_incomplete=True))
+        self.assertTrue(old.is_dir())
+        self.assertFalse(control.exists())
+        from report import PayloadStock
+        releases, trees = PayloadStock(), PayloadStock()
+        payload.observe(self.host, self.entry, self.host.load_state(self.entry), releases, trees, deadline=time.monotonic() + 10)
+        self.assertEqual((releases.unknown, releases.metadata_eligible), (1, 0))
+
+    def test_prepared_review_reuses_recorded_profile_without_retention_attestation(self):
+        request = self.archive_request(1)
+        plan = self.request("release-plan", **request)
+        trail = operations.directory(self.host, request["operation_id"])
+        manifest = c.read_json(trail / "prepared-release.json")["manifest"]
+        index = release.declaration_index(self.host, self.entry, manifest)
+        row = c.read_json(index)
+        backing = index.parents[1] / row["archive_key"] / (row["topology_sha256"] + ".json")
+        record = c.read_json(backing)
+        del record["topology"]
+        c.atomic_json(backing, record, mode=0o600)
+        (trail / "release-plan.json").unlink()
+
+        reused = self.request("release-plan", **request)
+        self.assertTrue(reused["ok"])
+        self.assertEqual(reused["release"], plan["release"])
+
+    def test_terminal_history_seeds_do_not_block_release_removal(self):
+        from acceptance_feature import seed_operation_history
+
+        control = self.publish(1)
+        seed_operation_history(self.host, self.project, self.profile, self.entry, count=1)
+        self.assertEqual(self.collect()["release_retention"],
+                         dict(removed=1, remaining_removable=0, detached=0, inventory_incomplete=False))
+        self.assertFalse(control.exists())
+
+    def test_unreadable_permit_stops_removal(self):
         permits = self.store.runtime / "permits" / str(uuid.uuid4())
         self.host.owned_write(permits / "permit.json", "{}", mode=0o600)
         self.refused()

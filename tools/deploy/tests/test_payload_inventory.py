@@ -26,7 +26,9 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
         self.profile = result["profile_update"]
         self.entry = self.host.require_identity(self.project, self.profile)[1]
 
-    def pair(self):
+    def pair(self, *, window=None):
+        if window is not None:
+            self.profile["retention"]["server_releases"] = window
         self.build_archive(independent=True, copies=2)
         self.bootstrap()
         self.target = self.version
@@ -177,8 +179,7 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
                 self.assertFalse(other["admission_use"]["releases"]["inventory_incomplete"])
 
     def test_unproved_outside_window_declaration_counts_only_its_release_as_unknown(self):
-        self.pair()
-        self.entry = {**self.entry, "profile": {**self.profile, "retention": {**self.profile["retention"], "server_releases": 1}}}
+        self.pair(window=1)
         proof = release.declaration_index(self.host, self.entry, self.manifest)
         document = c.read_json(proof)
         original_open = Path.open
@@ -227,11 +228,9 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
         self.assertEqual(partial["metadata_eligible"], 0)
 
     def test_metadata_eligible_uses_window_without_reading_review_roots(self):
-        self.pair()
-        entry = {**self.entry, "profile": {**self.profile, "retention": {**self.profile["retention"], "server_releases": 1}}}
-        state = self.host.load_state(entry)
+        self.pair(window=1)
         with patch.object(payload, "review_targets", side_effect=AssertionError("reader scan")):
-            observed = self.observation(entry, state)
+            observed = self.observation()
         self.assertEqual((observed["releases"]["metadata_eligible"], observed["releases"]["reclaimable"]), (1, None))
 
     def test_report_counts_detached_names_and_marks_obstructions(self):

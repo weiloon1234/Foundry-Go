@@ -162,13 +162,16 @@ by managed readers. Those readers include installed and loaded services, held
 and continuing copies, in-flight starts, boot and open, and unfinished or
 still-authorizing release reviews. Missing or inconsistent evidence keeps the
 affected release. Unknown reader scope stops the pass.
+Every workload unit and both admission coordinators must be settled. A queued
+job, a transition, a restart loop, or unreadable unit state skips removal.
 
 The host attempts up to four eligible directories, oldest first. Eligibility
 requires an owned manifest and matching persisted declaration. The locked scan
 has up to 10 seconds within a 15-second budget for observations and renames.
 The collector checks the budget between evidence reads and before each rename.
 The host renames each candidate into `releases-removing/` and syncs both parents
-before releasing the host and instance locks. It then deletes the detached trees
+before releasing the host and instance locks. Once a rename begins, both syncs
+run to completion unless a filesystem call fails. It then deletes the detached trees
 it renamed in that pass. Filesystem latency can extend the lock hold or response
 time. The response waits for the deletion attempts and includes a
 `release_retention` block. The deploy is already committed, and replay returns

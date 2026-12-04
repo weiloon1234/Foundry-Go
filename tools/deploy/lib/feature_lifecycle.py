@@ -1145,13 +1145,21 @@ def request_operation(host, action, project, profile, *, operation_id=None, oute
     receipt = operations.launch(host, request, owner)
     if action == "activate" and receipt.get("ok") is True:
         # Only the caller annotates a fresh response. Replay returns the stored receipt.
-        import release
-        response = release.prune(host, entry, None, request=request, owner=owner, receipt=receipt)
+        response = receipt
         try:
             from boot_admission import deploy_response
-            return deploy_response(host, profile["instance_id"], response)
+            response = deploy_response(host, profile["instance_id"], receipt)
         except Exception:
             pass
+        try:
+            import release
+            retained = release.prune(host, entry, None, request=request, owner=owner, receipt=receipt)
+            incomplete = "retention_incomplete" in retained.get("warnings", ())
+            response = {**response, "release_retention": retained["release_retention"]}
+        except Exception:
+            incomplete = True
+        if incomplete and "retention_incomplete" not in response.get("warnings", ()):
+            response = {**response, "warnings": [*response.get("warnings", ()), "retention_incomplete"]}
         return response
     return receipt
 

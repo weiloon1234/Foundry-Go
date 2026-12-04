@@ -15,7 +15,7 @@ import payload_inventory as payload
 import release
 import services
 from contracts import (ClosureEvidence, DeployError, Deployment, HelperInvocation, MAX_JSON, RuntimeResolution,
-                       SERVICE_ROLES, VERSION_PATTERN,
+                       SERVICE_ROLES,
                        UnitIdentity, ValidationPermit, canonical_digest, contract_uuid, identity, is_feature,
                        open_directory, record_document, require, unit_name, valid_uuid)
 from host import ObservationBudget, OperationTimeout, wall_clock_budget
@@ -26,7 +26,7 @@ SCAN_SECONDS = 10
 MAX_JOBS = 4
 NO_INVOCATION = "0" * 32
 SETTLED_FIELDS = "Id,LoadState,ActiveState,SubState,MainPID,ControlPID,Job"
-INVOCATION_FIELDS = "Id,LoadState,ActiveState,MainPID,ControlPID,ControlGroup,InvocationID,Job"
+INVOCATION_FIELDS = SETTLED_FIELDS + ",ControlGroup,InvocationID"
 
 
 @dataclass
@@ -81,18 +81,20 @@ def unit_observations(host, names, properties, deadline):
     return rows
 
 
-def settled_coordinators(host, instance, deadline):
-    names = services.admission_units(instance)
-    for name, row in unit_observations(host, names, SETTLED_FIELDS, deadline).items():
-        allowed = {("inactive", "dead"), ("failed", "failed")}
-        if name == names[0]:
-            allowed.add(("active", "exited"))
-        proved(row["LoadState"] == "loaded" and row["MainPID"] == row["ControlPID"] == "0"
-               and row["Job"] in ("", "0") and (row["ActiveState"], row["SubState"]) in allowed)
+def require_settled(row, coordinator):
+    allowed = {("inactive", "dead"), ("failed", "failed")}
+    if coordinator != "open":
+        allowed.add(("active", "exited"))
+    if coordinator is None:
+        allowed.add(("active", "running"))
+    state = (row["ActiveState"], row["SubState"])
+    proved(state in allowed and row["Job"] in ("", "0") and row["ControlPID"] == "0"
+           and (state == ("active", "running") or row["MainPID"] == "0")
+           and (row["LoadState"] == "loaded" or coordinator is None and state == ("inactive", "dead")))
 
 
 class ReaderRoots:
-    def __init__(self, scan, entry, store, result):
+    def __init__(self, scan, entry, store, result, canonical_names):
         self.scan = scan
         self.host = scan.host
         self.entry = entry
@@ -102,8 +104,8 @@ class ReaderRoots:
         self.launches = {}
         self.spec_digests = {}
         self.application = entry["allocations"]["paths"]["application"]
-        self.path_pattern = re.compile(re.escape(self.application) + r"/releases/(" + VERSION_PATTERN.pattern
-                                       + r")(?=$|[/\s\"'<>;,])")
+        self.releases_prefix = self.application + "/releases/"
+        self.canonical_names = canonical_names
 
     def keep_launch(self, inventory, launch):
         proved(inventory.profile.instance_id == self.store.instance_id
@@ -116,11 +118,15 @@ class ReaderRoots:
             self.scan.checkpoint()
             value = pending.pop()
             if isinstance(value, dict):
+                pending.extend(value)
                 pending.extend(value.values())
             elif isinstance(value, list):
                 pending.extend(value)
-            elif isinstance(value, str):
-                self.versions.update(match[1] for match in self.path_pattern.finditer(value))
+            elif isinstance(value, str) and self.releases_prefix in value:
+                for name in self.canonical_names - self.versions:
+                    self.scan.checkpoint()
+                    if self.releases_prefix + name in value:
+                        self.versions.add(name)
 
     def launch(self, identifier):
         if identifier not in self.launches:
@@ -219,7 +225,7 @@ class ReaderRoots:
                 self.launch(identifier)
 
     def generations(self):
-        disk, loaded = services.unit_generations(self.host, self.entry)
+        disk, loaded = services.unit_generations(self.host, self.entry, checkpoint=self.scan.checkpoint)
         self.scan.checkpoint()
         records = {}
         units = set()
@@ -259,7 +265,8 @@ class ReaderRoots:
         for start in range(0, len(queried), 64):
             observed.update(unit_observations(self.host, queried[start:start + 64], INVOCATION_FIELDS, self.scan.deadline))
             self.scan.checkpoint()
-        for row in observed.values():
+        for name, row in observed.items():
+            require_settled(row, coordinators.get(name))
             invocation = row["InvocationID"]
             if invocation in ("", NO_INVOCATION):
                 proved(row["MainPID"] == row["ControlPID"] == "0")
@@ -309,9 +316,8 @@ class ReaderRoots:
                 if match and admission._mode(path) is not None:
                     proved(stat.S_ISDIR(admission._mode(path) or 0))
                     views.setdefault(match[2], set()).add(resolution)
-        active = {row["InvocationID"] for row in observed if row["InvocationID"] not in ("", NO_INVOCATION)
-                  and (row["ActiveState"] not in ("inactive", "failed") or row["MainPID"] != "0"
-                       or row["ControlPID"] != "0" or row["Job"] not in ("", "0"))}
+        active = {row["InvocationID"] for row in observed
+                  if row["ActiveState"] == "active" and row["InvocationID"] not in ("", NO_INVOCATION)}
         current_invocations = {invocation for invocation, _ in current}
         for invocation, resolution in current:
             views.setdefault(invocation, set()).add(resolution)
@@ -374,7 +380,7 @@ def mounted_paths(scan):
     escapes = {b"040": b" ", b"011": b"\t", b"012": b"\n", b"134": b"\\"}
 
     def decode(field):
-        proved(re.search(rb"\\(?!040|011|012|134)", field) is None)
+        proved(re.search(rb"[\x00-\x20\x7f]|\\(?!040|011|012|134)", field) is None)
         return os.fsdecode(re.sub(rb"\\(040|011|012|134)", lambda match: escapes[match[1]], field))
 
     for line in data.split(b"\n")[:-1]:
@@ -394,17 +400,17 @@ def file_identity(info):
     return (info.st_dev, info.st_ino)
 
 
-def eligible(scan, entry, versions, result):
+def canonical_releases(scan, entry):
     parent = admission.protected_path(scan.host, scan.host.paths.opt(entry["name"]) / "releases", "directory")
+    return sorted(((path, file_identity(info)) for path, info in payload.version_entries(scan, parent)
+                   if stat.S_ISDIR(info.st_mode)), reverse=True)
+
+
+def eligible(scan, entry, canonical, versions, result):
     mounted = mounted_paths(scan)
-    canonical = []
-    for path, info in payload.version_entries(scan, parent):
-        if stat.S_ISDIR(info.st_mode):
-            canonical.append((path, file_identity(info)))
-    ordered = sorted(canonical, reverse=True)
     window = entry["profile"]["retention"]["server_releases"]
     jobs = []
-    for path, observed in reversed(ordered[window:]):
+    for path, observed in reversed(canonical[window:]):
         scan.checkpoint()
         if path.name in versions or any(mount.is_relative_to(path) for mount in mounted):
             continue
@@ -413,7 +419,7 @@ def eligible(scan, entry, versions, result):
             payload.attest_declaration(scan, entry, manifest)
         except (OperationTimeout, payload.Incomplete):
             raise
-        except payload.METADATA_ERRORS:
+        except Exception:
             result.inventory_incomplete = True
             continue
         jobs.append((path, observed))
@@ -435,36 +441,41 @@ def scan_pass(host, request, owner, receipt, scan, result, deadline):
     scan.checkpoint()
     proved((replacement is None and not replacement_present)
            or isinstance(replacement, dict) and replacement["phase"] == "complete")
-    roots = ReaderRoots(scan, entry, store, result)
+    canonical = canonical_releases(scan, entry)
+    roots = ReaderRoots(scan, entry, store, result, {path.name for path, _ in canonical})
     inventory, prior = roots.selection(request, owner, receipt, journal, cleanup)
-    settled_coordinators(host, store.instance_id, deadline)
+    names = services.admission_units(store.instance_id)
+    for name, row in unit_observations(host, names, SETTLED_FIELDS, deadline).items():
+        require_settled(row, "boot" if name == names[0] else "open")
     scan.checkpoint()
     parent = payload.detach_parent(host, entry)
     boot = admission.boot_id(host)
     scan.checkpoint()
-    units = roots.generations()
+    units = roots.generations() | inventory.units.keys()
     if prior is not None:
+        units.update(prior.units)
         roots.retained(prior)
     origins = roots.retained(inventory)
     roots.boot(inventory, origins, boot)
     roots.reviews(journal, cleanup, contract_uuid(replacement["intent"]["operation_id"]) if replacement else None)
     roots.invocations(units, boot)
     roots.permits(journal, boot)
-    return parent, eligible(scan, entry, roots.versions, result)
+    return parent, eligible(scan, entry, canonical, roots.versions, result)
 
 
 def _detach(host, source, parent, observed, result, jobs, deadline):
     target = parent / (source.name + "." + uuid.uuid4().hex)
     try:
-        with wall_clock_budget(max(.000001, deadline - time.monotonic())):
-            source = admission.protected_path(host, source, "directory")
-            parent = admission.protected_directory(host, parent, 0o700)
-            proved(admission._mode(target) is None and parent.stat().st_dev == observed[0])
-            info = source.lstat()
-            proved(stat.S_ISDIR(info.st_mode) and file_identity(info) == observed)
-            source.rename(target)
-            admission._fsync_directory(parent)
-            admission._fsync_directory(source.parent)
+        source = admission.protected_path(host, source, "directory")
+        parent = admission.protected_directory(host, parent, 0o700)
+        proved(admission._mode(target) is None and parent.stat().st_dev == observed[0])
+        info = source.lstat()
+        proved(stat.S_ISDIR(info.st_mode) and file_identity(info) == observed)
+        if time.monotonic() >= deadline:
+            raise OperationTimeout("Release retention rename deadline expired")
+        source.rename(target)
+        admission._fsync_directory(parent)
+        admission._fsync_directory(source.parent)
         jobs.append((target, observed))
     except payload.METADATA_ERRORS:
         result.inventory_incomplete = True
