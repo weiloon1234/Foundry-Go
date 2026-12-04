@@ -134,7 +134,9 @@ class RemovalTests(unittest.TestCase):
         for index in (6, 7):
             self.tree(index)
         result = self.collect()
-        self.assertEqual(result["release_retention"], dict(removed=1, remaining_removable=0, detached=0, inventory_incomplete=True))
+        self.assertEqual(result["release_retention"],
+                         dict(removed=1, remaining_removable=0, detached=0, inventory_incomplete=True,
+                              reason="declaration_unproved"))
         self.assertEqual(self.membership(), {version(i) for i in range(2, 8)})
         with self.assertRaises(c.DeployError):
             release.prune(self.host, self.entry, {})
@@ -162,7 +164,9 @@ class RemovalTests(unittest.TestCase):
         (maps / "keep.map").write_text("private map")
         declaration_files = {path: path.read_bytes() for path in index.parents[1].rglob("*.json")}
         response = self.collect()
-        self.assertEqual(response["release_retention"], dict(removed=4, remaining_removable=1, detached=0, inventory_incomplete=True))
+        self.assertEqual(response["release_retention"],
+                         dict(removed=4, remaining_removable=1, detached=0, inventory_incomplete=True,
+                              reason="manifest_unproved"))
         self.assertEqual(self.membership(), {version(i) for i in (1, 2, 3, 8, 9, 10)})
         self.assertEqual({path: path.read_bytes() for path in declaration_files}, declaration_files)
         self.assertEqual((maps / "keep.map").read_text(), "private map")
@@ -221,10 +225,12 @@ class RemovalTests(unittest.TestCase):
                             retention._detach(self.host, source, self.detached, retention.file_identity(source.stat()), result, jobs, self.deadline)
                 detached = self.detached / (source.name + "." + stamp.hex)
                 if cut == "before rename":
+                    self.assertEqual(result.block()["reason"], "detach_failed")
                     self.assertTrue(source.is_dir())
                     self.assertFalse(jobs or detached.exists())
                     self.assertEqual((result.removed, result.remaining_removable, result.detached), (0, 1, 0))
                 elif cut == "between parent syncs":
+                    self.assertEqual(result.block()["reason"], "detach_failed")
                     self.assertFalse(source.exists() or jobs)
                     self.assertTrue((detached / "body").is_file())
                     self.assertEqual((result.removed, result.remaining_removable, result.detached), (0, 0, 1))
@@ -254,6 +260,7 @@ class RemovalTests(unittest.TestCase):
             retention._detach(self.host, source, parent, original, result, jobs, self.deadline)
         self.assertTrue(source.exists() and (target / "keep").is_file())
         self.assertEqual((result.remaining_removable, result.detached, jobs), (1, 1, []))
+        self.assertEqual(result.block()["reason"], "detach_failed")
         source.rename(self.base / "original")
         source.mkdir()
         retention._detach(self.host, source, parent, original, result, jobs, self.deadline)
@@ -288,15 +295,17 @@ class RemovalTests(unittest.TestCase):
         for i in range(1, 5):
             self.tree(i)
         with patch.object(admission, "MAX_ENTRIES", 2):
-            self.assertIsNone(self.collect()["release_retention"]["remaining_removable"])
+            block = self.collect()["release_retention"]
+            self.assertIsNone(block["remaining_removable"])
+            self.assertEqual(block["reason"], "inventory_limit")
         with patch.object(retention, "SCAN_SECONDS", 0):
-            self.assertIsNone(self.collect()["release_retention"]["remaining_removable"])
+            self.assertEqual(self.collect()["release_retention"]["reason"], "budget_expired")
         mountinfo = self.host.paths.p("/proc/self/mountinfo")
         snapshot = mountinfo.read_bytes()
         mountinfo.write_bytes(b"malformed\n")
-        self.assertIsNone(self.collect()["release_retention"]["remaining_removable"])
+        self.assertEqual(self.collect()["release_retention"]["reason"], "mount_table")
         mountinfo.unlink()
-        self.assertIsNone(self.collect()["release_retention"]["remaining_removable"])
+        self.assertEqual(self.collect()["release_retention"]["reason"], "mount_table")
         mountinfo.write_bytes(snapshot)
         self.assertEqual(len(self.membership()), 4)
         parent = admission.protected_directory(self.host, self.detached, 0o700)
@@ -304,7 +313,8 @@ class RemovalTests(unittest.TestCase):
             (parent / (version(i) + "." + "a" * 32)).mkdir()
         with patch.object(admission, "MAX_ENTRIES", 4):
             response = self.collect()["release_retention"]
-        self.assertEqual(response, dict(removed=2, remaining_removable=0, detached=4, inventory_incomplete=True))
+        self.assertEqual(response, dict(removed=2, remaining_removable=0, detached=4, inventory_incomplete=True,
+                                        reason="detached_inventory"))
         self.assertEqual(len(list(parent.iterdir())), 7)
 
     def test_mountinfo_raw_control_in_any_field_refuses_all_jobs(self):
@@ -318,7 +328,8 @@ class RemovalTests(unittest.TestCase):
             with self.subTest(row=row):
                 mountinfo.write_text(row + "\n")
                 response = self.collect()["release_retention"]
-                self.assertEqual(response, dict(removed=0, remaining_removable=None, detached=0, inventory_incomplete=True))
+                self.assertEqual(response, dict(removed=0, remaining_removable=None, detached=0, inventory_incomplete=True,
+                                                reason="mount_table"))
                 self.assertEqual(self.membership(), {version(i) for i in range(1, 5)})
 
     def test_started_rename_finishes_parent_syncs_after_deadline(self):
@@ -337,7 +348,8 @@ class RemovalTests(unittest.TestCase):
         with patch.object(retention, "PASS_SECONDS", 0.5), patch.object(admission, "_fsync_directory", side_effect=slow):
             response = self.collect()["release_retention"]
         self.assertEqual(synced, [self.detached, self.canonical])
-        self.assertEqual(response, dict(removed=1, remaining_removable=1, detached=0, inventory_incomplete=True))
+        self.assertEqual(response, dict(removed=1, remaining_removable=1, detached=0, inventory_incomplete=True,
+                                        reason="budget_expired"))
         self.assertEqual(self.membership(), {version(i) for i in (2, 3, 4)})
 
 
@@ -383,11 +395,12 @@ class ReaderTests(FeatureWiringFixture):
             operations.clean_staging(self.host, self.entry, request["operation_id"])
         return target
 
-    def refused(self):
+    def refused(self, reason):
         result = self.collect()
         self.assertTrue(result["ok"])
         self.assertEqual(result["warnings"].count("retention_incomplete"), 1)
-        self.assertEqual(result["release_retention"], dict(removed=0, remaining_removable=None, detached=0, inventory_incomplete=True))
+        self.assertEqual(result["release_retention"],
+                         dict(removed=0, remaining_removable=None, detached=0, inventory_incomplete=True, reason=reason))
 
     def test_replay_returns_durable_receipt_without_retention(self):
         with patch.object(retention, "collect", side_effect=AssertionError("replayed receipt started retention")):
@@ -404,7 +417,8 @@ class ReaderTests(FeatureWiringFixture):
                 self.assertTrue(receipt["ok"])
                 self.assertEqual(response, {
                     **receipt, "warnings": [*receipt.get("warnings", ()), "retention_incomplete"],
-                    "release_retention": dict(removed=0, remaining_removable=None, detached=0, inventory_incomplete=True),
+                    "release_retention": dict(removed=0, remaining_removable=None, detached=0, inventory_incomplete=True,
+                                              reason="collector_error"),
                 })
                 self.assertEqual(self.request("activate", **request), receipt)
 
@@ -434,7 +448,8 @@ class ReaderTests(FeatureWiringFixture):
             result = self.collect()
             self.assertTrue(result["ok"])
             self.assertEqual(result["warnings"].count("retention_incomplete"), 1)
-            self.assertEqual(result["release_retention"], dict(removed=0, remaining_removable=0, detached=1, inventory_incomplete=True))
+            self.assertEqual(result["release_retention"],
+                             dict(removed=0, remaining_removable=0, detached=1, inventory_incomplete=True, reason="removal_failed"))
             annotated = retention.collect(self.host, self.saved, self.owner, receipt)
             self.assertEqual(annotated["warnings"].count("retention_incomplete"), 1)
         self.assertEqual((self.trail / "result.json").read_bytes(), original)
@@ -442,51 +457,70 @@ class ReaderTests(FeatureWiringFixture):
 
     def test_lock_busy_bundle_drift_and_identity(self):
         with self.host.lock("host"):
-            self.refused()
+            self.refused("lock_busy")
         with self.host.lock(self.store.instance_id):
-            self.refused()
+            self.refused("lock_busy")
+        with patch.object(self.host, "lock", side_effect=PermissionError("private lock path")):
+            self.refused("lock_unavailable")
         with patch.object(retention, "__file__", __file__):
-            self.refused()
+            self.refused("tools_changed")
         for key, value in (("upgrade_operation", str(uuid.uuid4())), ("bundle_sha256", "e" * 64)):
             actual = self.host.read_registry()
             actual["tools"][key] = value
             with patch.object(self.host, "read_registry", return_value=actual):
-                self.refused()
+                self.refused("tools_changed")
         with patch.dict(self.saved["project"], id=str(uuid.uuid4())):
-            self.refused()
+            self.refused("owner_changed")
 
     def test_exact_completion_gates_and_recovery(self):
-        for path, values in ((self.trail / "owner.json", {"request_sha256": "e" * 64}),
-                             (self.trail / "request.json", {"action": "rollback"}),
-                             (self.trail / "result.json", {"status": "stopped"}),
-                             (self.trail / "complete.json", {"invocation_id": "e" * 32}),
-                             (self.store.durable / "cleanup" / (self.operation + ".json"), {"status": "pending"}),
-                             (self.store.durable / "cleanup" / (self.operation + ".json"), {"invocation_id": "0" * 32}),
-                             (self.store.durable / "operations" / (self.operation + ".json"), {"outcome": "needs_reconciliation"})):
+        for path, values, reason in (
+            (self.trail / "owner.json", {"request_sha256": "e" * 64}, "owner_changed"),
+            (self.trail / "request.json", {"action": "rollback"}, "owner_changed"),
+            (self.trail / "result.json", {"status": "stopped"}, "completion_unproved"),
+            (self.trail / "complete.json", {"invocation_id": "e" * 32}, "completion_unproved"),
+            (self.store.durable / "cleanup" / (self.operation + ".json"), {"status": "pending"}, "operation_pending"),
+            (self.store.durable / "cleanup" / (self.operation + ".json"), {"invocation_id": "0" * 32}, "operation_pending"),
+            (self.store.durable / "operations" / (self.operation + ".json"), {"outcome": "needs_reconciliation"}, "operation_pending"),
+        ):
             with self.subTest(record=path.name, values=values):
                 original = c.read_json(path)
                 c.atomic_json(path, {**original, **values}, 0o600)
                 try:
-                    self.refused()
+                    self.refused(reason)
                 finally:
                     c.atomic_json(path, original, 0o600)
         with patch.object(recover, "_load", return_value={"phase": "application"}):
-            self.refused()
+            self.refused("recovery_pending")
         link = release.current_release_link(self.host, self.entry)
         original = link.readlink()
         link.unlink()
-        self.refused()
+        self.refused("selection_unreadable")
         link.symlink_to(original)
+
+    def test_canonical_listing_failure_has_inventory_reason(self):
+        with patch.object(payload, "version_entries", side_effect=PermissionError("private inventory path")):
+            self.refused("release_inventory")
+
+    def test_unreadable_launch_from_an_invocation_view_has_launch_reason(self):
+        origin, record, _, _ = self.older_relay_invocation()
+        view = self.host.paths.p(services.ServicePaths.for_unit(record.unit, origin.resolution.id).base)
+        (view / "invocations" / uuid.uuid4().hex).mkdir(parents=True)
+        launch = self.host.paths.opt(self.entry["name"]) / "runtime" / origin.resolution.id / "launch.json"
+        launch.write_text("{")
+        self.refused("launch_unreadable")
 
     def test_coordinator_busy_unknown_and_settled_states(self):
         boot, opener = services.admission_units(self.store.instance_id)
         show = self.host.show_unit
-        for name, changes in ((opener, {"ActiveState": "activating", "SubState": "start", "ControlPID": "42"}),
-                              (opener, {"Job": "17"}), (boot, {"LoadState": "not-found"}),
-                              (opener, {"ActiveState": "active", "SubState": "exited"}),
-                              (boot, {"MainPID": "1"})):
+        for name, changes, reason in (
+            (opener, {"ActiveState": "activating", "SubState": "start", "ControlPID": "42"}, "coordinator_unsettled"),
+            (opener, {"Job": "17"}, "coordinator_unsettled"),
+            (boot, {"LoadState": "not-found"}, "coordinator_unsettled"),
+            (opener, {"ActiveState": "active", "SubState": "exited"}, "coordinator_unsettled"),
+            (boot, {"MainPID": "1"}, "stop_unproved"),
+        ):
             with self.subTest(changes=changes), patch.object(self.host, "show_unit", side_effect=lambda n: {**show(n), **(changes if n == name else {})}):
-                self.refused()
+                self.refused(reason)
         with patch.object(self.host, "show_unit", side_effect=lambda n: {**show(n), **({"ActiveState": "active", "SubState": "exited", "Job": ""} if n == boot else {"ActiveState": "failed", "SubState": "dead"} if n == opener else {})}):
             self.assertFalse(self.collect()["release_retention"]["inventory_incomplete"])
 
@@ -504,10 +538,10 @@ class ReaderTests(FeatureWiringFixture):
             return row
 
         with patch.object(self.host, "show_unit", side_effect=show_boot):
-            self.refused()
+            self.refused("stop_unproved")
             for contents in ("populated 1\nfrozen 0\n", "frozen 0\n"):
                 self.host.owned_write(events, contents)
-                self.refused()
+                self.refused("stop_unproved")
             self.host.owned_write(events, "populated 0\nfrozen 0\n")
             self.assertFalse(self.collect()["release_retention"]["inventory_incomplete"])
 
@@ -533,7 +567,7 @@ class ReaderTests(FeatureWiringFixture):
                     return row
 
                 with self.subTest(unit=name, state=(active, substate)), patch.object(self.host, "show_unit", side_effect=observe):
-                    self.refused()
+                    self.refused("stop_unproved")
                     self.assertTrue(old.is_dir())
                     self.assertTrue(control.is_dir())
 
@@ -572,11 +606,11 @@ class ReaderTests(FeatureWiringFixture):
             return {**show(unit), **(stopped if unit == name else {})}
 
         with patch.object(self.host, "show_unit", side_effect=observe):
-            self.refused()
+            self.refused("stop_unproved")
             for contents in ("populated 0\nmalformed\n", "populated 0\npopulated 1\n", "frozen 0\n"):
                 with self.subTest(contents=contents):
                     self.host.owned_write(events, contents)
-                    self.refused()
+                    self.refused("stop_unproved")
             self.host.owned_write(events, "populated 0\nfrozen 0\n")
             open_file = Path.open
 
@@ -586,12 +620,12 @@ class ReaderTests(FeatureWiringFixture):
                 return open_file(path, *args, **kwargs)
 
             with patch.object(Path, "open", unreadable):
-                self.refused()
+                self.refused("stop_unproved")
             for field in ("MainPID", "ControlPID"):
                 with self.subTest(field=field), patch.dict(stopped, {field: "23"}):
-                    self.refused()
+                    self.refused("stop_unproved")
             self.host.owned_write(processes, "23\n")
-            self.refused()
+            self.refused("stop_unproved")
             self.assertTrue(old.is_dir())
             self.host.owned_write(processes, "")
             self.assertEqual(self.collect()["release_retention"],
@@ -620,7 +654,33 @@ class ReaderTests(FeatureWiringFixture):
         self.assertLess(generation, invocations)
         self.assertTrue(set(services.admission_units(self.store.instance_id)) <= set(queries[invocations]))
         c.atomic_json(pin, {"helper": dead, "launch_file": "foreign"}, 0o444)
-        self.refused()
+        self.refused("unit_origin_unproved")
+
+    def test_systemd_empty_job_and_explicit_not_found_row_allow_removal(self):
+        control = self.publish(1)
+        historical = c.UnitIdentity(self.store.instance_id, "relay", 2)
+        admission.protected_directory(self.host, self.host.paths.p(admission.RUNTIME_PINS) /
+                                      self.store.instance_id / historical.record_key)
+        name = self.inventory.units[self.inventory.identity("relay")].rsplit("@", 1)[0] + "@2.service"
+        show = self.host.show_unit
+        samples = []
+        boot, _ = services.admission_units(self.store.instance_id)
+
+        def observe(unit):
+            row = show(unit)
+            if unit == name:
+                samples.append((row["LoadState"], row["ActiveState"], row["SubState"]))
+            if unit == boot:
+                row.update(ActiveState="active", SubState="exited")
+            row["Job"] = ""
+            row["InvocationID"] = row["InvocationID"] or "0" * 32
+            return row
+
+        with patch.object(self.host, "show_unit", side_effect=observe):
+            result = self.collect()["release_retention"]
+        self.assertIn(("not-found", "inactive", "dead"), samples)
+        self.assertEqual(result, dict(removed=1, remaining_removable=0, detached=0, inventory_incomplete=False))
+        self.assertFalse(control.exists())
 
     def older_relay_invocation(self):
         request = self.archive_request(1)
@@ -663,7 +723,7 @@ class ReaderTests(FeatureWiringFixture):
             ({}, True),
         ):
             with self.subTest(changes=changes, unreadable=unreadable), patch.object(self.host, "show_unit", side_effect=unsettled):
-                self.refused()
+                self.refused("unit_rows_unreadable" if unreadable else "unit_unsettled")
             self.assertTrue(old.is_dir())
         self.assertEqual(self.collect()["release_retention"]["removed"], 1)
         self.assertFalse(old.exists())
@@ -687,13 +747,13 @@ class ReaderTests(FeatureWiringFixture):
                 for identifier in ("0" * 32, "", "b" * 32):
                     with self.subTest(substate=substate, invocation=identifier), \
                          patch.dict(observed, SubState=substate, InvocationID=identifier):
-                        self.refused()
+                        self.refused("unit_origin_unproved" if substate == "running" else "unit_unsettled")
                 self.assertTrue(old.is_dir())
                 self.assertTrue(control.is_dir())
 
             original = c.read_json(receipt)
             c.atomic_json(receipt, {**original, "resolution_id": self.inventory.resolution.id}, mode=0o600)
-            self.refused()
+            self.refused("unit_origin_unproved")
             c.atomic_json(receipt, original, mode=0o600)
             result = self.collect()["release_retention"]
             self.assertEqual(result, dict(removed=1, remaining_removable=0, detached=0, inventory_incomplete=False))
@@ -706,7 +766,7 @@ class ReaderTests(FeatureWiringFixture):
                      for resolution in (origin.resolution.id, self.inventory.resolution.id)]
             for view in views:
                 view.mkdir(parents=True, exist_ok=True)
-            self.refused()
+            self.refused("unit_origin_unproved")
             views[1].rmdir()
             result = self.collect()["release_retention"]
             self.assertFalse(result["inventory_incomplete"])
@@ -733,7 +793,7 @@ class ReaderTests(FeatureWiringFixture):
                 return row
 
             with self.subTest(unit=name, substate=substate, group=group), patch.object(self.host, "show_unit", side_effect=observe):
-                self.refused()
+                self.refused("unit_unsettled" if name == workload else "coordinator_unsettled")
                 self.assertTrue(old.is_dir())
                 self.assertTrue(control.is_dir())
 
@@ -788,23 +848,23 @@ class ReaderTests(FeatureWiringFixture):
             return text
 
         with patch.object(time, "monotonic", side_effect=lambda: now() + elapsed), patch.object(Path, "read_text", slow):
-            self.refused()
+            self.refused("budget_expired")
         self.assertEqual(len(reads), 1)
 
     def test_required_launch_generation_retained_and_boot_failures(self):
         paths = [self.host.paths.opt(self.entry["name"]) / "runtime" / self.inventory.resolution.id / "launch.json",
                  self.store.runtime / "boot.json", next((self.store.durable / "generations").iterdir())]
-        for path in paths:
+        for path, reason in zip(paths, ("completion_unproved", "boot_unreadable", "generation_unreadable")):
             original = path.read_bytes()
             with self.subTest(path=path.name):
                 path.write_bytes(b"{")
                 try:
-                    self.refused()
+                    self.refused(reason)
                 finally:
                     path.write_bytes(original)
         retained = self.store.durable / "retained" / (self.inventory.resolution.id + ".json")
         self.host.owned_write(retained, "{}", mode=0o600)
-        self.refused()
+        self.refused("retained_unreadable")
         retained.unlink()
         paths[1].unlink()
         self.assertFalse(self.collect()["release_retention"]["inventory_incomplete"])
@@ -812,16 +872,16 @@ class ReaderTests(FeatureWiringFixture):
     def test_obstructed_detach_parent_and_required_registry_selection_refuse(self):
         parent = self.host.paths.opt(self.entry["name"]) / "releases-removing"
         parent.symlink_to(self.trail)
-        self.refused()
+        self.refused("detach_parent")
         parent.unlink()
         parent.mkdir(mode=0o755)
-        self.refused()
+        self.refused("detach_parent")
         parent.chmod(0o700)
         registry = self.host.read_registry()
         selection = registry["instances"][self.store.instance_id]["deployment_selection"]
         selection["previous_resolution_id"] = str(uuid.uuid4())
         with patch.object(self.host, "read_registry", return_value=registry):
-            self.refused()
+            self.refused("completion_unproved")
 
     def test_expired_budget_stops_between_existing_reader_calls(self):
         now = time.monotonic
@@ -837,7 +897,7 @@ class ReaderTests(FeatureWiringFixture):
         with patch.object(time, "monotonic", side_effect=lambda: now() + elapsed), \
              patch.object(admission.AdmissionStore, "_operations", read), \
              patch.object(admission.AdmissionStore, "cleanup_records") as cleanup:
-            self.refused()
+            self.refused("budget_expired")
         cleanup.assert_not_called()
         self.assertGreater(elapsed, 0)
 
@@ -847,7 +907,7 @@ class ReaderTests(FeatureWiringFixture):
             with self.subTest(path=path.name):
                 self.host.owned_write(path, "null", mode=0o600)
                 try:
-                    self.refused()
+                    self.refused("review_unresolved" if path.name == "transition.json" else "recovery_pending")
                 finally:
                     path.unlink()
 
@@ -859,7 +919,7 @@ class ReaderTests(FeatureWiringFixture):
         self.assertFalse(self.collect()["release_retention"]["inventory_incomplete"])
         leaf.rmdir()
         leaf.symlink_to(self.trail)
-        self.refused()
+        self.refused("unit_origin_unproved")
 
     def test_prepared_review_and_transition_roots_and_unreadable_trail(self):
         self.build_archive(version=version(1), independent=True)
@@ -882,7 +942,7 @@ class ReaderTests(FeatureWiringFixture):
         self.assertEqual(roots.versions, {version(1), self.inventory.deployment.release})
         self.assertIn(transition, roots.launches)
         (cached / "prepared-release.json").write_bytes(b"{")
-        self.refused()
+        self.refused("review_unresolved")
 
     def test_frozen_launch_arguments_pin_canonical_substrings_in_full_pass(self):
         protected = [self.publish(i) for i in range(1, 7)]
@@ -920,7 +980,8 @@ class ReaderTests(FeatureWiringFixture):
         del record["profile"], record["topology"]
         c.atomic_json(backing, record, mode=0o600)
         response = self.collect()["release_retention"]
-        self.assertEqual(response, dict(removed=1, remaining_removable=0, detached=0, inventory_incomplete=True))
+        self.assertEqual(response, dict(removed=1, remaining_removable=0, detached=0, inventory_incomplete=True,
+                                        reason="declaration_unproved"))
         self.assertTrue(old.is_dir())
         self.assertFalse(control.exists())
         from report import PayloadStock
@@ -957,7 +1018,7 @@ class ReaderTests(FeatureWiringFixture):
     def test_unreadable_permit_stops_removal(self):
         permits = self.store.runtime / "permits" / str(uuid.uuid4())
         self.host.owned_write(permits / "permit.json", "{}", mode=0o600)
-        self.refused()
+        self.refused("permit_unproved")
 
     def test_fresh_rollback_absent_damaged_and_stale_target(self):
         target = version(1)

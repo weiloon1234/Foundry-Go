@@ -1531,6 +1531,7 @@ def assert_feature_release_removal(host, project, profile, inventory, entry, sou
     import feature_lifecycle as lifecycle
     import operations
     import release
+    import release_retention
     from acceptance_upgrade import invoke
     from contracts import contract_uuid
 
@@ -1540,11 +1541,24 @@ def assert_feature_release_removal(host, project, profile, inventory, entry, sou
     copies = profile["placement"][COPIES_ROLE]
     store = admission.AdmissionStore(host, profile["instance_id"])
 
-    def collect_receipt(root):
+    def collect_receipt(root, unit_rows=None):
         from unittest.mock import patch
-        import release_retention
+
+        run_command = host.run
+        state_queries = {"--property=" + fields for fields in
+                         (release_retention.SETTLED_FIELDS, release_retention.INVOCATION_FIELDS)}
+
+        def observe(args, **kwargs):
+            result = run_command(args, **kwargs)
+            if args[:3] == ["systemctl", "show", "--all"] and args[3] in state_queries:
+                unit_rows.append({"units": args[5:], "returncode": result.returncode, "rows": result.stdout})
+            return result
+
         active = host.paths.p(host.read_registry()["tools"]["active_path"])
-        with patch.object(release_retention, "__file__", str(active / "lib/release_retention.py")):
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(release_retention, "__file__", str(active / "lib/release_retention.py")))
+            if unit_rows is not None:
+                stack.enter_context(patch.object(host, "run", side_effect=observe))
             return release_retention.collect(host, read_json(root / "request.json"), read_json(root / "owner.json"),
                                              read_json(root / "result.json"))
 
@@ -1598,8 +1612,18 @@ def assert_feature_release_removal(host, project, profile, inventory, entry, sou
     lifecycle.stop_units(host, inventory, {held})
     with single_copy_hold(host, entry, inventory, held):
         operation = host.load_state(entry)["last_attempt"]["operation_id"]
-        observed = collect_receipt(operations.directory(host, contract_uuid(operation)))["release_retention"]
-        assert observed["remaining_removable"] is not None and observed["removed"] >= 1, observed
+        unit_rows = []
+        observed = collect_receipt(operations.directory(host, contract_uuid(operation)), unit_rows)["release_retention"]
+        if observed["remaining_removable"] is None or observed["removed"] < 1:
+            print("RETENTION_REFUSAL " + json.dumps({"release_retention": observed, "unit_queries": unit_rows}), flush=True)
+            units = sorted(set(inventory.units.values()) | set(services.admission_units(store.instance_id)))
+            for start in range(0, len(units), 64):
+                group = units[start:start + 64]
+                sample = run(["systemctl", "show", "--all", "--property=" + release_retention.INVOCATION_FIELDS,
+                              "--no-pager", *group], check=False, timeout=10)
+                print("RETENTION_UNIT_SNAPSHOT " + json.dumps({"units": group, "returncode": sample.returncode,
+                                                              "rows": sample.stdout}), flush=True)
+            raise AssertionError(observed)
         assert not (releases / control).exists(), (control, observed)
         assert all((releases / version).is_dir() for version in readers.values()), (readers, observed)
         assert manager_fields(held_unit, "ActiveState")["ActiveState"] == "inactive"

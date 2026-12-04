@@ -280,7 +280,7 @@ class BootObservationTests(FeatureWiringFixture):
         # This fixture calls the source manager, outside the registered bundle.
         self.assertEqual(result, {**receipt,
                                  "release_retention": {"removed": 0, "remaining_removable": None,
-                                                       "detached": 0, "inventory_incomplete": True},
+                                                       "detached": 0, "inventory_incomplete": True, "reason": "tools_changed"},
                                  "warnings": [*receipt.get("warnings", []), "retention_incomplete"]})
 
     def standalone_report(self):

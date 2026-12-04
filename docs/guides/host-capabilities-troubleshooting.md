@@ -271,6 +271,39 @@ error can leave an intact or partial detached tree. Later passes only count earl
 entries, so an administrator must confirm that a leftover is safe to remove and
 check it for mounts before removing it by hand.
 
+An incomplete `release_retention` block gives the first refusal in `reason`.
+
+- `lock_busy` means another operation holds a required lock.
+- `lock_unavailable` means the host or instance lock could not be acquired for another reason.
+- `owner_changed` means the registered identity or operation ownership could not be verified.
+- `tools_changed` means the active tools bundle or its upgrade state could not be verified.
+- `operation_pending` means an operation or cleanup record is unreadable or still unresolved.
+- `completion_unproved` means the activation receipt and durable completion evidence do not agree or could not be read.
+- `recovery_pending` means the replacement recovery journal is unreadable or still unresolved.
+- `release_inventory` means canonical release directories could not be listed or inspected.
+- `selection_unreadable` means the selected resolution, current link, or deploy state could not be reconciled.
+- `launch_unreadable` means a referenced launch could not be read or its scope verified.
+- `coordinator_unsettled` means boot or open was busy or its state could not be established.
+- `unit_rows_unreadable` means the instance-wide systemd query failed or returned incomplete or malformed rows.
+- `unit_unsettled` means a workload state or queued job prevented removal.
+- `stop_unproved` means a non-running unit still had processes or its cgroup evidence could not prove exit.
+- `unit_origin_unproved` means runtime pins, receipts, views, or invocation origin evidence were missing, unreadable, or conflicting.
+- `generation_unreadable` means an installed or loaded unit generation could not be verified.
+- `retained_unreadable` means a retained or held copy's origin evidence could not be verified.
+- `boot_unreadable` means the boot identity or closure evidence could not be verified.
+- `review_unresolved` means the scope of a prepared review or operation trail could not be verified.
+- `permit_unproved` means a start permit or its closure evidence could not be verified.
+- `mount_table` means the mount snapshot was unreadable or malformed.
+- `manifest_unproved` means an old candidate's manifest or release identity could not be verified.
+- `declaration_unproved` means an old candidate's persisted declaration could not be verified.
+- `detach_parent` means the detach directory was obstructed or could not be verified.
+- `detached_inventory` means the baseline count of detached directories was incomplete.
+- `budget_expired` means the collector's observation or rename deadline elapsed.
+- `inventory_limit` means the scan reached its name or metadata limit.
+- `detach_failed` means a candidate could not be renamed and its parents synced with the required identity checks.
+- `removal_failed` means a detached tree could not be safely deleted and the deletion synced.
+- `collector_error` means an unexpected exception interrupted collection or its startup.
+
 Apply the tools with `ACTION=tools-plan` and `ACTION=tools-apply` before the first
 deploy with a pin that carries them: a host whose tools do not carry this cleanup never removes receipts. A host
 that already refuses at the bound recovers without a reboot:

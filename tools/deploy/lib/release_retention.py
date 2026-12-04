@@ -1,6 +1,7 @@
 """Feature release retention after a fresh, durably completed activation."""
-from contextlib import ExitStack
-from dataclasses import asdict, dataclass
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
+from enum import Enum
 import os
 from pathlib import Path
 import re
@@ -34,12 +35,72 @@ SETTLED_STATES = {
 }
 
 
+class Reason(str, Enum):
+    LOCK_BUSY = "lock_busy"
+    LOCK_UNAVAILABLE = "lock_unavailable"
+    OWNER_CHANGED = "owner_changed"
+    TOOLS_CHANGED = "tools_changed"
+    OPERATION_PENDING = "operation_pending"
+    COMPLETION_UNPROVED = "completion_unproved"
+    RECOVERY_PENDING = "recovery_pending"
+    RELEASE_INVENTORY = "release_inventory"
+    SELECTION_UNREADABLE = "selection_unreadable"
+    LAUNCH_UNREADABLE = "launch_unreadable"
+    COORDINATOR_UNSETTLED = "coordinator_unsettled"
+    UNIT_ROWS_UNREADABLE = "unit_rows_unreadable"
+    UNIT_UNSETTLED = "unit_unsettled"
+    STOP_UNPROVED = "stop_unproved"
+    UNIT_ORIGIN_UNPROVED = "unit_origin_unproved"
+    GENERATION_UNREADABLE = "generation_unreadable"
+    RETAINED_UNREADABLE = "retained_unreadable"
+    BOOT_UNREADABLE = "boot_unreadable"
+    REVIEW_UNRESOLVED = "review_unresolved"
+    PERMIT_UNPROVED = "permit_unproved"
+    MOUNT_TABLE = "mount_table"
+    MANIFEST_UNPROVED = "manifest_unproved"
+    DECLARATION_UNPROVED = "declaration_unproved"
+    DETACH_PARENT = "detach_parent"
+    DETACHED_INVENTORY = "detached_inventory"
+    BUDGET_EXPIRED = "budget_expired"
+    INVENTORY_LIMIT = "inventory_limit"
+    DETACH_FAILED = "detach_failed"
+    REMOVAL_FAILED = "removal_failed"
+    COLLECTOR_ERROR = "collector_error"
+
+
 @dataclass
 class Result:
     removed: int = 0
     remaining_removable: int | None = None
     detached: int = 0
-    inventory_incomplete: bool = False
+    reason: Reason | None = None
+
+    def incomplete(self, reason):
+        if self.reason is None:
+            self.reason = reason
+
+    def block(self):
+        block = dict(removed=self.removed, remaining_removable=self.remaining_removable, detached=self.detached,
+                     inventory_incomplete=self.reason is not None)
+        if self.reason is not None:
+            block["reason"] = self.reason.value
+        return block
+
+
+class Refusal(Exception):
+    def __init__(self, reason):
+        super().__init__(reason.value)
+        self.reason = reason
+
+
+@contextmanager
+def evidence(reason):
+    try:
+        yield
+    except (Refusal, OperationTimeout, payload.InventoryLimit):
+        raise
+    except Exception as error:
+        raise Refusal(reason) from error
 
 
 def proved(condition):
@@ -47,19 +108,21 @@ def proved(condition):
 
 
 def registered_entry(host, request, owner):
-    registry = host.read_registry()
-    profile = request["profile"]
-    entry = registry["instances"][profile["instance_id"]]
-    registered = entry["profile"]
-    expected = identity(request["project"], profile)
-    proved(is_feature(entry) and registered["instance_id"] == profile["instance_id"]
-           and registry["host_id"] == profile["host"]["host_id"]
-           and release.legacy_profile(registered) == release.legacy_profile(profile)
-           and all(entry[key] == value for key, value in expected.items() if key != "allocations")
-           and all(entry["allocations"][key] == value for key, value in expected["allocations"].items()))
-    tools = registry["tools"]
-    proved(not tools["upgrade_operation"] and tools["bundle_sha256"] == owner["bundle_sha256"]
-           and Path(__file__).resolve().parents[1] == host.paths.p(tools["active_path"]))
+    with evidence(Reason.OWNER_CHANGED):
+        registry = host.read_registry()
+        profile = request["profile"]
+        entry = registry["instances"][profile["instance_id"]]
+        registered = entry["profile"]
+        expected = identity(request["project"], profile)
+        proved(is_feature(entry) and registered["instance_id"] == profile["instance_id"]
+               and registry["host_id"] == profile["host"]["host_id"]
+               and release.legacy_profile(registered) == release.legacy_profile(profile)
+               and all(entry[key] == value for key, value in expected.items() if key != "allocations")
+               and all(entry["allocations"][key] == value for key, value in expected["allocations"].items()))
+    with evidence(Reason.TOOLS_CHANGED):
+        tools = registry["tools"]
+        proved(not tools["upgrade_operation"] and tools["bundle_sha256"] == owner["bundle_sha256"]
+               and Path(__file__).resolve().parents[1] == host.paths.p(tools["active_path"]))
     return entry
 
 
@@ -98,21 +161,22 @@ def require_settled(host, row, kind):
         proved(not group or group.startswith("/") and group != "/" and ".." not in group.split("/"))
         return True
 
-    # The allowlist has already classified the boot oneshot's active/exited state as stopped.
-    stopped = {**row, "ActiveState": "inactive"} if row["ActiveState"] == "active" else row
-    services._empty_processes(host, stopped)
-    if group:
-        # cgroup v2 reports live processes across the whole subtree.
-        events = admission.protected_path(host, host.paths.p("/sys/fs/cgroup" + group) / "cgroup.events", "file")
-        with events.open("rb") as stream:
-            data = stream.read(4097)
-        proved(len(data) <= 4096 and data.endswith(b"\n"))
-        fields = {}
-        for line in data.split(b"\n")[:-1]:
-            match = re.fullmatch(rb"([a-z_][a-z0-9_]*) ([0-9]+)", line)
-            proved(match is not None and match[1] not in fields)
-            fields[match[1]] = match[2]
-        proved(fields.get(b"populated") == b"0" and fields.get(b"frozen", b"0") in (b"0", b"1"))
+    with evidence(Reason.STOP_UNPROVED):
+        # The allowlist has already classified the boot oneshot's active/exited state as stopped.
+        stopped = {**row, "ActiveState": "inactive"} if row["ActiveState"] == "active" else row
+        services._empty_processes(host, stopped)
+        if group:
+            # cgroup v2 reports live processes across the whole subtree.
+            events = admission.protected_path(host, host.paths.p("/sys/fs/cgroup" + group) / "cgroup.events", "file")
+            with events.open("rb") as stream:
+                data = stream.read(4097)
+            proved(len(data) <= 4096 and data.endswith(b"\n"))
+            fields = {}
+            for line in data.split(b"\n")[:-1]:
+                match = re.fullmatch(rb"([a-z_][a-z0-9_]*) ([0-9]+)", line)
+                proved(match is not None and match[1] not in fields)
+                fields[match[1]] = match[2]
+            proved(fields.get(b"populated") == b"0" and fields.get(b"frozen", b"0") in (b"0", b"1"))
     return False
 
 
@@ -153,11 +217,12 @@ class ReaderRoots:
 
     def launch(self, identifier):
         if identifier not in self.launches:
-            inventory, document = feature_lifecycle.load_resolution(self.host, self.entry, identifier)
-            self.scan.checkpoint()
-            proved(inventory.resolution.id == identifier)
-            self.keep_launch(inventory, document)
-            self.launches[identifier] = inventory
+            with evidence(Reason.LAUNCH_UNREADABLE):
+                inventory, document = feature_lifecycle.load_resolution(self.host, self.entry, identifier)
+                self.scan.checkpoint()
+                proved(inventory.resolution.id == identifier)
+                self.keep_launch(inventory, document)
+                self.launches[identifier] = inventory
         return self.launches[identifier]
 
     def spec(self, resolution, unit, checksum):
@@ -168,41 +233,44 @@ class ReaderRoots:
         proved(self.spec_digests[key] == checksum)
 
     def selection(self, request, owner, receipt, journal, cleanup):
-        identifier = request["operation_id"]
-        root = operations.directory(self.host, identifier)
-        read = self.scan.read
-        saved = read(root / "request.json", private=True)
-        owned = read(root / "owner.json", private=True)
-        proved(saved == request and type(saved["schema"]) is int and request["schema"] == 1
-               and request["action"] == "activate" and type(owned["schema"]) is int and owned == owner == {
-                   "schema": 1, "operation_id": identifier, "instance_id": self.store.instance_id,
-                   "bundle_sha256": owner["bundle_sha256"], "request_sha256": canonical_digest(saved)})
-        proof = cleanup[identifier]
-        proved(proof["status"] == "complete" and proof["invocation_id"] != NO_INVOCATION
-               and all(row["status"] == "complete" for row in cleanup.values())
-               and all(row["outcome"] in admission.TERMINAL_OUTCOMES for row in journal.values()))
-        result = read(root / "result.json", private=True)
-        proved(result == receipt and operations.completion(self.host, self.entry, proof))
-        self.scan.checkpoint()
-        selection, resolution = self.store._selection()
-        self.scan.checkpoint()
-        state = self.host.load_state(self.entry)
-        self.scan.checkpoint()
-        current = release.current_version(self.host, self.entry)
-        self.scan.checkpoint()
-        inventory = self.launch(resolution.id)
-        proved(inventory.resolution == resolution and state["current"]["version"] == current
-               == inventory.deployment.release == result["version"] == state["last_attempt"]["release"]
-               == journal[identifier]["release"]
-               and all(state["last_attempt"][field] == journal[identifier][field] for field in ("id", "action"))
-               and result["instance"] == self.entry["name"] and result["profile_update"] == self.entry["profile"])
-        self.versions.add(current)
-        previous = state["previous"]
-        if previous is not None:
-            self.versions.add(previous["version"])
-        # State.previous and the previous resolution can differ after configuration
-        # changes or a same-release activation. Both are readers.
-        prior = self.launch(selection.previous_resolution_id) if selection.previous_resolution_id else None
+        with evidence(Reason.OWNER_CHANGED):
+            identifier = request["operation_id"]
+            root = operations.directory(self.host, identifier)
+            read = self.scan.read
+            saved = read(root / "request.json", private=True)
+            owned = read(root / "owner.json", private=True)
+            proved(saved == request and type(saved["schema"]) is int and request["schema"] == 1
+                   and request["action"] == "activate" and type(owned["schema"]) is int and owned == owner == {
+                       "schema": 1, "operation_id": identifier, "instance_id": self.store.instance_id,
+                       "bundle_sha256": owner["bundle_sha256"], "request_sha256": canonical_digest(saved)})
+        with evidence(Reason.OPERATION_PENDING):
+            proof = cleanup[identifier]
+            proved(proof["status"] == "complete" and proof["invocation_id"] != NO_INVOCATION
+                   and all(row["status"] == "complete" for row in cleanup.values())
+                   and all(row["outcome"] in admission.TERMINAL_OUTCOMES for row in journal.values()))
+        with evidence(Reason.COMPLETION_UNPROVED):
+            result = read(root / "result.json", private=True)
+            proved(result == receipt and operations.completion(self.host, self.entry, proof))
+            self.scan.checkpoint()
+        with evidence(Reason.SELECTION_UNREADABLE):
+            selection, resolution = self.store._selection()
+            self.scan.checkpoint()
+            state = self.host.load_state(self.entry)
+            self.scan.checkpoint()
+            current = release.current_version(self.host, self.entry)
+            self.scan.checkpoint()
+            inventory = self.launch(resolution.id)
+            proved(inventory.resolution == resolution and state["current"]["version"] == current
+                   == inventory.deployment.release == result["version"] == state["last_attempt"]["release"]
+                   == journal[identifier]["release"]
+                   and all(state["last_attempt"][field] == journal[identifier][field] for field in ("id", "action"))
+                   and result["instance"] == self.entry["name"] and result["profile_update"] == self.entry["profile"])
+            self.versions.add(current)
+            previous = state["previous"]
+            if previous is not None:
+                self.versions.add(previous["version"])
+            # The state and resolution can retain different previous releases.
+            prior = self.launch(selection.previous_resolution_id) if selection.previous_resolution_id else None
         return inventory, prior
 
     def retained(self, inventory):
@@ -286,11 +354,13 @@ class ReaderRoots:
         queried = sorted(set(names.values()) | coordinators.keys())
         observed = {}
         for start in range(0, len(queried), 64):
-            observed.update(unit_observations(self.host, queried[start:start + 64], INVOCATION_FIELDS, self.scan.deadline))
+            with evidence(Reason.UNIT_ROWS_UNREADABLE):
+                observed.update(unit_observations(self.host, queried[start:start + 64], INVOCATION_FIELDS, self.scan.deadline))
             self.scan.checkpoint()
         running = {}
         for name, row in observed.items():
-            needs_origin = require_settled(self.host, row, coordinators.get(name, "workload"))
+            with evidence(Reason.COORDINATOR_UNSETTLED if name in coordinators else Reason.UNIT_UNSETTLED):
+                needs_origin = require_settled(self.host, row, coordinators.get(name, "workload"))
             self.scan.checkpoint()
             invocation = row["InvocationID"]
             if invocation in ("", NO_INVOCATION):
@@ -319,7 +389,7 @@ class ReaderRoots:
                             alive = record.boot_id == boot and admission.executor_alive(self.host, record.process, strict=True)
                         except (OSError, DeployError):
                             alive = True
-                            self.result.inventory_incomplete = True
+                            self.result.incomplete(Reason.UNIT_ORIGIN_UNPROVED)
                         self.scan.checkpoint()
                         records.setdefault(path.stem, []).append((record, alive))
         bases = self.store._view_bases(unit)
@@ -353,7 +423,7 @@ class ReaderRoots:
             if active:
                 proved(not conflict and len(resolutions) <= 1 and all(r.boot_id == boot for r, _ in copies))
             if conflict:
-                self.result.inventory_incomplete = True
+                self.result.incomplete(Reason.UNIT_ORIGIN_UNPROVED)
             if live or conflict or identifier in current_invocations:
                 for record, _ in copies:
                     self.spec(record.resolution_id, unit, record.unit_spec_sha256)
@@ -430,7 +500,8 @@ def canonical_releases(scan, entry):
 
 
 def eligible(scan, entry, canonical, versions, result):
-    mounted = mounted_paths(scan)
+    with evidence(Reason.MOUNT_TABLE):
+        mounted = mounted_paths(scan)
     window = entry["profile"]["retention"]["server_releases"]
     jobs = []
     for path, observed in reversed(canonical[window:]):
@@ -438,12 +509,12 @@ def eligible(scan, entry, canonical, versions, result):
         if path.name in versions or any(mount.is_relative_to(path) for mount in mounted):
             continue
         try:
-            manifest = payload.release_manifest(scan, entry, path)
-            payload.attest_declaration(scan, entry, manifest)
-        except (OperationTimeout, payload.Incomplete):
-            raise
-        except Exception:
-            result.inventory_incomplete = True
+            with evidence(Reason.MANIFEST_UNPROVED):
+                manifest = payload.release_manifest(scan, entry, path)
+            with evidence(Reason.DECLARATION_UNPROVED):
+                payload.attest_declaration(scan, entry, manifest)
+        except Refusal as refusal:
+            result.incomplete(refusal.reason)
             continue
         jobs.append((path, observed))
     return jobs
@@ -454,35 +525,48 @@ def scan_pass(host, request, owner, receipt, scan, result, deadline):
     entry = registered_entry(host, request, owner)
     scan.checkpoint()
     store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
-    journal = store._operations()
-    scan.checkpoint()
-    cleanup = store.cleanup_records()
-    scan.checkpoint()
-    replacement_path = admission.protected_path(host, host.paths.p(recover.JOURNAL), "file")
-    replacement_present = admission._mode(replacement_path) is not None
-    replacement = recover._load(host)
-    scan.checkpoint()
-    proved((replacement is None and not replacement_present)
-           or isinstance(replacement, dict) and replacement["phase"] == "complete")
-    canonical = canonical_releases(scan, entry)
+    with evidence(Reason.OPERATION_PENDING):
+        journal = store._operations()
+        scan.checkpoint()
+        cleanup = store.cleanup_records()
+        scan.checkpoint()
+    with evidence(Reason.RECOVERY_PENDING):
+        replacement_path = admission.protected_path(host, host.paths.p(recover.JOURNAL), "file")
+        replacement_present = admission._mode(replacement_path) is not None
+        replacement = recover._load(host)
+        scan.checkpoint()
+        proved((replacement is None and not replacement_present)
+               or isinstance(replacement, dict) and replacement["phase"] == "complete")
+        recovered_operation = contract_uuid(replacement["intent"]["operation_id"]) if replacement else None
+    with evidence(Reason.RELEASE_INVENTORY):
+        canonical = canonical_releases(scan, entry)
     roots = ReaderRoots(scan, entry, store, result, {path.name for path, _ in canonical})
     inventory, prior = roots.selection(request, owner, receipt, journal, cleanup)
     names = services.admission_units(store.instance_id)
-    for name, row in unit_observations(host, names, SETTLED_FIELDS, deadline).items():
-        require_settled(host, row, "boot" if name == names[0] else "open")
+    with evidence(Reason.COORDINATOR_UNSETTLED):
+        for name, row in unit_observations(host, names, SETTLED_FIELDS, deadline).items():
+            require_settled(host, row, "boot" if name == names[0] else "open")
+            scan.checkpoint()
+    with evidence(Reason.DETACH_PARENT):
+        parent = payload.detach_parent(host, entry)
+    with evidence(Reason.BOOT_UNREADABLE):
+        boot = admission.boot_id(host)
         scan.checkpoint()
-    parent = payload.detach_parent(host, entry)
-    boot = admission.boot_id(host)
-    scan.checkpoint()
-    units = roots.generations() | inventory.units.keys()
-    if prior is not None:
-        units.update(prior.units)
-        roots.retained(prior)
-    origins = roots.retained(inventory)
-    roots.boot(inventory, origins, boot)
-    roots.reviews(journal, cleanup, contract_uuid(replacement["intent"]["operation_id"]) if replacement else None)
-    roots.invocations(units, boot)
-    roots.permits(journal, boot)
+    with evidence(Reason.GENERATION_UNREADABLE):
+        units = roots.generations() | inventory.units.keys()
+    with evidence(Reason.RETAINED_UNREADABLE):
+        if prior is not None:
+            units.update(prior.units)
+            roots.retained(prior)
+        origins = roots.retained(inventory)
+    with evidence(Reason.BOOT_UNREADABLE):
+        roots.boot(inventory, origins, boot)
+    with evidence(Reason.REVIEW_UNRESOLVED):
+        roots.reviews(journal, cleanup, recovered_operation)
+    with evidence(Reason.UNIT_ORIGIN_UNPROVED):
+        roots.invocations(units, boot)
+    with evidence(Reason.PERMIT_UNPROVED):
+        roots.permits(journal, boot)
     return parent, eligible(scan, entry, canonical, roots.versions, result)
 
 
@@ -500,8 +584,8 @@ def _detach(host, source, parent, observed, result, jobs, deadline):
         admission._fsync_directory(parent)
         admission._fsync_directory(source.parent)
         jobs.append((target, observed))
-    except payload.METADATA_ERRORS:
-        result.inventory_incomplete = True
+    except payload.METADATA_ERRORS as error:
+        result.incomplete(Reason.BUDGET_EXPIRED if isinstance(error, OperationTimeout) else Reason.DETACH_FAILED)
         try:
             canonical = source.lstat()
         except FileNotFoundError:
@@ -555,9 +639,14 @@ def collect(host, request, owner, receipt):
     deadline = time.monotonic() + PASS_SECONDS
     try:
         with ExitStack() as locks:
-            with wall_clock_budget(PASS_SECONDS):
-                locks.enter_context(host.lock("host", timeout=0))
-                locks.enter_context(host.lock(request["profile"]["instance_id"], timeout=0))
+            with evidence(Reason.LOCK_UNAVAILABLE), wall_clock_budget(PASS_SECONDS):
+                try:
+                    locks.enter_context(host.lock("host", timeout=0))
+                    locks.enter_context(host.lock(request["profile"]["instance_id"], timeout=0))
+                except DeployError as error:
+                    if error.code == "operation_locked":
+                        raise Refusal(Reason.LOCK_BUSY) from error
+                    raise
             scan_end = min(deadline, time.monotonic() + SCAN_SECONDS)
             # Host.run owns each inspection child through exit, with a timeout
             # clipped by this budget. Do not signal-interrupt child creation.
@@ -568,21 +657,28 @@ def collect(host, request, owner, receipt):
             result.remaining_removable = len(candidates)
             # A full detach directory can make its count incomplete independently of
             # the canonical inventory. Reserve the main scan's names for reader roots.
-            with wall_clock_budget(max(.000001, deadline - time.monotonic())):
-                payload.count_detached(payload.Observation(host, deadline), parent, result)
+            with evidence(Reason.DETACHED_INVENTORY), wall_clock_budget(max(.000001, deadline - time.monotonic())):
+                if not payload.count_detached(payload.Observation(host, deadline), parent, result):
+                    result.incomplete(Reason.DETACHED_INVENTORY)
             for path, observed in candidates[:MAX_JOBS]:
                 if time.monotonic() >= deadline:
-                    result.inventory_incomplete = True
+                    result.incomplete(Reason.BUDGET_EXPIRED)
                     break
                 _detach(host, path, parent, observed, result, jobs, deadline)
+    except Refusal as refusal:
+        result.incomplete(refusal.reason)
+    except OperationTimeout:
+        result.incomplete(Reason.BUDGET_EXPIRED)
+    except payload.InventoryLimit:
+        result.incomplete(Reason.INVENTORY_LIMIT)
     except Exception:
-        result.inventory_incomplete = True
+        result.incomplete(Reason.COLLECTOR_ERROR)
     for path, observed in jobs:
         try:
             delete_detached(path, observed, result)
         except Exception:
-            result.inventory_incomplete = True
-    response = {**receipt, "release_retention": asdict(result)}
-    if result.inventory_incomplete and "retention_incomplete" not in receipt.get("warnings", ()):
+            result.incomplete(Reason.REMOVAL_FAILED)
+    response = {**receipt, "release_retention": result.block()}
+    if result.reason is not None and "retention_incomplete" not in receipt.get("warnings", ()):
         response["warnings"] = [*receipt.get("warnings", ()), "retention_incomplete"]
     return response

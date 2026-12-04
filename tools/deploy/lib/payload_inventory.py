@@ -35,6 +35,10 @@ class Incomplete(ValueError):
     pass
 
 
+class InventoryLimit(Incomplete):
+    pass
+
+
 class Observation:
     def __init__(self, host, deadline):
         self.host = host
@@ -51,7 +55,7 @@ class Observation:
         for path in admission.reference_entries(self.host, directory):
             self.checkpoint()
             if self.names <= 0:
-                raise Incomplete
+                raise InventoryLimit
             self.names -= 1
             yield path
 
@@ -76,7 +80,7 @@ class Observation:
                 or info.st_size > MAX_JSON):
             raise ValueError("Invalid metadata file")
         if info.st_size > self.bytes:
-            raise Incomplete
+            raise InventoryLimit
         self.bytes -= info.st_size
         with path.open("rb") as stream:
             data = stream.read(info.st_size + 1)
@@ -107,6 +111,7 @@ def detach_parent(host, entry):
 
 def count_detached(scan, directory, stock):
     """Count by name and lstat only, preserving the lower bound on interruption."""
+    complete = True
     try:
         for path in scan.entries(directory):
             match = DETACHED_NAME.fullmatch(path.name)
@@ -116,9 +121,10 @@ def count_detached(scan, directory, stock):
             if stat.S_ISDIR(mode or 0):
                 stock.detached += 1
             else:
-                stock.inventory_incomplete = True
+                complete = False
     except METADATA_ERRORS:
-        stock.inventory_incomplete = True
+        return False
+    return complete
 
 
 def member_count(names):
@@ -336,7 +342,8 @@ def observe(host, entry, state, releases, trees, *, deadline):
                 releases.inventory_incomplete = True
                 releases.unknown += 1
     try:
-        count_detached(Observation(host, deadline), detach_parent(host, entry), releases)
+        if not count_detached(Observation(host, deadline), detach_parent(host, entry), releases):
+            releases.inventory_incomplete = True
     except OperationTimeout:
         raise
     except METADATA_ERRORS:
