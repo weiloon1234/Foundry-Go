@@ -1654,6 +1654,7 @@ def assert_feature_release_removal(host, project, profile, inventory, entry, sou
         assert all((releases / version).is_dir() for version in readers.values()), (readers, observed)
         assert manager_fields(held_unit, "ActiveState")["ActiveState"] == "inactive"
         assert manager_fields(continuing_unit, "InvocationID")["InvocationID"] == invocation
+    print("PASS retention removed the control and preserved the held and continuing origins", flush=True)
     run(["systemctl", "start", held_unit])
 
     prepare(old(1))
@@ -1677,6 +1678,8 @@ def assert_feature_release_removal(host, project, profile, inventory, entry, sou
     # without changing the installed opener or its command in production.
     start = max(int(time.time()) + 60, release_version_time(window[0]))
     active = host.paths.p(host.read_registry()["tools"]["active_path"])
+    timings = {"host_lock_seconds": [], "deletions": []}
+
     def deploy(index, mode="direct"):
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(start + index))
         archive = archive_for(stamp + "-" + uuid.uuid4().hex)
@@ -1692,13 +1695,21 @@ def assert_feature_release_removal(host, project, profile, inventory, entry, sou
             return value, receipt
         assert process.returncode == 0, "Retention deployment did not succeed"
         for line in process.stderr.splitlines():
-            if line.startswith(("RETENTION_LOCK ", "RETENTION_DELETE ")):
-                print(line, flush=True)
+            label, _, value_json = line.partition(" ")
+            if label == "RETENTION_LOCK":
+                timings["host_lock_seconds"].extend(json.loads(value_json))
+            elif label == "RETENTION_DELETE":
+                timings["deletions"].append(json.loads(value_json))
+            else:
+                continue
+            print(line, flush=True)
         return value, json.loads(process.stdout)
 
     _, measured = deploy(1, "measure")
     assert measured["release_retention"]["removed"] == 4, measured["release_retention"]
     assert all((releases / old(i)).is_dir() for i in (1, 2)) and not (releases / old(3)).exists()
+    assert len(timings["host_lock_seconds"]) == 1 and len(timings["deletions"]) == 4, timings
+    print("PASS retention measured four removals " + json.dumps(timings), flush=True)
     _, entry = host.require_identity(project, profile)
     _, _, inventory, _ = lifecycle.load(host, entry)
     cold_transaction(host, entry, inventory)
@@ -1710,15 +1721,22 @@ def assert_feature_release_removal(host, project, profile, inventory, entry, sou
         assert refused["ok"] and refused["release_retention"]["inventory_incomplete"]
         assert refused["release_retention"]["remaining_removable"] is None
         assert (releases / old(7)).is_dir()
+    print("PASS retention refused removal while the sampled opener was paused", flush=True)
+
+    # Resuming an opener against already-open ingress can withdraw it on refusal.
+    # Rebuild closure and open ingress through the real boot owners before reviewing a deploy.
+    cold_transaction(host, entry, inventory)
 
     before = {path.name for path in detached.iterdir()}
     deploy(2, "after-detach")
     intact = {path.name for path in detached.iterdir()} - before
     assert intact and all((detached / name / "manifest.json").is_file() for name in intact)
     assert all(not (releases / name.rsplit(".", 1)[0]).exists() for name in intact)
+    print("PASS retention cut after detach preserved intact detached trees and the deploy receipt", flush=True)
     deploy(3, "during-deletion")
     partials = {path.name for path in detached.iterdir()} - before - intact
     assert partials and sum(not (detached / name / "manifest.json").exists() for name in partials) == 1
+    print("PASS retention cut during deletion left a partial detached tree and a successful receipt", flush=True)
     names_before = {name: (detached / name).stat().st_ino for name in intact | partials}
     _, later = deploy(4)
     assert later["release_retention"]["detached"] == len(before | intact | partials), later["release_retention"]
@@ -1728,21 +1746,25 @@ def assert_feature_release_removal(host, project, profile, inventory, entry, sou
     original_receipt = read_json(operations.directory(host, original_activation["operation_id"]) / "result.json")
     assert not (releases / original_receipt["version"]).exists()
     assert action("activate", original_activation) == original_receipt
+    print("PASS retention replay returned the original receipt after its release was removed", flush=True)
 
     current_entry = host.require_identity(project, profile)[1]
     state = host.load_state(current_entry)
     rollback = request(project, profile, target=state["previous"]["version"], expected_current=state["current"]["version"])
     review = action("release-plan", rollback)
     assert action("rollback", {**rollback, "plan_token": review["plan_token"]})["version"] == rollback["target"]
+    print("PASS retention rollback selected the previous release", flush=True)
     missing = request(project, profile, target=old(3), expected_current=rollback["target"])
     absent = invoke("release-plan", missing, error="rollback_payload_absent")
     assert absent["error"]["detail"] == "The target release is no longer on this host. Deploy that source again."
+    print("PASS retention rollback to a removed release returned rollback_payload_absent", flush=True)
     conflict = shared.WORK / "retention-conflict.tar.gz"
     feature_archive(source, conflict, profile["host"]["host_id"], confined=True, copies=copies, version=old(3),
                     extra_files={"public/changed.txt": b"changed fixture"})
     invoke("release-plan", arguments(conflict), error="release_conflict")
     assert action("release-plan", arguments(retired))["release"] == old(3)
     assert assert_declaration(host, current_entry, old(3))["version"] == old(3)
+    print("PASS retention same-version upload refused changed bytes and accepted the original archive", flush=True)
     _, entry = host.require_identity(project, profile)
     _, _, inventory, _ = lifecycle.load(host, entry)
     return inventory, entry
