@@ -98,6 +98,24 @@ class RemovalTests(unittest.TestCase):
         seed_release_removal_window(self.canonical, keep, outside, prepare)
         self.assertEqual(published, [version(6), version(7)])
 
+    def test_acceptance_retention_stock_has_verified_bytes_and_is_removable(self):
+        from acceptance_feature import prepare_retention_stock
+
+        current = self.tree(10)
+        self.tree(11)
+        template = c.read_json(current / "manifest.json")
+        template["topology_sha256"] = release.target_declaration(self.host, self.entry, template)["topology_sha256"]
+        small = prepare_retention_stock(self.host, self.entry, template, version(1))
+        representative = prepare_retention_stock(self.host, self.entry, template, version(2), representative=True)
+        self.assertEqual(len(list(representative.rglob("*"))), 2072)
+        self.assertEqual((representative / "public/retention-fixture/payload.bin").stat().st_size, 100 * 1024 * 1024)
+        for path in (small, representative):
+            manifest = c.read_json(path / "manifest.json")
+            self.assertEqual(release.verified_release(self.host, self.entry, manifest, reviewed=True), path)
+        self.assertEqual(self.collect()["release_retention"],
+                         dict(removed=2, remaining_removable=0, detached=0, inventory_incomplete=False))
+        self.assertEqual(self.membership(), {version(10), version(11)})
+
     def test_literal_parity_window_and_reader_at_e(self):
         keep = {version(i) for i in (2, 3, 4)}
         state = {"current": {"version": version(2)}, "previous": {"version": version(3)},
