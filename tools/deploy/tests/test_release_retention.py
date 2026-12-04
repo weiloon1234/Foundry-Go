@@ -374,6 +374,21 @@ class RemovalTests(unittest.TestCase):
                                                 reason="mount_table"))
                 self.assertEqual(self.membership(), {version(i) for i in range(1, 5)})
 
+    def test_mountinfo_noncanonical_mount_points_refuse_all_jobs(self):
+        candidate = self.tree(1)
+        for i in range(2, 5):
+            self.tree(i)
+        mountinfo = self.host.paths.p("/proc/self/mountinfo")
+        for point in (f"{self.canonical}/alias/../{candidate.name}/nested",
+                      f"/{candidate}/nested", f"{candidate}/./nested",
+                      f"{candidate}//nested", f"{candidate}/"):
+            with self.subTest(point=point):
+                mountinfo.write_text(f"1 0 0:1 / {point} rw - tmpfs none rw\n")
+                response = self.collect()["release_retention"]
+                self.assertEqual(response, dict(removed=0, remaining_removable=None, detached=0, inventory_incomplete=True,
+                                                reason="mount_table"))
+                self.assertEqual(self.membership(), {version(i) for i in range(1, 5)})
+
     def test_acceptance_mountinfo_diagnostics_prints_only_rejected_rows(self):
         from acceptance_feature import print_retention_mountinfo
 
@@ -922,6 +937,26 @@ class ReaderTests(FeatureWiringFixture):
         with patch.object(time, "monotonic", side_effect=lambda: now() + elapsed), patch.object(Path, "read_text", slow):
             self.refused("budget_expired")
         self.assertEqual(len(reads), 1)
+
+    def test_damaged_generation_reason_follows_sorted_reference_order(self):
+        control = self.publish(1)
+        http = self.inventory.identity("http")
+        relay = self.inventory.identity("relay")
+
+        class Generation(services.UnitGeneration):
+            def __hash__(self):
+                return hashes[self.unit]
+
+        missing_record = Generation(http, self.inventory.resolution.id, "f" * 64,
+                                    c.canonical_digest(c.record_document(self.inventory.specs[http])))
+        missing_launch = Generation(relay, str(uuid.uuid4()), "f" * 64, "a" * 64)
+        # Exercise both hash-table orders without depending on the interpreter's seed.
+        for first in (http, relay):
+            hashes = {http: int(http != first), relay: int(relay != first)}
+            with self.subTest(first_hash=first.role), patch.object(services, "unit_generations",
+                    return_value=({"http": missing_record}, {"relay": missing_launch})):
+                self.refused("generation_unreadable")
+            self.assertTrue(control.is_dir())
 
     def test_required_launch_generation_retained_and_boot_failures(self):
         paths = [self.host.paths.opt(self.entry["name"]) / "runtime" / self.inventory.resolution.id / "launch.json",

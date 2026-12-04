@@ -205,12 +205,13 @@ class ReaderRoots:
             self.scan.checkpoint()
             value = pending.pop()
             if isinstance(value, dict):
-                pending.extend(value)
-                pending.extend(value.values())
+                keys = sorted(value, reverse=True)
+                pending.extend(keys)
+                pending.extend(value[key] for key in keys)
             elif isinstance(value, list):
                 pending.extend(value)
             elif isinstance(value, str) and self.releases_prefix in value:
-                for name in self.canonical_names - self.versions:
+                for name in sorted(self.canonical_names - self.versions):
                     self.scan.checkpoint()
                     if self.releases_prefix + name in value:
                         self.versions.add(name)
@@ -276,7 +277,7 @@ class ReaderRoots:
     def retained(self, inventory):
         records = self.store._retained_records(inventory.resolution)
         self.scan.checkpoint()
-        for unit, row in records.items():
+        for unit, row in sorted(records.items()):
             self.scan.checkpoint()
             checksum = row["unit_spec_sha256"]
             self.spec(inventory.resolution.id, unit, checksum)
@@ -295,7 +296,7 @@ class ReaderRoots:
             evidence = ClosureEvidence.parse(raw)
             proved(all(unit.instance_id == self.store.instance_id for unit in evidence.units))
             if evidence.boot_id == boot:
-                for unit, spec in inventory.specs.items():
+                for unit, spec in sorted(inventory.specs.items()):
                     self.scan.checkpoint()
                     origin = origins.get(unit)
                     retained = self.store.retained_closure(origin, canonical_digest(record_document(spec))) if origin else None
@@ -320,7 +321,8 @@ class ReaderRoots:
         self.scan.checkpoint()
         records = {}
         units = set()
-        for ref in set(disk.values()) | set(loaded.values()):
+        references = set(disk.values()) | set(loaded.values())
+        for ref in sorted(references, key=lambda ref: (ref.unit, ref.resolution, ref.bundle, ref.spec)):
             self.scan.checkpoint()
             self.spec(ref.resolution, ref.unit, ref.spec)
             if ref.filename not in records:
@@ -350,7 +352,7 @@ class ReaderRoots:
                 proved(stat.S_ISDIR(admission._mode(path) or 0))
         coordinators, _, prefix = services._generation_names(self.entry)
         names = {unit: (unit_name(self.entry["name"], unit.role) if unit.role in SERVICE_ROLES
-                        else f"{prefix}{unit.role}@{unit.ordinal}.service") for unit in units}
+                        else f"{prefix}{unit.role}@{unit.ordinal}.service") for unit in sorted(units)}
         queried = sorted(set(names.values()) | coordinators.keys())
         observed = {}
         for start in range(0, len(queried), 64):
@@ -358,7 +360,7 @@ class ReaderRoots:
                 observed.update(unit_observations(self.host, queried[start:start + 64], INVOCATION_FIELDS, self.scan.deadline))
             self.scan.checkpoint()
         running = {}
-        for name, row in observed.items():
+        for name, row in sorted(observed.items()):
             with evidence(Reason.COORDINATOR_UNSETTLED if name in coordinators else Reason.UNIT_UNSETTLED):
                 needs_origin = require_settled(self.host, row, coordinators.get(name, "workload"))
             self.scan.checkpoint()
@@ -394,7 +396,7 @@ class ReaderRoots:
                         records.setdefault(path.stem, []).append((record, alive))
         bases = self.store._view_bases(unit)
         self.scan.checkpoint()
-        for resolution, base in bases:
+        for resolution, base in sorted(bases):
             self.scan.checkpoint()
             link = base / "current"
             mode = admission._mode(link)
@@ -410,9 +412,9 @@ class ReaderRoots:
                     views.setdefault(match[2], set()).add(resolution)
         proved(running is None or running in records or running in views)
         current_invocations = {invocation for invocation, _ in current}
-        for invocation, resolution in current:
+        for invocation, resolution in sorted(current):
             views.setdefault(invocation, set()).add(resolution)
-        for identifier in records.keys() | views.keys():
+        for identifier in sorted(records.keys() | views.keys()):
             self.scan.checkpoint()
             copies = records.get(identifier, ())
             resolutions = views.get(identifier, set())
@@ -428,7 +430,7 @@ class ReaderRoots:
                 for record, _ in copies:
                     self.spec(record.resolution_id, unit, record.unit_spec_sha256)
             if live or conflict or not copies or identifier in current_invocations:
-                for resolution in resolutions:
+                for resolution in sorted(resolutions):
                     inventory = self.launch(resolution)
                     if active:
                         proved(unit in inventory.specs)
@@ -442,7 +444,7 @@ class ReaderRoots:
         found = False
         directories = self.store._permit_directories()
         self.scan.checkpoint()
-        for path in directories:
+        for path in sorted(directories):
             self.scan.checkpoint()
             admission.protected_path(self.host, path, "directory")
             permit_raw = self.scan.optional(path / "permit.json")
@@ -477,6 +479,7 @@ def _mount_point(line):
     # show_mountinfo escapes only space, tab, newline and backslash in field 5.
     point = re.sub(rb"\\(040|011|012|134)|\\", decode, fields[4])
     proved(point.startswith(b"/") and b"\x00" not in point)
+    proved(point == b"/" or all(part not in (b"", b".", b"..") for part in point[1:].split(b"/")))
     return Path(os.fsdecode(point))
 
 
@@ -547,7 +550,7 @@ def scan_pass(host, request, owner, receipt, scan, result, deadline):
     inventory, prior = roots.selection(request, owner, receipt, journal, cleanup)
     names = services.admission_units(store.instance_id)
     with evidence(Reason.COORDINATOR_UNSETTLED):
-        for name, row in unit_observations(host, names, SETTLED_FIELDS, deadline).items():
+        for name, row in sorted(unit_observations(host, names, SETTLED_FIELDS, deadline).items()):
             require_settled(host, row, "boot" if name == names[0] else "open")
             scan.checkpoint()
     with evidence(Reason.DETACH_PARENT):
