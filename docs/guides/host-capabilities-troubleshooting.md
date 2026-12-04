@@ -238,18 +238,14 @@ Several releases can share one artifact leaf. `admission_use.server_releases` is
 the configured number of newest release versions to retain.
 
 For each family, `observed` and `used` count the names seen. `inventory_incomplete`
-marks a partial inventory, including a lower bound of zero. `unknown` counts
-objects whose metadata cannot establish their classification. A missing,
-conflicting, unsafe, unreadable or malformed publication record increments
-`releases.unknown` for that release alone and preserves the completeness of an
-otherwise complete inventory. Releases published before this tooling count as
-unknown until an ordinary verified review reuses them and records publication.
-The same review repairs conflicting or damaged evidence after verifying the live release.
-`metadata_eligible`
-counts witnessed, within-envelope releases outside the retention window, current
-and previous selections, last attempt and unfinished reviews. It is zero for
-artifact trees. Both families report `reclaimable: 0`, `detached: 0` and
-`bound: null`. The high-water alert applies only to families with numeric bounds.
+marks a partial or obstructed inventory, including a lower bound of zero.
+`releases.unknown` counts invalid release identities and outside-window releases
+whose declarations could not be proved. `releases.metadata_eligible` counts valid
+owned manifests with matching declarations outside a proved retention window.
+The report does not inspect reader roots or mounts. `releases.reclaimable` is
+always `null`, and `releases.detached` counts matching directory names without
+opening their trees. Artifact trees report `metadata_eligible: 0`,
+`reclaimable: 0` and `detached: 0`. Both families report `bound: null`.
 
 `oversized_count` counts objects whose declarations exceed 4,096 entries or
 256 MiB. `oversized_declared_bytes` sums their known declared file sizes.
@@ -257,7 +253,56 @@ artifact trees. Both families report `reclaimable: 0`, `detached: 0` and
 directory listings and metadata. The report collects payload counts last, after
 its rows, problems and boot diagnostics are final. If the remaining time expires
 or observing or formatting a row fails, that row and later rows retain their
-incomplete zero lower bounds. Feature status skips the scan. The payloads stay in place.
+incomplete zero lower bounds. Feature status skips the scan.
+
+## Release retention
+
+A fresh successful feature deploy reports `release_retention.removed` when tree
+deletion and its final parent sync complete. `remaining_removable` counts eligible
+canonical directories left by the pass and is `null` when the pass cannot prove the
+count. `detached` counts real directories named `<version>.<32 lowercase hex>` in
+`releases-removing/`. A partial listing gives a lower bound. The name and type count
+does not prove who placed an entry there.
+
+`inventory_incomplete` and the `retention_incomplete` warning mean a gate, observation
+or removal could not finish. The deploy outcome and its durable receipt remain the
+same. A known backlog after four attempts is normal. An interruption or filesystem
+error can leave an intact or partial detached tree. Later passes only count earlier
+entries, so an administrator must confirm that a leftover is safe to remove and
+check it for mounts before removing it by hand.
+
+An incomplete `release_retention` block gives the first refusal in `reason`.
+
+- `lock_busy` means another operation holds a required lock.
+- `lock_unavailable` means the host or instance lock could not be acquired for another reason.
+- `owner_changed` means the registered identity or operation ownership could not be verified.
+- `tools_changed` means the active tools bundle or its upgrade state could not be verified.
+- `operation_pending` means an operation or cleanup record is unreadable or still unresolved.
+- `completion_unproved` means the activation receipt and durable completion evidence do not agree or could not be read.
+- `recovery_pending` means the replacement recovery journal is unreadable or still unresolved.
+- `release_inventory` means canonical release directories could not be listed or inspected.
+- `selection_unreadable` means the selected resolution, current link, or deploy state could not be reconciled.
+- `launch_unreadable` means a referenced launch could not be read or its scope verified.
+- `coordinator_unsettled` means boot or open was busy or its state could not be established.
+- `unit_rows_unreadable` means the instance-wide systemd query failed or returned incomplete or malformed rows.
+- `unit_unsettled` means a workload state or queued job prevented removal.
+- `stop_unproved` means a non-running unit still had processes or its cgroup evidence could not prove exit.
+- `unit_origin_unproved` means runtime pins, receipts, views, or invocation origin evidence were missing, unreadable, or conflicting.
+- `generation_unreadable` means an installed or loaded unit generation could not be verified.
+- `retained_unreadable` means a retained or held copy's origin evidence could not be verified.
+- `boot_unreadable` means the boot identity or closure evidence could not be verified.
+- `review_unresolved` means the scope of a prepared review or operation trail could not be verified.
+- `permit_unproved` means a start permit or its closure evidence could not be verified.
+- `mount_table` means the mount snapshot was unreadable or malformed.
+- `manifest_unproved` means an old candidate's manifest or release identity could not be verified.
+- `declaration_unproved` means an old candidate's persisted declaration could not be verified.
+- `detach_parent` means the detach directory was obstructed or could not be verified.
+- `detached_inventory` means the baseline count of detached directories was incomplete.
+- `budget_expired` means the collector's observation or rename deadline elapsed.
+- `inventory_limit` means the scan reached its name or metadata limit.
+- `detach_failed` means a candidate could not be renamed and its parents synced with the required identity checks.
+- `removal_failed` means a detached tree could not be safely deleted and the deletion synced.
+- `collector_error` means an unexpected exception interrupted collection or its startup.
 
 Apply the tools with `ACTION=tools-plan` and `ACTION=tools-apply` before the first
 deploy with a pin that carries them: a host whose tools do not carry this cleanup never removes receipts. A host

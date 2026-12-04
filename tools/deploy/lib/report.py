@@ -960,9 +960,10 @@ class PayloadStock:
     oversized_declared_bytes: int = 0
     size_incomplete: bool = False
     inventory_incomplete: bool = False
+    detached: int = 0
 
-    def block(self):
-        return dict(asdict(self), used=self.observed, reclaimable=0, detached=0, bound=None)
+    def block(self, *, releases=False):
+        return dict(asdict(self), used=self.observed, reclaimable=None if releases else 0, bound=None)
 
 
 def enrich_payload_rows(host, rows, deadline):
@@ -976,7 +977,7 @@ def enrich_payload_rows(host, rows, deadline):
                 retention = entry["profile"].get("retention", {})
                 row["admission_use"] = {**row.get("admission_use", {}),
                                         "server_releases": retention.get("server_releases") if isinstance(retention, dict) else None,
-                                        "releases": incomplete.copy(), "artifact_trees": incomplete.copy()}
+                                        "releases": {**incomplete, "reclaimable": None}, "artifact_trees": incomplete.copy()}
             except Exception:
                 continue  # A single assignment leaves the baseline intact if building the default fails.
             pending.append((entry, state, row))
@@ -991,7 +992,7 @@ def enrich_payload_rows(host, rows, deadline):
                     return
                 releases, trees = PayloadStock(), PayloadStock()
                 observe(host, entry, state, releases, trees, deadline=deadline)
-                measured = {**row["admission_use"], "releases": releases.block(), "artifact_trees": trees.block()}
+                measured = {**row["admission_use"], "releases": releases.block(releases=True), "artifact_trees": trees.block()}
                 if time.monotonic() >= deadline:
                     return
                 row["admission_use"] = measured

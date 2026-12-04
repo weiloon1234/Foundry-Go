@@ -22,6 +22,7 @@ import signal
 import subprocess
 import sys
 import tarfile
+import time
 import tomllib
 import uuid
 
@@ -737,7 +738,8 @@ def assert_unix_binding(host, inventory, entry):
     return endpoint
 
 
-def feature_archive(source, destination, host_id, *, confined=False, copies=0, version=None):
+def feature_archive(source, destination, host_id, *, confined=False, copies=0, version=None,
+                    extra_files=None, pending_secret=False):
     with tarfile.open(source, "r:gz") as incoming:
         files = {item.name: incoming.extractfile(item).read() for item in incoming if item.isfile()}
     manifest = json.loads(files.pop("manifest.json"))
@@ -850,7 +852,13 @@ def feature_archive(source, destination, host_id, *, confined=False, copies=0, v
             "limits": {"memory_bytes": 67108864, "cpu_percent": 100, "tasks": 16},
             "maintenance": "stop", "state": {"kind": "local-unprotected", "acknowledged": True}})
         topology = parse_topology(raw)
+    if pending_secret:
+        raw = topology.projection()
+        raw["secrets"]["retention-pending"] = {"prompt": "Retention fixture secret"}
+        raw["roles"][1]["secret_files"]["PENDING_FILE"] = "retention-pending"
+        topology = parse_topology(raw)
     profile = parse_profile(profile, topology).projection()
+    files.update(extra_files or {})
     payload_path = "deploy/artifacts/relay/" + checksum + ".bin"
     files[payload_path] = files["artisan"]
     files["deploy/files/relay.yaml"] = b"token: {{secret.TOKEN_FILE}}\n"
@@ -1030,21 +1038,30 @@ def assert_bounded_start_records(host, project, profile, inventory):
     assert (base / "current").is_symlink() and (base / "invocations").is_dir(), "The unit's own base was damaged"
 
 
-def seed_operation_history(host, profile, entry, count=60):
-    """Well-formed finished operations older than every real one: journal, complete owner, trail naming the instance, pin."""
+def seed_operation_history(host, project, profile, entry, count=60):
+    """Well-formed finished operations older than every real one."""
     import admission
     import contracts
     store = admission.AdmissionStore(host, profile["instance_id"])
     release = host.load_state(entry)["current"]["version"]
+    bundle = host.read_registry()["tools"]["bundle_sha256"]
     seeded = []
     for number in range(count):
         identifier = str(uuid.UUID(int=0xacc00000 + number, version=4))
         store.record_operation({"id": release, "action": "restart", "release": release, "started_at": "2001-01-01T00:%02d:%02dZ" % divmod(number, 60),
                                 "finished_at": "2001-01-01T00:59:59Z", "outcome": "succeeded", "phase": "health", "error": None,
                                 "operation_id": identifier})
-        store.cleanup_status(identifier, format(0xacc00000 + number, "032x"), "complete")
+        invocation_id = format(0xacc00000 + number, "032x")
+        store.cleanup_status(identifier, invocation_id, "complete")
         trail = admission.protected_directory(host, host.paths.state / "feature-operations" / identifier, 0o700)
-        contracts.atomic_json(trail / "owner.json", {"schema": 1, "operation_id": identifier, "instance_id": profile["instance_id"]}, mode=0o600)
+        request = {"schema": 1, "operation_id": identifier, "action": "restart", "project": project, "profile": profile}
+        result = {"ok": True, "version": release}
+        contracts.atomic_json(trail / "owner.json", {"schema": 1, "operation_id": identifier, "instance_id": profile["instance_id"],
+                              "bundle_sha256": bundle, "request_sha256": contracts.canonical_digest(request)}, mode=0o600)
+        contracts.atomic_json(trail / "request.json", request, mode=0o600)
+        contracts.atomic_json(trail / "result.json", result, mode=0o600)
+        contracts.atomic_json(trail / "complete.json", {"schema": 1, "operation_id": identifier, "invocation_id": invocation_id,
+                              "result_sha256": contracts.canonical_digest(result)}, mode=0o600)
         pins = admission.protected_directory(host, host.paths.p(admission.RUNTIME_PINS) / admission.OPERATION_PINS / identifier)
         contracts.atomic_json(pins / (format(number, "032x") + ".json"), {"seeded": True}, mode=0o600)
         seeded.append(identifier)
@@ -1181,8 +1198,9 @@ def assert_history_compacted(host, project, profile, entry, seeded, selected_ope
 
 def numbered_count_changes(host, project, profile, inventory, entry, source):
     import admission
+    import calendar
     from copy_enablement import removed_enablement
-    from contracts import ClosureEvidence, ClosureStage
+    from contracts import ClosureEvidence, ClosureStage, VERSION_PATTERN
     from feature_lifecycle import load
     original_profile = copy.deepcopy(profile)
     original_count = profile["placement"][COPIES_ROLE]
@@ -1196,7 +1214,10 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
     def resize(count):
         nonlocal profile, inventory, entry, previous, private_paths
         archive = shared.WORK / f"feature-copies-{count}.tar.gz"
-        stamp = inventory.deployment.release.split("-", 1)[0]
+        releases = host.paths.opt(entry["name"]) / "releases"
+        newest = max(path.name for path in releases.iterdir() if VERSION_PATTERN.fullmatch(path.name))
+        latest = calendar.timegm(time.strptime(newest.split("-", 1)[0], "%Y%m%dT%H%M%SZ"))
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(latest + 1))
         version = stamp + "-" + hashlib.sha256((inventory.deployment.release + str(count) + uuid.uuid4().hex).encode()).hexdigest()[:40]
         _, target, _, _ = feature_archive(source, archive, profile["host"]["host_id"],
                                           confined=True, copies=count, version=version)
@@ -1273,6 +1294,10 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
     # original archive profile to the following recovery phase.
     resize(2)
     retained_enablement = removed_enablement(host, entry)
+    resize(original_count)
+    # Retain the newly added copy across two later selections. Its origin is
+    # then distinct from the relay that has continued through the whole series.
+    resize(original_count + 1)
     last_deploy = resize(original_count)
     assert profile == original_profile, "Copies scenario did not restore the original archive profile"
     assert set(inventory.copies(COPIES_ROLE)) <= set(services.enabled_units(host, inventory.units))
@@ -1299,22 +1324,450 @@ def assert_payload_inventory(project, profile, count):
     for family in ("releases", "artifact_trees"):
         block = item["admission_use"][family]
         assert block["used"] == block["observed"] == count and not block["inventory_incomplete"]
-        assert block["reclaimable"] == block["detached"] == 0 and block["bound"] is None
+        assert block["reclaimable"] == (None if family == "releases" else 0)
+        assert block["detached"] == 0 and block["bound"] is None
     public = json.loads(run(["runuser", "-u", "nobody", "--", HOST_PATHS["report"]], check=False).stdout)
     item, = public["projects"][0]["instances"]
     assert item["instance_id"] == profile["instance_id"] and "admission_use" not in item
 
 
-def assert_publication(host, entry, version):
+def assert_declaration(host, entry, version):
     import release
-    import release_publication
     from contracts import canonical_digest
-    proof = release_publication.path(host, entry, version)
+    manifest = read_json(release.release_path(host, entry, version) / "manifest.json")
+    proof = release.declaration_index(host, entry, manifest)
     info = proof.stat()
     assert info.st_uid == 0 and info.st_mode & 0o7777 == 0o600 and info.st_nlink == 1
-    manifest = read_json(release.release_path(host, entry, version) / "manifest.json")
-    assert read_json(proof) == release_publication.document(entry, version, canonical_digest(manifest))
+    assert release.target_declaration(host, entry, manifest)["manifest_sha256"] == canonical_digest(manifest)
     return manifest
+
+
+def baseline_tools(directory):
+    """Read only the published tool members from the exact baseline module ZIP."""
+    from urllib.request import urlopen
+    from zipfile import ZipFile
+    from upgrades import REHEARSAL_FILES
+    package = "github.com/weiloon1234/Foundry-Go@v0.64.3/tools/deploy/"
+    url = "https://proxy.golang.org/github.com/weiloon1234/%21foundry-%21go/@v/v0.64.3.zip"
+    limit = 128 * 1024 * 1024
+    with urlopen(url, timeout=45) as response:
+        archive = response.read(limit + 1)
+    assert len(archive) <= limit
+    with ZipFile(io.BytesIO(archive)) as modules:
+        for member in modules.infolist():
+            if member.is_dir() or not member.filename.startswith(package):
+                continue
+            name = member.filename.removeprefix(package)
+            parts = name.split("/")
+            assert parts and all(part not in ("", ".", "..") for part in parts)
+            if (name == "protocol.json" or name in REHEARSAL_FILES
+                    or len(parts) == 2 and parts[0] == "lib" and name.endswith((".py", ".json"))
+                    or len(parts) == 2 and parts[0] == "server" and name.endswith(".py")
+                    or len(parts) == 3 and parts[:2] == ["server", "templates"]):
+                assert member.file_size <= 4 * 1024 * 1024
+                path = directory / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("xb") as target:
+                    target.write(modules.read(member))
+    return directory
+
+
+def apply_retention_tools(host, project, profile, previous):
+    from acceptance_upgrade import invoke
+    from upgrades import protocol, tool_bundle
+    tools = Path(__file__).resolve().parents[1]
+    record = host.read_registry()["tools"]
+    assert (previous / "lib/release_publication.py").is_file()
+    assert not (previous / "lib/release_retention.py").exists()
+    assert protocol(previous)["generation"] == protocol(tools)["generation"] == 20
+    assert record["bundle_sha256"] == tool_bundle(previous, installed=True)[2]
+    _, entry = host.require_identity(project, profile)
+    releases = host.paths.opt(entry["name"]) / "releases"
+    before = {path.name for path in releases.iterdir()}
+    envelope = request(project, profile)
+    planned = invoke("tools-plan", envelope, tools=tools)
+    assert planned["upgrade"]["from_digest"] == record["bundle_sha256"]
+    assert invoke("tools-apply", {**envelope, "plan_token": planned["plan_token"]}, tools=tools)["outcome"] == "succeeded"
+    assert {path.name for path in releases.iterdir()} == before
+
+
+RETENTION_MANAGER = """
+from contextlib import contextmanager
+import json, os, sys, time
+
+bundle, mode = sys.argv[1:3]
+sys.path[:0] = [bundle + '/lib', bundle + '/server']
+sys.argv[:] = ['manage.py', 'activate']
+import manage
+import release_retention as retention
+
+if mode == 'after-detach':
+    retention.delete_detached = lambda *args: os._exit(79)
+elif mode == 'during-deletion':
+    def partial(fd, device):
+        os.unlink('manifest.json', dir_fd=fd)
+        os._exit(79)
+    retention.unlink_contents = partial
+elif mode == 'measure':
+    collect, delete = retention.collect, retention.delete_detached
+    def measured(host, *args):
+        locked = []
+        original = host.lock
+        @contextmanager
+        def lock(name, **kwargs):
+            with original(name, **kwargs):
+                before = time.monotonic()
+                try:
+                    yield
+                finally:
+                    if name == 'host':
+                        locked.append(time.monotonic() - before)
+        host.lock = lock
+        try:
+            return collect(host, *args)
+        finally:
+            host.lock = original
+            print('RETENTION_LOCK ' + json.dumps(locked), file=sys.stderr)
+    def timed(path, identity, result):
+        before = time.monotonic()
+        delete(path, identity, result)
+        print('RETENTION_DELETE ' + json.dumps({'version': path.name.rsplit('.', 1)[0],
+              'seconds': time.monotonic() - before}), file=sys.stderr)
+    retention.collect, retention.delete_detached = measured, timed
+elif mode != 'direct':
+    raise AssertionError('unknown retention fixture mode')
+
+raise SystemExit(manage.main())
+"""
+
+
+OPENER_PAUSE = """
+import os, runpy, signal, sys
+sys.path.insert(0, sys.argv[1] + '/lib')
+import feature_lifecycle
+original = feature_lifecycle.open_boot
+def paused(*args):
+    os.kill(os.getpid(), signal.SIGSTOP)
+    return original(*args)
+feature_lifecycle.open_boot = paused
+runtime = runpy.run_path(sys.argv[2])
+raise SystemExit(runtime['main'](sys.argv[3:]))
+"""
+
+
+@contextmanager
+def paused_sampled_opener(host, inventory):
+    boot, opener = services.admission_units(inventory.profile.instance_id)
+    path = Path("/run/systemd/system", opener + ".d", "retention-fixture.conf")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    bundle = host.paths.p(host.read_registry()["tools"]["active_path"])
+    wrapper = shared.WORK / "pause-sampled-opener.py"
+    wrapper.write_text(OPENER_PAUSE)
+    import shlex
+    fragment = Path(manager_fields(opener, "FragmentPath")["FragmentPath"])
+    command = next(shlex.split(line.removeprefix("ExecStart=")) for line in fragment.read_text().splitlines()
+                   if line.startswith("ExecStart="))
+    args = [*command[:2], str(wrapper), str(bundle), *command[2:]]
+    run(["systemctl", "start", boot])
+    path.write_text("[Service]\nExecStart=\nExecStart=" + services.command_line(args) + "\n")
+    try:
+        run(["systemctl", "daemon-reload"])
+        run(["systemctl", "start", "--no-block", opener])
+
+        def sampled():
+            row = manager_fields(opener, "MainPID", "ControlPID", "ActiveState")
+            pid = max(int(row["MainPID"]), int(row["ControlPID"]))
+            if pid and row["ActiveState"] == "activating":
+                return pid if Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].startswith("T ") else None
+
+        pid = wait_for(sampled, "Opener did not pause after sampling its selection", timeout=30)
+        try:
+            yield
+        finally:
+            os.kill(pid, signal.SIGCONT)
+            wait_for(lambda: manager_fields(opener, "ActiveState")["ActiveState"] in ("inactive", "failed"),
+                     "Opener did not settle", timeout=120)
+    finally:
+        path.unlink()
+        run(["systemctl", "daemon-reload"])
+
+
+def release_version_time(version):
+    from calendar import timegm
+
+    return timegm(time.strptime(version.split("-", 1)[0], "%Y%m%dT%H%M%SZ"))
+
+
+def seed_release_removal_window(releases, keep, outside, prepare):
+    from release import valid_version
+
+    def canonical_names():
+        return sorted((path.name for path in releases.iterdir()
+                       if valid_version(path.name) and not path.is_symlink() and path.is_dir()), reverse=True)
+
+    before = canonical_names()
+    excluded = set(outside.values())
+    assert excluded <= set(before), f"Missing retention fixtures: {outside=}, {keep=}, canonical={before}"
+    newest = max(excluded)
+    newer = sum(name > newest for name in before)
+    needed = max(0, keep - newer)
+    latest = release_version_time(before[0])
+    published = []
+    for offset in range(1, needed + 1):
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(latest + offset))
+        version = stamp + "-abcdef12"
+        prepare(version)
+        published.append(version)
+    after = canonical_names()
+    assert (excluded | set(published)) <= set(after) and excluded.isdisjoint(after[:keep]), (
+        f"Retention fixtures must be present and outside the window: {outside=}, {keep=}, {newer=}, "
+        f"{needed=}, {published=}, newest_window={after[:keep]}, canonical={after}"
+    )
+    return after
+
+
+def print_retention_mountinfo(host):
+    from contracts import MAX_JSON
+    from release_retention import _mount_point
+
+    try:
+        with host.paths.p("/proc/self/mountinfo").open("rb") as stream:
+            data = stream.read(MAX_JSON + 1)
+    except OSError as error:
+        print("RETENTION_MOUNTINFO " + json.dumps({"read_error": type(error).__name__}), flush=True)
+        return
+
+    *rows, tail = data.split(b"\n")
+    for number, row in enumerate(rows, 1):
+        try:
+            _mount_point(row)
+        except DeployError:
+            print("RETENTION_MOUNTINFO_ROW " + json.dumps({"line": number, "row": os.fsdecode(row)}), flush=True)
+    if tail and len(data) <= MAX_JSON:
+        print("RETENTION_MOUNTINFO_ROW " + json.dumps({"line": len(rows) + 1, "row": os.fsdecode(tail),
+                                                       "unterminated": True}), flush=True)
+    print("RETENTION_MOUNTINFO " + json.dumps({"bytes_read": len(data), "over_limit": len(data) > MAX_JSON,
+                                             "ends_with_newline": data.endswith(b"\n")}), flush=True)
+
+
+def assert_feature_release_removal(host, project, profile, inventory, entry, source, original_activation):
+    import admission
+    import feature_lifecycle as lifecycle
+    import operations
+    import release
+    import release_retention
+    from acceptance_upgrade import invoke
+    from contracts import contract_uuid
+
+    application = host.paths.opt(entry["name"])
+    releases = application / "releases"
+    detached = application / "releases-removing"
+    copies = profile["placement"][COPIES_ROLE]
+    store = admission.AdmissionStore(host, profile["instance_id"])
+
+    def collect_receipt(root, unit_rows=None):
+        from unittest.mock import patch
+
+        run_command = host.run
+        state_queries = {"--property=" + fields for fields in
+                         (release_retention.SETTLED_FIELDS, release_retention.INVOCATION_FIELDS)}
+
+        def observe(args, **kwargs):
+            result = run_command(args, **kwargs)
+            if args[:3] == ["systemctl", "show", "--all"] and args[3] in state_queries:
+                unit_rows.append({"units": args[5:], "returncode": result.returncode, "rows": result.stdout})
+            return result
+
+        active = host.paths.p(host.read_registry()["tools"]["active_path"])
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(release_retention, "__file__", str(active / "lib/release_retention.py")))
+            if unit_rows is not None:
+                stack.enter_context(patch.object(host, "run", side_effect=observe))
+            return release_retention.collect(host, read_json(root / "request.json"), read_json(root / "owner.json"),
+                                             read_json(root / "result.json"))
+
+    def archive_for(version, **kwargs):
+        archive = shared.WORK / (version + ".tar.gz")
+        feature_archive(source, archive, profile["host"]["host_id"], confined=True, copies=copies, version=version, **kwargs)
+        return archive
+
+    def arguments(archive):
+        return request(project, profile, archive=str(archive), archive_sha256=digest(archive))
+
+    def old(index):
+        return f"20000101T0000{index:02}Z-abcdef12"
+
+    def prepare(version, **kwargs):
+        archive = archive_for(version, **kwargs)
+        value = arguments(archive)
+        with host.lock("host"), host.lock(store.instance_id):
+            manifest = release.unpack_archive(host, archive, None, entry, value["archive_sha256"], reviewed=True)
+            declaration = ReleaseDeclaration.parse(manifest["deployment"])
+            topology = parse_topology(declaration.topology_json)
+            lifecycle.prepare_release(host, entry, value, manifest, declaration, topology, parse_profile(profile, topology))
+            operations.clean_staging(host, entry, value["operation_id"])
+        return archive
+
+    # Give each reader a distinct release beyond the configured window and
+    # require removal of a release with no reader in the same pass.
+    origins = store._retained_records(inventory.resolution)
+    held = inventory.identity(COPIES_ROLE, copies)
+    continuing = inventory.identity("relay")
+    assert {held, continuing} <= origins.keys(), (
+        f"Missing retained origins: held={held.record_key}, continuing={continuing.record_key}, "
+        f"retained={sorted(unit.record_key for unit in origins)}"
+    )
+    readers = {label: lifecycle.load_resolution(host, entry, origins[unit]["resolution_id"])[0].deployment.release
+               for label, unit in (("held", held), ("continuing", continuing))}
+    current = inventory.deployment.release
+    control = old(0)
+    assert len(set(readers.values()) | {current, control}) == 4, (
+        f"Retention readers, current release and control must be distinct: {readers=}, {current=}, {control=}"
+    )
+    assert not (releases / control).exists(), f"Expected a new unreferenced control release: {control}"
+    prepare(control)
+    window = seed_release_removal_window(releases, profile["retention"]["server_releases"],
+                                         {**readers, "control": control}, prepare)
+    for version in (*readers.values(), control):
+        assert_declaration(host, entry, version)
+    held_unit = inventory.units[held]
+    continuing_unit = inventory.units[continuing]
+    invocation = manager_fields(continuing_unit, "InvocationID")["InvocationID"]
+    lifecycle.stop_units(host, inventory, {held})
+    with single_copy_hold(host, entry, inventory, held):
+        operation = host.load_state(entry)["last_attempt"]["operation_id"]
+        unit_rows = []
+        observed = collect_receipt(operations.directory(host, contract_uuid(operation)), unit_rows)["release_retention"]
+        if observed["remaining_removable"] is None or observed["removed"] < 1:
+            print("RETENTION_REFUSAL " + json.dumps({"release_retention": observed, "unit_queries": unit_rows}), flush=True)
+            if observed.get("reason") == "mount_table":
+                print_retention_mountinfo(host)
+            units = sorted(set(inventory.units.values()) | set(services.admission_units(store.instance_id)))
+            for start in range(0, len(units), 64):
+                group = units[start:start + 64]
+                sample = run(["systemctl", "show", "--all", "--property=" + release_retention.INVOCATION_FIELDS,
+                              "--no-pager", *group], check=False, timeout=10)
+                print("RETENTION_UNIT_SNAPSHOT " + json.dumps({"units": group, "returncode": sample.returncode,
+                                                              "rows": sample.stdout}), flush=True)
+            raise AssertionError(observed)
+        assert not (releases / control).exists(), (control, observed)
+        assert all((releases / version).is_dir() for version in readers.values()), (readers, observed)
+        assert manager_fields(held_unit, "ActiveState")["ActiveState"] == "inactive"
+        assert manager_fields(continuing_unit, "InvocationID")["InvocationID"] == invocation
+    print("PASS retention removed the control and preserved the held and continuing origins", flush=True)
+    run(["systemctl", "start", held_unit])
+
+    prepare(old(1))
+    stale = request(project, profile, target=old(1), expected_current=inventory.deployment.release)
+    stale_review = action("release-plan", stale)
+    pending = arguments(archive_for(old(2), pending_secret=True))
+    pending_result = json.loads(run([LAUNCHER, "release-plan"], input=json.dumps(pending), check=False).stdout)
+    assert pending_result["ok"] is False and pending_result["required_service_secrets"]
+    assert (operations.directory(host, pending["operation_id"]) / "prepared-release.json").is_file()
+    representative = {f"public/retention-fixture/{i:04}.txt": b"acceptance asset\n" for i in range(2048)}
+    representative["public/retention-fixture/payload.bin"] = b"\0" * (200 * 1024 * 1024)
+    retired = prepare(old(3), extra_files=representative)
+    del representative
+    entries = list((releases / old(3)).rglob("*"))
+    print("RETENTION_TREE " + json.dumps({"version": old(3), "entries": len(entries),
+          "bytes": sum(path.stat().st_size for path in entries if path.is_file())}), flush=True)
+    for index in range(4, 14):
+        prepare(old(index))
+
+    # A committed receipt used only by the hook test below gives an exact sample
+    # without changing the installed opener or its command in production.
+    start = max(int(time.time()) + 60, release_version_time(window[0]))
+    active = host.paths.p(host.read_registry()["tools"]["active_path"])
+    timings = {"host_lock_seconds": [], "deletions": []}
+
+    def deploy(index, mode="direct"):
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(start + index))
+        archive = archive_for(stamp + "-" + uuid.uuid4().hex)
+        value = arguments(archive)
+        plan = action("release-plan", value)
+        value["plan_token"] = plan["plan_token"]
+        process = run([sys.executable, "-B", "-c", RETENTION_MANAGER, str(active), mode],
+                      input=json.dumps(value), check=False, timeout=1800)
+        if mode in ("after-detach", "during-deletion"):
+            assert process.returncode == 79, "The manager did not reach the post-rename cut"
+            receipt = read_json(operations.directory(host, value["operation_id"]) / "result.json")
+            assert receipt["ok"] and action("activate", value) == receipt
+            return value, receipt
+        assert process.returncode == 0, "Retention deployment did not succeed"
+        for line in process.stderr.splitlines():
+            label, _, value_json = line.partition(" ")
+            if label == "RETENTION_LOCK":
+                timings["host_lock_seconds"].extend(json.loads(value_json))
+            elif label == "RETENTION_DELETE":
+                timings["deletions"].append(json.loads(value_json))
+            else:
+                continue
+            print(line, flush=True)
+        return value, json.loads(process.stdout)
+
+    _, measured = deploy(1, "measure")
+    assert measured["release_retention"]["removed"] == 4, measured["release_retention"]
+    assert all((releases / old(i)).is_dir() for i in (1, 2)) and not (releases / old(3)).exists()
+    assert len(timings["host_lock_seconds"]) == 1 and len(timings["deletions"]) == 4, timings
+    print("PASS retention measured four removals " + json.dumps(timings), flush=True)
+    _, entry = host.require_identity(project, profile)
+    _, _, inventory, _ = lifecycle.load(host, entry)
+    cold_transaction(host, entry, inventory)
+    latest_operation = host.load_state(entry)["last_attempt"]["operation_id"]
+    root = operations.directory(host, contract_uuid(latest_operation))
+    # The collector must refuse while the real oneshot still holds its sample.
+    with paused_sampled_opener(host, inventory):
+        refused = collect_receipt(root)
+        assert refused["ok"] and refused["release_retention"]["inventory_incomplete"]
+        assert refused["release_retention"]["remaining_removable"] is None
+        assert (releases / old(7)).is_dir()
+    print("PASS retention refused removal while the sampled opener was paused", flush=True)
+
+    # Resuming an opener against already-open ingress can withdraw it on refusal.
+    # Rebuild closure and open ingress through the real boot owners before reviewing a deploy.
+    cold_transaction(host, entry, inventory)
+
+    before = {path.name for path in detached.iterdir()}
+    deploy(2, "after-detach")
+    intact = {path.name for path in detached.iterdir()} - before
+    assert intact and all((detached / name / "manifest.json").is_file() for name in intact)
+    assert all(not (releases / name.rsplit(".", 1)[0]).exists() for name in intact)
+    print("PASS retention cut after detach preserved intact detached trees and the deploy receipt", flush=True)
+    deploy(3, "during-deletion")
+    partials = {path.name for path in detached.iterdir()} - before - intact
+    assert partials and sum(not (detached / name / "manifest.json").exists() for name in partials) == 1
+    print("PASS retention cut during deletion left a partial detached tree and a successful receipt", flush=True)
+    names_before = {name: (detached / name).stat().st_ino for name in intact | partials}
+    _, later = deploy(4)
+    assert later["release_retention"]["detached"] == len(before | intact | partials), later["release_retention"]
+    assert all((detached / name).stat().st_ino == inode for name, inode in names_before.items())
+    assert all((releases / old(i)).is_dir() for i in (1, 2))
+    invoke("rollback", {**stale, "plan_token": stale_review["plan_token"]}, error="stale_plan")
+    original_receipt = read_json(operations.directory(host, original_activation["operation_id"]) / "result.json")
+    assert not (releases / original_receipt["version"]).exists()
+    assert action("activate", original_activation) == original_receipt
+    print("PASS retention replay returned the original receipt after its release was removed", flush=True)
+
+    current_entry = host.require_identity(project, profile)[1]
+    state = host.load_state(current_entry)
+    rollback = request(project, profile, target=state["previous"]["version"], expected_current=state["current"]["version"])
+    review = action("release-plan", rollback)
+    assert action("rollback", {**rollback, "plan_token": review["plan_token"]})["version"] == rollback["target"]
+    print("PASS retention rollback selected the previous release", flush=True)
+    missing = request(project, profile, target=old(3), expected_current=rollback["target"])
+    absent = invoke("release-plan", missing, error="rollback_payload_absent")
+    assert absent["error"]["detail"] == "The target release is no longer on this host. Deploy that source again."
+    print("PASS retention rollback to a removed release returned rollback_payload_absent", flush=True)
+    conflict = shared.WORK / "retention-conflict.tar.gz"
+    feature_archive(source, conflict, profile["host"]["host_id"], confined=True, copies=copies, version=old(3),
+                    extra_files={"public/changed.txt": b"changed fixture"})
+    invoke("release-plan", arguments(conflict), error="release_conflict")
+    assert action("release-plan", arguments(retired))["release"] == old(3)
+    assert assert_declaration(host, current_entry, old(3))["version"] == old(3)
+    print("PASS retention same-version upload refused changed bytes and accepted the original archive", flush=True)
+    _, entry = host.require_identity(project, profile)
+    _, _, inventory, _ = lifecycle.load(host, entry)
+    return inventory, entry
 
 
 def assert_refusal_reports(host, project, profile, root_report):
@@ -1364,6 +1817,7 @@ def assert_cold_admission_reports(project, profile, failure):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", required=True, type=Path)
+    parser.add_argument("--baseline-tools", type=Path)
     args = parser.parse_args()
     guard()
     import acceptance_dns
@@ -1390,16 +1844,18 @@ def main():
         claims = listeners.public_claims(parse_profile(profile, topology))
         assert firewall.observe(host, profile["instance_id"], claims, integrated=False).closed
         peer_reachable(host, opened=False)
-        shared.prepare(host, (project, profile), private)
-        assert_payload_inventory(project, profile, 0)
+        previous = args.baseline_tools or baseline_tools(shared.WORK / "v0.64.3-tools")
+        shared.prepare(host, (project, profile), private, tools=previous, baseline=True)
         public_observation(host, topology, profile)
         activation = request(project, profile, archive=str(archive), archive_sha256=digest(archive), operation_id=str(uuid.uuid4()))
         review = action("release-plan", activation)
         assert review["ok"]
         _, entry = host.require_identity(project, profile)
-        assert_publication(host, entry, review["release"])
-        result = action("activate", {**activation, "plan_token": review["plan_token"]})
-        assert result["ok"]
+        assert_declaration(host, entry, review["release"])
+        activation["plan_token"] = review["plan_token"]
+        result = action("activate", activation)
+        assert result["ok"] and "release_retention" not in result
+        apply_retention_tools(host, project, profile, previous)
         assert_payload_inventory(project, profile, 1)
         from feature_lifecycle import load
         _, entry = host.require_identity(project, profile)
@@ -1426,7 +1882,7 @@ def main():
         first = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
         import admission
         real_before = len(list((admission.AdmissionStore(host, profile["instance_id"]).durable / "operations").iterdir()))
-        seeded = seed_operation_history(host, profile, entry)
+        seeded = seed_operation_history(host, project, profile, entry)
         runtime_seed = seed_runtime_history(host, entry, inventory)
         assert action("restart", request(project, profile, operation_id=str(uuid.uuid4())))["ok"]
         assert_history_compacted(host, project, profile, entry, seeded, activation["operation_id"], real_before)
@@ -1486,6 +1942,7 @@ def main():
         assert not unfinished.exists() and not generation.exists()
         directory = host.paths.instance_config(entry["name"]) / "service-secret-intents"
         assert intents.isdisjoint(path.stem for path in directory.iterdir())
+        inventory, entry = assert_feature_release_removal(host, project, profile, inventory, entry, args.archive, activation)
         assert action("stop", request(project, profile, operation_id=str(uuid.uuid4())))["ok"]
         for unit in inventory.units.values():
             assert run(["systemctl", "is-active", "--quiet", unit], check=False).returncode != 0

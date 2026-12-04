@@ -123,31 +123,11 @@ the target's member inventory. If review returns `rollback_artifacts_required`, 
 original archive to recreate an absent tree. If a member could not be read, check access and
 retry. An administrator must restore a publication that failed content verification.
 
-Ordinary feature deploy review and replacement recovery record a verified publication
-under `/var/lib/foundry/instances/<name>/release-declarations/published/<version>.json`.
-The root-owned file has mode `0600` and records schema 1, host and instance IDs,
-release version, release schema 2 and the canonical manifest SHA-256. Recovery
-uses the replacement host's identity. A review can publish a release before
-selection. An absent record leaves publication status unknown. A future reader
-must verify publication before treating an older preparation as proof.
-
-A matching root-owned, single-link `0600` record ends the evidence check immediately.
-Before issuing or repairing evidence, ordinary review and replacement recovery
-read the published release's `manifest.json` and require its canonical SHA-256
-to match the reviewed digest. Fresh publication syncs the release parent after
-the rename. On reuse, the publisher checks the exact inventory, ownership and
-Unix modes, then syncs the release parent.
-Before each write it verifies the protected `published/` directory and syncs
-`release-declarations/`, including on retry. It writes and syncs a fresh temporary
-file. A crash before the rename can leave one hidden temporary file. The rename
-makes the single-link record visible. A later sync failure leaves its durability
-uncertain. If a crash loses the record, the release counts as unknown until the
-next successful verified review. Evidence-check or write failures leave ordinary
-review or recovery free to continue silently.
-
-The counters describe recorded publication. A release with a matching record
-still counts as known if a payload file is later damaged. Ordinary review checks
-the live files and refuses that release with `release_conflict`.
+A fresh feature rollback review returns `rollback_payload_absent` when it proves
+that the target directory is gone. Deploy that source again. An exact completed
+receipt can still replay while its operation trail is retained. An authorizing
+review keeps its target on the host. A review token has no clock expiry. History
+compaction can retire the review, and a later deploy can make it stale.
 
 Configuration edits accept 1 through 16 string-valued settings in one revision.
 The current application's `config:inspect` and `config:check` commands own key
@@ -170,6 +150,52 @@ operation's known outcome does not leave an unresolved lock. Public state record
 configuration key names and redaction markers; private recovery metadata holds
 secret-derived hashes. Generic editing cannot change allocated service identity
 or encryption keys independently.
+
+## Feature release retention
+
+Apply host tools with `ACTION=tools-plan` and `ACTION=tools-apply` before using a
+pin that carries this change. Tools apply removes zero release directories. The
+first fresh successful feature deploy can start removing the backlog. Each pass
+keeps the newest `retention.server_releases` canonical directories by version,
+then protects the current, previous and last-attempt releases and releases used
+by managed readers. Those readers include installed and loaded services, held
+and continuing copies, in-flight starts, boot and open, and unfinished or
+still-authorizing release reviews. Missing or inconsistent evidence keeps the
+affected release. Unknown reader scope stops the pass.
+Every workload unit and both admission coordinators must be settled. A queued
+job, missing observation, or unlisted state skips removal.
+
+- Workload units allow `active/running` with a proved invocation origin, `inactive/dead`, and `failed/*`.
+- The boot coordinator allows `active/exited` with no live cgroup process, `inactive/dead`, and `failed/*`.
+- The opener allows `inactive/dead` and `failed/*`.
+
+All non-running states require zero main and control PIDs and proof that any
+reported cgroup contains no live processes.
+
+The host attempts up to four eligible directories, oldest first. Eligibility
+requires an owned manifest and matching persisted declaration. The locked scan
+has up to 10 seconds within a 15-second budget for observations and renames.
+The collector checks the budget between evidence reads and before each rename.
+The host renames each candidate into `releases-removing/` and syncs both parents
+before releasing the host and instance locks. Once a rename begins, both syncs
+run to completion unless a filesystem call fails. It then deletes the detached trees
+it renamed in that pass. Filesystem latency can extend the lock hold or response
+time. The response waits for the deletion attempts and includes a
+`release_retention` block. The deploy is already committed, and replay returns
+the durable receipt. See [retention counters and leftovers](host-capabilities-troubleshooting.md#release-retention).
+
+The host keeps declaration records, earlier publication records, copied source
+maps, artifacts, helper bundles, secret snapshots and selection history. The
+declaration records preserve same-version identity. An exact schema-2 archive can
+be reviewed and deployed again after its directory is removed. Changed manifest
+bytes for that version return `release_conflict`. Rebuild a retired schema-1
+archive as a current release. Declarations and copied source maps can keep growing.
+
+Keep direct deploy and recovery archives outside release storage. Release lifetime
+protection covers same-instance paths in managed launches. Concurrent planning and
+diagnostics can fail or return partial results. Interactive shell directories,
+hand-written release paths, cross-instance references and administrator changes to
+mounts or managed paths fall outside the lifetime guarantee.
 
 `ACTION="keys rotate"` replaces the active encryption ID and key atomically and
 retains the prior active key and all older keys. A ring holds at most 32 keys.

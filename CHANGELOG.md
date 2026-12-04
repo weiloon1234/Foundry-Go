@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- After a fresh successful feature deploy, the host can remove up to four of its oldest eligible release directories. It keeps the configured newest releases, payloads needed by managed readers, and releases whose eligibility it cannot prove. Declaration records, old publication records, copied source maps, artifacts and helper bundles stay on disk. On hosts with feature instances, run `ACTION=tools-plan` and then `ACTION=tools-apply`. The first successful deploy after the upgrade can start removing the backlog. Retention can hold the locks for up to its 15-second observation and rename budget, with filesystem latency still possible. Deletion runs after unlocking and an interruption can leave detached trees for an administrator. See [feature release retention](docs/guides/deployment-releases.md#feature-release-retention).
+
 ## v0.64.3 — 2026-12-03
 
 - Root `ACTION=report` counts feature release directories and shared artifact leaves, including before the first selection, using the time left after ordinary report collection. Feature deploy review and replacement recovery silently record verified publication when possible. Releases without matching evidence count as unknown until a verified review writes or repairs their publication record. On hosts with feature instances, run `ACTION=tools-plan` and then `ACTION=tools-apply`.

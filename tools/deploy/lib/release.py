@@ -1331,10 +1331,10 @@ def prune_runtime_maps(destination, protected):
             shutil.rmtree(check_path(path, "directory"))
 
 
-def prune(host, entry, state):
-    from feature_lifecycle import refuse
+def prune(host, entry, state, *, request=None, owner=None, receipt=None):
     if is_feature(entry):
-        refuse("release and artifact pruning")
+        from release_retention import collect
+        return collect(host, request, owner, receipt)
     keep = entry["profile"]["retention"]
     protected = {(state.get(k) or {}).get("version") for k in ("current", "previous")}
     protected.add((state.get("last_attempt") or {}).get("release"))

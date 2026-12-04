@@ -12,7 +12,6 @@ import artifacts
 import contracts as c
 import payload_inventory as payload
 import release
-import release_publication
 import report
 
 
@@ -27,7 +26,9 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
         self.profile = result["profile_update"]
         self.entry = self.host.require_identity(self.project, self.profile)[1]
 
-    def pair(self):
+    def pair(self, *, window=None):
+        if window is not None:
+            self.profile["retention"]["server_releases"] = window
         self.build_archive(independent=True, copies=2)
         self.bootstrap()
         self.target = self.version
@@ -177,16 +178,15 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
                 self.assertEqual(failed, initial)
                 self.assertFalse(other["admission_use"]["releases"]["inventory_incomplete"])
 
-    def test_unusable_publication_record_counts_only_its_release_as_unknown(self):
-        self.pair()
-        proof = release_publication.path(self.host, self.entry, self.version)
+    def test_unproved_outside_window_declaration_counts_only_its_release_as_unknown(self):
+        self.pair(window=1)
+        proof = release.declaration_index(self.host, self.entry, self.manifest)
         document = c.read_json(proof)
         original_open = Path.open
-        for damage in ("conflict", "boolean_schema", "unsafe", "unreadable", "malformed", "missing"):
+        for damage in ("conflict", "unsafe", "unreadable", "malformed", "missing"):
             with self.subTest(damage=damage):
-                if damage in ("conflict", "boolean_schema"):
-                    changes = {"host_id": str(uuid.uuid4())} if damage == "conflict" else {"schema": True}
-                    c.atomic_json(proof, {**document, **changes}, mode=0o600)
+                if damage == "conflict":
+                    c.atomic_json(proof, {**document, "manifest_sha256": "f" * 64}, mode=0o600)
                 elif damage == "unsafe":
                     proof.chmod(0o666)
                 elif damage == "malformed":
@@ -198,15 +198,13 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
                         raise PermissionError
                     return original_open(path, *args, **kwargs)
                 with patch.object(Path, "open", open_metadata):
-                    block = self.reported(0)["admission_use"]
+                    block = self.observation()
                 self.assertEqual((block["releases"]["observed"], block["releases"]["unknown"]), (2, 1))
                 self.assertEqual((block["artifact_trees"]["observed"], block["artifact_trees"]["unknown"]), (1, 0))
-                for family in ("releases", "artifact_trees"):
-                    self.assertFalse(block[family]["inventory_incomplete"] or block[family]["size_incomplete"])
-                if damage != "missing":
-                    c.atomic_json(proof, document, mode=0o600)
-        self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive), operation_id=str(uuid.uuid4()))
-        self.assertEqual(self.reported(0)["admission_use"]["releases"]["unknown"], 0)
+                self.assertTrue(block["releases"]["inventory_incomplete"])
+                self.assertFalse(block["releases"]["size_incomplete"])
+                c.atomic_json(proof, document, mode=0o600)
+        self.assertEqual(self.observation()["releases"]["unknown"], 0)
 
     def test_oversized_unknown_and_proved_counts_are_separate(self):
         self.pair()
@@ -220,32 +218,35 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
         self.assertEqual(leaves["oversized_declared_bytes"], sum(m["size"] for m in members))
         self.assertTrue(leaves["size_incomplete"])
         self.assertEqual((leaves["observed"], leaves["used"], leaves["unknown"]), (2, 2, 1))
+        self.assertEqual((releases["reclaimable"], leaves["reclaimable"]), (None, 0))
         for block in (releases, leaves):
-            self.assertEqual((block["reclaimable"], block["detached"], block["bound"]), (0, 0, None))
+            self.assertEqual((block["detached"], block["bound"]), (0, None))
         with patch.object(admission, "MAX_ENTRIES", 1):
             partial = self.observation()["releases"]
         self.assertEqual(partial["observed"], 1)
         self.assertTrue(partial["inventory_incomplete"])
         self.assertEqual(partial["metadata_eligible"], 0)
 
-    def test_metadata_eligible_excludes_review_and_window(self):
-        self.pair()
-        entry = {**self.entry, "profile": {**self.profile, "retention": {**self.profile["retention"], "server_releases": 1}}}
-        state = self.host.load_state(entry)
-        self.assertEqual(self.observation(entry, state)["releases"]["metadata_eligible"], 0)
-        from host import operation_trails
-        for trail in operation_trails(self.host).iterdir():
-            plan = trail / "release-plan.json"
-            if plan.is_file() and c.read_json(plan)["public"]["release"] == self.target:
-                trail.rename(trail.with_suffix(".fixture"))
-        observed = self.observation(entry, state)
-        self.assertEqual((observed["releases"]["metadata_eligible"], observed["releases"]["reclaimable"]), (1, 0))
+    def test_metadata_eligible_uses_window_without_reading_review_roots(self):
+        self.pair(window=1)
+        with patch.object(payload, "review_targets", side_effect=AssertionError("reader scan")):
+            observed = self.observation()
+        self.assertEqual((observed["releases"]["metadata_eligible"], observed["releases"]["reclaimable"]), (1, None))
 
-    def test_inventory_adds_no_hash_size_proc_or_probe_calls(self):
+    def test_report_counts_detached_names_and_marks_obstructions(self):
+        self.pair()
+        parent = admission.protected_directory(self.host, payload.detach_parent(self.host, self.entry), 0o700)
+        (parent / (self.version + "." + "a" * 32)).mkdir()
+        (parent / (self.target + "." + "b" * 32)).symlink_to(self.tree)
+        (parent / "unrelated").mkdir()
+        block = self.observation()["releases"]
+        self.assertEqual((block["observed"], block["used"], block["detached"], block["reclaimable"]), (2, 2, 1, None))
+        self.assertTrue(block["inventory_incomplete"])
+
+    def test_inventory_adds_no_payload_hash_size_proc_or_probe_calls(self):
         self.pair()
         state = self.host.load_state(self.entry)
         files = []
-        import hashlib
         real_open = Path.open
         def metadata(path, *args, **kwargs):
             files.append(path)
@@ -253,7 +254,7 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
             self.assertTrue(path.name.endswith(".json"))
             return real_open(path, *args, **kwargs)
         with ExitStack() as stack:
-            for obj, name in ((hashlib, "sha256"), (Path, "rglob"), (os, "walk"), (self.host, "run"),
+            for obj, name in ((release, "digest"), (Path, "rglob"), (os, "walk"), (self.host, "run"),
                               (release, "app"), (artifacts, "verify_tree"), (wiring.services, "probe")):
                 stack.enter_context(patch.object(obj, name, side_effect=AssertionError(name)))
             stack.enter_context(patch.object(Path, "open", metadata))

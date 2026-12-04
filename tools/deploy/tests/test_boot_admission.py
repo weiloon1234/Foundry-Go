@@ -272,9 +272,16 @@ class BootObservationTests(FeatureWiringFixture):
                 self.assertNotIn("problems", receipt)
                 self.assertEqual(c.read_json(trail / "complete.json")["result_sha256"], c.canonical_digest(receipt))
                 if not code:
-                    self.assertEqual(result, receipt)
+                    self.assert_fresh_retention_response(result, receipt)
                 self.assertEqual(self.store._selection()[0].admission.disposition.value, "committed")
                 self.store.require_cleanup_clear()
+
+    def assert_fresh_retention_response(self, result, receipt):
+        # This fixture calls the source manager, outside the registered bundle.
+        self.assertEqual(result, {**receipt,
+                                 "release_retention": {"removed": 0, "remaining_removable": None,
+                                                       "detached": 0, "inventory_incomplete": True, "reason": "tools_changed"},
+                                 "warnings": [*receipt.get("warnings", []), "retention_incomplete"]})
 
     def standalone_report(self):
         spec = importlib.util.spec_from_file_location("standalone_report", TOOLS / "server/report.py")
@@ -442,7 +449,7 @@ class BootObservationTests(FeatureWiringFixture):
             self.assertEqual(self.request("activate", **args), receipt)
         probe.assert_not_called()
 
-    def test_slow_manager_returns_stored_response(self):
+    def test_slow_manager_returns_fresh_retention_response(self):
         completed = []
         def slow(*args, **kwargs):
             time.sleep(2)
@@ -451,7 +458,7 @@ class BootObservationTests(FeatureWiringFixture):
             result = self.activate()
         self.assertEqual(completed, [])
         trail = operations.directory(self.host, self.host.load_state(self.entry)["last_attempt"]["operation_id"])
-        self.assertEqual(result, c.read_json(trail / "result.json"))
+        self.assert_fresh_retention_response(result, c.read_json(trail / "result.json"))
 
     def test_slow_private_read_interrupts_status_and_report_keeps_all_existing_rows(self):
         self.activate()

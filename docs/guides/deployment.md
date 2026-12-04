@@ -174,6 +174,11 @@ without it refuses with `rollback_declaration_missing` before stopping services;
 deploy a current release instead. Rollback cannot reconstruct a declaration from
 a supplied topology or the current release.
 
+The first fresh successful feature deploy after `ACTION=tools-plan` and
+`ACTION=tools-apply` can remove old host release directories. A fresh rollback
+review returns `rollback_payload_absent` when its target directory is gone.
+Deploy that source again to restore the payload. See [feature release retention](deployment-releases.md#feature-release-retention).
+
 Config changes, encryption key rotation, and rollback preserve enablement. They
 apply their change and restart only enabled roles, including during failure
 recovery. With no enabled roles, they start nothing and retain `stopped`. With

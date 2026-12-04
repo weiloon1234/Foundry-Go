@@ -594,7 +594,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertTrue((upgrades._installed(self.host, self.host.read_registry()["tools"]) / "lib/boot_admission.py").is_file())
 
     def test_v0642_install_upgrades_to_complete_payload_inventory_candidate(self):
-        modules = [self.source / name for name in ("lib/payload_inventory.py", "lib/release_publication.py")]
+        modules = [self.source / name for name in ("lib/payload_inventory.py", "lib/release_retention.py")]
         for module in modules:
             with self.subTest(module=module.name):
                 data = module.read_bytes()
@@ -618,6 +618,33 @@ class UpgradeTests(unittest.TestCase):
         result = upgrades.apply_upgrade(self.host, self.source, plan["plan_token"], str(uuid.uuid4()))
         self.assertEqual(result["outcome"], "succeeded")
         self.assertEqual(self.host.read_registry()["tools"]["generation"], 20)
+
+    def test_v0643_publication_writer_remains_valid_in_installed_bundle(self):
+        collector = self.source / "lib/release_retention.py"
+        contents = collector.read_bytes()
+        collector.unlink()
+        writer = self.source / "lib/release_publication.py"
+        writer.write_text("# v0.64.3 publication writer fixture\n")
+        old_requirements = (upgrades.REQUIRED_FILES - {"lib/release_retention.py"}) | {"lib/release_publication.py"}
+        protocol = self.source / "protocol.json"
+        protocol.write_text(json.dumps({**self.metadata, "framework_version": "v0.64.3"}))
+        with patch.object(upgrades, "REQUIRED_FILES", old_requirements):
+            old = upgrades.tool_bundle(self.source)[2]
+            self.host.registry["tools"] = upgrades._active_record(self.source, old, None)
+            self.install()
+        writer.unlink()
+        collector.write_bytes(contents)
+        protocol.write_text(json.dumps(self.metadata))
+        installed = upgrades._installed(self.host, self.host.read_registry()["tools"])
+        self.assertTrue((installed / "lib/release_publication.py").is_file())
+        plan = upgrades.plan_upgrade(self.host, self.source)
+        self.assertEqual(plan["upgrade"]["from_digest"], old)
+        self.assertIn("lib/release_publication.py", plan["upgrade"]["removed_paths"])
+        self.assertEqual(upgrades.apply_upgrade(self.host, self.source, plan["plan_token"], str(uuid.uuid4()))["outcome"], "succeeded")
+        active = upgrades._installed(self.host, self.host.read_registry()["tools"])
+        self.assertTrue((active / "lib/release_retention.py").is_file())
+        self.assertFalse((active / "lib/release_publication.py").exists())
+        self.assertEqual(upgrades.protocol(active)["generation"], 20)
 
     def test_supported_bundle_requires_upload_files(self):
         (self.source / "protocol.json").write_text(json.dumps(self.metadata))
