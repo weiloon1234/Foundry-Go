@@ -335,7 +335,8 @@ and a message naming the operation (`UNSUPPORTED` in `lib/feature_lifecycle.py`)
 - Reconciliation other than of a closed health-phase failure: `ACTION=reconcile` releases
   only that state (`operation_reconcile_unavailable` otherwise), and a request that
   meets an interrupted operation refuses (`feature_lifecycle.py` `request_operation`).
-- Release and artifact pruning (`release.py` `prune`).
+- Artifact pruning. A fresh successful feature deploy can remove up to four old
+  release directories. See [feature release retention](../../docs/guides/deployment-releases.md#feature-release-retention).
 - Helper-bundle pruning: automatic retention returns a capability diagnostic and
   retains every bundle and upgrade journal (`upgrades.py` `_prune_bundles`). Each
   start removes the receipts, pins and views of earlier starts of its unit whose

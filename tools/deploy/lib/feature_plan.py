@@ -40,10 +40,22 @@ def observations(host, registry, entry, topology, profile, operation_id):
 
 
 
-def retained_release(host, entry, target):
+def retained_release(host, entry, target, *, fresh_review=False):
     import release
     path = release.release_path(host, entry, target)
-    manifest = read_json(path / "manifest.json")
+    try:
+        manifest = read_json(path / "manifest.json")
+    except FileNotFoundError:
+        if fresh_review:
+            absent = False
+            try:
+                parent = admission.protected_path(host, path.parent, "directory")
+                absent = admission._mode(parent) is not None and admission._mode(path) is None
+            except (OSError, DeployError):
+                pass
+            if absent:
+                raise DeployError("rollback_payload_absent", "The target release is no longer on this host. Deploy that source again.") from None
+        raise
     release.verified_release(host, entry, manifest, reviewed=True)
     recorded = release.target_declaration(host, entry, manifest)
     require(release.legacy_profile(recorded["profile"]) == release.legacy_profile(entry["profile"]),
@@ -108,7 +120,7 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                     "stale_current", "Review an explicit rollback target against the current release.")
             require(not configuration and archive is None and checksum is None,
                     "invalid_rollback", "Rollback retains current credentials; private restoration is a separate operation.")
-            manifest, declaration, target_path, roots, checksum = retained_release(host, entry, target)
+            manifest, declaration, target_path, roots, checksum = retained_release(host, entry, target, fresh_review=True)
         else:
             request = {"operation_id": operation_id, "archive": str(archive), "archive_sha256": checksum}
             prepared = path.with_name("prepared-release.json")

@@ -1,21 +1,23 @@
 """Bounded observations of published names and their declared sizes. No retirement authority."""
 import os
 from pathlib import Path
+import re
 import stat
 import time
 
 import admission
 from artifacts import ArtifactReference
-from contracts import (ArtifactPayload, DeployError, MAX_JSON, PayloadMember, contract_digest, contract_name,
-                       contract_path, parse_json, valid_uuid)
+from contracts import (ArtifactPayload, DeployError, HostTransition, MAX_JSON, PayloadMember,
+                       contract_digest, contract_name, contract_path, parse_json, require, valid_uuid)
 from host import OperationTimeout, operation_trails
 import release
-import release_publication
 
 ENTRY_ENVELOPE = 4096
 BYTE_ENVELOPE = 256 * 1024 * 1024
 # A busy host can have many large manifests. Bound the whole observation as well as each individual read.
 METADATA_BUDGET = 8 * MAX_JSON
+DETACHED_NAME = re.compile(r"(.+)\.[a-f0-9]{32}")
+METADATA_ERRORS = (OSError, DeployError, ValueError, KeyError, TypeError, AttributeError)
 
 
 def measure(stock, count, size):
@@ -43,20 +45,23 @@ class Observation:
         if time.monotonic() >= self.deadline:
             raise OperationTimeout("payload inventory deadline expired")
 
+    def entries(self, directory):
+        self.checkpoint()
+        for path in admission.reference_entries(self.host, directory):
+            self.checkpoint()
+            if self.names <= 0:
+                raise Incomplete
+            self.names -= 1
+            yield path
+
     def directories(self, directory, stock):
         try:
-            self.checkpoint()
-            admission.protected_path(self.host, directory, "directory")
-            with os.scandir(directory) as entries:
-                for entry in entries:
-                    self.checkpoint()
-                    if self.names <= 0:
-                        raise Incomplete
-                    self.names -= 1
-                    if entry.is_dir(follow_symlinks=False):
-                        yield Path(entry.path)
-                    elif entry.is_symlink():
-                        stock.inventory_incomplete = True
+            for path in self.entries(directory):
+                mode = admission._mode(path) or 0
+                if stat.S_ISDIR(mode):
+                    yield path
+                elif stat.S_ISLNK(mode):
+                    stock.inventory_incomplete = True
         except FileNotFoundError:
             return
         except Incomplete:
@@ -76,7 +81,43 @@ class Observation:
             data = stream.read(info.st_size + 1)
         if len(data) != info.st_size:
             raise ValueError("Metadata size changed during observation")
-        return parse_json(data)
+        value = parse_json(data)
+        self.checkpoint()
+        return value
+
+    def optional(self, path, *, private=True):
+        mode = admission._mode(path)
+        self.checkpoint()
+        if mode is None:
+            return None
+        value = self.read(path, private=private)
+        if not isinstance(value, dict):
+            raise Incomplete
+        return value
+
+
+def detach_parent(host, entry):
+    path = admission.protected_path(host, host.paths.opt(entry["name"]) / "releases-removing", "directory")
+    mode = admission._mode(path)
+    require(mode is None or stat.S_IMODE(mode) == 0o700, "admission_obstructed",
+            "Release removal directory must be root-owned with mode 0700.")
+    return path
+
+
+def count_detached(scan, directory, stock):
+    """Count by name and lstat only, preserving the lower bound on interruption."""
+    try:
+        for path in scan.entries(directory):
+            match = DETACHED_NAME.fullmatch(path.name)
+            if match is None or not release.valid_version(match[1]):
+                continue
+            mode = admission._mode(path)
+            if stat.S_ISDIR(mode or 0):
+                stock.detached += 1
+            else:
+                stock.inventory_incomplete = True
+    except METADATA_ERRORS:
+        stock.inventory_incomplete = True
 
 
 def member_count(names):
@@ -89,17 +130,41 @@ def member_count(names):
     return len(names) + len(directories)
 
 
-def release_metadata(scan, entry, path):
-    manifest = scan.read(path / "manifest.json")
-    if (manifest["version"], manifest["project_id"], manifest["instance_id"]) != (
-            path.name, entry["project_id"], entry["profile"]["instance_id"]):
-        raise Incomplete
+def release_manifest(scan, entry, path):
+    manifest = release.validate_manifest(scan.read(path / "manifest.json"), entry, reviewed=True)
+    require(manifest["version"] == path.name, "release_identity", "Release manifest and directory name differ.")
+    return manifest
+
+
+def attest_declaration(scan, entry, manifest):
+    # The rollback reader checks the manifest digest against both records. Inspect
+    # the index separately for the collector's stricter archive and topology check.
+    index = scan.read(release.declaration_index(scan.host, entry, manifest), private=True)
+    backing = release.target_declaration(scan.host, entry, manifest)
+    scan.checkpoint()
+    topology = index["topology_sha256"]
+    archive = backing["archive_sha256"]
+    require(type(backing["schema"]) is int and backing["schema"] == 1
+            and backing["manifest_sha256"] == index["manifest_sha256"]
+            and backing["topology_sha256"] == topology
+            and (manifest["schema"] != 2 or manifest["deployment"]["topology_sha256"] == topology)
+            and index["archive_key"] == (archive if archive is not None else "manifest-" + index["manifest_sha256"]),
+            "release_conflict", "Declaration evidence differs from its index.")
+
+
+def version_entries(scan, directory):
+    for path in scan.entries(directory):
+        if release.valid_version(path.name):
+            yield path, path.lstat()
+
+
+def release_metadata(manifest):
     names = manifest["files"]
     if not isinstance(names, dict):
         raise Incomplete
     count = member_count(names) + 1  # The release root also contains manifest.json.
     if manifest["schema"] == 1:
-        return count, None, {}, False
+        return count, None, {}
     declaration = manifest["deployment"]
     if manifest["schema"] != 2 or declaration["schema"] != 2:
         raise Incomplete
@@ -115,37 +180,84 @@ def release_metadata(scan, entry, path):
         if key in leaves or names.get(payload.path) != ref.sha256:
             raise Incomplete
         leaves[key] = member_count([m.path for m in payload.members]), sum(m.size for m in payload.members)
-    witnessed = False
-    try:
-        index = scan.read(release.declaration_index(scan.host, entry, manifest), private=True)
-        if isinstance(index, dict):
-            expected = release_publication.document(entry, path.name, contract_digest(index.get("manifest_sha256")))
-            proof = scan.read(release_publication.path(scan.host, entry, path.name), private=True)
-            witnessed = release_publication.matches(proof, expected)
-    except (OperationTimeout, Incomplete):
-        raise
-    except (OSError, DeployError, ValueError):
-        # The manifest still supplies sizes and leaf references without a witness.
-        pass
-    return count, sum(m.size for m in members), leaves, witnessed
+    return count, sum(m.size for m in members), leaves
 
 
-def review_targets(scan, entry, stock):
-    targets = set()
-    instance = entry["profile"]["instance_id"]
-    for trail in scan.directories(operation_trails(scan.host), stock):
+def review_targets(scan, entry, store, journal, cleanup, *, recovered_operation=None):
+    """Yield attributable versions, embedded launches, and resolution IDs from live trails."""
+    from feature_lifecycle import refuse_replayed_operation
+    for trail in scan.entries(operation_trails(scan.host)):
         if not valid_uuid(trail.name):
             continue
-        if admission._mode(admission.protected_path(scan.host, trail / "result.json", "file")) is not None:
+        admission.protected_path(scan.host, trail, "directory")
+        def optional(name):
+            return scan.optional(trail / (name + ".json"))
+
+        identifier = trail.name
+        claim = store.trail_instance(entry, identifier, trail)
+        scan.checkpoint()
+        if claim is not None and claim != store.instance_id:
             continue
-        for name in ("release-plan.json", "prepared-release.json"):
-            try:
-                value = scan.read(trail / name, private=True)
-            except FileNotFoundError:
+        request, owner = optional("request"), optional("owner")
+        attempt, cleaned = journal.get(identifier), cleanup.get(identifier)
+        if request is not None:
+            require(type(request["schema"]) is int and request["schema"] == 1
+                    and request["operation_id"] == identifier and request["profile"]["instance_id"] == store.instance_id
+                    and request["action"] in ("activate", "rollback", "restart", "stop", "config-set", "down", "up", "recover-activate")
+                    and owner is not None and cleaned is not None,
+                    "admission_journal", "An operation trail has unresolved request or cleanup ownership.")
+        if request is not None and owner is not None and attempt and cleaned:
+            result = optional("result")
+            if (type(owner.get("schema")) is int and owner["schema"] == 1 and owner.get("operation_id") == identifier
+                    and owner.get("instance_id") == store.instance_id and contract_digest(owner["bundle_sha256"])
+                    and cleaned["status"] == "complete" and cleaned["invocation_id"] != "0" * 32
+                    and result is not None):
+                complete = optional("complete")
+                success = (attempt["outcome"] == "succeeded" and result.get("ok") is True
+                           and result.get("version") == attempt["release"] and complete is not None
+                           and type(complete.get("schema")) is int and complete["schema"] == 1
+                           and complete.get("operation_id") == identifier
+                           and complete.get("invocation_id") == cleaned["invocation_id"])
+                failure = (attempt["outcome"] in admission.TERMINAL_OUTCOMES - {"succeeded"}
+                           and result.get("ok") is not True and result.get("error", {}).get("code") and complete is None)
+                if success or failure:
+                    try:
+                        refuse_replayed_operation(scan.host, entry, identifier)
+                    except DeployError:
+                        pass  # The trail still pins its attributable targets.
+                    else:
+                        scan.checkpoint()
+                        continue
+                    scan.checkpoint()
+        prepared, review, transition, recovery = (optional(name) for name in
+                                                 ("prepared-release", "release-plan", "transition", "recovery"))
+        if transition is not None:
+            scope = HostTransition.parse(transition["transition"])
+            if claim is None and scope.instance_id != store.instance_id:
                 continue
-            if value["manifest"]["instance_id"] == instance:
-                targets.add(value["manifest"]["version"])
-    return targets
+            require(scope.operation_id == identifier and scope.instance_id == store.instance_id,
+                    "admission_journal", "Release trail and transition ownership differ.")
+            require(transition["resolution"]["id"] == scope.candidate_resolution_id,
+                    "admission_journal", "Transition launch differs from its candidate resolution.")
+            yield None, transition, (scope.old_resolution_id, scope.candidate_resolution_id)
+        if recovery is not None and identifier != recovered_operation:
+            raise Incomplete
+        if prepared is not None:
+            manifest = release.validate_manifest(prepared["manifest"], entry, reviewed=True)
+            yield manifest["version"], None, ()
+        if review is not None:
+            manifest = release.validate_manifest(review["manifest"], entry, reviewed=True)
+            launch, evidence = review["launch"], review["public"]
+            require(evidence["release"] == manifest["version"] and evidence["operation_id"] == identifier
+                    and evidence["candidate_resolution"] == launch["resolution"]["id"],
+                    "admission_journal", "Review launch differs from its cached release evidence.")
+            yield manifest["version"], launch, ()
+        if request is not None and request["action"] == "rollback":
+            require(release.valid_version(request["target"]), "admission_journal", "Invalid rollback trail target.")
+            yield request["target"], None, ()
+        if (owner is not None and request is None or request is not None and request["action"] == "activate"
+                and review is None and transition is None):
+            raise Incomplete
 
 
 def tuple_leaves(scan, base, stock):
@@ -174,19 +286,28 @@ def observe(host, entry, state, releases, trees, *, deadline):
     window = entry["profile"]["retention"]["server_releases"]
     scan = Observation(host, deadline)
     base = host.paths.opt(entry["name"])
-    versions = sorted((p for p in scan.directories(base / "releases", releases) if release.valid_version(p.name)),
-                      reverse=True)
+    versions = []
+    window_proved = True
+    try:
+        for path, info in version_entries(scan, base / "releases"):
+            if stat.S_ISDIR(info.st_mode):
+                versions.append(path)
+            else:
+                releases.inventory_incomplete = True
+    except OperationTimeout:
+        raise
+    except METADATA_ERRORS:
+        releases.inventory_incomplete = True
+        window_proved = False
+    versions.sort(reverse=True)
     releases.observed = len(versions)
+    protected = {p.name for p in versions[:window]} if window_proved else set()
     leaves = {}
-    candidates = set()
     for path in versions:
         try:
-            count, size, references, witnessed = release_metadata(scan, entry, path)
-            oversized = measure(releases, count, size)
-            if witnessed and not oversized:
-                candidates.add(path.name)
-            elif not witnessed:
-                releases.unknown += 1
+            manifest = release_manifest(scan, entry, path)
+            count, size, references = release_metadata(manifest)
+            measure(releases, count, size)
             for key, leaf_size in references.items():
                 if key in leaves and leaves[key] != leaf_size:
                     leaves[key] = None
@@ -194,23 +315,25 @@ def observe(host, entry, state, releases, trees, *, deadline):
                     leaves[key] = leaf_size
         except OperationTimeout:
             raise
-        except (DeployError, ValueError, KeyError, TypeError, AttributeError):
+        except METADATA_ERRORS:
             releases.inventory_incomplete = releases.size_incomplete = True
             releases.unknown += 1
-    protected = set() if releases.inventory_incomplete else {p.name for p in versions[:window]}
+            continue
+        if window_proved and path.name not in protected:
+            try:
+                attest_declaration(scan, entry, manifest)
+                releases.metadata_eligible += 1
+            except OperationTimeout:
+                raise
+            except METADATA_ERRORS:
+                releases.inventory_incomplete = True
+                releases.unknown += 1
     try:
-        protected.update((state[key] or {}).get("version") for key in ("current", "previous"))
-        protected.add((state["last_attempt"] or {}).get("release"))
-        if candidates - protected:
-            protected.update(review_targets(scan, entry, releases))
+        count_detached(Observation(host, deadline), detach_parent(host, entry), releases)
     except OperationTimeout:
         raise
-    except (DeployError, ValueError, KeyError, TypeError, AttributeError):
+    except METADATA_ERRORS:
         releases.inventory_incomplete = True
-    if releases.inventory_incomplete:
-        releases.unknown += len(candidates - protected)
-    else:
-        releases.metadata_eligible = len(candidates - protected)
 
     for key in tuple_leaves(scan, base / "artifacts", trees):
         trees.observed += 1
@@ -219,5 +342,5 @@ def observe(host, entry, state, releases, trees, *, deadline):
             trees.unknown += 1
             trees.size_incomplete = True
         else:
-            measure(trees, *leaf_size)  # Every witnessed live release still retains its leaves.
+            measure(trees, *leaf_size)
     trees.inventory_incomplete |= releases.inventory_incomplete

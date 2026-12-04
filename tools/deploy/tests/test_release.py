@@ -4,7 +4,7 @@ No services are started. These fixtures exercise the production state machine,
 archive validation, atomic links, locks and recovery on an isolated temporary host.
 """
 import copy
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 import base64
 import io
 import json
@@ -2191,6 +2191,29 @@ class ReleaseTests(unittest.TestCase):
                          second["version"], third["version"], str(uuid.uuid4()))
         self.assertEqual(second["version"], self.state()["current"]["version"])
         self.assertFalse(any("migrate" in args or args[0] == "pg_restore" for args, _ in self.host.commands))
+
+    def test_standard_prune_error_keeps_successful_deploy_and_warning(self):
+        archive, manifest = self.bundle(1)
+        with patch.object(release, "prune", side_effect=OSError("prune failed")):
+            result = self.deploy(archive)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["warnings"].count("retention_incomplete"), 1)
+        self.assertEqual(self.state()["current"]["version"], manifest["version"])
+        self.assertEqual(self.state()["last_attempt"]["outcome"], "succeeded")
+
+    def test_standard_missing_rollback_review_keeps_manager_diagnostic(self):
+        from test_manage import manager
+        import upgrades
+        current = self.select_fixture_release()["version"]
+        request = {**upgrades.protocol_metadata(), "project": self.project, "profile": self.profile,
+                   "target": "20261013T000000Z-abcdef12", "expected_current": current,
+                   "operation_id": str(uuid.uuid4())}
+        output = io.StringIO()
+        stdin = io.TextIOWrapper(io.BytesIO(json.dumps(request).encode()))
+        with stdin, patch.object(sys, "stdin", stdin), patch.object(sys, "argv", ["manage.py", "release-plan"]), \
+             patch.object(manager, "Host", return_value=self.host), redirect_stdout(output):
+            self.assertEqual(manager.main(), 1)
+        self.assertEqual(json.loads(output.getvalue())["error"]["code"], "host_operation_failed")
 
     def test_runtime_map_retention_preserves_protected_versions_and_foreign_paths(self):
         maps = self.host.paths.data(self.entry["name"]) / "private-source-maps"

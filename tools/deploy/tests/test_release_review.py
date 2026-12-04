@@ -15,6 +15,9 @@ from contracts import DeployError, digest
 from runtime_config import service_secret_requirements
 from topology import parse_profile, parse_topology
 import build_acceptance
+import feature_plan
+import release
+from host import Host, Paths
 
 
 class ReleaseReviewTests(unittest.TestCase):
@@ -29,6 +32,21 @@ class ReleaseReviewTests(unittest.TestCase):
         self.context = {"project": self.project, "profile": self.profile,
                         "activation_operation_id": self.operation, "archive_sha256": digest(self.archive)}
         (self.root / "secrets.json").write_text('{"configuration":{}}')
+
+    def test_typed_absence_requires_existing_protected_releases_parent(self):
+        entry = {"name": "fixture-acceptance"}
+        host = Host(Paths(self.root))
+        target = "20261101T000001Z-abcdef12"
+        path = release.release_path(host, entry, target)
+        with self.assertRaises(FileNotFoundError):
+            feature_plan.retained_release(host, entry, target, fresh_review=True)
+        path.parent.mkdir(parents=True)
+        with self.assertRaises(DeployError) as absent:
+            feature_plan.retained_release(host, entry, target, fresh_review=True)
+        self.assertEqual(absent.exception.code, "rollback_payload_absent")
+        path.parent.chmod(0o777)
+        with self.assertRaises(FileNotFoundError):
+            feature_plan.retained_release(host, entry, target, fresh_review=True)
 
     def activate(self, responses):
         calls = []

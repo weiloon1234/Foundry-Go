@@ -107,7 +107,7 @@ INSTALLED_REQUIRED_FILES = frozenset({
     'server/templates/redis-server@foundry.service',
 }) | REHEARSAL_FILES
 REQUIRED_FILES = INSTALLED_REQUIRED_FILES | {
-    "lib/boot_admission.py", "lib/payload_inventory.py", "lib/release_publication.py",
+    "lib/boot_admission.py", "lib/payload_inventory.py", "lib/release_retention.py",
 }
 
 

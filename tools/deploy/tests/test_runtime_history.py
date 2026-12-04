@@ -120,11 +120,11 @@ class RuntimeHistoryTests(FeatureWiringFixture):
             self.assertIn(text, error.exception.detail)
         counts = []
         original = feature_plan.retained_release
-        def derive(host, entry, target):
+        def derive(host, entry, target, *, fresh_review=False):
             launches = self.store.runtime_resolutions(entry).launches
             counts.append(len(launches))
             self.assertNotIn(target_id, launches)
-            return original(host, entry, target)
+            return original(host, entry, target, fresh_review=fresh_review)
         with patch.object(feature_plan, "retained_release", derive):
             rollback = self.request("release-plan", target=self.version, expected_current=current, operation_id=str(uuid.uuid4()))
         self.assertTrue(rollback["ok"])

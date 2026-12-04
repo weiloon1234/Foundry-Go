@@ -21,7 +21,7 @@ following are limitations; unsupported lifecycle operations return
 | Role and copy scope | Only `restart`, `stop` and `logs` take a `ROLE`/`COPY` scope; dependency and maintenance checks still apply. |
 | Automatic reconciliation of interrupted lifecycle operations | Unresolved cleanup blocks later starts. Explicit `reconcile` can release a proven closed full-instance health failure to stopped; other interruptions still require investigation. |
 | Bundle ABI without package-version evidence | Bundle consumers must use package executables with one matching observed service package version. An artifact executable cannot supply this ABI proof. |
-| Feature release/artifact pruning and helper-bundle pruning | Explicit feature pruning refuses. Automatic helper retention keeps every helper bundle and upgrade journal with a retention notice. Start receipts and views are bounded and [clean up after themselves](host-capabilities-troubleshooting.md#start-receipts-and-their-cleanup). |
+| Feature release, artifact and helper retention | A fresh successful deploy can remove up to four eligible old release directories. Artifacts, helper bundles and upgrade journals stay on the host. See [feature release retention](deployment-releases.md#feature-release-retention) and [start receipt cleanup](host-capabilities-troubleshooting.md#start-receipts-and-their-cleanup). |
 | Host capacity changes involving features | Capacity changes are unsupported for feature instances. Legacy neighbors keep their supported operations. |
 
 ### Operator commands

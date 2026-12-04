@@ -238,18 +238,14 @@ Several releases can share one artifact leaf. `admission_use.server_releases` is
 the configured number of newest release versions to retain.
 
 For each family, `observed` and `used` count the names seen. `inventory_incomplete`
-marks a partial inventory, including a lower bound of zero. `unknown` counts
-objects whose metadata cannot establish their classification. A missing,
-conflicting, unsafe, unreadable or malformed publication record increments
-`releases.unknown` for that release alone and preserves the completeness of an
-otherwise complete inventory. Releases published before this tooling count as
-unknown until an ordinary verified review reuses them and records publication.
-The same review repairs conflicting or damaged evidence after verifying the live release.
-`metadata_eligible`
-counts witnessed, within-envelope releases outside the retention window, current
-and previous selections, last attempt and unfinished reviews. It is zero for
-artifact trees. Both families report `reclaimable: 0`, `detached: 0` and
-`bound: null`. The high-water alert applies only to families with numeric bounds.
+marks a partial or obstructed inventory, including a lower bound of zero.
+`releases.unknown` counts invalid release identities and outside-window releases
+whose declarations could not be proved. `releases.metadata_eligible` counts valid
+owned manifests with matching declarations outside a proved retention window.
+The report does not inspect reader roots or mounts. `releases.reclaimable` is
+always `null`, and `releases.detached` counts matching directory names without
+opening their trees. Artifact trees report `metadata_eligible: 0`,
+`reclaimable: 0` and `detached: 0`. Both families report `bound: null`.
 
 `oversized_count` counts objects whose declarations exceed 4,096 entries or
 256 MiB. `oversized_declared_bytes` sums their known declared file sizes.
@@ -257,7 +253,23 @@ artifact trees. Both families report `reclaimable: 0`, `detached: 0` and
 directory listings and metadata. The report collects payload counts last, after
 its rows, problems and boot diagnostics are final. If the remaining time expires
 or observing or formatting a row fails, that row and later rows retain their
-incomplete zero lower bounds. Feature status skips the scan. The payloads stay in place.
+incomplete zero lower bounds. Feature status skips the scan.
+
+## Release retention
+
+A fresh successful feature deploy reports `release_retention.removed` when tree
+deletion and its final parent sync complete. `remaining_removable` counts eligible
+canonical directories left by the pass and is `null` when the pass cannot prove the
+count. `detached` counts real directories named `<version>.<32 lowercase hex>` in
+`releases-removing/`. A partial listing gives a lower bound. The name and type count
+does not prove who placed an entry there.
+
+`inventory_incomplete` and the `retention_incomplete` warning mean a gate, observation
+or removal could not finish. The deploy outcome and its durable receipt remain the
+same. A known backlog after four attempts is normal. An interruption or filesystem
+error can leave an intact or partial detached tree. Later passes only count earlier
+entries, so an administrator must confirm that a leftover is safe to remove and
+check it for mounts before removing it by hand.
 
 Apply the tools with `ACTION=tools-plan` and `ACTION=tools-apply` before the first
 deploy with a pin that carries them: a host whose tools do not carry this cleanup never removes receipts. A host
