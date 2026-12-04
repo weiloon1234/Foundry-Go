@@ -1158,6 +1158,8 @@ def request_operation(host, action, project, profile, *, operation_id=None, oute
             response = {**response, "release_retention": retained["release_retention"]}
         except Exception:
             incomplete = True
+            response = {**response, "release_retention": dict(removed=0, remaining_removable=None, detached=0,
+                                                                inventory_incomplete=True)}
         if incomplete and "retention_incomplete" not in response.get("warnings", ()):
             response = {**response, "warnings": [*response.get("warnings", ()), "retention_incomplete"]}
         return response

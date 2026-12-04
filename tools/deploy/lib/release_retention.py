@@ -318,28 +318,31 @@ class ReaderRoots:
                     views.setdefault(match[2], set()).add(resolution)
         active = {row["InvocationID"] for row in observed
                   if row["ActiveState"] == "active" and row["InvocationID"] not in ("", NO_INVOCATION)}
+        required = {row["InvocationID"] for row in observed
+                    if row["ActiveState"] == "active" and (row["SubState"] == "running" or row["ControlGroup"])}
+        proved(required <= active & (records.keys() | views.keys()))
         current_invocations = {invocation for invocation, _ in current}
         for invocation, resolution in current:
             views.setdefault(invocation, set()).add(resolution)
         for identifier in records.keys() | views.keys():
             self.scan.checkpoint()
             copies = records.get(identifier, ())
+            resolutions = views.get(identifier, set())
             scopes = {(r.boot_id, r.resolution_id, r.unit_spec_sha256) for r, _ in copies}
             live = any(alive for _, alive in copies) or identifier in active
-            conflict = len(scopes) > 1 or bool(copies and views.get(identifier, set()) - {r.resolution_id for r, _ in copies})
+            conflict = len(scopes) > 1 or bool(copies and resolutions - {r.resolution_id for r, _ in copies})
+            if identifier in required:
+                proved(not conflict and len(resolutions) <= 1 and all(r.boot_id == boot for r, _ in copies))
             if conflict:
                 self.result.inventory_incomplete = True
             if live or conflict or identifier in current_invocations:
                 for record, _ in copies:
                     self.spec(record.resolution_id, unit, record.unit_spec_sha256)
             if live or conflict or not copies or identifier in current_invocations:
-                for identifier_resolution in views.get(identifier, ()):
-                    self.launch(identifier_resolution)
-        # An already running workload needs its own receipt or pin. A coordinator
-        # with no live process uses its captured generation (or just sampled current).
-        workload = observed[0]
-        if workload["MainPID"] != "0" and workload["InvocationID"] in active:
-            proved(workload["InvocationID"] in records or workload["InvocationID"] in views)
+                for resolution in resolutions:
+                    inventory = self.launch(resolution)
+                    if identifier in required:
+                        proved(unit in inventory.specs)
 
     def permits(self, journal, boot):
         active_path = admission.protected_path(self.host, self.store.runtime / "active-permit", "file")
@@ -380,11 +383,12 @@ def mounted_paths(scan):
     escapes = {b"040": b" ", b"011": b"\t", b"012": b"\n", b"134": b"\\"}
 
     def decode(field):
-        proved(re.search(rb"[\x00-\x20\x7f]|\\(?!040|011|012|134)", field) is None)
+        proved(re.search(rb"\\(?!040|011|012|134)", field) is None)
         return os.fsdecode(re.sub(rb"\\(040|011|012|134)", lambda match: escapes[match[1]], field))
 
     for line in data.split(b"\n")[:-1]:
         scan.checkpoint()
+        proved(re.search(rb"[\x00-\x1f\x7f]", line) is None)
         left, sep, right = line.partition(b" - ")
         fields = left.split(b" ")
         proved(sep and len(fields) >= 6 and all(fields) and len(right.split(b" ")) == 3

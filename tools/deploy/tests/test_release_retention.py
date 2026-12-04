@@ -151,7 +151,7 @@ class RemovalTests(unittest.TestCase):
         one = self.canonical / version(1)
         mount = self.host.paths.p("/proc/self/mountinfo")
         with mount.open("a") as stream:
-            stream.write(f"2 1 0:2 / {one}/nested\\040mount rw - tmpfs tmpfs rw\n")
+            stream.write(f"2 1 0:2 / {one}/nested\\040mount\\011point rw - tmpfs tmpfs rw\n")
         manifest = c.read_json(self.canonical / version(3) / "manifest.json")
         index = release.declaration_index(self.host, self.entry, manifest)
         row = c.read_json(index)
@@ -307,13 +307,16 @@ class RemovalTests(unittest.TestCase):
         self.assertEqual(response, dict(removed=2, remaining_removable=0, detached=4, inventory_incomplete=True))
         self.assertEqual(len(list(parent.iterdir())), 7)
 
-    def test_mountinfo_raw_tab_in_either_path_refuses_all_jobs(self):
+    def test_mountinfo_raw_control_in_any_field_refuses_all_jobs(self):
         for i in range(1, 5):
             self.tree(i)
         mountinfo = self.host.paths.p("/proc/self/mountinfo")
-        for root, mount in (("/bad\troot", "/fixture"), ("/", "/bad\tmount")):
-            with self.subTest(root=root, mount=mount):
-                mountinfo.write_text(f"1 0 0:1 {root} {mount} rw - ext4 /dev/fixture rw\n")
+        for row in ("1 0 0:1 /bad\troot /fixture rw - ext4 /dev/fixture rw",
+                    "1 0 0:1 / /bad\tmount rw - ext4 /dev/fixture rw",
+                    "1 0 0:1 / /fixture rw - ext4 /dev/bad\tsource rw",
+                    "1 0 0:1 / /fixture rw shared:\t1 - ext4 /dev/fixture rw"):
+            with self.subTest(row=row):
+                mountinfo.write_text(row + "\n")
                 response = self.collect()["release_retention"]
                 self.assertEqual(response, dict(removed=0, remaining_removable=None, detached=0, inventory_incomplete=True))
                 self.assertEqual(self.membership(), {version(i) for i in range(1, 5)})
@@ -399,7 +402,10 @@ class ReaderTests(FeatureWiringFixture):
                     response = self.request("activate", **request)
                 receipt = c.read_json(operations.directory(self.host, request["operation_id"]) / "result.json")
                 self.assertTrue(receipt["ok"])
-                self.assertEqual(response, {**receipt, "warnings": [*receipt.get("warnings", ()), "retention_incomplete"]})
+                self.assertEqual(response, {
+                    **receipt, "warnings": [*receipt.get("warnings", ()), "retention_incomplete"],
+                    "release_retention": dict(removed=0, remaining_removable=None, detached=0, inventory_incomplete=True),
+                })
                 self.assertEqual(self.request("activate", **request), receipt)
 
     def test_boot_failure_during_collection_preserves_response_health(self):
@@ -508,23 +514,28 @@ class ReaderTests(FeatureWiringFixture):
         c.atomic_json(pin, {"helper": dead, "launch_file": "foreign"}, 0o444)
         self.refused()
 
-    def test_unsettled_copy_with_zero_invocation_keeps_older_origin(self):
+    def older_relay_invocation(self):
         request = self.archive_request(1)
         plan = self.request("release-plan", **request)
         origin = feature_lifecycle.load_resolution(self.host, self.entry, plan["candidate_resolution"])[0]
         admission.remove_tree(operations.directory(self.host, request["operation_id"]))
-        old = release.release_path(self.host, self.entry, version(1))
         unit = origin.identity("relay")
-        name = origin.units[unit]
         invocation = uuid.uuid4().hex
         record = c.HelperInvocation(admission.boot_id(self.host), unit,
             c.ProcessIdentity(999999, 1, invocation), self.owner["bundle_sha256"],
             c.canonical_digest(c.record_document(origin.specs[unit])), origin.resolution.id, 1, None)
-        self.store._write(self.store.runtime / "admitted" / unit.record_key / (invocation + ".json"), record)
+        receipt = self.store.runtime / "admitted" / unit.record_key / (invocation + ".json")
+        self.store._write(receipt, record)
         launch_file = f"{self.entry['allocations']['paths']['application']}/runtime/{origin.resolution.id}/launch.json"
         pin = self.host.paths.p(admission.RUNTIME_PINS) / self.store.instance_id / unit.record_key / (invocation + ".json")
         admission.protected_directory(self.host, pin.parent)
         c.atomic_json(pin, {"helper": c.record_document(record), "launch_file": launch_file}, mode=0o444)
+        return origin, record, pin, receipt
+
+    def test_unsettled_copy_with_zero_invocation_keeps_older_origin(self):
+        origin, record, _, _ = self.older_relay_invocation()
+        old = release.release_path(self.host, self.entry, version(1))
+        name = origin.units[record.unit]
         show = self.host.show_unit
 
         def unsettled(n):
@@ -548,6 +559,51 @@ class ReaderTests(FeatureWiringFixture):
             self.assertTrue(old.is_dir())
         self.assertEqual(self.collect()["release_retention"]["removed"], 1)
         self.assertFalse(old.exists())
+
+    def test_active_copy_requires_unambiguous_older_invocation(self):
+        origin, record, pin, receipt = self.older_relay_invocation()
+        old = release.release_path(self.host, self.entry, version(1))
+        control = self.publish(2)
+        unit = record.unit
+        name = origin.units[unit]
+        invocation = record.process.invocation_id
+        show = self.host.show_unit
+        observed = dict(ActiveState="active", SubState="running", Job="0", MainPID="0",
+                        ControlGroup="/system.slice/" + name, InvocationID=invocation)
+
+        def running(n):
+            return {**show(n), **(observed if n == name else {})}
+
+        with patch.object(self.host, "show_unit", side_effect=running):
+            for substate in ("running", "exited"):
+                for identifier in ("0" * 32, "", "b" * 32):
+                    with self.subTest(substate=substate, invocation=identifier), \
+                         patch.dict(observed, SubState=substate, InvocationID=identifier):
+                        self.refused()
+                self.assertTrue(old.is_dir())
+                self.assertTrue(control.is_dir())
+
+            original = c.read_json(receipt)
+            c.atomic_json(receipt, {**original, "resolution_id": self.inventory.resolution.id}, mode=0o600)
+            self.refused()
+            c.atomic_json(receipt, original, mode=0o600)
+            result = self.collect()["release_retention"]
+            self.assertEqual(result, dict(removed=1, remaining_removable=0, detached=0, inventory_incomplete=False))
+            self.assertFalse(control.exists())
+            self.assertTrue(old.is_dir())
+
+            receipt.unlink()
+            pin.unlink()
+            views = [self.host.paths.p(services.ServicePaths.for_unit(unit, resolution).base) / "invocations" / invocation
+                     for resolution in (origin.resolution.id, self.inventory.resolution.id)]
+            for view in views:
+                view.mkdir(parents=True, exist_ok=True)
+            self.refused()
+            views[1].rmdir()
+            with patch.dict(observed, SubState="exited"):
+                result = self.collect()["release_retention"]
+            self.assertFalse(result["inventory_incomplete"])
+            self.assertTrue(old.is_dir())
 
     def test_generation_budget_stops_before_reading_another_installed_unit(self):
         now = time.monotonic
