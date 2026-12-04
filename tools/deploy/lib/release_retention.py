@@ -463,29 +463,32 @@ class ReaderRoots:
         proved(active is None or found)
 
 
+def _mount_point(line):
+    proved(re.search(rb"[\x00-\x1f\x7f]", line) is None)
+    left, separator, _ = line.partition(b" - ")
+    fields = left.split(maxsplit=5)
+    proved(separator and len(fields) == 6 and fields[0].isdigit() and fields[1].isdigit()
+           and re.fullmatch(rb"[0-9]+:[0-9]+", fields[2]))
+
+    def decode(match):
+        proved(match[1] is not None)
+        return bytes((int(match[1], 8),))
+
+    # show_mountinfo escapes only space, tab, newline and backslash in field 5.
+    point = re.sub(rb"\\(040|011|012|134)|\\", decode, fields[4])
+    proved(point.startswith(b"/") and b"\x00" not in point)
+    return Path(os.fsdecode(point))
+
+
 def mounted_paths(scan):
     path = scan.host.paths.p("/proc/self/mountinfo")
     with path.open("rb") as stream:
         data = stream.read(MAX_JSON + 1)
     proved(data.endswith(b"\n") and len(data) <= MAX_JSON)
     mounts = set()
-    escapes = {b"040": b" ", b"011": b"\t", b"012": b"\n", b"134": b"\\"}
-
-    def decode(field):
-        proved(re.search(rb"\\(?!040|011|012|134)", field) is None)
-        return os.fsdecode(re.sub(rb"\\(040|011|012|134)", lambda match: escapes[match[1]], field))
-
     for line in data.split(b"\n")[:-1]:
         scan.checkpoint()
-        proved(re.search(rb"[\x00-\x1f\x7f]", line) is None)
-        left, sep, right = line.partition(b" - ")
-        fields = left.split(b" ")
-        proved(sep and len(fields) >= 6 and all(fields) and len(right.split(b" ")) == 3
-               and all(right.split(b" ")) and fields[0].isdigit() and fields[1].isdigit()
-               and re.fullmatch(rb"[0-9]+:[0-9]+", fields[2]))
-        root, point = (decode(v) for v in fields[3:5])
-        proved(all(p.startswith("/") and "\x00" not in p and ".." not in p.split("/") for p in (root, point)))
-        mounts.add(Path(point))
+        mounts.add(_mount_point(line))
     return mounts
 
 

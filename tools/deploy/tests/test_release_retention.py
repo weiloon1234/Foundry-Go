@@ -317,6 +317,78 @@ class RemovalTests(unittest.TestCase):
                                         reason="detached_inventory"))
         self.assertEqual(len(list(parent.iterdir())), 7)
 
+    def test_mountinfo_extracts_mount_points_from_kernel_rows(self):
+        layers = ":".join(f"/var/lib/docker/overlay2/{index:064x}/diff" for index in range(60))
+        rows = (
+            ("nsfs", "41 31 0:4 net:[4026532574] /run/netns/foundry rw - nsfs nsfs rw", "/run/netns/foundry"),
+            ("overlay", f"31 1 0:29 / / rw,relatime - overlay overlay rw,lowerdir={layers},"
+                        "upperdir=/var/lib/docker/overlay2/upper/diff,workdir=/var/lib/docker/overlay2/upper/work", "/"),
+            ("cgroup2", "44 31 0:28 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw",
+             "/sys/fs/cgroup"),
+            ("propagation", "45 31 0:42 / /run rw,nosuid shared:12 master:3 - tmpfs tmpfs rw,size=65536k", "/run"),
+            ("no optional fields", "46 31 0:43 / /dev/shm rw,nosuid,nodev - tmpfs shm rw,size=65536k", "/dev/shm"),
+            ("bind with escaped space", r"47 31 8:1 /srv/data /mnt/a\040b rw - ext4 /dev/sda1 rw", "/mnt/a b"),
+            ("none source", "48 31 0:44 / /srv/scratch rw - tmpfs none rw,size=65536k", "/srv/scratch"),
+            ("escaped super options", r'49 31 0:45 / /srv/escaped rw - tmpfs tmpfs rw,context="system_u:object_r:tmp_t:s0\054c0.c4"',
+             "/srv/escaped"),
+            ("other mount point escapes", r"50 31 8:1 / /srv/a\011b\012c\134040 rw - ext4 /dev/sda1 rw",
+             "/srv/a\tb\nc\\040"),
+            ("opaque suffix", "51 31 0:46 / /srv/opaque rw - fs source with spaces rw", "/srv/opaque"),
+        )
+        mountinfo = self.host.paths.p("/proc/self/mountinfo")
+        for kind, row, point in rows:
+            with self.subTest(kind=kind):
+                mountinfo.write_text(row + "\n")
+                scan = payload.Observation(self.host, self.deadline)
+                self.assertEqual(retention.mounted_paths(scan), {Path(point)})
+
+    def test_mountinfo_protects_mounts_at_and_below_release_candidates(self):
+        exact, below, control, _, _ = (self.tree(i) for i in range(1, 6))
+        mountinfo = self.host.paths.p("/proc/self/mountinfo")
+        with mountinfo.open("a") as stream:
+            stream.write("2 1 0:4 net:[4026532574] /run/netns/foundry rw - nsfs nsfs rw\n")
+            stream.write(f"3 1 0:42 / {exact} rw - tmpfs none rw\n")
+            stream.write(f"4 1 8:1 /srv/data {below}/bind\\040point rw - ext4 /dev/sda1 rw\n")
+        self.assertEqual(self.collect()["release_retention"],
+                         dict(removed=1, remaining_removable=0, detached=0, inventory_incomplete=False))
+        self.assertTrue(exact.is_dir())
+        self.assertTrue(below.is_dir())
+        self.assertFalse(control.exists())
+
+    def test_mountinfo_invalid_mount_point_or_row_header_refuses_all_jobs(self):
+        for i in range(1, 5):
+            self.tree(i)
+        mountinfo = self.host.paths.p("/proc/self/mountinfo")
+        for row in ("1 0 0:1 / /fixture rw ext4 /dev/fixture rw",
+                    "1 0 0:1 / /fixture - ext4 /dev/fixture rw",
+                    "bad 0 0:1 / /fixture rw - ext4 /dev/fixture rw",
+                    "1 bad 0:1 / /fixture rw - ext4 /dev/fixture rw",
+                    "1 0 0:x / /fixture rw - ext4 /dev/fixture rw",
+                    "1 0 0:1 / relative rw - ext4 /dev/fixture rw",
+                    r"1 0 0:1 / /bad\000mount rw - ext4 /dev/fixture rw",
+                    r"1 0 0:1 / /bad\999mount rw - ext4 /dev/fixture rw"):
+            with self.subTest(row=row):
+                mountinfo.write_text(row + "\n")
+                response = self.collect()["release_retention"]
+                self.assertEqual(response, dict(removed=0, remaining_removable=None, detached=0, inventory_incomplete=True,
+                                                reason="mount_table"))
+                self.assertEqual(self.membership(), {version(i) for i in range(1, 5)})
+
+    def test_acceptance_mountinfo_diagnostics_prints_only_rejected_rows(self):
+        from acceptance_feature import print_retention_mountinfo
+
+        mountinfo = self.host.paths.p("/proc/self/mountinfo")
+        invalid = "2 1 0:2 / relative rw - tmpfs none rw"
+        unterminated = "3 1 0:3 / /run rw - tmpfs none rw"
+        mountinfo.write_text("1 0 0:4 net:[4026532574] /run/netns/foundry rw - nsfs nsfs rw\n"
+                             + invalid + "\n" + unterminated)
+        with patch("builtins.print") as output:
+            print_retention_mountinfo(self.host)
+        rows = [json.loads(call.args[0].split(" ", 1)[1]) for call in output.call_args_list
+                if call.args[0].startswith("RETENTION_MOUNTINFO_ROW ")]
+        self.assertEqual(rows, [{"line": 2, "row": invalid},
+                                {"line": 3, "row": unterminated, "unterminated": True}])
+
     def test_mountinfo_raw_control_in_any_field_refuses_all_jobs(self):
         for i in range(1, 5):
             self.tree(i)

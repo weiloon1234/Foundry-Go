@@ -1526,6 +1526,30 @@ def seed_release_removal_window(releases, keep, outside, prepare):
     return after
 
 
+def print_retention_mountinfo(host):
+    from contracts import MAX_JSON
+    from release_retention import _mount_point
+
+    try:
+        with host.paths.p("/proc/self/mountinfo").open("rb") as stream:
+            data = stream.read(MAX_JSON + 1)
+    except OSError as error:
+        print("RETENTION_MOUNTINFO " + json.dumps({"read_error": type(error).__name__}), flush=True)
+        return
+
+    *rows, tail = data.split(b"\n")
+    for number, row in enumerate(rows, 1):
+        try:
+            _mount_point(row)
+        except DeployError:
+            print("RETENTION_MOUNTINFO_ROW " + json.dumps({"line": number, "row": os.fsdecode(row)}), flush=True)
+    if tail and len(data) <= MAX_JSON:
+        print("RETENTION_MOUNTINFO_ROW " + json.dumps({"line": len(rows) + 1, "row": os.fsdecode(tail),
+                                                       "unterminated": True}), flush=True)
+    print("RETENTION_MOUNTINFO " + json.dumps({"bytes_read": len(data), "over_limit": len(data) > MAX_JSON,
+                                             "ends_with_newline": data.endswith(b"\n")}), flush=True)
+
+
 def assert_feature_release_removal(host, project, profile, inventory, entry, source, original_activation):
     import admission
     import feature_lifecycle as lifecycle
@@ -1616,6 +1640,8 @@ def assert_feature_release_removal(host, project, profile, inventory, entry, sou
         observed = collect_receipt(operations.directory(host, contract_uuid(operation)), unit_rows)["release_retention"]
         if observed["remaining_removable"] is None or observed["removed"] < 1:
             print("RETENTION_REFUSAL " + json.dumps({"release_retention": observed, "unit_queries": unit_rows}), flush=True)
+            if observed.get("reason") == "mount_table":
+                print_retention_mountinfo(host)
             units = sorted(set(inventory.units.values()) | set(services.admission_units(store.instance_id)))
             for start in range(0, len(units), 64):
                 group = units[start:start + 64]
