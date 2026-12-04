@@ -494,6 +494,7 @@ class ReaderTests(FeatureWiringFixture):
         boot, _ = services.admission_units(self.store.instance_id)
         group = "/system.slice/" + boot
         events = self.host.paths.p("/sys/fs/cgroup" + group + "/cgroup.events")
+        self.host.owned_write(events.with_name("cgroup.procs"), "")
         show = self.host.show_unit
 
         def show_boot(name):
@@ -509,6 +510,93 @@ class ReaderTests(FeatureWiringFixture):
                 self.refused()
             self.host.owned_write(events, "populated 0\nfrozen 0\n")
             self.assertFalse(self.collect()["release_retention"]["inventory_incomplete"])
+
+    def test_populated_cgroup_in_any_stopped_state_refuses_all_jobs(self):
+        origin, record, _, _ = self.older_relay_invocation()
+        old = release.release_path(self.host, self.entry, version(1))
+        control = self.publish(2)
+        workload = origin.units[record.unit]
+        boot, opener = services.admission_units(self.store.instance_id)
+        show = self.host.show_unit
+
+        for name in (workload, boot, opener):
+            group = "/system.slice/" + name
+            events = self.host.paths.p("/sys/fs/cgroup" + group + "/cgroup.events")
+            self.host.owned_write(events, "populated 1\nfrozen 0\n")
+            self.host.owned_write(events.with_name("cgroup.procs"), "")
+            for active, substate in (("inactive", "dead"), ("failed", "failed"), ("failed", "dead")):
+                def observe(unit):
+                    row = show(unit)
+                    if unit == name:
+                        row.update(ActiveState=active, SubState=substate, ControlGroup=group,
+                                   Job="0", MainPID="0", ControlPID="0", InvocationID="")
+                    return row
+
+                with self.subTest(unit=name, state=(active, substate)), patch.object(self.host, "show_unit", side_effect=observe):
+                    self.refused()
+                    self.assertTrue(old.is_dir())
+                    self.assertTrue(control.is_dir())
+
+    def test_failed_opener_with_empty_cgroup_allows_removal(self):
+        control = self.publish(1)
+        _, opener = services.admission_units(self.store.instance_id)
+        group = "/system.slice/" + opener
+        events = self.host.paths.p("/sys/fs/cgroup" + group + "/cgroup.events")
+        self.host.owned_write(events, "populated 0\nfrozen 0\n")
+        self.host.owned_write(events.with_name("cgroup.procs"), "")
+        show = self.host.show_unit
+
+        def observe(name):
+            row = show(name)
+            if name == opener:
+                row.update(ActiveState="failed", SubState="dead", ControlGroup=group)
+            return row
+
+        with patch.object(self.host, "show_unit", side_effect=observe):
+            self.assertEqual(self.collect()["release_retention"],
+                             dict(removed=1, remaining_removable=0, detached=0, inventory_incomplete=False))
+        self.assertFalse(control.exists())
+
+    def test_stopped_workload_needs_readable_empty_cgroup_and_zero_pids(self):
+        old = self.publish(1)
+        name = self.inventory.units[self.inventory.identity("relay")]
+        group = "/system.slice/" + name
+        events = self.host.paths.p("/sys/fs/cgroup" + group + "/cgroup.events")
+        processes = events.with_name("cgroup.procs")
+        self.host.owned_write(processes, "")
+        show = self.host.show_unit
+        stopped = dict(ActiveState="inactive", SubState="dead", ControlGroup=group,
+                       Job="0", MainPID="0", ControlPID="0", InvocationID="")
+
+        def observe(unit):
+            return {**show(unit), **(stopped if unit == name else {})}
+
+        with patch.object(self.host, "show_unit", side_effect=observe):
+            self.refused()
+            for contents in ("populated 0\nmalformed\n", "populated 0\npopulated 1\n", "frozen 0\n"):
+                with self.subTest(contents=contents):
+                    self.host.owned_write(events, contents)
+                    self.refused()
+            self.host.owned_write(events, "populated 0\nfrozen 0\n")
+            open_file = Path.open
+
+            def unreadable(path, *args, **kwargs):
+                if path == events:
+                    raise PermissionError
+                return open_file(path, *args, **kwargs)
+
+            with patch.object(Path, "open", unreadable):
+                self.refused()
+            for field in ("MainPID", "ControlPID"):
+                with self.subTest(field=field), patch.dict(stopped, {field: "23"}):
+                    self.refused()
+            self.host.owned_write(processes, "23\n")
+            self.refused()
+            self.assertTrue(old.is_dir())
+            self.host.owned_write(processes, "")
+            self.assertEqual(self.collect()["release_retention"],
+                             dict(removed=1, remaining_removable=0, detached=0, inventory_incomplete=False))
+        self.assertFalse(old.exists())
 
     def test_generation_before_independent_pin_and_receipt_handoff(self):
         queries = []

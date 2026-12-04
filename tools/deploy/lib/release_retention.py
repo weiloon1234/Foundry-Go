@@ -29,7 +29,7 @@ SETTLED_FIELDS = "Id,LoadState,ActiveState,SubState,MainPID,ControlPID,Job,Contr
 INVOCATION_FIELDS = SETTLED_FIELDS + ",InvocationID"
 SETTLED_STATES = {
     "workload": {("active", "running"): "origin", ("inactive", "dead"): "stopped", ("failed", "*"): "stopped"},
-    "boot": {("active", "exited"): "empty_cgroup", ("inactive", "dead"): "stopped", ("failed", "*"): "stopped"},
+    "boot": {("active", "exited"): "stopped", ("inactive", "dead"): "stopped", ("failed", "*"): "stopped"},
     "open": {("inactive", "dead"): "stopped", ("failed", "*"): "stopped"},
 }
 
@@ -90,20 +90,30 @@ def require_settled(host, row, kind):
     allowed = SETTLED_STATES[kind]
     state = (row["ActiveState"], row["SubState"])
     rule = allowed.get(state, allowed.get((row["ActiveState"], "*")))
-    proved(rule is not None and row["SubState"] and row["Job"] in ("", "0") and row["ControlPID"] == "0"
-           and (rule == "origin" or row["MainPID"] == "0")
+    proved(rule is not None and row["SubState"] and row["Job"] in ("", "0")
            and (row["LoadState"] == "loaded" or kind == "workload" and state == ("inactive", "dead")))
     group = row["ControlGroup"]
-    proved(not group or group.startswith("/") and group != "/" and ".." not in group.split("/"))
-    if rule == "empty_cgroup" and group:
+    if rule == "origin":
+        proved(row["ControlPID"] == "0")
+        proved(not group or group.startswith("/") and group != "/" and ".." not in group.split("/"))
+        return True
+
+    # The allowlist has already classified the boot oneshot's active/exited state as stopped.
+    stopped = {**row, "ActiveState": "inactive"} if row["ActiveState"] == "active" else row
+    services._empty_processes(host, stopped)
+    if group:
         # cgroup v2 reports live processes across the whole subtree.
         events = admission.protected_path(host, host.paths.p("/sys/fs/cgroup" + group) / "cgroup.events", "file")
         with events.open("rb") as stream:
             data = stream.read(4097)
         proved(len(data) <= 4096 and data.endswith(b"\n"))
-        populated = [line for line in data.splitlines() if line.split()[:1] == [b"populated"]]
-        proved(populated == [b"populated 0"])
-    return rule == "origin"
+        fields = {}
+        for line in data.split(b"\n")[:-1]:
+            match = re.fullmatch(rb"([a-z_][a-z0-9_]*) ([0-9]+)", line)
+            proved(match is not None and match[1] not in fields)
+            fields[match[1]] = match[2]
+        proved(fields.get(b"populated") == b"0" and fields.get(b"frozen", b"0") in (b"0", b"1"))
+    return False
 
 
 class ReaderRoots:
@@ -281,6 +291,7 @@ class ReaderRoots:
         running = {}
         for name, row in observed.items():
             needs_origin = require_settled(self.host, row, coordinators.get(name, "workload"))
+            self.scan.checkpoint()
             invocation = row["InvocationID"]
             if invocation in ("", NO_INVOCATION):
                 proved(not needs_origin)
@@ -459,7 +470,7 @@ def scan_pass(host, request, owner, receipt, scan, result, deadline):
     names = services.admission_units(store.instance_id)
     for name, row in unit_observations(host, names, SETTLED_FIELDS, deadline).items():
         require_settled(host, row, "boot" if name == names[0] else "open")
-    scan.checkpoint()
+        scan.checkpoint()
     parent = payload.detach_parent(host, entry)
     boot = admission.boot_id(host)
     scan.checkpoint()

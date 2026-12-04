@@ -169,6 +169,9 @@ job, missing observation, or unlisted state skips removal.
 - The boot coordinator allows `active/exited` with no live cgroup process, `inactive/dead`, and `failed/*`.
 - The opener allows `inactive/dead` and `failed/*`.
 
+All non-running states require zero main and control PIDs and proof that any
+reported cgroup contains no live processes.
+
 The host attempts up to four eligible directories, oldest first. Eligibility
 requires an owned manifest and matching persisted declaration. The locked scan
 has up to 10 seconds within a 15-second budget for observations and renames.
