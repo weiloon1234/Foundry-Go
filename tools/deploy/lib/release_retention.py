@@ -25,8 +25,13 @@ PASS_SECONDS = 15
 SCAN_SECONDS = 10
 MAX_JOBS = 4
 NO_INVOCATION = "0" * 32
-SETTLED_FIELDS = "Id,LoadState,ActiveState,SubState,MainPID,ControlPID,Job"
-INVOCATION_FIELDS = SETTLED_FIELDS + ",ControlGroup,InvocationID"
+SETTLED_FIELDS = "Id,LoadState,ActiveState,SubState,MainPID,ControlPID,Job,ControlGroup"
+INVOCATION_FIELDS = SETTLED_FIELDS + ",InvocationID"
+SETTLED_STATES = {
+    "workload": {("active", "running"): "origin", ("inactive", "dead"): "stopped", ("failed", "*"): "stopped"},
+    "boot": {("active", "exited"): "empty_cgroup", ("inactive", "dead"): "stopped", ("failed", "*"): "stopped"},
+    "open": {("inactive", "dead"): "stopped", ("failed", "*"): "stopped"},
+}
 
 
 @dataclass
@@ -81,16 +86,24 @@ def unit_observations(host, names, properties, deadline):
     return rows
 
 
-def require_settled(row, coordinator):
-    allowed = {("inactive", "dead"), ("failed", "failed")}
-    if coordinator != "open":
-        allowed.add(("active", "exited"))
-    if coordinator is None:
-        allowed.add(("active", "running"))
+def require_settled(host, row, kind):
+    allowed = SETTLED_STATES[kind]
     state = (row["ActiveState"], row["SubState"])
-    proved(state in allowed and row["Job"] in ("", "0") and row["ControlPID"] == "0"
-           and (state == ("active", "running") or row["MainPID"] == "0")
-           and (row["LoadState"] == "loaded" or coordinator is None and state == ("inactive", "dead")))
+    rule = allowed.get(state, allowed.get((row["ActiveState"], "*")))
+    proved(rule is not None and row["SubState"] and row["Job"] in ("", "0") and row["ControlPID"] == "0"
+           and (rule == "origin" or row["MainPID"] == "0")
+           and (row["LoadState"] == "loaded" or kind == "workload" and state == ("inactive", "dead")))
+    group = row["ControlGroup"]
+    proved(not group or group.startswith("/") and group != "/" and ".." not in group.split("/"))
+    if rule == "empty_cgroup" and group:
+        # cgroup v2 reports live processes across the whole subtree.
+        events = admission.protected_path(host, host.paths.p("/sys/fs/cgroup" + group) / "cgroup.events", "file")
+        with events.open("rb") as stream:
+            data = stream.read(4097)
+        proved(len(data) <= 4096 and data.endswith(b"\n"))
+        populated = [line for line in data.splitlines() if line.split()[:1] == [b"populated"]]
+        proved(populated == [b"populated 0"])
+    return rule == "origin"
 
 
 class ReaderRoots:
@@ -265,22 +278,20 @@ class ReaderRoots:
         for start in range(0, len(queried), 64):
             observed.update(unit_observations(self.host, queried[start:start + 64], INVOCATION_FIELDS, self.scan.deadline))
             self.scan.checkpoint()
+        running = {}
         for name, row in observed.items():
-            require_settled(row, coordinators.get(name))
+            needs_origin = require_settled(self.host, row, coordinators.get(name, "workload"))
             invocation = row["InvocationID"]
             if invocation in ("", NO_INVOCATION):
-                proved(row["MainPID"] == row["ControlPID"] == "0")
+                proved(not needs_origin)
             else:
                 proved(re.fullmatch(r"[a-f0-9]{32}", invocation))
-            group = row["ControlGroup"]
-            proved(not group or group.startswith("/") and group != "/" and ".." not in group.split("/"))
+                if needs_origin:
+                    running[name] = invocation
         for unit, name in names.items():
-            evidence = [observed[name]]
-            if unit.role == "http" and unit.ordinal == 1:
-                evidence.extend(observed[n] for n in coordinators)
-            self.unit_invocations(unit, pins / unit.record_key, receipts / unit.record_key, evidence, boot)
+            self.unit_invocations(unit, pins / unit.record_key, receipts / unit.record_key, running.get(name), boot)
 
-    def unit_invocations(self, unit, pins, receipts, observed, boot):
+    def unit_invocations(self, unit, pins, receipts, running, boot):
         def pin(value):
             record = HelperInvocation.parse(value["helper"])
             proved(value["launch_file"] == self.launch_path(record.resolution_id))
@@ -316,11 +327,7 @@ class ReaderRoots:
                 if match and admission._mode(path) is not None:
                     proved(stat.S_ISDIR(admission._mode(path) or 0))
                     views.setdefault(match[2], set()).add(resolution)
-        active = {row["InvocationID"] for row in observed
-                  if row["ActiveState"] == "active" and row["InvocationID"] not in ("", NO_INVOCATION)}
-        required = {row["InvocationID"] for row in observed
-                    if row["ActiveState"] == "active" and (row["SubState"] == "running" or row["ControlGroup"])}
-        proved(required <= active & (records.keys() | views.keys()))
+        proved(running is None or running in records or running in views)
         current_invocations = {invocation for invocation, _ in current}
         for invocation, resolution in current:
             views.setdefault(invocation, set()).add(resolution)
@@ -329,9 +336,10 @@ class ReaderRoots:
             copies = records.get(identifier, ())
             resolutions = views.get(identifier, set())
             scopes = {(r.boot_id, r.resolution_id, r.unit_spec_sha256) for r, _ in copies}
-            live = any(alive for _, alive in copies) or identifier in active
+            active = identifier == running
+            live = active or any(alive for _, alive in copies)
             conflict = len(scopes) > 1 or bool(copies and resolutions - {r.resolution_id for r, _ in copies})
-            if identifier in required:
+            if active:
                 proved(not conflict and len(resolutions) <= 1 and all(r.boot_id == boot for r, _ in copies))
             if conflict:
                 self.result.inventory_incomplete = True
@@ -341,7 +349,7 @@ class ReaderRoots:
             if live or conflict or not copies or identifier in current_invocations:
                 for resolution in resolutions:
                     inventory = self.launch(resolution)
-                    if identifier in required:
+                    if active:
                         proved(unit in inventory.specs)
 
     def permits(self, journal, boot):
@@ -450,7 +458,7 @@ def scan_pass(host, request, owner, receipt, scan, result, deadline):
     inventory, prior = roots.selection(request, owner, receipt, journal, cleanup)
     names = services.admission_units(store.instance_id)
     for name, row in unit_observations(host, names, SETTLED_FIELDS, deadline).items():
-        require_settled(row, "boot" if name == names[0] else "open")
+        require_settled(host, row, "boot" if name == names[0] else "open")
     scan.checkpoint()
     parent = payload.detach_parent(host, entry)
     boot = admission.boot_id(host)

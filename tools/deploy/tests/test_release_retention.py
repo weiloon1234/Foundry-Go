@@ -487,7 +487,27 @@ class ReaderTests(FeatureWiringFixture):
                               (boot, {"MainPID": "1"})):
             with self.subTest(changes=changes), patch.object(self.host, "show_unit", side_effect=lambda n: {**show(n), **(changes if n == name else {})}):
                 self.refused()
-        with patch.object(self.host, "show_unit", side_effect=lambda n: {**show(n), **({"ActiveState": "active", "SubState": "exited", "Job": ""} if n == boot else {"ActiveState": "failed", "SubState": "failed"} if n == opener else {})}):
+        with patch.object(self.host, "show_unit", side_effect=lambda n: {**show(n), **({"ActiveState": "active", "SubState": "exited", "Job": ""} if n == boot else {"ActiveState": "failed", "SubState": "dead"} if n == opener else {})}):
+            self.assertFalse(self.collect()["release_retention"]["inventory_incomplete"])
+
+    def test_exited_boot_coordinator_requires_empty_cgroup(self):
+        boot, _ = services.admission_units(self.store.instance_id)
+        group = "/system.slice/" + boot
+        events = self.host.paths.p("/sys/fs/cgroup" + group + "/cgroup.events")
+        show = self.host.show_unit
+
+        def show_boot(name):
+            row = show(name)
+            if name == boot:
+                row.update(ActiveState="active", SubState="exited", ControlGroup=group)
+            return row
+
+        with patch.object(self.host, "show_unit", side_effect=show_boot):
+            self.refused()
+            for contents in ("populated 1\nfrozen 0\n", "frozen 0\n"):
+                self.host.owned_write(events, contents)
+                self.refused()
+            self.host.owned_write(events, "populated 0\nfrozen 0\n")
             self.assertFalse(self.collect()["release_retention"]["inventory_incomplete"])
 
     def test_generation_before_independent_pin_and_receipt_handoff(self):
@@ -600,10 +620,69 @@ class ReaderTests(FeatureWiringFixture):
                 view.mkdir(parents=True, exist_ok=True)
             self.refused()
             views[1].rmdir()
-            with patch.dict(observed, SubState="exited"):
-                result = self.collect()["release_retention"]
+            result = self.collect()["release_retention"]
             self.assertFalse(result["inventory_incomplete"])
             self.assertTrue(old.is_dir())
+
+    def test_unexpected_pair_for_each_unit_kind_refuses_all_jobs(self):
+        origin, record, _, _ = self.older_relay_invocation()
+        old = release.release_path(self.host, self.entry, version(1))
+        control = self.publish(2)
+        workload = origin.units[record.unit]
+        boot, opener = services.admission_units(self.store.instance_id)
+        show = self.host.show_unit
+        for name, substate, group, invocation in (
+            (workload, "exited", "", "0" * 32),
+            (workload, "exited", "/system.slice/" + workload, record.process.invocation_id),
+            (boot, "running", "", ""),
+            (opener, "exited", "", ""),
+        ):
+            def observe(unit):
+                row = show(unit)
+                if unit == name:
+                    row.update(ActiveState="active", SubState=substate, Job="0", MainPID="0", ControlPID="0",
+                               ControlGroup=group, InvocationID=invocation)
+                return row
+
+            with self.subTest(unit=name, substate=substate, group=group), patch.object(self.host, "show_unit", side_effect=observe):
+                self.refused()
+                self.assertTrue(old.is_dir())
+                self.assertTrue(control.is_dir())
+
+    def test_failed_boot_coordinator_allows_removal_with_running_held_and_stopped_copies(self):
+        from acceptance_feature import single_copy_hold
+
+        for copies in (2, 3, 4):
+            registered = self.profile.copy()
+            self.build_archive(independent=True, copies=copies, version=f"20261115T00000{copies}Z-abcdef12")
+            self.profile = registered
+            request = {"archive": str(self.archive), "archive_sha256": c.digest(self.archive), "operation_id": str(uuid.uuid4())}
+            plan = self.request("release-plan", **request)
+            response = self.request("activate", **request, plan_token=plan["plan_token"])
+            self.profile = response["profile_update"]
+
+        self.entry = self.host.require_identity(self.project, self.profile)[1]
+        self.store, _, inventory, _ = feature_lifecycle.load(self.host, self.entry)
+        trail = operations.directory(self.host, request["operation_id"])
+        self.saved, self.owner, self.receipt = (c.read_json(trail / name) for name in ("request.json", "owner.json", "result.json"))
+        running, held, stopped, _ = inventory.copies("relay")
+        retained = self.store._retained_records(inventory.resolution)
+        origins = {feature_lifecycle.load_resolution(self.host, self.entry, retained[unit]["resolution_id"])[0].deployment.release
+                   for unit in (running, held, stopped)}
+        self.assertEqual(len(origins), 3)
+        self.assertNotIn(inventory.deployment.release, origins)
+        control = self.publish(1)
+        feature_lifecycle.stop_units(self.host, inventory, {held, stopped})
+        boot, _ = services.admission_units(self.store.instance_id)
+        self.host.failed.add(boot)
+        with single_copy_hold(self.host, self.entry, inventory, held):
+            self.assertEqual(self.host.show_unit(boot)["Result"], "exit-code")
+            self.assertEqual([self.host.show_unit(inventory.units[unit])["ActiveState"] for unit in (running, held, stopped)],
+                             ["active", "inactive", "inactive"])
+            self.assertEqual(self.collect()["release_retention"],
+                             dict(removed=1, remaining_removable=0, detached=0, inventory_incomplete=False))
+        self.assertFalse(control.exists())
+        self.assertTrue(all(release.release_path(self.host, self.entry, version).is_dir() for version in origins))
 
     def test_generation_budget_stops_before_reading_another_installed_unit(self):
         now = time.monotonic

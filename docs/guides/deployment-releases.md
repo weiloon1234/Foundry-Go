@@ -163,7 +163,11 @@ and continuing copies, in-flight starts, boot and open, and unfinished or
 still-authorizing release reviews. Missing or inconsistent evidence keeps the
 affected release. Unknown reader scope stops the pass.
 Every workload unit and both admission coordinators must be settled. A queued
-job, a transition, a restart loop, or unreadable unit state skips removal.
+job, missing observation, or unlisted state skips removal.
+
+- Workload units allow `active/running` with a proved invocation origin, `inactive/dead`, and `failed/*`.
+- The boot coordinator allows `active/exited` with no live cgroup process, `inactive/dead`, and `failed/*`.
+- The opener allows `inactive/dead` and `failed/*`.
 
 The host attempts up to four eligible directories, oldest first. Eligibility
 requires an owned manifest and matching persisted declaration. The locked scan
