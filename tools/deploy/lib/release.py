@@ -23,10 +23,10 @@ import unicodedata
 import urllib.request
 import uuid
 
-from contracts import (ATTEMPT_HISTORY, DeployError, HOST_PATHS, LAYOUT_VERSION, MAX_JSON, SCHEMA, VERSION_PATTERN,
-                       check_path, digest, dump_env, is_feature, now,
-                       parse_env, parse_json, read_json, require, valid_timestamp, valid_uuid, instance_paths,
-                       reserve_runtime_storage, select_runtime_storage)
+from contracts import (ATTEMPT_HISTORY, DeployError, HOST_PATHS, LAYOUT_VERSION, MAX_JSON, RELEASE_REGISTRY_OBSERVATION,
+                       SCHEMA, VERSION_PATTERN, check_path, digest, dump_env, instance_paths, is_feature, now,
+                       parse_env, parse_json, read_json, release_registry_digest, require, reserve_runtime_storage,
+                       select_runtime_storage, valid_timestamp, valid_uuid)
 from runtime_config import (ENCRYPTION_KEYS, MAX_CONFIGURATION_CHANGES, PIPELINE_KEYS, pipeline_keys, validate_runtime_environment,
                             candidate_values, rotation_changes, validate_configuration_changes, _read_value_file)
 from topology import instance_units, selected_units
@@ -1602,7 +1602,8 @@ def legacy_rollback_plan(host, project, profile, target, expected_current, opera
         require(declaration["topology"] == {key: value for key, value in entry["topology"].items() if key != "sha256"},
                 "release_topology", "Legacy operation shape cannot change topology; use a capable feature transition.")
         value = {"ok": True, "operation_id": operation_id, "target": target, "expected_current": expected_current,
-                 "host_revision": registry["revision"], "configuration_revision": entry["configuration_revision"],
+                 RELEASE_REGISTRY_OBSERVATION: release_registry_digest(registry),
+                 "configuration_revision": entry["configuration_revision"],
                  "archive_sha256": declaration["archive_sha256"], "manifest_sha256": declaration["manifest_sha256"],
                  "topology_sha256": declaration["topology_sha256"],
                  "migrations": migration_report(host, entry, release_path(host, entry, target))}
@@ -1653,9 +1654,12 @@ def rollback(host, project, profile, target, expected_current, operation_id, pla
             plan_path = host.paths.instance_state(entry["name"]) / "rollback-plans" / (operation_id + ".json")
             plan = read_owned(host, plan_path, lambda value: value)
             require(plan_token == plan["plan_token"] == canonical_digest({k: v for k, v in plan.items() if k != "plan_token"})
-                    and plan["target"] == target and plan["expected_current"] == expected_current
-                    and plan["host_revision"] == registry["revision"]
-                    and plan["configuration_revision"] == entry["configuration_revision"], "stale_plan", "Rollback review is stale.")
+                    and plan["target"] == target and plan["expected_current"] == expected_current,
+                    "stale_plan", "Rollback review is stale.")
+            current = {RELEASE_REGISTRY_OBSERVATION: release_registry_digest(registry),
+                       "configuration_revision": entry["configuration_revision"]}
+            changed = sorted(key for key, value in current.items() if plan.get(key) != value)
+            require(not changed, "stale_plan", "Changed observation keys: " + ", ".join(changed) + ".")
         require_idle(state)
         check_live_state(host, entry, state)
         validate_runtime_environment(host, entry)

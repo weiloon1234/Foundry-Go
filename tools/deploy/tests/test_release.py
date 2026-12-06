@@ -20,8 +20,9 @@ from unittest.mock import MagicMock, patch
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from contracts import (DeployError, UnitIdentity, atomic_json, atomic_write, bind_storage, digest, dump_env, identity,
-                       now, parse_env, runtime_storage, storage_bindings)
+import capacity
+from contracts import (DeployError, POSTGRES_PORT, UnitIdentity, atomic_json, atomic_write, bind_storage,
+                       canonical_digest, digest, dump_env, identity, now, parse_env, runtime_storage, storage_bindings)
 from host import Host, Paths
 import release
 from runtime_config import (CREDENTIAL_KEYS, ENCRYPTION_KEYS, runtime_environment,
@@ -29,10 +30,52 @@ from runtime_config import (CREDENTIAL_KEYS, ENCRYPTION_KEYS, runtime_environmen
                             validate_keyring_change)
 from topology import instance_units
 from contracts import unit_selection_identities
+from test_backup import LABEL, RECIPIENT
 from test_contracts import fixture, registry, storage_fixture
 from timing_support import SteppingClock, readiness_clock
 
 CHECK_READY = release.ready
+ARCHIVE_KEYS = release.backup.archive_keys
+PRE_DIGEST_REGISTRY_OBSERVATION = "host_revision"
+
+
+def configure_scheduled_backup(host, registry, entry):
+    backup = release.backup
+    cluster = backup.postgres._allocation(16, POSTGRES_PORT, uuid.uuid4().hex, capacity.postgres(2048))
+    registry["shared"]["postgresql"] = dict(cluster, state="ready")
+    backup._write_private(host, host.paths.p(backup.REPOSITORY), {
+        "endpoint": "https://r2.example.invalid", "region": "auto", "bucket": "fixture-backups",
+        "access_key_id": "fixture-access", "secret_access_key": "fixture-secret", "cipher_pass": "x" * 43})
+    backup._write_private(host, backup._instance_settings_path(host, entry), {
+        "instance_id": entry["profile"]["instance_id"], "age_recipients": [RECIPIENT]})
+    entry["backup"]["destination_ref"] = backup.CONFIG
+    host.journal(registry, entry)
+
+
+def run_scheduled_backup(host):
+    backup = release.backup
+    cluster = host.read_registry()["shared"]["postgresql"]
+    metadata = {"label": LABEL, "type": "full", "timestamp": {"stop": int(time.time())}}
+
+    def archive_environment(text):
+        values = parse_env(text)
+        # The simulated host writes runtime aliases beneath its temporary root.
+        # The archive expects host-absolute paths before resolving them with Paths.p.
+        for key, value in values.items():
+            path = Path(value)
+            if key.endswith("_FILE") and path.is_relative_to(host.paths.root):
+                values[key] = "/" + path.relative_to(host.paths.root).as_posix()
+        return values
+
+    with patch.object(backup.postgres, "inspect", return_value=cluster), \
+            patch.object(backup, "_info", side_effect=[[], [metadata]]), \
+            patch.object(backup, "_database_backup", return_value=LABEL), \
+            patch.object(backup, "_backrest"), \
+            patch.object(backup, "archive_keys", ARCHIVE_KEYS), \
+            patch.object(backup, "parse_env", side_effect=archive_environment), \
+            patch.object(backup, "encrypt_archive"), patch.object(backup, "upload_archive"), \
+            patch.object(backup, "verify_archive"):
+        backup._scheduled(host, "full", "cluster")
 
 
 class ProcessHost(Host):
@@ -2215,6 +2258,65 @@ class ReleaseTests(unittest.TestCase):
              patch.object(manager, "Host", return_value=self.host), redirect_stdout(output):
             self.assertEqual(manager.main(), 1)
         self.assertEqual(json.loads(output.getvalue())["error"]["code"], "host_operation_failed")
+
+    def test_legacy_rollback_review_accepts_scheduled_receipts_and_rejects_registry_drift(self):
+        first, one = self.bundle(1)
+        second, two = self.bundle(2)
+        self.deploy(first)
+        self.deploy(second)
+        host_registry, entry = self.host.require_identity(self.project, self.profile)
+        configure_scheduled_backup(self.host, host_registry, entry)
+        arguments = (self.host, self.project, self.profile, one["version"], two["version"], str(uuid.uuid4()))
+        review = release.legacy_rollback_plan(*arguments)
+        registry_before, entry_before = self.host.require_identity(self.project, self.profile)
+        run_scheduled_backup(self.host)
+        registry_after, entry_after = self.host.require_identity(self.project, self.profile)
+        self.assertGreater(registry_after["revision"], registry_before["revision"])
+        self.assertTrue(entry_after["backup"]["last_complete_id"])
+        self.assertNotEqual(entry_after["backup"]["last_complete_id"], entry_before["backup"]["last_complete_id"])
+        self.assertTrue(release.rollback(*arguments, plan_token=review["plan_token"])["ok"])
+        self.assertEqual(self.state()["current"]["version"], one["version"])
+
+        arguments = (self.host, self.project, self.profile, two["version"], one["version"], str(uuid.uuid4()))
+        review = release.legacy_rollback_plan(*arguments)
+        host_registry, entry = self.host.require_identity(self.project, self.profile)
+        host_registry["shared"]["postgresql"]["capacity"] = capacity.postgres(4096)
+        self.host.journal(host_registry)
+        with patch.object(release, "switch_to", wraps=release.switch_to) as switch:
+            with self.assertRaises(DeployError) as error:
+                release.rollback(*arguments, plan_token=review["plan_token"])
+            self.assertEqual(error.exception.code, "stale_plan")
+            self.assertEqual(error.exception.detail, "Changed observation keys: host_configuration_sha256.")
+
+            entry["configuration_revision"] += 1
+            self.host.journal(host_registry, entry)
+            with self.assertRaises(DeployError) as error:
+                release.rollback(*arguments, plan_token=review["plan_token"])
+            self.assertEqual(error.exception.code, "stale_plan")
+            self.assertEqual(error.exception.detail,
+                             "Changed observation keys: configuration_revision, host_configuration_sha256.")
+        switch.assert_not_called()
+        self.assertEqual(self.state()["current"]["version"], one["version"])
+
+    def test_legacy_rollback_rejects_pre_digest_review(self):
+        first, one = self.bundle(1)
+        second, two = self.bundle(2)
+        self.deploy(first)
+        self.deploy(second)
+        operation = str(uuid.uuid4())
+        arguments = (self.host, self.project, self.profile, one["version"], two["version"], operation)
+        review = release.legacy_rollback_plan(*arguments)
+        review.pop("host_configuration_sha256")
+        review.pop("plan_token")
+        review[PRE_DIGEST_REGISTRY_OBSERVATION] = self.host.read_registry()["revision"]
+        review["plan_token"] = canonical_digest(review)
+        path = self.host.paths.instance_state(self.entry["name"]) / "rollback-plans" / (operation + ".json")
+        atomic_json(path, review, mode=0o600)
+        with self.assertRaises(DeployError) as error:
+            release.rollback(*arguments, plan_token=review["plan_token"])
+        self.assertEqual(error.exception.code, "stale_plan")
+        self.assertEqual(error.exception.detail, "Changed observation keys: host_configuration_sha256.")
+        self.assertEqual(self.state()["current"]["version"], two["version"])
 
     def test_runtime_map_retention_preserves_protected_versions_and_foreign_paths(self):
         maps = self.host.paths.data(self.entry["name"]) / "private-source-maps"

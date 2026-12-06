@@ -13,8 +13,8 @@ import packages
 import runtime_config
 import services
 from contracts import unit_selection_names
-from contracts import (Deployment, DeployError, ReleaseDeclaration, RuntimeResolution, atomic_json,
-                       canonical_digest, contract_uuid, digest, read_json, require)
+from contracts import (Deployment, DeployError, RELEASE_REGISTRY_OBSERVATION, ReleaseDeclaration, RuntimeResolution,
+                       atomic_json, canonical_digest, contract_uuid, digest, read_json, release_registry_digest, require)
 from topology import parse_profile, parse_topology
 
 
@@ -30,7 +30,8 @@ def observations(host, registry, entry, topology, profile, operation_id):
         network = feature_network.plan(host, current.topology, current.profile, package, entry=entry, review_operation=operation_id)
     else:
         network = feature_network.plan(host, topology, profile, package, entry=entry)
-    return {"host_revision": registry["revision"], "configuration_revision": entry["configuration_revision"],
+    return {RELEASE_REGISTRY_OBSERVATION: release_registry_digest(registry),
+            "configuration_revision": entry["configuration_revision"],
             "current_release": release.current_version(host, entry),
             "maintenance": feature_maintenance.live(host, entry), "maintenance_hold": feature_maintenance.record(host, entry),
             "current_resolution": entry.get("deployment_selection", {}).get("selected_resolution_id"),

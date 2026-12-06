@@ -245,6 +245,8 @@ A `stale_plan` observation
 error lists changed key names, never values, and records those names in the
 private operation directory's `stale-plan.json`. Review a fresh plan after
 resolving the reported changes.
+For `host_configuration_sha256`, see
+[Diagnose a stale release review](host-capabilities-troubleshooting.md#diagnose-a-stale-release-review).
 
 Failed executor and cleanup commands have separate private journals in that
 operation directory: `operation-commands.json` and

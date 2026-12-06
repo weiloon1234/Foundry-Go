@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.65.2 — 2026-12-06
+
+- A scheduled backup no longer refuses a reviewed deploy. Reviews of a feature activation, a feature rollback and a standard rollback bind `host_configuration_sha256` instead of the registry revision: a digest of the host registry without the journal revision, the update timestamps and the per-instance backup receipts. Any other registry change still answers `stale_plan` and names that key. A review made by the earlier tools answers `stale_plan` once: review again. Run `ACTION=tools-plan` and then `ACTION=tools-apply` to install it. See [Diagnose a stale release review](docs/guides/host-capabilities-troubleshooting.md#diagnose-a-stale-release-review).
+
 ## v0.65.1 — 2026-12-06
 
 - A fresh successful feature deploy can remove up to eight copied private source-map keys. It keeps keys named by a canonical release or any remaining release manifest and keeps the batch when the inventory is incomplete. The response reports `release_retention.maps_removed`. An interruption can leave partial maps, and pruned lookups can return not-found. On feature hosts, run `ACTION=tools-plan` and then `ACTION=tools-apply` to let the next eligible deploy start draining the backlog. See [feature release retention](docs/guides/deployment-releases.md#feature-release-retention).
