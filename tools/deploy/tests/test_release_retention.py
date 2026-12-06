@@ -5,6 +5,7 @@ import errno
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import time
 import unittest
@@ -24,12 +25,18 @@ import recover
 import release
 import release_retention as retention
 import services
-from host import OperationTimeout
+from host import CommandTimeout, OperationTimeout
 from topology import parse_profile
 
 
 def version(index):
     return f"20261101T0000{index:02}Z-abcdef12"
+
+
+def release_only(response):
+    # The original assertions compare the shipped release fields.
+    block = response["release_retention"]
+    return {**response, "release_retention": {key: value for key, value in block.items() if key != "maps_removed"}}
 
 
 class RemovalTests(unittest.TestCase):
@@ -46,7 +53,7 @@ class RemovalTests(unittest.TestCase):
         self.deadline = time.monotonic() + 30
         self.request = {"profile": self.entry["profile"]}
 
-    def tree(self, index, *, declaration=True, foreign=False):
+    def tree(self, index, *, declaration=True, foreign=False, map_keys=()):
         number = index
         path = self.canonical / version(number)
         path.mkdir()
@@ -57,7 +64,8 @@ class RemovalTests(unittest.TestCase):
                     "native_imaging": False, "version": path.name, "commit": "abcdef12", "built_at": c.now(),
                     "tree_state": "clean", "source_kind": "git_archive", "source_sha256": "a" * 64,
                     "files": dict.fromkeys(("artisan", "config/deploy.toml", "public/index.html",
-                                           f"private-source-maps/{path.name}/app.js.map"), "0" * 64)}
+                                           f"private-source-maps/{path.name}/app.js.map",
+                                           *(f"private-source-maps/{key}/other.js.map" for key in map_keys)), "0" * 64)}
         if foreign:
             manifest["project_id"] = str(uuid.uuid4())
         c.atomic_json(path / "manifest.json", manifest)
@@ -66,15 +74,277 @@ class RemovalTests(unittest.TestCase):
                                         self.entry["profile"], f"{number:064x}")
         return path
 
-    def collect(self, pins=(), *, observe=None):
+    def collect(self, pins=(), *, observe=None, include_maps=False):
         def scan(host, request, owner, receipt, scan, result, deadline):
-            canonical = retention.canonical_releases(scan, self.entry)
-            return payload.detach_parent(host, self.entry), retention.eligible(scan, self.entry, canonical, set(pins), result)
+            maps = retention.MapEvidence(self.entry)
+            canonical = retention.canonical_releases(scan, self.entry, maps)
+            if canonical:
+                maps.current = canonical[0][0].name
+            parent = payload.detach_parent(host, self.entry)
+            candidates = retention.eligible(scan, self.entry, canonical, set(pins), result, maps)
+            return parent, candidates, maps
         with patch.object(retention, "scan_pass", side_effect=observe or scan):
-            return retention.collect(self.host, self.request, {}, {"ok": True})
+            response = retention.collect(self.host, self.request, {}, {"ok": True})
+        return response if include_maps else release_only(response)
 
     def membership(self):
         return {path.name for path in self.canonical.iterdir()}
+
+    @property
+    def maps(self):
+        return self.host.paths.data(self.entry["name"]) / "private-source-maps"
+
+    def copied(self, *keys):
+        for key in keys:
+            path = self.maps / key
+            path.mkdir(parents=True)
+            (path / "app.js.map").touch()
+
+    def map_helper(self, args, *, pass_fds, env, timeout, check):
+        self.assertEqual(args[:9], ["runuser", "-u", self.entry["name"], "--", "python3", release.service_script(self.host),
+                                    "prune-runtime-maps", str(self.maps), "--only"])
+        self.assertEqual(pass_fds, (self.host.host_lock_fd,))
+        self.assertEqual(env["FOUNDRY_MAP_PRUNE_LOCK_FD"], str(pass_fds[0]))
+        self.assertGreater(timeout, 0)
+        self.assertLessEqual(timeout, retention.PASS_SECONDS)
+        self.assertGreaterEqual(float(env["FOUNDRY_MAP_PRUNE_DEADLINE"]), time.monotonic() + timeout - .1)
+        self.assertFalse(check)
+        removed = release.prune_runtime_maps(self.maps, (), only=args[9:])
+        return subprocess.CompletedProcess(args, 0, f"{removed}\n", "")
+
+    def map_pass(self, pins=(), *, run=None):
+        with patch.object(self.host, "run", side_effect=run or self.map_helper):
+            return self.collect(pins, include_maps=True)["release_retention"]
+
+    def test_maps_track_synced_detaches_shared_keys_and_exact_components(self):
+        for i in range(3):
+            self.tree(i)
+        self.tree(3, map_keys=(version(2),))
+        self.tree(4, map_keys=(version(1), version(9) + "a"))
+        self.tree(5)
+        self.copied(*(version(i) for i in (0, 1, 2, 3, 5, 9)), version(9) + "a")
+        with patch.object(payload, "release_manifest", wraps=payload.release_manifest) as read:
+            block = self.map_pass({version(3)})
+        self.assertEqual(block, dict(removed=3, remaining_removable=0, detached=0, inventory_incomplete=False, maps_removed=2))
+        self.assertCountEqual((call.args[2].name for call in read.call_args_list), (version(i) for i in range(6)))
+        self.assertEqual({path.name for path in self.maps.iterdir()}, {version(i) for i in (1, 2, 3, 5)} | {version(9) + "a"})
+        self.tree(6)
+        self.tree(7)
+        self.assertEqual(self.map_pass()["maps_removed"], 5)
+        self.assertEqual(list(self.maps.iterdir()), [])
+
+    def test_maps_skip_unneeded_manifest_reads_and_treat_absent_root_as_empty(self):
+        self.tree(1)
+        with patch.object(payload, "release_manifest", side_effect=AssertionError("unneeded read")) as read:
+            self.assertEqual(self.map_pass()["maps_removed"], 0)
+            self.copied(version(1))
+            self.assertEqual(self.map_pass()["maps_removed"], 0)
+        read.assert_not_called()
+
+    def assert_maps_refuse_omitted_release(self, omitted):
+        self.entry["profile"]["retention"]["server_releases"] = 3
+        self.tree(1, map_keys=(version(8),))
+        self.tree(2, map_keys=(version(9),))
+        self.tree(3)
+        self.tree(4)
+        keys = {version(i) for i in (0, 1, 2, 3, 4, 8, 9)}
+        self.copied(*keys)
+        entries = payload.version_entries
+        listings = 0
+
+        def list_versions(scan, directory):
+            nonlocal listings
+            listings += 1
+            for path, info in entries(scan, directory):
+                if listings != 1 or path.name != omitted:
+                    yield path, info
+
+        with patch.object(payload, "version_entries", side_effect=list_versions):
+            block = self.map_pass({version(1)})
+        self.assertEqual({path.name for path in self.maps.iterdir()}, keys)
+        self.assertEqual(block, dict(removed=0, remaining_removable=0, detached=0, inventory_incomplete=True,
+                                     reason="release_inventory", maps_removed=0))
+        self.assertEqual(listings, 2)
+        self.assertEqual(self.membership(), {version(i) for i in range(1, 5)})
+
+    def test_maps_refuse_first_listing_omission_of_pinned_older_release(self):
+        self.assert_maps_refuse_omitted_release(version(1))
+
+    def test_maps_refuse_first_listing_omission_of_release_inside_window(self):
+        self.assert_maps_refuse_omitted_release(version(2))
+
+    def test_maps_refuse_failed_or_bounded_second_release_listing(self):
+        self.tree(1)
+        entries = payload.version_entries
+        failures = (OSError(errno.EIO, "listing failed"), payload.InventoryLimit(), OperationTimeout())
+        for index, failure in enumerate(failures, 2):
+            with self.subTest(failure=type(failure).__name__):
+                orphan = version(index)
+                self.copied(orphan)
+                listings = 0
+
+                def list_versions(scan, directory):
+                    nonlocal listings
+                    listings += 1
+                    yield from entries(scan, directory)
+                    if listings == 2:
+                        raise failure
+
+                with patch.object(payload, "version_entries", side_effect=list_versions):
+                    block = self.map_pass()
+                self.assertTrue((self.maps / orphan).is_dir())
+                self.assertEqual(block, dict(removed=0, remaining_removable=0, detached=0, inventory_incomplete=True,
+                                             reason="release_inventory", maps_removed=0))
+                self.assertEqual(listings, 2)
+
+    def test_maps_keep_entire_batch_for_cached_bad_or_unreadable_retained_manifest(self):
+        corrupt = self.tree(1) / "manifest.json"
+        self.tree(2)
+        retained = self.tree(3) / "manifest.json"
+        self.copied(version(0), version(9))
+        good = corrupt.read_bytes()
+        corrupt.write_bytes(b"broken")
+        original = payload.release_manifest
+        with patch.object(payload, "release_manifest", wraps=original) as read:
+            self.assertEqual(self.map_pass()["reason"], "manifest_unproved")
+        self.assertEqual(sum(call.args[2] == corrupt.parent for call in read.call_args_list), 1)
+        corrupt.write_bytes(good)
+
+        def unreadable(scan, entry, path):
+            if path == retained.parent:
+                raise PermissionError
+            return original(scan, entry, path)
+
+        with patch.object(payload, "release_manifest", side_effect=unreadable):
+            block = self.map_pass()
+        self.assertEqual((block["reason"], block["maps_removed"], block["removed"]), ("manifest_unproved", 0, 1))
+        self.assertEqual(len(list(self.maps.iterdir())), 2)
+
+    def test_maps_reuse_manifest_when_declaration_fails(self):
+        self.tree(1, declaration=False, map_keys=(version(8),))
+        self.tree(2)
+        self.tree(3)
+        self.copied(version(8), version(9))
+        with patch.object(payload, "release_manifest", wraps=payload.release_manifest) as read:
+            block = self.map_pass()
+        self.assertEqual((block["reason"], block["removed"], block["maps_removed"]), ("declaration_unproved", 0, 1))
+        self.assertCountEqual((call.args[2].name for call in read.call_args_list), (version(i) for i in (1, 2, 3)))
+        self.assertEqual([path.name for path in self.maps.iterdir()], [version(8)])
+
+    def test_maps_uncertain_detach_keeps_whole_batch_and_release_result(self):
+        old = self.tree(1)
+        self.tree(2)
+        self.tree(3)
+        self.copied(version(0), old.name)
+        sync = admission._fsync_directory
+
+        def failed(path):
+            if path == self.canonical:
+                raise OSError("canonical parent sync")
+            sync(path)
+
+        with patch.object(admission, "_fsync_directory", side_effect=failed):
+            block = self.map_pass(run=lambda *args, **kwargs: self.fail("uncertain detach started map pruning"))
+        self.assertEqual(block, dict(removed=0, remaining_removable=0, detached=1, inventory_incomplete=True,
+                                     reason="detach_failed", maps_removed=0))
+        self.assertFalse(old.exists())
+        self.assertEqual(len(list(self.maps.iterdir())), 2)
+
+    def test_maps_refuse_incomplete_listings_unsafe_entries_and_mount_root(self):
+        self.tree(20)
+        self.copied(version(9))
+        mountinfo = self.host.paths.p("/proc/self/mountinfo")
+        unmounted = mountinfo.read_text()
+        with patch.object(retention, "copied_map_keys", side_effect=OSError):
+            self.assertEqual(self.map_pass()["reason"], "maps_inventory")
+        mountinfo.write_text(unmounted + f"2 1 0:2 / {self.maps} rw - tmpfs none rw\n")
+        self.assertEqual(self.map_pass()["reason"], "maps_inventory")
+        mountinfo.write_text(unmounted)
+        other = self.maps.with_name("copied")
+        self.maps.rename(other)
+        self.maps.symlink_to(other)
+        self.assertEqual(self.map_pass()["reason"], "maps_inventory")
+        self.maps.unlink()
+        other.rename(self.maps)
+        unsafe = self.canonical / version(1)
+        unsafe.symlink_to(self.maps)
+        self.assertEqual(self.map_pass()["reason"], "release_inventory")
+        unsafe.unlink()
+        self.canonical.rename(self.base / "unlisted-releases")
+        self.assertEqual(self.map_pass()["reason"], "release_inventory")
+        self.assertTrue((self.maps / version(9)).is_dir())
+
+    def test_maps_name_metadata_and_deadline_limits_keep_everything(self):
+        self.tree(1)
+        self.copied(version(8), version(9))
+        for setting, reason in ((patch.object(admission, "MAX_ENTRIES", 1), "maps_inventory"),
+                                (patch.object(payload, "METADATA_BUDGET", 1), "inventory_limit"),
+                                (patch.object(retention, "copied_map_keys", side_effect=OperationTimeout), "budget_expired")):
+            with setting:
+                block = self.map_pass()
+            self.assertEqual((block["reason"], block["maps_removed"]), (reason, 0))
+            self.assertEqual(len(list(self.maps.iterdir())), 2)
+
+    def test_maps_oldest_eight_exclude_mounts_links_files_and_new_names(self):
+        self.tree(20)
+        self.copied(*(version(i) for i in reversed(range(1, 13))))
+        (self.maps / "operator-notes").mkdir()
+        (self.maps / version(13)).touch()
+        (self.maps / version(14)).symlink_to(self.maps / version(1))
+        mountinfo = self.host.paths.p("/proc/self/mountinfo")
+        with mountinfo.open("a") as stream:
+            stream.write(f"2 1 0:2 / {self.maps / version(1)} rw - tmpfs none rw\n")
+            stream.write(f"3 1 0:3 / {self.maps / version(2) / 'nested'} rw - tmpfs none rw\n")
+
+        def run(args, **kwargs):
+            self.assertEqual(args[9:], [version(i) for i in range(3, 11)])
+            self.copied(version(0))
+            return self.map_helper(args, **kwargs)
+
+        self.assertEqual(self.map_pass(run=run),
+                         dict(removed=0, remaining_removable=0, detached=0, inventory_incomplete=False, maps_removed=8))
+        self.assertEqual({path.name for path in self.maps.iterdir()},
+                         {version(i) for i in (0, 1, 2, 11, 12, 13, 14)} | {"operator-notes"})
+
+    def test_maps_failed_partial_batch_is_unknown_and_next_pass_reconsiders(self):
+        self.tree(20)
+        keys = [version(i) for i in range(3)]
+        self.copied(*keys)
+
+        def interrupted(args, **kwargs):
+            release.prune_runtime_maps(self.maps, (), only=keys[:1])
+            (self.maps / keys[1] / "app.js.map").unlink()
+            return subprocess.CompletedProcess(args, 1, "", "private diagnostic")
+
+        block = self.map_pass(run=interrupted)
+        self.assertEqual((block["reason"], block["maps_removed"]), ("removal_failed", None))
+        self.assertNotIn("private diagnostic", str(block))
+        self.assertEqual(list((self.maps / keys[1]).iterdir()), [])
+        self.assertEqual(self.map_pass()["maps_removed"], 2)
+
+    def test_maps_timeouts_and_invalid_helper_counts_are_unknown(self):
+        self.tree(20)
+        self.copied(version(1))
+        for code, count, reason in ((release.MAP_PRUNE_TIMEOUT, "", "budget_expired"), (0, "2\n", "removal_failed"),
+                                    (0, "garbage\n", "removal_failed"), (0, "0\n", None)):
+            with self.subTest(code=code, count=count):
+                block = self.map_pass(run=lambda args, **kwargs: subprocess.CompletedProcess(args, code, count, ""))
+                self.assertEqual((block.get("reason"), block["maps_removed"]), (reason, None if reason else 0))
+        with patch.object(self.host, "run", side_effect=CommandTimeout("command_unavailable", "timeout")):
+            block = self.collect(include_maps=True)["release_retention"]
+        self.assertEqual((block["reason"], block["maps_removed"]), ("budget_expired", None))
+
+    def test_maps_failure_preserves_first_release_reason_and_warning(self):
+        self.tree(1, declaration=False)
+        self.tree(2)
+        self.tree(3)
+        self.copied(version(0))
+        with patch.object(self.host, "run", side_effect=CommandTimeout("command_unavailable", "timeout")):
+            response = self.collect(include_maps=True)
+        self.assertEqual(response, {"ok": True, "warnings": ["retention_incomplete"],
+                                    "release_retention": dict(removed=0, remaining_removable=0, detached=0,
+                                                               inventory_incomplete=True, reason="declaration_unproved",
+                                                               maps_removed=None)})
 
     def test_acceptance_release_window_uses_actual_canonical_directories(self):
         from acceptance_feature import seed_release_removal_window
@@ -481,10 +751,11 @@ class ReaderTests(FeatureWiringFixture):
         self.saved = c.read_json(self.trail / "request.json")
         self.owner = c.read_json(self.trail / "owner.json")
         self.receipt = c.read_json(self.trail / "result.json")
-        self.assertEqual(response["release_retention"], dict(removed=0, remaining_removable=0, detached=0, inventory_incomplete=False))
+        self.assertEqual(release_only(response)["release_retention"],
+                         dict(removed=0, remaining_removable=0, detached=0, inventory_incomplete=False))
 
     def collect(self):
-        return retention.collect(self.host, self.saved, self.owner, self.receipt)
+        return release_only(retention.collect(self.host, self.saved, self.owner, self.receipt))
 
     def archive_request(self, number):
         self.build_archive(version=version(number), independent=True)
@@ -510,6 +781,92 @@ class ReaderTests(FeatureWiringFixture):
     def test_replay_returns_durable_receipt_without_retention(self):
         with patch.object(retention, "collect", side_effect=AssertionError("replayed receipt started retention")):
             self.assertEqual(self.request("activate", **self.activation), self.receipt)
+
+    def test_feature_map_response_is_fresh_only_and_gate_skip_keeps_original_reason(self):
+        maps = self.host.paths.data(self.entry["name"]) / "private-source-maps"
+        orphan = maps / version(0)
+        orphan.mkdir(parents=True)
+        with self.host.lock("host"):
+            skipped = retention.collect(self.host, self.saved, self.owner, self.receipt)
+        self.assertEqual(skipped["release_retention"],
+                         dict(removed=0, remaining_removable=None, detached=0, inventory_incomplete=True, reason="lock_busy"))
+        self.assertTrue(orphan.is_dir())
+
+        run = self.host.run
+        requests = []
+
+        def map_command(args, **kwargs):
+            if args[6:7] != ["prune-runtime-maps"]:
+                return run(args, **kwargs)
+            requests.append(args[9:])
+            self.assertEqual(kwargs["pass_fds"], (self.host.host_lock_fd,))
+            observer = ProcessHost(self.host.paths.root)
+            for lock in ("host", self.store.instance_id):
+                with self.assertRaisesRegex(c.DeployError, "Another operation holds"), observer.lock(lock, timeout=0):
+                    self.fail("map helper started without both locks")
+            count = release.prune_runtime_maps(maps, (), only=args[9:])
+            return subprocess.CompletedProcess(args, 0, f"{count}\n", "")
+
+        activation = self.archive_request(1)
+        with patch.object(self.host, "run", side_effect=map_command):
+            fresh = self.request("activate", **activation)
+            root = operations.directory(self.host, activation["operation_id"])
+            saved = (root / "result.json").read_bytes()
+            receipt = json.loads(saved)
+            self.assertEqual(fresh, {**receipt, "release_retention": dict(removed=0, remaining_removable=0, detached=0,
+                                                                        inventory_incomplete=False, maps_removed=1)})
+            self.assertEqual(self.request("activate", **activation), receipt)
+            self.assertEqual((root / "result.json").read_bytes(), saved)
+        self.assertEqual(requests, [[orphan.name]])
+        self.assertFalse(orphan.exists())
+
+    def test_feature_maps_refuse_canonical_enoent_and_omitted_existing_previous(self):
+        previous = self.inventory.deployment.release
+        activation = self.archive_request(1)
+        current = self.request("activate", **activation)["version"]
+        root = operations.directory(self.host, activation["operation_id"])
+        saved, owner, receipt = (c.read_json(root / name) for name in ("request.json", "owner.json", "result.json"))
+        releases = self.host.paths.opt(self.entry["name"]) / "releases"
+        self.assertTrue(all((releases / key / "manifest.json").is_file() for key in (current, previous)))
+        maps = self.host.paths.data(self.entry["name"]) / "private-source-maps"
+        orphan = version(0)
+        keys = {current, previous, orphan}
+        for key in keys:
+            (maps / key).mkdir(parents=True)
+        run, scandir, entries = self.host.run, os.scandir, payload.version_entries
+        commands = []
+
+        def map_command(args, **kwargs):
+            if args[6:7] != ["prune-runtime-maps"]:
+                return run(args, **kwargs)
+            commands.append(args[9:])
+            removed = release.prune_runtime_maps(maps, (), only=args[9:])
+            return subprocess.CompletedProcess(args, 0, f"{removed}\n", "")
+
+        def missing_listing(directory):
+            if directory == releases:
+                raise FileNotFoundError(errno.ENOENT, "injected canonical listing failure")
+            return scandir(directory)
+
+        def omitted_previous(scan, directory):
+            return ((path, info) for path, info in entries(scan, directory) if path != releases / previous)
+
+        with patch.object(self.host, "run", side_effect=map_command):
+            for fault in (patch.object(os, "scandir", missing_listing), patch.object(payload, "version_entries", omitted_previous)):
+                with fault:
+                    response = retention.collect(self.host, saved, owner, receipt)
+                self.assertEqual({path.name for path in maps.iterdir()}, keys)
+                self.assertEqual(response["release_retention"],
+                                 dict(removed=0, remaining_removable=0, detached=0, inventory_incomplete=True,
+                                      reason="release_inventory", maps_removed=0))
+                self.assertEqual(response["warnings"].count("retention_incomplete"), 1)
+                self.assertEqual(commands, [])
+
+            response = retention.collect(self.host, saved, owner, receipt)
+        self.assertEqual(response["release_retention"],
+                         dict(removed=0, remaining_removable=0, detached=0, inventory_incomplete=False, maps_removed=1))
+        self.assertEqual(commands, [[orphan]])
+        self.assertEqual({path.name for path in maps.iterdir()}, {current, previous})
 
     def test_collector_initialization_error_preserves_committed_response(self):
         for number, error in enumerate((OSError("initialization failed"), OperationTimeout("retention timed out")), 1):

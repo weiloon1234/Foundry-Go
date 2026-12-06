@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## v0.65.1 — 2026-12-06
 
+- A fresh successful feature deploy can remove up to eight copied private source-map keys. It keeps keys named by a canonical release or any remaining release manifest and keeps the batch when the inventory is incomplete. The response reports `release_retention.maps_removed`. An interruption can leave partial maps, and pruned lookups can return not-found. On feature hosts, run `ACTION=tools-plan` and then `ACTION=tools-apply` to let the next eligible deploy start draining the backlog. See [feature release retention](docs/guides/deployment-releases.md#feature-release-retention).
 - Update the AWS SDK for Go v2 `config`, `credentials`, and `service/s3` modules to patch releases. No Foundry-Go API changes.
 
 ## v0.65.0 — 2026-12-04

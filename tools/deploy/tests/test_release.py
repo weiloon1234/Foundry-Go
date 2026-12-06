@@ -2184,8 +2184,9 @@ class ReleaseTests(unittest.TestCase):
         self.deploy(three)
         self.assertEqual({second["version"], third["version"]}, {p.name for p in (self.opt / "releases").iterdir()})
         command = next(args for args, _ in reversed(self.host.commands) if "prune-runtime-maps" in args)
-        self.assertEqual(["runuser", "-u", self.entry["name"], "--", "python3", release.service_script(self.host)], command[:6])
-        self.assertEqual({second["version"], third["version"]}, set(command[8:]))
+        self.assertEqual(command, ["runuser", "-u", self.entry["name"], "--", "python3", release.service_script(self.host),
+                                   "prune-runtime-maps", str(self.host.paths.data(self.entry["name"]) / "private-source-maps"),
+                                   *sorted((second["version"], third["version"]))])
         self.host.commands.clear()
         release.rollback(self.host, self.project, self.profile,
                          second["version"], third["version"], str(uuid.uuid4()))
@@ -2233,6 +2234,88 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual("unrelated", (outside / "keep").read_text())
         with self.assertRaises(DeployError):
             release.prune_runtime_maps(linked, protected)
+
+    def map_prune_command(self, maps, keys, *, before_cli=""):
+        # Run the actual entry point with the isolated test host's lock path.
+        script = """
+import runpy, sys
+from pathlib import Path
+lock, release = sys.argv[1:3]
+sys.path.insert(0, str(Path(release).parent))
+import contracts
+contracts.HOST_PATHS['locks'] = lock
+sys.argv = sys.argv[2:]
+""" + before_cli + "\nrunpy.run_path(release, run_name='__main__')\n"
+        lock = self.host.paths.p(release.HOST_PATHS["locks"])
+        return [sys.executable, "-B", "-c", script, str(lock), release.__file__, "prune-runtime-maps", str(maps), *keys]
+
+    def test_runtime_map_exact_command_requires_lock_validates_first_and_counts_removals(self):
+        maps = self.root / "maps"
+        keys = [f"20261013T0000{i:02}Z-01234567" for i in range(9)]
+        for index in (0, 1, 2):
+            (maps / keys[index]).mkdir(parents=True)
+        (maps / keys[3]).symlink_to(maps / keys[2])
+        (maps / keys[4]).touch()
+        expiry = str(time.monotonic() + 12)
+
+        def run(selected, fd=None, *, deadline=expiry, inherit=True):
+            env = {"FOUNDRY_MAP_PRUNE_DEADLINE": deadline}
+            if fd is not None:
+                env["FOUNDRY_MAP_PRUNE_LOCK_FD"] = str(fd)
+            return subprocess.run(self.map_prune_command(maps, selected), env=env, capture_output=True, text=True,
+                                  pass_fds=(fd,) if fd is not None and inherit else (), timeout=5)
+
+        self.assertNotEqual(run(["--only", keys[0]]).returncode, 0)
+        with self.host.lock("host"):
+            fd = self.host.host_lock_fd
+            self.assertNotEqual(run(["--only", keys[0]], fd, inherit=False).returncode, 0)
+            with (maps / keys[4]).open() as unrelated:
+                self.assertNotEqual(run(["--only", keys[0]], unrelated.fileno()).returncode, 0)
+            for invalid in ([], [keys[0], keys[0]], [keys[0], "../other"], keys):
+                with self.subTest(invalid=invalid):
+                    self.assertNotEqual(run(["--only", *invalid], fd).returncode, 0)
+                    self.assertTrue((maps / keys[0]).is_dir())
+            self.assertEqual(run(["--only", keys[0]], fd, deadline="0").returncode, release.MAP_PRUNE_TIMEOUT)
+            self.assertTrue((maps / keys[0]).is_dir())
+            result = run(["--only", keys[0], keys[3], keys[4], keys[5]], fd)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "1\n", ""))
+        self.assertEqual({path.name for path in maps.iterdir()}, set(keys[1:5]))
+        legacy = run(keys[2:3])
+        self.assertEqual((legacy.returncode, legacy.stdout), (0, ""))
+        self.assertEqual({path.name for path in maps.iterdir()}, set(keys[2:5]))
+
+    def test_runtime_map_helper_keeps_host_lock_after_parent_closes_it_until_timeout(self):
+        maps = self.root / "maps"
+        keys = ["20261013T000000Z-01234567", "20261013T000001Z-01234567"]
+        for key in keys:
+            (maps / key).mkdir(parents=True)
+        ready = self.root / "helper-ready"
+        stalled = f"""
+import shutil, time
+def slow_delete(path):
+    Path({str(ready)!r}).touch()
+    time.sleep(30)
+shutil.rmtree = slow_delete
+"""
+        with self.host.lock("host"):
+            fd = self.host.host_lock_fd
+            deadline = time.monotonic() + 2
+            helper = subprocess.Popen(self.map_prune_command(maps, ["--only", *keys], before_cli=stalled),
+                                      pass_fds=(fd,), env={"FOUNDRY_MAP_PRUNE_LOCK_FD": str(fd),
+                                                            "FOUNDRY_MAP_PRUNE_DEADLINE": str(deadline)})
+        try:
+            while not ready.exists() and helper.poll() is None and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertTrue(ready.exists())
+            with self.assertRaisesRegex(DeployError, "Another operation holds"), self.host.lock("host", timeout=0):
+                self.fail("inherited host lock was released while the helper was deleting")
+            self.assertEqual(helper.wait(timeout=5), release.MAP_PRUNE_TIMEOUT)
+            with self.host.lock("host", timeout=0):
+                self.assertEqual({path.name for path in maps.iterdir()}, set(keys))
+        finally:
+            if helper.poll() is None:
+                helper.kill()
+                helper.wait(timeout=5)
 
     def test_tampered_previous_binary_refused_before_execution(self):
         first, original = self.bundle(1)

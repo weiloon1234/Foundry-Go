@@ -1415,7 +1415,7 @@ elif mode == 'measure':
     sys.argv[:] = ['manage.py', 'activate']
     import manage
 
-    collect, delete = retention.collect, retention.delete_detached
+    collect, delete, maps = retention.collect, retention.delete_detached, retention.collect_maps
     def measured(host, *args):
         locked = []
         original = host.lock
@@ -1439,7 +1439,13 @@ elif mode == 'measure':
         delete(path, identity, result)
         print('RETENTION_DELETE ' + json.dumps({'version': path.name.rsplit('.', 1)[0],
               'seconds': time.monotonic() - before}), file=sys.stderr)
-    retention.collect, retention.delete_detached = measured, timed
+    def timed_maps(*args):
+        before = time.monotonic()
+        try:
+            return maps(*args)
+        finally:
+            print('RETENTION_MAPS ' + json.dumps(time.monotonic() - before), file=sys.stderr)
+    retention.collect, retention.delete_detached, retention.collect_maps = measured, timed, timed_maps
     raise SystemExit(manage.main())
 else:
     raise AssertionError('unknown retention fixture mode')
@@ -1720,6 +1726,19 @@ def assert_feature_release_removal(host, project, profile, inventory, entry, sou
     for index in (5, 6):
         seed(old(index))
 
+    map_root = host.paths.data(entry["name"]) / "private-source-maps"
+    retained_map = map_root / current
+    assert retained_map.is_dir()
+    pruned_maps = [map_root / old(index) for index in (0, 3, 4, 5, 6)]
+    run(["runuser", "-u", entry["name"], "--", "python3", "-c", """
+from pathlib import Path
+import sys
+for name in sys.argv[1:]:
+    path = Path(name)
+    path.mkdir(mode=0o700)
+    (path / 'fixture.js.map').write_text('{}')
+""", *(str(path) for path in pruned_maps)])
+
     start = max(int(time.time()) + 60, release_version_time(window[0]))
     active = host.paths.p(host.read_registry()["tools"]["active_path"])
     manager = [sys.executable, "-B", "-c", RETENTION_MANAGER, str(active)]
@@ -1738,11 +1757,16 @@ def assert_feature_release_removal(host, project, profile, inventory, entry, sou
             timings["host_lock_seconds"].extend(json.loads(value_json))
         elif label == "RETENTION_DELETE":
             timings["deletions"].append(json.loads(value_json))
+        elif label == "RETENTION_MAPS":
+            timings["map_seconds"] = json.loads(value_json)
         else:
             continue
         print(line, flush=True)
     assert len(timings["host_lock_seconds"]) == 1 and len(timings["deletions"]) == 4, timings
     assert {job["version"] for job in timings["deletions"]} == {old(i) for i in range(3, 7)}, timings
+    assert timings["map_seconds"] >= 0
+    assert measured["release_retention"]["maps_removed"] >= len(pruned_maps), measured["release_retention"]
+    assert all(not path.exists() for path in pruned_maps) and retained_map.is_dir()
     passed("measured four removals", **timings)
 
     # Isolate each process cut using the same fully committed activation receipt.
@@ -1795,6 +1819,9 @@ def assert_feature_release_removal(host, project, profile, inventory, entry, sou
     assert assert_declaration(host, current_entry, old(3))["version"] == old(3)
     restored = action("activate", {**uploaded, "plan_token": plan["plan_token"]})
     assert restored["ok"] and restored["version"] == old(3)
+    original_maps = releases / old(3) / "private-source-maps" / old(3)
+    members = [path for path in original_maps.rglob("*") if path.is_file()]
+    assert members and all(digest(map_root / old(3) / path.relative_to(original_maps)) == digest(path) for path in members)
     passed("same-version upload refused changed bytes and activated the original archive")
 
     # A measured deployment may still pin the first release through its previous

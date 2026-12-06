@@ -1,6 +1,6 @@
 """Feature release retention after a fresh, durably completed activation."""
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 import os
 from pathlib import Path
@@ -19,7 +19,7 @@ from contracts import (ClosureEvidence, DeployError, Deployment, HelperInvocatio
                        SERVICE_ROLES,
                        UnitIdentity, ValidationPermit, canonical_digest, contract_uuid, identity, is_feature,
                        open_directory, record_document, require, unit_name, valid_uuid)
-from host import ObservationBudget, OperationTimeout, wall_clock_budget
+from host import CommandTimeout, ObservationBudget, OperationTimeout, wall_clock_budget
 from topology import parse_profile, parse_topology
 
 PASS_SECONDS = 15
@@ -58,6 +58,7 @@ class Reason(str, Enum):
     PERMIT_UNPROVED = "permit_unproved"
     MOUNT_TABLE = "mount_table"
     MANIFEST_UNPROVED = "manifest_unproved"
+    MAPS_INVENTORY = "maps_inventory"
     DECLARATION_UNPROVED = "declaration_unproved"
     DETACH_PARENT = "detach_parent"
     DETACHED_INVENTORY = "detached_inventory"
@@ -74,6 +75,8 @@ class Result:
     remaining_removable: int | None = None
     detached: int = 0
     reason: Reason | None = None
+    maps_reached: bool = False
+    maps_removed: int | None = 0
 
     def incomplete(self, reason):
         if self.reason is None:
@@ -84,6 +87,8 @@ class Result:
                      inventory_incomplete=self.reason is not None)
         if self.reason is not None:
             block["reason"] = self.reason.value
+        if self.maps_reached:
+            block["maps_removed"] = self.maps_removed
         return block
 
 
@@ -272,7 +277,8 @@ class ReaderRoots:
                 self.versions.add(previous["version"])
             # The state and resolution can retain different previous releases.
             prior = self.launch(selection.previous_resolution_id) if selection.previous_resolution_id else None
-        return inventory, prior
+        # The verified last-attempt release is the current release too.
+        return inventory, prior, current, previous["version"] if previous is not None else None
 
     def retained(self, inventory):
         records = self.store._retained_records(inventory.resolution)
@@ -499,24 +505,46 @@ def file_identity(info):
     return (info.st_dev, info.st_ino)
 
 
-def canonical_releases(scan, entry):
+@dataclass
+class MapEvidence:
+    entry: dict
+    current: str | None = None
+    previous: str | None = None
+    canonical: dict[Path, bool] = field(default_factory=dict)
+    mounts: set[Path] = field(default_factory=set)
+    manifests: dict[Path, dict | None] = field(default_factory=dict)
+
+    def manifest(self, scan, path):
+        with evidence(Reason.MANIFEST_UNPROVED):
+            if path not in self.manifests:
+                self.manifests[path] = None
+                self.manifests[path] = payload.release_manifest(scan, self.entry, path)
+            manifest = self.manifests[path]
+            proved(manifest is not None)
+            return manifest
+
+
+def canonical_releases(scan, entry, maps):
     parent = admission.protected_path(scan.host, scan.host.paths.opt(entry["name"]) / "releases", "directory")
-    return sorted(((path, file_identity(info)) for path, info in payload.version_entries(scan, parent)
-                   if stat.S_ISDIR(info.st_mode)), reverse=True)
+    canonical = []
+    for path, info in payload.version_entries(scan, parent):
+        maps.canonical[path] = stat.S_ISDIR(info.st_mode)
+        if maps.canonical[path]:
+            canonical.append((path, file_identity(info)))
+    return sorted(canonical, reverse=True)
 
 
-def eligible(scan, entry, canonical, versions, result):
+def eligible(scan, entry, canonical, versions, result, maps):
     with evidence(Reason.MOUNT_TABLE):
-        mounted = mounted_paths(scan)
+        maps.mounts = mounted_paths(scan)
     window = entry["profile"]["retention"]["server_releases"]
     jobs = []
     for path, observed in reversed(canonical[window:]):
         scan.checkpoint()
-        if path.name in versions or any(mount.is_relative_to(path) for mount in mounted):
+        if path.name in versions or any(mount.is_relative_to(path) for mount in maps.mounts):
             continue
         try:
-            with evidence(Reason.MANIFEST_UNPROVED):
-                manifest = payload.release_manifest(scan, entry, path)
+            manifest = maps.manifest(scan, path)
             with evidence(Reason.DECLARATION_UNPROVED):
                 payload.attest_declaration(scan, entry, manifest)
         except Refusal as refusal:
@@ -545,9 +573,10 @@ def scan_pass(host, request, owner, receipt, scan, result, deadline):
                or isinstance(replacement, dict) and replacement["phase"] == "complete")
         recovered_operation = contract_uuid(replacement["intent"]["operation_id"]) if replacement else None
     with evidence(Reason.RELEASE_INVENTORY):
-        canonical = canonical_releases(scan, entry)
+        maps = MapEvidence(entry)
+        canonical = canonical_releases(scan, entry, maps)
     roots = ReaderRoots(scan, entry, store, result, {path.name for path, _ in canonical})
-    inventory, prior = roots.selection(request, owner, receipt, journal, cleanup)
+    inventory, prior, maps.current, maps.previous = roots.selection(request, owner, receipt, journal, cleanup)
     names = services.admission_units(store.instance_id)
     with evidence(Reason.COORDINATOR_UNSETTLED):
         for name, row in sorted(unit_observations(host, names, SETTLED_FIELDS, deadline).items()):
@@ -573,7 +602,7 @@ def scan_pass(host, request, owner, receipt, scan, result, deadline):
         roots.invocations(units, boot)
     with evidence(Reason.PERMIT_UNPROVED):
         roots.permits(journal, boot)
-    return parent, eligible(scan, entry, canonical, roots.versions, result)
+    return parent, eligible(scan, entry, canonical, roots.versions, result, maps), maps
 
 
 def _detach(host, source, parent, observed, result, jobs, deadline):
@@ -639,9 +668,96 @@ def delete_detached(path, observed, result):
         result.removed += 1
 
 
+def copied_map_keys(scan, destination):
+    """Stream the service-owned directory without following links in the listing."""
+    keys = set()
+    with ExitStack() as stack:
+        scan.checkpoint()
+        try:
+            root = stack.enter_context(open_directory(destination))
+        except FileNotFoundError:
+            return keys
+        with os.scandir(root) as entries:
+            for index, entry in enumerate(entries):
+                scan.checkpoint()
+                proved(index < admission.MAX_ENTRIES)
+                if release.valid_version(entry.name) and stat.S_ISDIR(entry.stat(follow_symlinks=False).st_mode):
+                    keys.add(entry.name)
+    return keys
+
+
+def collect_maps(scan, maps, jobs, result):
+    host = scan.host
+    name = maps.entry["name"]
+    destination = host.paths.data(name) / "private-source-maps"
+    releases = host.paths.opt(name) / "releases"
+    with evidence(Reason.RELEASE_INVENTORY):
+        proved(maps.current is not None and maps.canonical.get(releases / maps.current)
+               and all(maps.canonical.values()) and stat.S_ISDIR(admission._mode(releases) or 0))
+        if maps.previous is not None:
+            previous = releases / maps.previous
+            proved(previous in maps.canonical or admission._mode(previous) is None)
+    with evidence(Reason.MAPS_INVENTORY):
+        proved(destination not in maps.mounts)
+        keys = copied_map_keys(scan, destination)
+    detached = {path.name.rsplit(".", 1)[0] for path, _ in jobs}
+    remaining = sorted(path for path in maps.canonical if path.name not in detached)
+    keys.difference_update(path.name for path in remaining)
+    scan.checkpoint()
+    if not keys:
+        return
+    depth = len(destination.parts)
+    for mount in maps.mounts:
+        scan.checkpoint()
+        if mount.is_relative_to(destination):
+            keys.discard(mount.parts[depth])
+    if not keys:
+        return
+    for path in remaining:
+        scan.checkpoint()
+        for member in maps.manifest(scan, path)["files"]:
+            scan.checkpoint()
+            namespace, separator, rest = member.partition("/")
+            if separator and namespace == "private-source-maps":
+                key, separator, filename = rest.partition("/")
+                if separator and filename:
+                    keys.discard(key)
+    if not keys:
+        return
+    selected = sorted(keys)[:release.MAP_PRUNE_LIMIT]
+    with evidence(Reason.RELEASE_INVENTORY):
+        confirmation = payload.Observation(host, scan.deadline)
+        try:
+            confirmed = {path for path, _ in payload.version_entries(confirmation, releases)}
+            confirmation.checkpoint()
+        except (payload.InventoryLimit, OperationTimeout) as error:
+            raise Refusal(Reason.RELEASE_INVENTORY) from error
+        proved(confirmed == set(remaining))
+    with evidence(Reason.REMOVAL_FAILED):
+        descriptor = host.host_lock_fd
+        proved(descriptor is not None)
+        command = ["runuser", "-u", name, "--", "python3", release.service_script(host),
+                   "prune-runtime-maps", str(destination), "--only", *selected]
+        env = {release.MAP_PRUNE_LOCK_ENV: str(descriptor), release.MAP_PRUNE_DEADLINE_ENV: str(scan.deadline)}
+        timeout = scan.deadline - time.monotonic()
+        if timeout <= 0:
+            raise OperationTimeout("Source-map pruning deadline expired.")
+        result.maps_removed = None
+        try:
+            child = host.run(command, env=env, timeout=timeout, pass_fds=(descriptor,), check=False)
+        except CommandTimeout as error:
+            raise OperationTimeout("Source-map pruning deadline expired.") from error
+        if child.returncode == release.MAP_PRUNE_TIMEOUT:
+            raise OperationTimeout("Source-map pruning deadline expired.")
+        proved(child.returncode == 0 and re.fullmatch(r"[0-9]\n", child.stdout)
+               and int(child.stdout) <= len(selected))
+        result.maps_removed = int(child.stdout)
+
+
 def collect(host, request, owner, receipt):
     result = Result()
     jobs = []
+    maps_reason = None
     deadline = time.monotonic() + PASS_SECONDS
     try:
         with ExitStack() as locks:
@@ -658,7 +774,7 @@ def collect(host, request, owner, receipt):
             # clipped by this budget. Do not signal-interrupt child creation.
             with ObservationBudget(scan_end):
                 scan = payload.Observation(host, scan_end)
-                parent, candidates = scan_pass(host, request, owner, receipt, scan, result, scan_end)
+                parent, candidates, maps = scan_pass(host, request, owner, receipt, scan, result, scan_end)
                 scan.checkpoint()
             result.remaining_removable = len(candidates)
             # A full detach directory can make its count incomplete independently of
@@ -666,11 +782,28 @@ def collect(host, request, owner, receipt):
             with evidence(Reason.DETACHED_INVENTORY), wall_clock_budget(max(.000001, deadline - time.monotonic())):
                 if not payload.count_detached(payload.Observation(host, deadline), parent, result):
                     result.incomplete(Reason.DETACHED_INVENTORY)
+            attempts = 0
             for path, observed in candidates[:MAX_JOBS]:
                 if time.monotonic() >= deadline:
                     result.incomplete(Reason.BUDGET_EXPIRED)
                     break
                 _detach(host, path, parent, observed, result, jobs, deadline)
+                attempts += 1
+            result.maps_reached = True
+            if attempts == len(jobs):
+                # Reuse the byte budget and cached evidence with the pass's remaining time.
+                scan.deadline = deadline
+                try:
+                    with ObservationBudget(deadline):
+                        collect_maps(scan, maps, jobs, result)
+                except Refusal as refusal:
+                    maps_reason = refusal.reason
+                except OperationTimeout:
+                    maps_reason = Reason.BUDGET_EXPIRED
+                except payload.InventoryLimit:
+                    maps_reason = Reason.INVENTORY_LIMIT
+                except Exception:
+                    maps_reason = Reason.COLLECTOR_ERROR
     except Refusal as refusal:
         result.incomplete(refusal.reason)
     except OperationTimeout:
@@ -684,6 +817,8 @@ def collect(host, request, owner, receipt):
             delete_detached(path, observed, result)
         except Exception:
             result.incomplete(Reason.REMOVAL_FAILED)
+    if maps_reason is not None:
+        result.incomplete(maps_reason)
     response = {**receipt, "release_retention": result.block()}
     if result.reason is not None and "retention_incomplete" not in receipt.get("warnings", ()):
         response["warnings"] = [*receipt.get("warnings", ()), "retention_incomplete"]

@@ -177,19 +177,33 @@ requires an owned manifest and matching persisted declaration. The locked scan
 has up to 10 seconds within a 15-second budget for observations and renames.
 The collector checks the budget between evidence reads and before each rename.
 The host renames each candidate into `releases-removing/` and syncs both parents
-before releasing the host and instance locks. Once a rename begins, both syncs
-run to completion unless a filesystem call fails. It then deletes the detached trees
+before collecting eligible copied maps with the time left in the 15-second budget.
+Once a rename begins, both syncs run to completion unless a filesystem call fails.
+After releasing the host and instance locks, the host deletes the detached trees
 it renamed in that pass. Filesystem latency can extend the lock hold or response
 time. The response waits for the deletion attempts and includes a
 `release_retention` block. The deploy is already committed, and replay returns
 the durable receipt. See [retention counters and leftovers](host-capabilities-troubleshooting.md#release-retention).
 
-The host keeps declaration records, earlier publication records, copied source
-maps, artifacts, helper bundles, secret snapshots and selection history. The
+The host keeps declaration records, earlier publication records, artifacts,
+helper bundles, secret snapshots and selection history. The
 declaration records preserve same-version identity. An exact schema-2 archive can
 be reviewed and deployed again after its directory is removed. Changed manifest
 bytes for that version return `release_conflict`. Rebuild a retired schema-1
-archive as a current release. Declarations and copied source maps can keep growing.
+archive as a current release. Declaration records can keep growing.
+
+A fresh successful feature deploy can also remove up to eight copied source-map
+keys. The host keeps keys with a canonical release or a reference from any
+remaining release manifest. An incomplete inventory keeps the maps. Backlogs
+drain over eligible deploys. Pruned maps can return not-found. An interrupted
+removal can leave a partial key, and redeploying the same version while that key
+exists can leave some maps missing.
+
+The map helper acts with the application account's authority inside that account's
+own data directory. It retains the host lock through exit, including if the
+manager dies, and uses the same deadline. Upgrade from v0.65.0 with
+`ACTION=tools-plan` and then `ACTION=tools-apply`. The next eligible deploy
+can start draining the copied-map backlog.
 
 Keep direct deploy and recovery archives outside release storage. Release lifetime
 protection covers same-instance paths in managed launches. Concurrent planning and

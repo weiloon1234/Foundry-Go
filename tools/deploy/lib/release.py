@@ -41,6 +41,10 @@ import maintenance
 MAX_ARCHIVE_BYTES = 2 * 1024**3
 MAX_EXPANDED_BYTES = 8 * 1024**3
 MAX_FILES = 100000
+MAP_PRUNE_LIMIT = 8
+MAP_PRUNE_TIMEOUT = 75
+MAP_PRUNE_LOCK_ENV = "FOUNDRY_MAP_PRUNE_LOCK_FD"
+MAP_PRUNE_DEADLINE_ENV = "FOUNDRY_MAP_PRUNE_DEADLINE"
 
 
 def valid_version(value):
@@ -1320,15 +1324,45 @@ def copy_runtime_maps(source, destination):
                 path.chmod(0o700 if path.is_dir() else 0o600)
 
 
-def prune_runtime_maps(destination, protected):
+def prune_runtime_maps(destination, protected, *, only=None):
     """Bound copied maps using release retention, always as the service account."""
     require(all(valid_version(version) for version in protected), "invalid_release", "Invalid retained source-map version.")
+    if only is not None:
+        require(1 <= len(only) <= MAP_PRUNE_LIMIT and all(valid_version(version) for version in only)
+                and len(set(only)) == len(only), "invalid_release", "Invalid selected source-map versions.")
     destination = check_path(destination, "directory")
     if not destination.exists():
-        return
-    for path in destination.iterdir():
+        return 0 if only is not None else None
+    paths = destination.iterdir() if only is None else (destination / version for version in only)
+    removed = 0
+    for path in paths:
         if valid_version(path.name) and path.name not in protected and path.is_dir() and not path.is_symlink():
             shutil.rmtree(check_path(path, "directory"))
+            removed += 1
+    if only is not None:
+        return removed
+
+
+def _prune_selected_runtime_maps(destination, versions):
+    import fcntl
+    import math
+
+    deadline = float(os.environ[MAP_PRUNE_DEADLINE_ENV])
+    require(math.isfinite(deadline), "invalid_release", "Invalid source-map pruning deadline.")
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise OperationTimeout("Source-map pruning deadline expired.")
+    with wall_clock_budget(remaining):
+        descriptor = int(os.environ[MAP_PRUNE_LOCK_ENV])
+        lock = check_path(Path(HOST_PATHS["locks"]) / "host.lock", "file").stat()
+        inherited = os.fstat(descriptor)
+        require(stat.S_ISREG(inherited.st_mode) and (lock.st_dev, lock.st_ino) == (inherited.st_dev, inherited.st_ino),
+                "invalid_release", "Source-map pruning requires the inherited host lock.")
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        removed = prune_runtime_maps(destination, (), only=versions)
+        if time.monotonic() >= deadline:
+            raise OperationTimeout("Source-map pruning deadline expired.")
+        return removed
 
 
 def prune(host, entry, state, *, request=None, owner=None, receipt=None):
@@ -1998,6 +2032,14 @@ if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "copy-runtime-maps":
         copy_runtime_maps(Path(sys.argv[2]), Path(sys.argv[3]))
     elif len(sys.argv) >= 3 and sys.argv[1] == "prune-runtime-maps":
-        prune_runtime_maps(Path(sys.argv[2]), set(sys.argv[3:]))
+        if sys.argv[3:4] == ["--only"]:
+            try:
+                print(_prune_selected_runtime_maps(Path(sys.argv[2]), sys.argv[4:]))
+            except OperationTimeout:
+                sys.exit(MAP_PRUNE_TIMEOUT)
+            except (DeployError, OSError, ValueError, KeyError):
+                sys.exit(1)
+        else:
+            prune_runtime_maps(Path(sys.argv[2]), set(sys.argv[3:]))
     else:
         raise DeployError("invalid_operation", "Unknown release helper operation.")
