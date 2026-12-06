@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Update the AWS SDK for Go v2 `config`, `credentials`, and `service/s3` modules to patch releases. No Foundry-Go API changes.
+
 ## v0.65.0 — 2026-12-04
 
 - After a fresh successful feature deploy, the host can remove up to four of its oldest eligible release directories. It keeps the configured newest releases, payloads needed by managed readers, and releases whose eligibility it cannot prove. Declaration records, old publication records, copied source maps, artifacts and helper bundles stay on disk. On hosts with feature instances, run `ACTION=tools-plan` and then `ACTION=tools-apply`. The first successful deploy after the upgrade can start removing the backlog. Retention can hold the locks for up to its 15-second observation and rename budget, with filesystem latency still possible. Deletion runs after unlocking and an interruption can leave detached trees for an administrator. See [feature release retention](docs/guides/deployment-releases.md#feature-release-retention).
