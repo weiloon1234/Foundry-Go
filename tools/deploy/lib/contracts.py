@@ -723,6 +723,33 @@ def canonical_digest(value):
                                      allow_nan=False).encode()).hexdigest()
 
 
+RELEASE_REGISTRY_OBSERVATION = "host_configuration_sha256"
+RELEASE_REGISTRY_IGNORED_FIELDS = (
+    ("revision", "updated_at"),
+    ("updated_at",),
+    ("attempt", "last_attempt_outcome", "keys", "database",
+     "last_complete_id", "last_complete_at", "initial_operation_id"),
+)
+
+
+def release_registry_digest(registry: dict) -> str:
+    """Bind the registry snapshot except for journal clocks and backup receipts."""
+    host_fields, instance_fields, backup_fields = RELEASE_REGISTRY_IGNORED_FIELDS
+    snapshot = {key: value for key, value in registry.items() if key not in host_fields}
+    instances = snapshot.get("instances")
+    if isinstance(instances, dict):
+        entries = instances.copy()
+        snapshot["instances"] = entries
+        for identity, entry in instances.items():
+            if isinstance(entry, dict):
+                entry_snapshot = {key: value for key, value in entry.items() if key not in instance_fields}
+                entries[identity] = entry_snapshot
+                backup = entry_snapshot.get("backup")
+                if isinstance(backup, dict):
+                    entry_snapshot["backup"] = {key: value for key, value in backup.items() if key not in backup_fields}
+    return canonical_digest(snapshot)
+
+
 def _record(value, names, optional=()):
     value = contract_document(value)
     contract_object(value, ("schema", *names), optional)

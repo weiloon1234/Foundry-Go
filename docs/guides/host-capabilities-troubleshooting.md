@@ -105,6 +105,24 @@ A tool upgrade installs the library without changing `runtime_v1.py` or
 requiring an exact-bytes bridge. Existing invocations keep their pinned
 bundle. The next reviewed deployment installs units pinned to the installed library.
 
+## Diagnose a stale release review
+
+`host_configuration_sha256` binds a host registry snapshot, including shared
+services, instance selections, and backup policy, destination, and restore drill
+evidence. It ignores the journal revision, host and instance update timestamps,
+and the per-instance backup receipts for attempts, key archives, completed
+database backups, and initial backup tracking, including every field inside
+those receipts. Keep any future release input outside those receipt fields.
+
+Each owner rechecks its own live inputs at confirm. A change that touches only
+private files, or one that is reverted before confirm, leaves this digest
+unchanged. Reports and the bootstrap unused-repository check still read the
+backup receipts.
+
+Two ordinary events still change the digest: another instance's deploy on the
+same host, and the first scheduled backup after a restore drill, which writes
+the drill's evidence into the registry. Review again and confirm.
+
 ## Diagnose a runtime helper refusal
 
 Typed helper refusals include the action and a fixed error identifier:

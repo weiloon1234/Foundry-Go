@@ -311,6 +311,24 @@ def manager_fields(unit, *names):
     return fields
 
 
+def run_scheduled_diff_backup(host, project, profile):
+    registry, entry = host.require_identity(project, profile)
+    revision_before = registry["revision"]
+    backup_before = entry.get("backup", {}).get("last_complete_id")
+    unit = "foundry-backup-diff-cluster.service"
+    started = time.monotonic()
+    run(["systemctl", "start", unit], timeout=600)
+    elapsed_seconds = time.monotonic() - started
+    status = manager_fields(unit, "Result", "ActiveState")
+    assert status["Result"] == "success" and status["ActiveState"] != "failed", status
+    registry, entry = host.require_identity(project, profile)
+    revision_after = registry["revision"]
+    backup_after = entry.get("backup", {}).get("last_complete_id")
+    assert revision_after > revision_before
+    assert backup_after and backup_after != backup_before
+    return elapsed_seconds, revision_before, revision_after
+
+
 def assert_serving(host, entry, inventory):
     domain = entry["profile"]["domain"]
     import http.client
@@ -1278,13 +1296,22 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
     acceptance_copies_ops.assert_copies_operations(host, project, profile, role=COPIES_ROLE, backup_id=receipt["backup_id"])
     rollback = request(project, profile, target=rollback_target, expected_current=inventory.deployment.release,
                        operation_id=str(uuid.uuid4()))
+    # The first run publishes drill evidence that the rollback review binds.
+    before_review_seconds, _, _ = run_scheduled_diff_backup(host, project, profile)
     reviewed = action("release-plan", rollback)
     assert reviewed["action"] == "rollback" and reviewed["release"] == rollback_target
     restored = reviewed["restored_copies"]
     assert {(item["role"], item["ordinal"], item["enabled"], item["evidence"]) for item in restored} == {
         (COPIES_ROLE, 3, True, "recorded"), (COPIES_ROLE, 4, True, "recorded")}
+    in_gap_seconds, revision_reviewed, revision_confirmed = run_scheduled_diff_backup(host, project, profile)
     result = action("rollback", {**rollback, "plan_token": reviewed["plan_token"]})
     assert result["ok"]
+    print("PASS stale-confirm scheduled-backup " + json.dumps({
+        "before_review_seconds": round(before_review_seconds, 3),
+        "in_gap_seconds": round(in_gap_seconds, 3),
+        "revision_reviewed": revision_reviewed,
+        "revision_confirmed": revision_confirmed,
+    }), flush=True)
     profile = result["profile_update"]
     _, entry = host.require_identity(project, profile)
     _, _, inventory, _ = load(host, entry)

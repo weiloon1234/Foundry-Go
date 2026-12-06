@@ -16,6 +16,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
+import contracts
 from contracts import (DeployError, HOST_ROOTS, MAX_JSON, atomic_json, atomic_write, check_path, normalize_storage_endpoint,
                        identity, parse_json, read_json, validate_profile, storage_bindings, bind_storage,
                        runtime_storage, reserve_runtime_storage, select_runtime_storage,
@@ -48,6 +49,89 @@ def registry(*entries):
                       "protocol_min": "2.0", "protocol_max": "2.0", "active_path": "/usr/local/lib/foundry/tools/" + checksum, "upgrade_operation": None},
             "shared": {}, "projects": {entry["project_id"]: {"slug": entry["allocations"]["namespace"]["application"], "created_at": entry["created_at"]} for entry in entries},
             "instances": {entry["profile"]["instance_id"]: entry for entry in entries}}
+
+
+class ReleaseRegistryDigestTests(unittest.TestCase):
+    def test_ignored_paths_are_pinned(self):
+        self.assertEqual(contracts.RELEASE_REGISTRY_IGNORED_FIELDS, (
+            ("revision", "updated_at"),
+            ("updated_at",),
+            ("attempt", "last_attempt_outcome", "keys", "database",
+             "last_complete_id", "last_complete_at", "initial_operation_id"),
+        ))
+
+    def test_release_registry_digest_ignores_only_named_bookkeeping(self):
+        digest = contracts.release_registry_digest
+        baseline = {"instances": {"own": {"backup": {}}, "peer": {"backup": {}}}}
+        recorded = {
+            "revision": 3, "updated_at": ["host-clock"], "instances": {
+                name: {"updated_at": None, "backup": {
+                    "attempt": {"outcome": "running"}, "last_attempt_outcome": "complete",
+                    "keys": {"coverage": {"findings": [{"new_receipt_field": True}]}},
+                    "database": {"kind": "recovery", "restore_point": "release"},
+                    "last_complete_id": name, "last_complete_at": "clock", "initial_operation_id": name,
+                }} for name in reversed(baseline["instances"])
+            },
+        }
+        saved = copy.deepcopy(recorded)
+        self.assertEqual(digest(recorded), contracts.canonical_digest(baseline))
+        self.assertEqual(recorded, saved)
+        recorded["revision"] += 1
+        recorded["instances"]["own"]["backup"]["database"] = {"kind": "scheduled"}
+        recorded["instances"]["peer"]["backup"]["keys"] = ["arbitrary", None]
+        self.assertEqual(digest(recorded), digest(baseline))
+
+    def test_release_registry_digest_binds_retained_and_unknown_fields(self):
+        baseline = {
+            "tools": {"generation": 20}, "shared": {"postgresql": {"capacity": 1}},
+            "instances": {
+                "own": {"certificate": {"last_renewal_check_at": "old", "renewal_deferred": {}},
+                        "backup": {"policy": {}, "destination_ref": "repo", "restore_drill": {}},
+                        "deployment_selection": "one", "storage_bindings": "selected"},
+                "peer": {"deployment_selection": "two", "allocations": {"http_port": 8101},
+                         "pending_storage_bindings": "pending"},
+            },
+        }
+        digest = contracts.release_registry_digest
+        original = digest(baseline)
+        for path, value in (
+            (("tools", "generation"), 21),
+            (("shared", "postgresql", "capacity"), 2),
+            (("shared", "updated_at"), "new"),
+            (("instances", "new-instance"), {"updated_at": "new"}),
+            (("instances", "own", "certificate", "last_renewal_check_at"), "new"),
+            (("instances", "own", "certificate", "renewal_deferred"), {"reason": "fixture"}),
+            (("instances", "own", "certificate", "updated_at"), "new"),
+            (("instances", "own", "database"), {"name": "new"}),
+            (("instances", "own", "backup", "policy"), {"days": 7}),
+            (("instances", "own", "backup", "destination_ref"), "other"),
+            (("instances", "own", "backup", "restore_drill"), {"status": "complete"}),
+            (("instances", "own", "deployment_selection"), "new"),
+            (("instances", "peer", "deployment_selection"), "new"),
+            (("instances", "peer", "allocations", "http_port"), 8102),
+            (("instances", "own", "storage_bindings"), "new"),
+            (("instances", "peer", "pending_storage_bindings"), "new"),
+            (("future",), None),
+            (("instances", "own", "future"), None),
+            (("instances", "peer", "future"), None),
+            (("instances", "own", "backup", "future"), None),
+        ):
+            with self.subTest(path=path):
+                changed = copy.deepcopy(baseline)
+                node = changed
+                for key in path[:-1]:
+                    node = node[key]
+                node[path[-1]] = value
+                self.assertNotEqual(digest(changed), original)
+
+    def test_release_registry_digest_preserves_empty_and_non_object_containers(self):
+        for instances in (None, [{"updated_at": 2}], {"own": None}, {"own": ["updated_at"]},
+                          {"own": {"backup": None}}, {"own": {"backup": ["attempt"]}},
+                          {}, {"own": {}}, {"own": {"backup": {}}}):
+            with self.subTest(instances=instances):
+                value = {"instances": instances}
+                self.assertEqual(contracts.release_registry_digest({"revision": 1, **value}),
+                                 contracts.canonical_digest(value))
 
 
 class DeploymentContractTests(unittest.TestCase):

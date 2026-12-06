@@ -33,6 +33,7 @@ from contracts import unit_selection_names
 import admission
 from listeners import observe_dns as actual_observe_dns
 import artifacts
+import capacity
 import certificates
 import contracts as c
 import edge
@@ -59,6 +60,7 @@ from test_contracts import fixture
 from test_manage import manager
 from test_packages import installed, simulation
 from test_redis_acl import RedisServiceHost
+from test_release import PRE_DIGEST_REGISTRY_OBSERVATION, configure_scheduled_backup, run_scheduled_backup
 import redis_acl
 
 TOOLS = Path(__file__).resolve().parents[1]
@@ -614,6 +616,122 @@ class FeatureWiringFixture(unittest.TestCase):
 
 
 class FeatureWiringTests(FeatureWiringFixture):
+    def review_candidate(self, version):
+        self.build_archive(version=version)
+        arguments = {"archive": str(self.archive), "archive_sha256": c.digest(self.archive),
+                     "operation_id": str(uuid.uuid4())}
+        review = self.request("release-plan", **arguments)
+        return {**arguments, "plan_token": review["plan_token"]}
+
+    def select_backup_enabled_release(self):
+        first = self.request("activate", **self.review_release())
+        self.profile = first["profile_update"]
+        registry, entry = self.host.require_identity(self.project, self.profile)
+        configure_scheduled_backup(self.host, registry, entry)
+
+    def assert_registry_review_stale(self, arguments):
+        _, entry = self.host.require_identity(self.project, self.profile)
+        selection = entry["deployment_selection"]
+        command_count = len(self.host.commands)
+        with patch.object(feature_network, "withdraw", wraps=feature_network.withdraw) as withdraw, \
+                self.assertRaises(c.DeployError) as error:
+            self.request("activate", **arguments)
+        withdraw.assert_not_called()
+        self.assertEqual(error.exception.code, "stale_plan")
+        self.assertTrue(error.exception.detail.endswith("Changed observation keys: host_configuration_sha256."))
+        path = operations.directory(self.host, arguments["operation_id"]) / "stale-plan.json"
+        self.assertEqual(c.read_json(path), {"observation_keys": ["host_configuration_sha256"]})
+        _, entry = self.host.require_identity(self.project, self.profile)
+        self.assertEqual(entry["deployment_selection"], selection)
+        self.assertFalse(any(args[:2] == ["systemctl", "stop"] for args in self.host.commands[command_count:]))
+
+    def test_reviewed_activation_accepts_scheduled_backup_and_rejects_shared_configuration_change(self):
+        import feature_plan
+        self.select_backup_enabled_release()
+        arguments = self.review_candidate("20261116T000000Z-abcdef12")
+        registry_before, entry_before = self.host.require_identity(self.project, self.profile)
+        run_scheduled_backup(self.host)
+        registry, entry = self.host.require_identity(self.project, self.profile)
+        self.assertGreater(registry["revision"], registry_before["revision"])
+        receipts = entry["backup"]
+        self.assertEqual(receipts["attempt"]["outcome"], "complete")
+        self.assertEqual(receipts["keys"]["status"], "complete")
+        self.assertEqual(receipts["database"]["kind"], "scheduled")
+        self.assertTrue(receipts["last_complete_id"])
+        self.assertNotEqual(receipts["last_complete_id"], entry_before["backup"]["last_complete_id"])
+        self.assertEqual(receipts["last_complete_id"], receipts["database"]["backup_id"])
+        self.assertEqual(receipts, self.host.load_state(entry)["backup"])
+        with patch.object(feature_plan, "reviewed", wraps=feature_plan.reviewed) as checks:
+            result = self.request("activate", **arguments)
+        self.assertTrue(result["ok"])
+        self.assertEqual(checks.call_count, 2)
+        self.assertIsNotNone(checks.call_args.kwargs["pin"])
+        self.profile = result["profile_update"]
+        _, entry = self.host.require_identity(self.project, self.profile)
+        _, selection, inventory, _ = lifecycle.load(self.host, entry)
+        self.assertEqual(selection.admission.disposition, c.AdmissionDisposition.COMMITTED)
+        self.assertEqual(inventory.deployment.release, "20261116T000000Z-abcdef12")
+
+        arguments = self.review_candidate("20261117T000000Z-abcdef12")
+        registry = self.host.read_registry()
+        registry["shared"]["postgresql"]["capacity"] = capacity.postgres(4096)
+        self.host.journal(registry)
+        self.assert_registry_review_stale(arguments)
+
+    def test_executor_rechecks_release_registry_after_request_handoff(self):
+        import feature_plan
+        self.select_backup_enabled_release()
+        machine_run = self.host.run
+        for changed_configuration in (True, False):
+            with self.subTest(changed_configuration=changed_configuration):
+                arguments = self.review_candidate("20261116T000000Z-abcdef12")
+                def run(args, **kwargs):
+                    if args[0] == "systemd-run":
+                        if changed_configuration:
+                            with self.host.lock("host"):
+                                registry = self.host.read_registry()
+                                registry["shared"]["postgresql"]["capacity"] = capacity.postgres(4096)
+                                self.host.journal(registry)
+                        else:
+                            run_scheduled_backup(self.host)
+                    return machine_run(args, **kwargs)
+                with patch.object(self.host, "run", side_effect=run), \
+                        patch.object(feature_plan, "reviewed", wraps=feature_plan.reviewed) as checks:
+                    if changed_configuration:
+                        self.assert_registry_review_stale(arguments)
+                    else:
+                        self.assertTrue(self.request("activate", **arguments)["ok"])
+                self.assertEqual(checks.call_count, 2)
+                self.assertNotIn("pin", checks.call_args_list[0].kwargs)
+                self.assertEqual(checks.call_args_list[1].kwargs["pin"], self.host.operation_pin)
+
+    def test_feature_activation_and_rollback_reject_pre_digest_reviews(self):
+        first = self.request("activate", **self.review_release())
+        self.profile = first["profile_update"]
+        second = self.request("activate", **self.review_candidate("20261116T000000Z-abcdef12"))
+        self.profile = second["profile_update"]
+        self.build_archive(version="20261117T000000Z-abcdef12")
+        for action, selection in (
+            ("activate", {"archive": str(self.archive), "archive_sha256": c.digest(self.archive)}),
+            ("rollback", {"target": first["version"], "expected_current": second["version"]}),
+        ):
+            with self.subTest(action=action):
+                operation = str(uuid.uuid4())
+                self.request("release-plan", operation_id=operation, **selection)
+                path = operations.directory(self.host, operation) / "release-plan.json"
+                saved = c.read_json(path)
+                public = saved["public"]
+                public["observations"].pop("host_configuration_sha256")
+                public["observations"][PRE_DIGEST_REGISTRY_OBSERVATION] = self.host.read_registry()["revision"]
+                public.pop("plan_token")
+                public["plan_token"] = c.canonical_digest(public)
+                c.atomic_json(path, saved, mode=0o600)
+                with self.assertRaises(c.DeployError) as error:
+                    self.request(action, operation_id=operation, plan_token=public["plan_token"], **selection)
+                self.assertEqual(error.exception.code, "stale_plan")
+                self.assertEqual(c.read_json(path.with_name("stale-plan.json")),
+                                 {"observation_keys": ["host_configuration_sha256", PRE_DIGEST_REGISTRY_OBSERVATION]})
+
     def configure_initial_backup(self):
         plan = self.request("bootstrap-plan", topology=self.topology.projection())
         self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
@@ -816,7 +934,7 @@ class FeatureWiringTests(FeatureWiringFixture):
         self.assertEqual(c.read_json(store.durable / "cleanup" / (operation + ".json"))["status"], "complete")
         self.assertTrue(self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))["ok"])
 
-    def executor_review(self, concurrent=False, preexisting=False, session_churn=False):
+    def executor_review(self, concurrent=False, preexisting=False, session_churn=False, scheduled_outcome=None):
         self.build_archive(public=True)
         sessions, session = iter(range(44838, 99999)), ["44837"]
         self.configure_firewall()
@@ -829,9 +947,18 @@ class FeatureWiringTests(FeatureWiringFixture):
         # Exercise the real package snapshot adapter and both review calls. The
         # kernel fake exposes the transient service only once systemd-run owns it.
         machine_run = self.host.run
+        scheduled_unit = "foundry-backup-diff-cluster.service"
+        scheduled = {"LoadState": "loaded", "ActiveState": "inactive", "SubState": "dead",
+                     "MainPID": "0", "UnitFileState": "static", "FragmentPath": "/etc/systemd/system/" + scheduled_unit,
+                     "Type": "oneshot", "Transient": "no", "TriggeredBy": scheduled_unit.removesuffix(".service") + ".timer"}
         def run(args, **kwargs):
+            if scheduled_outcome and args[0] == "systemd-run":
+                scheduled.update(ActiveState="activating", SubState="start", MainPID="234")
+                self.assertEqual(actual_activation_snapshot(self.host)[scheduled_unit]["MainPID"], "234")
+                scheduled.update(ActiveState=scheduled_outcome, SubState="failed" if scheduled_outcome == "failed" else "dead",
+                                 MainPID="0")
             pin = getattr(self.host, "operation_pin", None)
-            rows = {}
+            rows = {scheduled_unit: scheduled} if scheduled_outcome else {}
             if pin is not None or preexisting:
                 record = {"LoadState": "loaded", "ActiveState": "active" if pin else "inactive",
                           "SubState": "running" if pin else "dead", "MainPID": "321" if pin else "0",
@@ -854,8 +981,10 @@ class FeatureWiringTests(FeatureWiringFixture):
             elif args[:2] == ["systemctl", "show"] and "-p" in args:
                 # Real systemd also answers the classification properties.
                 kind = {"Type": "simple", "TriggeredBy": "", "Transient": "yes", "RemainAfterExit": "no"}
-                output = "\n\n".join("Id=" + name + "\n" + "\n".join(k + "=" + v for k, v in {**kind, **rows[name]}.items())
-                                      for name in args[2:args.index("--no-pager")])
+                output = "\n\n".join(
+                    "Id=" + name + "\n" + "\n".join(
+                        key + "=" + value for key, value in {**kind, **rows[name]}.items() if key in args)
+                    for name in args[2:args.index("--no-pager")])
             if output is not None:
                 return subprocess.CompletedProcess(args, 0, output, "")
             return machine_run(args, **kwargs)
@@ -864,7 +993,7 @@ class FeatureWiringTests(FeatureWiringFixture):
                 patch.object(packages, "_activation_snapshot", wraps=actual_activation_snapshot), \
                 patch.object(feature_plan, "reviewed", wraps=feature_plan.reviewed) as checks:
             plan = self.request("release-plan", **arguments)
-            if concurrent or preexisting:
+            if concurrent or preexisting or scheduled_outcome == "failed":
                 with self.assertRaises(c.DeployError) as error:
                     self.request("activate", **arguments, plan_token=plan["plan_token"])
                 self.assertEqual(error.exception.code, "stale_plan")
@@ -892,6 +1021,12 @@ class FeatureWiringTests(FeatureWiringFixture):
 
     def test_review_ignores_root_session_churn_between_review_and_confirm(self):
         self.executor_review(session_churn=True)
+
+    def test_executor_review_accepts_completed_scheduled_unit(self):
+        self.executor_review(scheduled_outcome="inactive")
+
+    def test_executor_review_rejects_failed_scheduled_unit(self):
+        self.executor_review(scheduled_outcome="failed")
 
     def review_release(self):
         bootstrap = self.request("bootstrap-plan", topology=self.topology.projection())
