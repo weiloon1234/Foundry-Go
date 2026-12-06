@@ -3,6 +3,7 @@
 ## v0.65.2 — 2026-12-06
 
 - A scheduled backup no longer refuses a reviewed deploy. Reviews of a feature activation, a feature rollback and a standard rollback bind `host_configuration_sha256` instead of the registry revision: a digest of the host registry without the journal revision, the update timestamps and the per-instance backup receipts. Any other registry change still answers `stale_plan` and names that key. A review made by the earlier tools answers `stale_plan` once: review again. Run `ACTION=tools-plan` and then `ACTION=tools-apply` to install it. See [Diagnose a stale release review](docs/guides/host-capabilities-troubleshooting.md#diagnose-a-stale-release-review).
+- VM acceptance waits for the guest's diagnostic unit to end before the first package step: a fast boot let it end during a recovery takeover's installation, which the tooling refuses (`package_service_changed`). The feature acceptance scenario runs a real scheduled backup between a rollback review and its confirm; its CI job limit is 75 minutes.
 
 ## v0.65.1 — 2026-12-06
 

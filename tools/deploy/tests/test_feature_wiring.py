@@ -682,9 +682,9 @@ class FeatureWiringTests(FeatureWiringFixture):
         import feature_plan
         self.select_backup_enabled_release()
         machine_run = self.host.run
-        for changed_configuration in (True, False):
+        for changed_configuration, version in ((True, "20261116T000000Z-abcdef12"), (False, "20261117T000000Z-abcdef12")):
             with self.subTest(changed_configuration=changed_configuration):
-                arguments = self.review_candidate("20261116T000000Z-abcdef12")
+                arguments = self.review_candidate(version)
                 def run(args, **kwargs):
                     if args[0] == "systemd-run":
                         if changed_configuration:

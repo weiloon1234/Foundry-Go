@@ -1226,6 +1226,24 @@ class RecoveryTests(unittest.TestCase):
                 run.boot(root / "base.img", root / "key", "feature", port=2222)
             self.assertLess(commands.index("manager-environment"), commands.index("cloud-init"))
 
+    def test_boot_waits_for_the_diagnostic_unit_to_end_after_any_reboot(self):
+        for reboot in ("no", "yes"):
+            with self.subTest(reboot=reboot), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                run, commands, qemus, notes, patches = self.boot_harness(root, lambda *_a, **_k: Mock(returncode=0, stderr=""))
+                scripts = {}
+                def remote(name, command, **_kwargs):
+                    commands.append(name)
+                    scripts[name] = command
+                    return (0, reboot if name == "reboot-required" else "")
+                run.remote = remote
+                with patches[0], patches[1], patches[2]:
+                    run.boot(root / "base.img", root / "key", "feature", port=2222)
+                self.assertIn("is-active --quiet acceptance-boot-diag.service", scripts["boot-diagnostic-ended"])
+                self.assertLess(commands.index("boot-diagnostic-ended"), commands.index("stock-packages"))
+                if reboot == "yes":
+                    self.assertLess(commands.index("settle"), commands.index("boot-diagnostic-ended"))
+
     def test_boot_diagnostic_lines_are_extracted_redacted_and_bounded(self):
         mark = vm.BOOT_DIAGNOSTIC_MARK
         serial = "\r\n".join([

@@ -846,6 +846,9 @@ class Run:
                 self.active.qemu.wait(timeout=300)  # -no-reboot turns the guest reboot into a QEMU exit.
                 self.launch()
                 self.remote("settle", "systemctl is-system-running --wait || true", timeout=600, publish=True)
+            # bootcmd starts the diagnostic unit on every boot; a package step refuses a unit that ends under it.
+            self.remote("boot-diagnostic-ended", "while systemctl is-active --quiet acceptance-boot-diag.service; "
+                        "do sleep 2; done", timeout=300, publish=True)
             self.remote("stock-packages", "sudo -n grep '^STOCK ' /var/log/cloud-init-output.log; "
                         "dpkg-query -W fwupd packagekit ubuntu-pro-client; "
                         "systemctl list-timers --all --no-pager", publish=True)
