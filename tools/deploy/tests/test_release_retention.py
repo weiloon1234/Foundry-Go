@@ -141,6 +141,62 @@ class RemovalTests(unittest.TestCase):
             self.assertEqual(self.map_pass()["maps_removed"], 0)
         read.assert_not_called()
 
+    def assert_maps_refuse_omitted_release(self, omitted):
+        self.entry["profile"]["retention"]["server_releases"] = 3
+        self.tree(1, map_keys=(version(8),))
+        self.tree(2, map_keys=(version(9),))
+        self.tree(3)
+        self.tree(4)
+        keys = {version(i) for i in (0, 1, 2, 3, 4, 8, 9)}
+        self.copied(*keys)
+        entries = payload.version_entries
+        listings = 0
+
+        def list_versions(scan, directory):
+            nonlocal listings
+            listings += 1
+            for path, info in entries(scan, directory):
+                if listings != 1 or path.name != omitted:
+                    yield path, info
+
+        with patch.object(payload, "version_entries", side_effect=list_versions):
+            block = self.map_pass({version(1)})
+        self.assertEqual({path.name for path in self.maps.iterdir()}, keys)
+        self.assertEqual(block, dict(removed=0, remaining_removable=0, detached=0, inventory_incomplete=True,
+                                     reason="release_inventory", maps_removed=0))
+        self.assertEqual(listings, 2)
+        self.assertEqual(self.membership(), {version(i) for i in range(1, 5)})
+
+    def test_maps_refuse_first_listing_omission_of_pinned_older_release(self):
+        self.assert_maps_refuse_omitted_release(version(1))
+
+    def test_maps_refuse_first_listing_omission_of_release_inside_window(self):
+        self.assert_maps_refuse_omitted_release(version(2))
+
+    def test_maps_refuse_failed_or_bounded_second_release_listing(self):
+        self.tree(1)
+        entries = payload.version_entries
+        failures = (OSError(errno.EIO, "listing failed"), payload.InventoryLimit(), OperationTimeout())
+        for index, failure in enumerate(failures, 2):
+            with self.subTest(failure=type(failure).__name__):
+                orphan = version(index)
+                self.copied(orphan)
+                listings = 0
+
+                def list_versions(scan, directory):
+                    nonlocal listings
+                    listings += 1
+                    yield from entries(scan, directory)
+                    if listings == 2:
+                        raise failure
+
+                with patch.object(payload, "version_entries", side_effect=list_versions):
+                    block = self.map_pass()
+                self.assertTrue((self.maps / orphan).is_dir())
+                self.assertEqual(block, dict(removed=0, remaining_removable=0, detached=0, inventory_incomplete=True,
+                                             reason="release_inventory", maps_removed=0))
+                self.assertEqual(listings, 2)
+
     def test_maps_keep_entire_batch_for_cached_bad_or_unreadable_retained_manifest(self):
         corrupt = self.tree(1) / "manifest.json"
         self.tree(2)

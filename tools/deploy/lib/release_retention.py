@@ -725,6 +725,14 @@ def collect_maps(scan, maps, jobs, result):
     if not keys:
         return
     selected = sorted(keys)[:release.MAP_PRUNE_LIMIT]
+    with evidence(Reason.RELEASE_INVENTORY):
+        confirmation = payload.Observation(host, scan.deadline)
+        try:
+            confirmed = {path for path, _ in payload.version_entries(confirmation, releases)}
+            confirmation.checkpoint()
+        except (payload.InventoryLimit, OperationTimeout) as error:
+            raise Refusal(Reason.RELEASE_INVENTORY) from error
+        proved(confirmed == set(remaining))
     with evidence(Reason.REMOVAL_FAILED):
         descriptor = host.host_lock_fd
         proved(descriptor is not None)
