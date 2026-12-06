@@ -264,6 +264,12 @@ count. `detached` counts real directories named `<version>.<32 lowercase hex>` i
 `releases-removing/`. A partial listing gives a lower bound. The name and type count
 does not prove who placed an entry there.
 
+`maps_removed` counts copied source-map keys the service helper removed. It is
+zero if the map step runs without invoking the helper, and `null` if the command
+fails or times out and the count is unknown. A release gate that skips the pass
+leaves `maps_removed` absent. Backlog after eight map removals is normal. The root
+report has no copied-map counts.
+
 `inventory_incomplete` and the `retention_incomplete` warning mean a gate, observation
 or removal could not finish. The deploy outcome and its durable receipt remain the
 same. A known backlog after four attempts is normal. An interruption or filesystem
@@ -271,7 +277,8 @@ error can leave an intact or partial detached tree. Later passes only count earl
 entries, so an administrator must confirm that a leftover is safe to remove and
 check it for mounts before removing it by hand.
 
-An incomplete `release_retention` block gives the first refusal in `reason`.
+An incomplete `release_retention` block gives one `reason`. A release refusal
+takes precedence over a map refusal.
 
 - `lock_busy` means another operation holds a required lock.
 - `lock_unavailable` means the host or instance lock could not be acquired for another reason.
@@ -294,14 +301,15 @@ An incomplete `release_retention` block gives the first refusal in `reason`.
 - `review_unresolved` means the scope of a prepared review or operation trail could not be verified.
 - `permit_unproved` means a start permit or its closure evidence could not be verified.
 - `mount_table` means the mount snapshot was unreadable or malformed.
-- `manifest_unproved` means an old candidate's manifest or release identity could not be verified.
+- `manifest_unproved` means a release manifest or its identity could not be verified.
+- `maps_inventory` means the copied-map root was unsafe, unreadable or mounted, or its bounded key listing was incomplete.
 - `declaration_unproved` means an old candidate's persisted declaration could not be verified.
 - `detach_parent` means the detach directory was obstructed or could not be verified.
 - `detached_inventory` means the baseline count of detached directories was incomplete.
-- `budget_expired` means the collector's observation or rename deadline elapsed.
+- `budget_expired` means the collector's observation, rename or copied-map removal deadline elapsed.
 - `inventory_limit` means the scan reached its name or metadata limit.
 - `detach_failed` means a candidate could not be renamed and its parents synced with the required identity checks.
-- `removal_failed` means a detached tree could not be safely deleted and the deletion synced.
+- `removal_failed` means a detached tree deletion or final sync failed, or the copied-map helper did not return a successful count.
 - `collector_error` means an unexpected exception interrupted collection or its startup.
 
 Apply the tools with `ACTION=tools-plan` and `ACTION=tools-apply` before the first
