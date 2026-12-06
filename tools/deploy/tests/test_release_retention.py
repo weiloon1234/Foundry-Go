@@ -78,6 +78,8 @@ class RemovalTests(unittest.TestCase):
         def scan(host, request, owner, receipt, scan, result, deadline):
             maps = retention.MapEvidence(self.entry)
             canonical = retention.canonical_releases(scan, self.entry, maps)
+            if canonical:
+                maps.current = canonical[0][0].name
             parent = payload.detach_parent(host, self.entry)
             candidates = retention.eligible(scan, self.entry, canonical, set(pins), result, maps)
             return parent, candidates, maps
@@ -193,6 +195,7 @@ class RemovalTests(unittest.TestCase):
         self.assertEqual(len(list(self.maps.iterdir())), 2)
 
     def test_maps_refuse_incomplete_listings_unsafe_entries_and_mount_root(self):
+        self.tree(20)
         self.copied(version(9))
         mountinfo = self.host.paths.p("/proc/self/mountinfo")
         unmounted = mountinfo.read_text()
@@ -211,7 +214,7 @@ class RemovalTests(unittest.TestCase):
         unsafe.symlink_to(self.maps)
         self.assertEqual(self.map_pass()["reason"], "release_inventory")
         unsafe.unlink()
-        self.canonical.rmdir()
+        self.canonical.rename(self.base / "unlisted-releases")
         self.assertEqual(self.map_pass()["reason"], "release_inventory")
         self.assertTrue((self.maps / version(9)).is_dir())
 
@@ -227,6 +230,7 @@ class RemovalTests(unittest.TestCase):
             self.assertEqual(len(list(self.maps.iterdir())), 2)
 
     def test_maps_oldest_eight_exclude_mounts_links_files_and_new_names(self):
+        self.tree(20)
         self.copied(*(version(i) for i in reversed(range(1, 13))))
         (self.maps / "operator-notes").mkdir()
         (self.maps / version(13)).touch()
@@ -247,6 +251,7 @@ class RemovalTests(unittest.TestCase):
                          {version(i) for i in (0, 1, 2, 11, 12, 13, 14)} | {"operator-notes"})
 
     def test_maps_failed_partial_batch_is_unknown_and_next_pass_reconsiders(self):
+        self.tree(20)
         keys = [version(i) for i in range(3)]
         self.copied(*keys)
 
@@ -262,6 +267,7 @@ class RemovalTests(unittest.TestCase):
         self.assertEqual(self.map_pass()["maps_removed"], 2)
 
     def test_maps_timeouts_and_invalid_helper_counts_are_unknown(self):
+        self.tree(20)
         self.copied(version(1))
         for code, count, reason in ((release.MAP_PRUNE_TIMEOUT, "", "budget_expired"), (0, "2\n", "removal_failed"),
                                     (0, "garbage\n", "removal_failed"), (0, "0\n", None)):
@@ -757,6 +763,54 @@ class ReaderTests(FeatureWiringFixture):
             self.assertEqual((root / "result.json").read_bytes(), saved)
         self.assertEqual(requests, [[orphan.name]])
         self.assertFalse(orphan.exists())
+
+    def test_feature_maps_refuse_canonical_enoent_and_omitted_existing_previous(self):
+        previous = self.inventory.deployment.release
+        activation = self.archive_request(1)
+        current = self.request("activate", **activation)["version"]
+        root = operations.directory(self.host, activation["operation_id"])
+        saved, owner, receipt = (c.read_json(root / name) for name in ("request.json", "owner.json", "result.json"))
+        releases = self.host.paths.opt(self.entry["name"]) / "releases"
+        self.assertTrue(all((releases / key / "manifest.json").is_file() for key in (current, previous)))
+        maps = self.host.paths.data(self.entry["name"]) / "private-source-maps"
+        orphan = version(0)
+        keys = {current, previous, orphan}
+        for key in keys:
+            (maps / key).mkdir(parents=True)
+        run, scandir, entries = self.host.run, os.scandir, payload.version_entries
+        commands = []
+
+        def map_command(args, **kwargs):
+            if args[6:7] != ["prune-runtime-maps"]:
+                return run(args, **kwargs)
+            commands.append(args[9:])
+            removed = release.prune_runtime_maps(maps, (), only=args[9:])
+            return subprocess.CompletedProcess(args, 0, f"{removed}\n", "")
+
+        def missing_listing(directory):
+            if directory == releases:
+                raise FileNotFoundError(errno.ENOENT, "injected canonical listing failure")
+            return scandir(directory)
+
+        def omitted_previous(scan, directory):
+            return ((path, info) for path, info in entries(scan, directory) if path != releases / previous)
+
+        with patch.object(self.host, "run", side_effect=map_command):
+            for fault in (patch.object(os, "scandir", missing_listing), patch.object(payload, "version_entries", omitted_previous)):
+                with fault:
+                    response = retention.collect(self.host, saved, owner, receipt)
+                self.assertEqual({path.name for path in maps.iterdir()}, keys)
+                self.assertEqual(response["release_retention"],
+                                 dict(removed=0, remaining_removable=0, detached=0, inventory_incomplete=True,
+                                      reason="release_inventory", maps_removed=0))
+                self.assertEqual(response["warnings"].count("retention_incomplete"), 1)
+                self.assertEqual(commands, [])
+
+            response = retention.collect(self.host, saved, owner, receipt)
+        self.assertEqual(response["release_retention"],
+                         dict(removed=0, remaining_removable=0, detached=0, inventory_incomplete=False, maps_removed=1))
+        self.assertEqual(commands, [[orphan]])
+        self.assertEqual({path.name for path in maps.iterdir()}, {current, previous})
 
     def test_collector_initialization_error_preserves_committed_response(self):
         for number, error in enumerate((OSError("initialization failed"), OperationTimeout("retention timed out")), 1):

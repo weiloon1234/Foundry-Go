@@ -277,7 +277,8 @@ class ReaderRoots:
                 self.versions.add(previous["version"])
             # The state and resolution can retain different previous releases.
             prior = self.launch(selection.previous_resolution_id) if selection.previous_resolution_id else None
-        return inventory, prior
+        # The verified last-attempt release is the current release too.
+        return inventory, prior, current, previous["version"] if previous is not None else None
 
     def retained(self, inventory):
         records = self.store._retained_records(inventory.resolution)
@@ -507,6 +508,8 @@ def file_identity(info):
 @dataclass
 class MapEvidence:
     entry: dict
+    current: str | None = None
+    previous: str | None = None
     canonical: dict[Path, bool] = field(default_factory=dict)
     mounts: set[Path] = field(default_factory=set)
     manifests: dict[Path, dict | None] = field(default_factory=dict)
@@ -573,7 +576,7 @@ def scan_pass(host, request, owner, receipt, scan, result, deadline):
         maps = MapEvidence(entry)
         canonical = canonical_releases(scan, entry, maps)
     roots = ReaderRoots(scan, entry, store, result, {path.name for path, _ in canonical})
-    inventory, prior = roots.selection(request, owner, receipt, journal, cleanup)
+    inventory, prior, maps.current, maps.previous = roots.selection(request, owner, receipt, journal, cleanup)
     names = services.admission_units(store.instance_id)
     with evidence(Reason.COORDINATOR_UNSETTLED):
         for name, row in sorted(unit_observations(host, names, SETTLED_FIELDS, deadline).items()):
@@ -687,9 +690,13 @@ def collect_maps(scan, maps, jobs, result):
     host = scan.host
     name = maps.entry["name"]
     destination = host.paths.data(name) / "private-source-maps"
+    releases = host.paths.opt(name) / "releases"
     with evidence(Reason.RELEASE_INVENTORY):
-        proved(all(maps.canonical.values())
-               and stat.S_ISDIR(admission._mode(host.paths.opt(name) / "releases") or 0))
+        proved(maps.current is not None and maps.canonical.get(releases / maps.current)
+               and all(maps.canonical.values()) and stat.S_ISDIR(admission._mode(releases) or 0))
+        if maps.previous is not None:
+            previous = releases / maps.previous
+            proved(previous in maps.canonical or admission._mode(previous) is None)
     with evidence(Reason.MAPS_INVENTORY):
         proved(destination not in maps.mounts)
         keys = copied_map_keys(scan, destination)
