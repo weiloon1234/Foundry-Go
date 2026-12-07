@@ -171,7 +171,7 @@ func (q QueryCore) CompileInsert(c Compiler, rows []map[string]MutationAssignmen
 	conflictSQL := ""
 	if conflict != nil {
 		c.Sources[ConflictProposedTable] = c.Columns
-		conflictSQL, err = conflict.Compile(&c, q.Table, alias, q.Model.Columns, q.ScopePredicates())
+		conflictSQL, err = conflict.Compile(&c, q.Table, alias, q.Model.Columns, q.visibilityPredicates())
 		if err != nil {
 			return Statement{}, err
 		}

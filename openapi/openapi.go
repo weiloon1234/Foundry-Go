@@ -424,6 +424,7 @@ func (r renderer) parameter(p manifest.Parameter, location string) object {
 	schema := r.ref(p.Type)
 	if p.Syntax == foundryhttp.CustomURLSyntax {
 		schema = object{"type": "string", "x-foundry-value": r.ref(p.Type)}
+		nonEmptyString(schema, r.types[p.Type])
 	}
 	// A repeated parameter's hint describes each element, as in the manifest.
 	presentationSchema(schema, p.Presentation)

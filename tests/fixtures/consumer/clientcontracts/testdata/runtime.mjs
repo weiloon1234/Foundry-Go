@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const sdk = await import(pathToFileURL(process.argv[2]).href);
@@ -20,6 +21,33 @@ assert.ok(encoded.includes('"counter":18446744073709551615'));
 assert.ok(encoded.includes('"quoted":"-9223372036854775808"'));
 assert.ok(encoded.includes('"exact":1.234567890123456789e400'));
 assert.equal(sdk.decodeContract(type, encoded).large, source.large);
+// Inner whitespace in a quoted integer is rejected, as Go's decoder rejects it.
+assert.throws(() => sdk.decodeContract(type, encoded.replace('"quoted":"-9223372036854775808"', '"quoted":" -9223372036854775808 "')), sdk.ContractError);
+assert.throws(() => sdk.contractValue(type, { ...source, quoted: " 42 " }), sdk.ContractError);
+const quotedNumbers = JSON.parse(readFileSync(new URL("./quoted-number-cases.json", import.meta.url), "utf8"));
+for (const { wire, value } of quotedNumbers.integers) {
+  const text = encoded.replace('"quoted":"-9223372036854775808"', () => `"quoted":${wire}`);
+  if (value === undefined) {
+    assert.throws(() => sdk.decodeContract(type, text), sdk.ContractError, wire);
+    assert.throws(() => sdk.decodeReceived(type, text), sdk.ContractError, wire);
+  } else {
+    assert.equal(sdk.decodeContract(type, text).quoted, value, wire);
+    assert.equal(sdk.decodeReceived(type, text).quoted, value, wire);
+  }
+}
+const quotedFloatsType = "foundry.test/consumer/clientcontracts.QuotedFloats";
+for (const field of ["wide", "narrow"]) {
+  for (const { wire, value } of quotedNumbers[field]) {
+    const text = field === "wide" ? `{"wide":${wire},"narrow":"0"}` : `{"wide":"0","narrow":${wire}}`;
+    if (value === undefined) {
+      assert.throws(() => sdk.decodeContract(quotedFloatsType, text), sdk.ContractError, wire);
+      assert.throws(() => sdk.decodeReceived(quotedFloatsType, text), sdk.ContractError, wire);
+    } else {
+      assert.equal(sdk.decodeContract(quotedFloatsType, text)[field], Number(value), wire);
+      assert.equal(sdk.decodeReceived(quotedFloatsType, text)[field], Number(value), wire);
+    }
+  }
+}
 assert.equal(Object.getPrototypeOf(payload), null);
 assert.equal(Object.hasOwn(payload, "optional"), false);
 assert.equal(sdk.contractValue(type, { ...source, optional: null }).optional, null);

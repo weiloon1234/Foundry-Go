@@ -50,10 +50,8 @@ func (p Conflict) ValidateShape(q QueryCore, c *Compiler, validateMutator func(C
 	return nil
 }
 
-// compile renders the conflict clause. scopes are the destination's active
-// global scope predicates: DO UPDATE never changes a conflicting row outside
-// them, so a tenant cannot overwrite another tenant's row through a globally
-// unique key.
+// Compile renders the conflict clause. Scopes restrict DO UPDATE to conflicting
+// rows visible through the destination's global and soft-delete scopes.
 func (p Conflict) Compile(c *Compiler, table, alias string, columns []Column, scopes []Expression) (string, error) {
 	var sql strings.Builder
 	sql.WriteString(" ON CONFLICT")

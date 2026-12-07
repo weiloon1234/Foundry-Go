@@ -25,7 +25,7 @@ The migration must provide a matching unique index. `orm.ConflictKey` retains mo
 
 A single upsert returns `value.Optional[M]`. Absence means `DO NOTHING` or a false update condition skipped the result. It never invents the existing row or identifies insertion versus update. Explicit query predicates are invalid on an insert destination; put update conditions on the policy's `Where` or `rows.ConflictWhereRows`.
 
-Active destination scopes join conflict update conditions. An unconditional update that skips a row outside those scopes fails with `fault.Conflict`; a user-supplied condition retains its ordinary skipped-result meaning. This prevents a globally unique key from bypassing tenant filtering during update. Applications still authorize supplied insert values.
+The conflict update condition includes registered destination scopes and soft-delete visibility. By default, only active rows are eligible for update. On a soft-deletable model, `WithTrashed()` allows updates to both active and trashed conflict rows, while `OnlyTrashed()` allows updates only to trashed conflict rows. Both modes preserve registered scopes and apply to the conflict update. When an unconditional conflict update has effective visibility predicates, fewer returned rows than inputs causes `fault.Conflict` and rolls back the write. This rule applies to registered scopes and implicit soft-delete filters. Any row PostgreSQL declines to update counts as skipped, including a row suppressed by a trigger. An update with a user-supplied condition retains its ordinary skipped-result meaning. Applications still authorize supplied insert values.
 
 ## Calculating conflict updates
 

@@ -123,7 +123,7 @@ return manifest.Build(ctx, manifest.Sources{
 	PublicConfig:  publicConfig,
 	Enums:         []enum.Definition{enumeration},
 	Permissions:   []auth.PermissionDescription{permission},
-	Schemas:       []contract.Schema{dynamic, labelSchema, ownerIndex},
+	Schemas:       []contract.Schema{dynamic, labelSchema, ownerIndex, quotedFloats},
 })
 ```
 
@@ -384,7 +384,14 @@ example `ContractTypes["example.com/app/billing.Invoice"]`.
 
 Required nullable fields must still be present. An optional field's explicit
 `undefined` is rejected. `json:",string"` retains its quoted wire behavior while
-the client uses the underlying semantic value. Model brands prevent mixing
+the client uses the underlying semantic value. Quoted integers use decimal
+digits with an optional minus sign for signed types. The decoder rejects
+surrounding whitespace, leading zeros, plus signs, fractions and exponents.
+Go and the SDK can accept different quoted float32 spellings near overflow when
+the decimal has hundreds of digits. Go rounds decoded values to float32 while
+the SDK generally retains a JavaScript binary64 number, so a tiny negative
+value can decode as negative zero in Go and remain nonzero in the SDK.
+Model brands prevent mixing
 identities at compile time; use `contractValue(typeID, value)` to validate and
 brand an external value. Branding is not authorization.
 

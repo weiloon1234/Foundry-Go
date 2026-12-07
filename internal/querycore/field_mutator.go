@@ -97,13 +97,13 @@ func MutateAssignments(ctx context.Context, assignments []MutationAssignment, fi
 		indices[a.Field.Column] = i
 	}
 	for _, f := range fields {
-		if i, set := indices[f.Column]; set && reflect.TypeOf(StoredInput(result[i].Value)) != f.Input {
+		if i, set := indices[f.Column]; set && !result[i].stored && reflect.TypeOf(StoredInput(result[i].Value)) != f.Input {
 			return nil, safeerror.NewFault(fault.Invalid, "mutation value does not match its declared field type")
 		}
 	}
 	for _, f := range fields {
 		i, set := indices[f.Column]
-		if !set {
+		if !set || result[i].stored {
 			continue
 		}
 		if err := ctx.Err(); err != nil {

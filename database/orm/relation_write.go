@@ -37,7 +37,7 @@ func WithRelationWriteLimit[M, N, P any](r ThroughRelation[M, N, P], limit int) 
 	return r
 }
 
-// Attach creates one pivot with omitted endpoint keys supplied from locked models.
+// Attach creates one pivot with endpoint keys supplied from locked models.
 // Example: orm.Attach(ctx,db,UserRelations.Groups,user,group,orm.Set(Memberships.Role, "member")).
 func Attach[M, N, P any](ctx context.Context, writer database.Transactor, r ThroughRelation[M, N, P], source M, target N, create ...Assignment[P]) (P, error) {
 	return relationMutation(ctx, writer, r, source, []N{target}, create, nil, pivotAttachOne, func(out pivotWriteResult) P { return *(*P)(out.attached[0]) })
@@ -132,14 +132,13 @@ func relationMutation[M, N, P, R any](ctx context.Context, writer database.Trans
 	if len(targets) > limit {
 		return zero, invalid("relation write exceeds its row limit")
 	}
-	q := newQuery(r.plan.join.pivot.table)
-	cp, err := planWrite(q, querycore.InsertModel, create, false)
+	cp, err := planPivotWrite(r.plan, querycore.InsertModel, create)
 	if err != nil {
 		return zero, err
 	}
 	var up *writePlan
 	if update != nil || mode == pivotUpdate {
-		p, e := planWrite(q, querycore.UpdateModel, update, false, true)
+		p, e := planPivotWrite(r.plan, querycore.UpdateModel, update)
 		if e != nil {
 			return zero, e
 		}

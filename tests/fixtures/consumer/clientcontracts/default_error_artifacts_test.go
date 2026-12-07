@@ -10,12 +10,12 @@ import (
 	"github.com/weiloon1234/Foundry-Go/typescript"
 )
 
-// Captured from the pre-presentation renderer. Pinning the ownership document
-// fixes the exact name and hash of every split output as well as the record's bytes.
+// The pre-presentation fixture uses the current renderer. Pinning the ownership
+// document fixes the exact names and hashes of every split output.
 func TestPrePresentationDefaultArtifacts(t *testing.T) {
 	for _, control := range []struct{ cohort, inline, ownership string }{
-		{"client", "3194c083b110fc50bf3baf9469107339dca036a2264b1a54dc0a09163ed65352", "6680280ff13ae373175a69ea93da125230b5fa820c8b2a29ca893caea04e9912"},
-		{"reporting", "7c06cbe7c9e314f5950cfb1cfcaa2be1e6900eeb7e49efe216954bfa3aab2e59", "7b6cb1453c873db481456bf7cf36b5404aa8596328d087ba4298ad5bbd2f3222"},
+		{"client", "0adb25d4fbc3e9925da1fe4991527ad23e29201e5a03dded848a217a72fcfb6e", "4cd6b4e8e8e7277d75398e6575e3352a5d60ec22158138128943438603af97ab"},
+		{"reporting", "a9f788dc1512f1003214e85de2c2187b1e380199814ef93abf66e4357e32f176", "69fb94fb862a6203c4763eadf0c119be1e34b671f76cb8ffd3c59577c3bcece7"},
 	} {
 		t.Run(control.cohort, func(t *testing.T) {
 			source, surfaces := contractBaselineSource(t, control.cohort)

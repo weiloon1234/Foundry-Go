@@ -2,6 +2,7 @@ package codec
 
 import (
 	"database/sql/driver"
+	"strings"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/temporal"
@@ -77,8 +78,11 @@ func WallTime() Codec[temporal.Time] {
 		if err != nil {
 			return temporal.Time{}, err
 		}
+		if !microsecondText(v) {
+			return temporal.Time{}, invalid()
+		}
 		parsed, err := temporal.ParseTime(v)
-		if err != nil || parsed.Nanosecond()%1000 != 0 {
+		if err != nil {
 			return temporal.Time{}, invalid()
 		}
 		return parsed, nil
@@ -107,10 +111,18 @@ func LocalDateTime() Codec[temporal.LocalDateTime] {
 				return temporal.LocalDateTime{}, err
 			}
 		}
+		if !microsecondText(raw) {
+			return temporal.LocalDateTime{}, invalid()
+		}
 		parsed, err := temporal.ParseLocalDateTime(raw)
-		if err != nil || parsed.Time().Nanosecond()%1000 != 0 {
+		if err != nil {
 			return temporal.LocalDateTime{}, invalid()
 		}
 		return parsed, nil
 	})
+}
+
+func microsecondText(raw string) bool {
+	_, fraction, _ := strings.Cut(raw, ".")
+	return len(fraction) <= 6
 }

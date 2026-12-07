@@ -29,6 +29,18 @@
       "nullable": true
     },
     {
+      "id": "float32",
+      "kind": "number",
+      "nullable": false,
+      "bits": 32
+    },
+    {
+      "id": "float64",
+      "kind": "number",
+      "nullable": false,
+      "bits": 64
+    },
+    {
       "id": "foundry.test/consumer/clientcontracts.BrowserLogin",
       "kind": "object",
       "nullable": false,
@@ -267,6 +279,23 @@
         {
           "name": "when",
           "type": "github.com/weiloon1234/Foundry-Go/temporal.DateTime",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "foundry.test/consumer/clientcontracts.QuotedFloats",
+      "kind": "object",
+      "nullable": false,
+      "properties": [
+        {
+          "name": "narrow",
+          "type": "quoted:float32",
+          "required": true
+        },
+        {
+          "name": "wide",
+          "type": "quoted:float64",
           "required": true
         }
       ]
@@ -1381,6 +1410,18 @@
       "element": "foundry.test/consumer/reporting.NumericLevelRow"
     },
     {
+      "id": "quoted:float32",
+      "kind": "quoted",
+      "nullable": false,
+      "element": "float32"
+    },
+    {
+      "id": "quoted:float64",
+      "kind": "quoted",
+      "nullable": false,
+      "element": "float64"
+    },
+    {
       "id": "quoted:int64",
       "kind": "quoted",
       "nullable": false,
@@ -1401,7 +1442,8 @@
   "roots": [
     "encoding/json.RawMessage",
     "foundry.test/consumer/clientcontracts.ExplicitLabels",
-    "foundry.test/consumer/clientcontracts.OwnerIndex"
+    "foundry.test/consumer/clientcontracts.OwnerIndex",
+    "foundry.test/consumer/clientcontracts.QuotedFloats"
   ],
   "http": [
     {

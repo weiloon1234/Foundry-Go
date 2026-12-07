@@ -84,6 +84,39 @@ func TestExistsAllReportsElementPathsWithOneObservationWhenValid(t *testing.T) {
 	}
 }
 
+// racingLookup stores a value right after answering its first batch, as a
+// concurrent writer between two separate statements would.
+type racingLookup struct {
+	*catalogLookup
+	appear string
+}
+
+func (l *racingLookup) AllExist(ctx context.Context, values []string) (bool, error) {
+	all, err := l.catalogLookup.AllExist(ctx, values)
+	if len(l.batches) == 1 {
+		l.stored[l.appear] = true
+	}
+	return all, err
+}
+
+// ExistsAll reports issues at each missing element's index path: a value that
+// was present in every observation is never reported, even when another value
+// appears between the batched observations.
+func TestExistsAllNeverReportsAnElementPresentInEveryObservation(t *testing.T) {
+	t.Parallel()
+	lookup := &racingLookup{catalogLookup: &catalogLookup{stored: map[string]bool{"B": true}}, appear: "A"}
+	rule := validation.ExistsAll[[]string](lookup)
+	err := validation.Check(rule, t.Context(), []string{"A", "B"}, validation.DefaultLimits())
+	if err == nil {
+		return // every element existed by the end: nothing to report
+	}
+	for _, issue := range rejection(t, err).Issues() {
+		if issue.Path == "/1" {
+			t.Fatalf("reported /1 although B was present in every observation: %+v", issue)
+		}
+	}
+}
+
 func TestEachLookupsSelectFieldsAndReportNestedPaths(t *testing.T) {
 	t.Parallel()
 	lookup := &catalogLookup{stored: map[string]bool{"stored": true, "taken": true}}

@@ -164,7 +164,7 @@ func TestRelationUpdateAssignmentOrder(t *testing.T) {
 	var expectedSQL []string
 	var expectedBindings [][]any
 	for _, reverse := range []bool{false, true} {
-		assignments := []Assignment[writePivot]{Set(p.ParentID, 1), Set(p.Role, "member")}
+		assignments := []Assignment[writePivot]{SetNull(p.DeletedAt), Set(p.Role, "member")}
 		if reverse {
 			slices.Reverse(assignments)
 		}

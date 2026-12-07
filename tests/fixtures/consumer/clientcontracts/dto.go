@@ -41,6 +41,12 @@ type Payload struct {
 	Titles value.Optional[map[i18n.LocaleID]string] `json:"titles,omitzero"`
 }
 
+//foundry:dto
+type QuotedFloats struct {
+	Wide   float64 `json:"wide,string"`
+	Narrow float32 `json:"narrow,string"`
+}
+
 // OwnerIndex is a schema-only DTO for descriptor navigation: entries keyed by
 // model IDs and enum cases, and a fixed-length array.
 //

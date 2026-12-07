@@ -850,8 +850,13 @@ loading fail declaration validation instead of silently narrowing a lookup.
 
 These checks are advisory observations. Database unique/foreign-key constraints
 and authorization still govern the write, including concurrent changes after
-validation. Values are compared as supplied; any domain normalization should
-agree with persistence behavior. Query failures and cancellation are execution
+validation. For a non-empty batch, `ExistsAll` and `UniqueAll` observe the whole
+batch once and bisect a failed batch. Both report an index only when that index
+fails its own observation. The worst case is `2n-1` observations for `n` values,
+before the work and issue limits apply. An extra half-batch check can reach a
+tight `Limits.Checks` budget one observation earlier. Values are compared as
+supplied. Any domain normalization should agree with persistence behavior.
+Query failures and cancellation are execution
 failures, never proof that a value is available. Metadata exports stable rule
 IDs and safe messages, marks these checks server-only, and excludes SQL,
 credentials and scoped values.

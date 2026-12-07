@@ -158,10 +158,9 @@ func elementsRule[S ~[]E, E, V any](spec Spec, field *Field[E, V], pick func(E) 
 
 var errStopped = safeerror.New("validation location stopped")
 
-// locate observes all values once. Only when that batch rejects does it bisect
-// to the rejected positions: a half that passes proves the other half holds a
-// rejection, so k rejected values among n cost about 2k·log2(n/k) observations.
-// Each observation receives an owned copy and is charged one unit of work.
+// locate observes all values once. A failed batch is bisected, and an index is
+// reported only after its singleton batch fails. For n values there are at most
+// 2n-1 observations. Each receives an owned copy and costs one unit of work.
 func locate[V any](s *execution, values []V, observe func(context.Context, []V) (bool, error), report func(int) bool) error {
 	check := func(batch []V) (bool, error) {
 		if !s.take(0) {
@@ -179,7 +178,7 @@ func locate[V any](s *execution, values []V, observe func(context.Context, []V) 
 	return err
 }
 
-// bisect narrows a batch known to contain a rejected value. It returns false
+// bisect narrows a batch that failed its own observation. It returns false
 // when reporting stopped at the issue cap or an execution failure.
 func bisect[V any](check func([]V) (bool, error), report func(int) bool, values []V, offset int) (bool, error) {
 	if len(values) == 1 {
@@ -194,10 +193,10 @@ func bisect[V any](check func([]V) (bool, error), report func(int) bool, values 
 		if more, err := bisect(check, report, values[:half], offset); !more || err != nil {
 			return false, err
 		}
-		rightPassed, err := check(values[half:])
-		if err != nil || rightPassed {
-			return err == nil, err
-		}
+	}
+	rightPassed, err := check(values[half:])
+	if err != nil || rightPassed {
+		return err == nil, err
 	}
 	return bisect(check, report, values[half:], offset+half)
 }

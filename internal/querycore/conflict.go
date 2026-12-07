@@ -55,8 +55,8 @@ func (p Conflict) WithUpdatedTimestamp(table, name string) Conflict {
 // CheckReturned rejects an unconditional update suppressed by destination scopes.
 // Example: policy.CheckReturned(query, 2, 1).
 func (p Conflict) CheckReturned(q QueryCore, requested, returned int) error {
-	if p.Action != ConflictDoUpdate || len(p.Condition) != 0 || len(p.RowCondition) != 0 || returned >= requested || len(q.ScopePredicates()) == 0 {
+	if p.Action != ConflictDoUpdate || len(p.Condition) != 0 || len(p.RowCondition) != 0 || returned >= requested || len(q.visibilityPredicates()) == 0 {
 		return nil
 	}
-	return safeerror.NewFault(fault.Conflict, "upsert conflicts with a row outside the model's global scopes")
+	return safeerror.NewFault(fault.Conflict, "upsert conflicts with a row outside the model's visibility scopes")
 }

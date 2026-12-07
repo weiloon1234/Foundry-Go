@@ -26,7 +26,7 @@ func (q QueryCore) ValidateSoftDeleteScope() error {
 	return nil
 }
 
-// effectivePredicates is the sole source of automatic model visibility. Keep
+// EffectivePredicates is the sole source of automatic model visibility. Keep
 // explicit filters separate so replacing the implicit scope never removes one.
 // Model global scopes join here too, so every read, write, relation and
 // subquery path that honors soft deletion honors them identically.
@@ -44,6 +44,11 @@ func (q QueryCore) EffectivePredicates() []Expression {
 		op = IsNotNull
 	}
 	return append(result, q.DeletionPredicate(op))
+}
+
+func (q QueryCore) visibilityPredicates() []Expression {
+	q.Predicates = nil
+	return q.EffectivePredicates()
 }
 
 func (q QueryCore) DeletionPredicate(op Operator) Expression {

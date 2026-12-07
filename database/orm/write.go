@@ -266,7 +266,7 @@ func (p writePlan) validateAssignments(c *querycore.Compiler) (map[string]queryc
 	return assigned, nil
 }
 func (p writePlan) validateEffective() error {
-	c, err := p.query.ast.WriteCompiler(p.kind.SqlKind(), !p.many, len(p.query.relations) > 0)
+	c, err := p.compilerQuery().WriteCompiler(p.kind.SqlKind(), !p.many, len(p.query.relations) > 0)
 	if err != nil {
 		return err
 	}
@@ -286,7 +286,7 @@ func (p writePlan) validateEffective() error {
 }
 
 func (p writePlan) compile() (querycore.Statement, error) {
-	c, err := p.query.ast.WriteCompiler(p.kind.SqlKind(), !p.many, len(p.query.relations) > 0)
+	c, err := p.compilerQuery().WriteCompiler(p.kind.SqlKind(), !p.many, len(p.query.relations) > 0)
 	if err != nil {
 		return querycore.Statement{}, err
 	}
@@ -576,23 +576,24 @@ func insertMany[M any](ctx context.Context, writer database.Transactor, q queryS
 		return nil, invalid("model insert exceeds its row bound")
 	}
 	p := writePlan{query: q, kind: querycore.InsertModel, batch: make([][]querycore.MutationAssignment, len(rows))}
+	p, err := p.withConflict(policy)
+	if err != nil {
+		return nil, err
+	}
+	rowQuery := q
+	rowQuery.ast = p.compilerQuery()
 	cells := 0
 	for i, row := range rows {
 		cells += len(row)
 		if cells > querycore.MaxParameters {
 			return nil, invalid("model insert exceeds its cell bound")
 		}
-		item, err := planWrite(q, querycore.InsertModel, row, false)
+		item, err := planWrite(rowQuery, querycore.InsertModel, row, false)
 		if err != nil {
 			return nil, err
 		}
 		p.batch[i] = item.assignments
 	}
-	p, err := p.withConflict(policy)
-	if err != nil {
-		return nil, err
-	}
-
 	if len(rows) == 0 {
 		_, err := p.compile()
 		return []M{}, err

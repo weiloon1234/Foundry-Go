@@ -143,7 +143,12 @@ func TestUpsertScopesAndSkippedResults(t *testing.T) {
 	if err != nil || got.IsSet() {
 		t.Fatal("nothing skip", err)
 	}
-	got, err = orm.Upsert(t.Context(), db, orm.WithoutGlobalScopes(table.Query()), p, assignments...)
+	unscoped := orm.WithoutGlobalScopes(table.Query())
+	got, err = orm.Upsert(t.Context(), db, unscoped, p, assignments...)
+	if !errors.Is(err, fault.Conflict) || got.IsSet() {
+		t.Fatal("soft-delete scope remains active", err)
+	}
+	got, err = orm.Upsert(t.Context(), db, unscoped.WithTrashed(), p, assignments...)
 	if err != nil || got.IsSet() {
 		t.Fatal("explicit bypass", err)
 	}

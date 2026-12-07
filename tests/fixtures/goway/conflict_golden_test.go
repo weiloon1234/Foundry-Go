@@ -43,22 +43,24 @@ func TestConflictOldAndNewAgree(t *testing.T) {
 		t.Cleanup(func() { check(db.Close(context.Background())) })
 
 		f := n.Members
+		// Replay the legacy visibility for the recorded SQL and scripted skips.
+		query := f.Query().WithTrashed()
 		draft := []orm.Assignment[n.Member]{orm.Set(f.Key(), 1), orm.Set(f.Name, " proposed "), orm.Set(f.Note, coremodels.LabelInput{Text: " input "}), orm.Set(f.Body, []byte{1})}
 		policy := orm.OnConflict(orm.ConflictKey(f.Key())).DoUpdate(orm.ConflictIncoming(f.Name), orm.ConflictSet(f.Note, coremodels.LabelInput{Text: " literal "}))
-		got, e := orm.Upsert(ctx, db, f.Query(), policy, draft...)
+		got, e := orm.Upsert(ctx, db, query, policy, draft...)
 		check(e)
 		fmt.Fprintln(&capture.output, oracleSnapshot([]any{got.IsSet()}))
 		got, e = orm.Upsert(ctx, db, f.Query(), orm.OnConflictConstraint[n.Member]("hook_members_pkey").DoNothing(), draft...)
 		check(e)
 		fmt.Fprintln(&capture.output, oracleSnapshot([]any{got.IsSet()}))
 		second := append([]orm.Assignment[n.Member]{orm.Set(f.Key(), 2)}, draft[1:]...)
-		items, e := orm.UpsertMany(ctx, db, f.Query(), policy, [][]orm.Assignment[n.Member]{draft, second})
+		items, e := orm.UpsertMany(ctx, db, query, policy, [][]orm.Assignment[n.Member]{draft, second})
 		check(e)
 		fmt.Fprintln(&capture.output, oracleSnapshot([]any{len(items)}))
-		got, e = orm.Upsert(ctx, db, f.Query(), policy.DoUpdate(orm.ConflictNull(f.Note)), draft...)
+		got, e = orm.Upsert(ctx, db, query, policy.DoUpdate(orm.ConflictNull(f.Note)), draft...)
 		check(e)
 		fmt.Fprintln(&capture.output, oracleSnapshot([]any{got.IsSet()}))
-		got, e = orm.Upsert(ctx, db, f.Query(), policy.Where(orm.Eq(f.Name, "condition")), draft...)
+		got, e = orm.Upsert(ctx, db, query, policy.Where(orm.Eq(f.Name, "condition")), draft...)
 		check(e)
 		fmt.Fprintln(&capture.output, oracleSnapshot([]any{got.IsSet()}))
 
