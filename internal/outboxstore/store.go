@@ -10,6 +10,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
+	"github.com/weiloon1234/Foundry-Go/internal/jsonwire"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/outbox"
@@ -35,6 +36,18 @@ func (a Address) Validate() error {
 // transaction. It neither commits the outer transaction nor dispatches listeners.
 // Unknown commit outcomes remain the caller's transaction responsibility.
 func Append(ctx context.Context, tx *database.Tx, address Address, payload string, origin attribution.Origin) (Message, error) {
+	return appendMessage(ctx, tx, address, payload, origin, value.ParseJSON[json.RawMessage])
+}
+
+// AppendWithin applies the producer's JSON limits during the existing storage parse.
+func AppendWithin(ctx context.Context, tx *database.Tx, address Address, payload string, origin attribution.Origin, limits jsonwire.Limits) (Message, error) {
+	return appendMessage(ctx, tx, address, payload, origin, func(text string) (value.JSON[json.RawMessage], error) {
+		snapshot, err := jsonwire.ParseRawWithin([]byte(text), limits)
+		return value.JSON[json.RawMessage](snapshot), err
+	})
+}
+
+func appendMessage(ctx context.Context, tx *database.Tx, address Address, payload string, origin attribution.Origin, parse func(string) (value.JSON[json.RawMessage], error)) (Message, error) {
 	if ctx == nil || tx == nil {
 		return Message{}, safeerror.NewFault(fault.Invalid, "outbox enqueue requires a context and transaction")
 	}
@@ -44,7 +57,7 @@ func Append(ctx context.Context, tx *database.Tx, address Address, payload strin
 	if err := address.Validate(); err != nil {
 		return Message{}, err
 	}
-	body, err := value.ParseJSON[json.RawMessage](payload)
+	body, err := parse(payload)
 	if err != nil {
 		return Message{}, err
 	}

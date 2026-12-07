@@ -44,7 +44,7 @@ func TestTypedManualRetryReconcilesAmbiguousAcceptance(t *testing.T) {
 	if _, err := f.backend.JobStart(t.Context(), f.key, claim.Ownership); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.backend.JobFinish(t.Context(), f.key, claim.Ownership, jobs.Result{State: jobs.Failed, Reason: jobs.HandlerFailed}); err != nil {
+	if _, _, err := f.backend.JobFinish(t.Context(), f.key, claim.Ownership, jobs.Result{State: jobs.Failed, Reason: jobs.HandlerFailed}); err != nil {
 		t.Fatal(err)
 	}
 	record := waitRecord(t, f, id, jobs.Failed)

@@ -57,6 +57,7 @@ func (o *Outbox) begin(ctx context.Context, key topicKey, typ reflect.Type) (con
 // Enqueue snapshots the concrete payload and origin and inserts their outbox row
 // through the supplied business transaction. Returning an ID does not establish
 // outer commit or delivery. Rollback removes the row; no listeners run here.
+// Outbox limits leave room for both queued job wrappers and their envelopes.
 // Delivery belongs to the worker runtime and must tolerate at-least-once attempts.
 func (t Topic[E]) Enqueue(ctx context.Context, tx *database.Tx, producer *Outbox, input E) (outbox.ID[E], error) {
 	if tx == nil {
@@ -75,7 +76,7 @@ func (t Topic[E]) Enqueue(ctx context.Context, tx *database.Tx, producer *Outbox
 	if err != nil {
 		return outbox.ID[E]{}, err
 	}
-	record, err := outboxstore.Append(operation, tx, address, captured.text, origin)
+	record, err := outboxstore.AppendWithin(operation, tx, address, captured.text, origin, outboxBudget().limits)
 	if err != nil {
 		return outbox.ID[E]{}, err
 	}

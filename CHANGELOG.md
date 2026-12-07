@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking.** Every `Topic.Enqueue` now limits canonical event JSON to 982,672 bytes, 8,942 nodes, and depth 62. The previous limits were 1 MiB, 10,000 nodes, and depth 64. An event that previously delivered can now fail at enqueue, such as an array of 9,000 zeros with default job policies. A queue whose byte capacity is below the job envelope plus its wrapped payload can never admit that event.
+- Memory and Redis manual retries respect the same live entry and byte limits as enqueue. Previously, a retry could reopen a failed job even when the queue was full.
+- A failed or individually cancelled batch completion marks the workflow failed and releases its catch job in memory and Redis. A Redis batch in flight at upgrade time can report `Failed=false` until settlement, and a catch job the previous version already cancelled when it released finally stays cancelled.
+- **Breaking for custom queue backends.** `JobFinish` returns the applied `(State, Reason, error)`. Previously, cancellation could win finalization and the worker could still archive the job as a failure.
+- Settings batches count cached values toward their JSON byte limit. Previously, a selection rejected cold could exceed the limit after the cache warmed.
+- Memory cache tagged writes preserve their tag metadata during eviction. Previously, a successful write could evict its own tags and become unreadable under its snapshot.
+- Shutdown removes the application's cancellation registration from its start context. Previously, a live parent context could retain stopped applications and their services.
+
 ## v0.66.0 — 2026-12-07
 
 - **Breaking.** `http.ApplyMiddleware` now enforces the idempotent-response contract around an already wrapped idempotent router and around a parent that dispatches to an idempotent router through `http.DefineFallback`. A previously accepted unmarked wrapper fails assembly with `middleware has no idempotent-response contract: <id>. If this wrapper preserves idempotent responses, mark it with PreservesIdempotentResponses()`. For a response-preserving wrapper, pass `wrapper.PreservesIdempotentResponses()` to `ApplyMiddleware`.

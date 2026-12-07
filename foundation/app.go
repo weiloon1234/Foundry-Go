@@ -61,6 +61,7 @@ type App struct {
 	shutdownErr         error
 	listenerFailure     error
 	listenerDeadlineSet chan struct{}
+	stopWatching        [2]func() bool
 	stopOnce            sync.Once
 	runClaimed          bool
 	selected            []KernelKind
@@ -137,8 +138,10 @@ func (a *App) Start(ctx context.Context) error {
 		a.runtime = newRuntime(context.WithoutCancel(ctx), a.services, a.settings.logger, a.settings.clock, a.settings.observability, a.settings.maintenance, a)
 		a.settings.logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelInfo, "application starting", slog.Int("providers", len(a.providers)))
 		go a.boot()
-		context.AfterFunc(ctx, func() { a.beginShutdown(stopRequested) })
-		context.AfterFunc(a.runtime.ctx, func() { a.beginShutdown(stopFailed) })
+		a.stopWatching = [2]func() bool{
+			context.AfterFunc(ctx, func() { a.beginShutdown(stopRequested) }),
+			context.AfterFunc(a.runtime.ctx, func() { a.beginShutdown(stopFailed) }),
+		}
 		if timeout := a.settings.startupTimeout; timeout > 0 {
 			runtime := a.runtime
 			expired := safeerror.NewFault(fault.Timeout, "application startup exceeded its deadline")
@@ -470,7 +473,12 @@ func (a *App) beginShutdown(reason stopReason) {
 			close(a.listenerDeadlineSet)
 		}
 		runtime := a.runtime
+		stopWatching := a.stopWatching
+		a.stopWatching = [2]func() bool{}
 		a.mu.Unlock()
+		for _, stop := range stopWatching {
+			stop()
+		}
 		a.settings.logger.LogAttrs(context.Background(), slog.LevelInfo, "application shutdown started", slog.String("reason", string(reason)), slog.Duration("stop_delay", delay), slog.Duration("budget", a.settings.shutdownTimeout))
 		if delay == 0 {
 			a.settings.maintenance.Drain()

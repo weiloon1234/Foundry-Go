@@ -11,6 +11,7 @@ var _ jobs.RetryBackend = (*Backend)(nil)
 
 // JobRetry atomically reopens the matching failed independent record and resets its attempt and exception counters.
 // Reusing the already-applied token returns false without repeating the retry.
+// A capacity refusal returns jobs.ErrQueueFull and preserves the failed record and token.
 func (b *Backend) JobRetry(ctx context.Context, key jobs.Key, request jobs.RetryRequest) (bool, error) {
 	if err := request.Validate(); err != nil {
 		return false, err
@@ -27,6 +28,9 @@ func (b *Backend) JobRetry(ctx context.Context, key jobs.Key, request jobs.Retry
 	already, err := jobs.CheckRetry(item.record, request)
 	if err != nil || already {
 		return false, err
+	}
+	if !b.fitsLive(1, item.bytes) {
+		return false, jobs.ErrQueueFull
 	}
 	item.record.Retries++
 	item.record.LastRetry = request.Token

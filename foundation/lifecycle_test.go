@@ -187,6 +187,46 @@ func TestConcurrentStartAndShutdownRunOnce(t *testing.T) {
 	}
 }
 
+// registrationContext is a live parent that reports its context.AfterFunc
+// registrations, so a test can see which callbacks remain attached to it.
+type registrationContext struct {
+	context.Context
+	active atomic.Int32
+}
+
+// Value hides the standard cancel context so context.AfterFunc uses AfterFunc below.
+func (*registrationContext) Value(any) any { return nil }
+
+func (c *registrationContext) AfterFunc(func()) (stop func() bool) {
+	c.active.Add(1)
+	var once sync.Once
+	return func() bool {
+		stopped := false
+		once.Do(func() { c.active.Add(-1); stopped = true })
+		return stopped
+	}
+}
+
+// An application that has fully stopped must not stay referenced by the
+// caller's still-live start context.
+func TestStoppedApplicationsReleaseTheirLiveStartContext(t *testing.T) {
+	inner, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	parent := &registrationContext{Context: inner}
+	for range 3 {
+		app := build(t, foundation.Module{Name: "one"})
+		if err := app.Start(parent); err != nil {
+			t.Fatal(err)
+		}
+		if err := stop(t, app); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if active := parent.active.Load(); active != 0 {
+		t.Fatalf("stopped applications left %d callbacks registered on the live parent context", active)
+	}
+}
+
 func TestCanceledStartupAndPreparedShutdown(t *testing.T) {
 	var boots atomic.Int32
 	app := build(t, foundation.Module{Name: "a", OnBoot: func(context.Context, *foundation.Runtime) error { boots.Add(1); return nil }})

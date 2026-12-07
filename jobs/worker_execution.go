@@ -24,7 +24,7 @@ func idFromExecution[P any](id ExecutionID) ID[P] {
 type attemptState struct {
 	number     uint32
 	completion Result
-	finalized  bool
+	applied    Result
 	requested  bool
 	failure    error
 }
@@ -63,22 +63,23 @@ func (w *Worker) process(run workerRun, key Key, reservation Reservation, reserv
 	state := attemptState{number: reservation.Attempts}
 	outcome := observability.Panicked
 	defer func() {
+		logAttempt := state.requested && state.applied.State != Cancelled
 		// Describe only when a reporter or failure log can receive it; error
 		// inspection runs extension methods, so skip it when nothing listens.
 		var diagnostic fault.Diagnostic
-		if state.failure != nil && (span != nil || state.requested && w.logger != nil && w.config.FailureLog) {
+		if state.failure != nil && (span != nil || logAttempt && w.logger != nil && w.config.FailureLog) {
 			diagnostic = errordiag.Describe(state.failure)
 		}
 		span.EndWithDiagnostic(observability.Result{Outcome: outcome}, diagnostic)
-		if state.requested {
-			w.logAttempt(parent, envelope, state.number, reservation.Retries, state.completion, state.finalized, diagnostic)
+		if logAttempt {
+			w.logAttempt(parent, envelope, state.number, reservation.Retries, state.completion, state.applied.State != "", diagnostic)
 		}
-		if state.requested && state.finalized && state.completion.State == Failed && len(w.sinks) > 0 {
+		if state.applied.State == Failed && len(w.sinks) > 0 {
 			exceptions := reservation.Exceptions
 			if state.completion.Reason.exception() {
 				exceptions++
 			}
-			w.recordFailure(parent, key, FailedJob{Queue: key.Queue(), Envelope: envelope, Reason: state.completion.Reason, Attempts: state.number, Exceptions: exceptions, Retries: reservation.Retries, FailedAt: time.Now().UTC()})
+			w.recordFailure(parent, key, FailedJob{Queue: key.Queue(), Envelope: envelope, Reason: state.applied.Reason, Attempts: state.number, Exceptions: exceptions, Retries: reservation.Retries, FailedAt: time.Now().UTC()})
 		}
 	}()
 	validUntil := reservedAt.Add(w.config.LeaseDuration)
@@ -87,8 +88,11 @@ func (w *Worker) process(run workerRun, key Key, reservation Reservation, reserv
 	finish := func(result Result, failure error) bool {
 		state.completion, state.requested, state.failure = result, true, failure
 		outcome = jobOutcome(result)
-		err := w.finalize(key, reservation.Ownership, result, validUntil)
-		state.finalized = err == nil
+		applied, reason, err := w.finalize(key, reservation.Ownership, result, validUntil)
+		if err == nil {
+			state.applied = Result{State: applied, Reason: reason}
+			outcome = jobOutcome(state.applied)
+		}
 		// finalize returns the sentinel itself; never traverse a backend error.
 		if err != nil && err != ErrOwnershipLost {
 			state.failure = safeerror.Join("operation failed", failure, err)
@@ -299,26 +303,27 @@ func (w *Worker) heartbeat(ctx context.Context, key Key, proof Ownership, cancel
 // finalize retries an unconfirmed acknowledgement with jittered backoff while
 // the reservation can still be valid. A retry after an applied-but-lost reply
 // reports ErrOwnershipLost, which the caller logs as unconfirmed.
-func (w *Worker) finalize(key Key, proof Ownership, result Result, validUntil time.Time) error {
+func (w *Worker) finalize(key Key, proof Ownership, result Result, validUntil time.Time) (State, Reason, error) {
 	margin := w.config.OperationTimeout
 	for failures := 1; ; failures++ {
 		ctx, cancel := context.WithTimeout(context.Background(), w.config.OperationTimeout)
-		var owned bool
+		var applied State
+		var reason Reason
 		err := callback.Isolated("finish job", func() error {
 			var err error
-			owned, err = w.backend.JobFinish(ctx, key, proof, result)
+			applied, reason, err = w.backend.JobFinish(ctx, key, proof, result)
 			return err
 		})
 		cancel()
 		if err == nil {
-			if !owned {
-				return ErrOwnershipLost
+			if applied == "" {
+				return "", NoReason, ErrOwnershipLost
 			}
-			return nil
+			return applied, reason, nil
 		}
 		delay := w.failureDelay(failures)
 		if time.Now().Add(delay + margin).After(validUntil) {
-			return err
+			return "", NoReason, err
 		}
 		time.Sleep(delay)
 	}

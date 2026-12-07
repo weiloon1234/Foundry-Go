@@ -76,7 +76,7 @@ func (b *Backend) JobWorkflow(ctx context.Context, key jobs.Key, workflow jobs.W
 	if uint64(len(items)) > ^uint64(0)-b.sequence {
 		return false, safeerror.NewFault(fault.Conflict, "memory job sequence exhausted")
 	}
-	if active >= b.config.MaxEntries || b.live+len(items) > b.config.MaxEntries || total > b.config.MaxBytes-b.liveBytes {
+	if active >= b.config.MaxEntries || !b.fitsLive(len(items), total) {
 		return false, jobs.ErrQueueFull
 	}
 	for _, item := range items {
@@ -136,6 +136,9 @@ func (b *Backend) advanceWorkflow(item *entry, now time.Time) {
 		}
 		return
 	}
+	if item.record.State != jobs.Succeeded {
+		group.failed = true
+	}
 	if id == group.completion {
 		if group.remaining == 0 {
 			b.settle(at, group, now)
@@ -143,9 +146,6 @@ func (b *Backend) advanceWorkflow(item *entry, now time.Time) {
 		return
 	}
 	group.remaining--
-	if item.record.State != jobs.Succeeded {
-		group.failed = true
-	}
 	if group.kind == jobs.ChainKind {
 		next := int(item.record.Position) + 1
 		if next < len(group.members) {

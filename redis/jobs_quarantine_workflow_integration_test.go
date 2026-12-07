@@ -333,7 +333,7 @@ func TestRedisQuarantineCompletedSpecialMembersFailClosed(t *testing.T) {
 				})
 			}
 			f.unchanged(t, func() error {
-				_, err := f.backend.JobFinish(t.Context(), f.key, last.Ownership, jobs.Result{State: jobs.Succeeded})
+				_, _, err := f.backend.JobFinish(t.Context(), f.key, last.Ownership, jobs.Result{State: jobs.Succeeded})
 				return err
 			})
 			if len(f.quarantine(t).Records) != 0 {

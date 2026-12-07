@@ -262,7 +262,7 @@ func (b *Backend) write(ctx context.Context, key cache.EntryKey, data []byte, tt
 		return false, nil
 	}
 	item := makeEntry(key, data, cost, ttl, now)
-	b.retain(item, now)
+	b.retain(item, now, nil)
 	return true, nil
 }
 
@@ -283,20 +283,30 @@ func makeEntry(key cache.EntryKey, data []byte, cost int, ttl cache.TTL, now tim
 }
 
 // retain owns replacement and eviction for every mutation. Call with b.mu held,
-// validated cost and owned data; no operation below can reject a replacement.
-func (b *Backend) retain(item *entry, now time.Time) {
+// validated cost and owned data. For tagged writes, tagBudget has already
+// checked that the entry fits alongside its metadata.
+func (b *Backend) retain(item *entry, now time.Time, tags *tagState) {
 	if previous := b.entries[item.key]; previous != nil {
 		b.remove(previous)
 	}
 	if len(b.entries) >= b.config.MaxEntries || item.cost > b.config.MaxBytes-b.bytes {
 		b.purgeExpired(now)
 	}
+	var lastTag *list.Element
+	if tags != nil {
+		lastTag = b.protectTags(tags)
+	}
 	// Reads cannot set flags while the exclusive lock is held, so every pass
 	// either clears one flag or evicts: the loop ends within 2*entries steps.
 	for len(b.entries) >= b.config.MaxEntries || item.cost > b.config.MaxBytes-b.bytes {
 		back := b.order.Back()
 		if back.Value.(*entry).referenced.Swap(false) {
-			b.order.MoveToFront(back)
+			if lastTag == nil {
+				b.order.MoveToFront(back)
+			} else {
+				// Second chances reorder only entries that this write can evict.
+				b.order.MoveAfter(back, lastTag)
+			}
 			continue
 		}
 		b.remove(back)

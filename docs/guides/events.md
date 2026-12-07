@@ -253,6 +253,31 @@ Other job outboxes in `features.outbox.jobs` retain their existing job-message r
 Apply the existing outbox migrations explicitly before startup. `Topic.Enqueue`
 uses the caller's transaction/schema: it must reach the configured outbox table.
 Rollback removes both the business write and event row and never enqueues a job.
+`Topic.Enqueue` limits every event outbox payload to **982,672 bytes** of
+canonical JSON, **8,942 JSON nodes**, and **depth 62**. Object names count as
+nodes, and the root is at depth zero. The limits reserve space for the largest
+delivery and queued-listener wrappers, including the full job envelope with
+the maximum retry policy. Exceeding a limit returns `fault.Invalid` before
+insertion. Return the error from the transaction callback to roll back the
+business write.
+
+Before this upgrade, enqueue allowed **1 MiB**, **10,000 nodes**, and **depth 64**.
+An event that previously delivered can now fail at enqueue. For example, an
+array of 9,000 zeros uses 9,001 nodes and could deliver with default job policies.
+A queue whose byte capacity is smaller than the job envelope plus its wrapped
+payload can never admit that event, even when the queue is empty.
+
+A legacy event that exceeds the delivery job's limits is marked `failed`
+with reason `permanent`. Inspect the row with `outbox failed --kind event`.
+Requeue retries the same payload, so a size failure calls for re-emitting a
+smaller event. Prune keeps failed rows. [Outbox operations](outbox.md#operations-requeue-and-prune)
+
+If the delivery job fits but a queued listener's job exceeds its limits, the
+outbox row stays `published`. The `foundry.events.listener` job fails admission,
+so the worker records the attempt against `foundry.events.deliver`. Find that
+job in worker failure logs and, after its retries end, in `jobs failed` on the
+delivery queue. [Job inspection](jobs-operations.md#inspect-and-explicitly-retry)
+
 Published means Redis accepted the job; it does not mean listeners finished.
 Delivery remains at least once. Inline listeners use `Topic.OutboxID(ctx)` for
 idempotency; its value is stable across delivery retries. Earlier successful

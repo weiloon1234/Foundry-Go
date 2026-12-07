@@ -6,9 +6,17 @@ package jsonwire
 // consume one node each in addition to their values. There are no implicit
 // transport defaults here: the calling boundary owns its configuration.
 type Limits struct {
+	// Bytes caps the serialized document size.
 	Bytes int
+	// Depth caps nesting below the root.
 	Depth int
+	// Nodes caps values and object names.
 	Nodes int
+}
+
+// DefaultLimits returns the shared bounds for stored JSON and job envelopes.
+func DefaultLimits() Limits {
+	return Limits{Bytes: MaxBytes, Depth: MaxDepth, Nodes: MaxNodes}
 }
 
 func (l Limits) valid() bool {

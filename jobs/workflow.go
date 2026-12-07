@@ -105,7 +105,8 @@ func (w Workflow) WithCompletion(step Step) (Workflow, error) {
 }
 
 // WithCatch returns a new snapshot whose catch job runs once, after every
-// member is terminal, if any member failed or was cancelled by a failure.
+// member is terminal, if any member failed or was cancelled. Cancelling the
+// whole workflow suppresses catch.
 func (w Workflow) WithCatch(step Step) (Workflow, error) {
 	if w.envelope.catch.IsSet() {
 		return Workflow{}, safeerror.NewFault(fault.Invalid, "workflow already has a catch job")

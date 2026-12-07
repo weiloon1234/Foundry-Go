@@ -36,6 +36,9 @@ Shutdown cancels work, waits for boot and managed tasks, then closes resources o
 
 `app.Shutdown(ctx)` bounds the caller's wait. If a callback ignores cancellation, the application stays `Stopping`; it does not close dependencies underneath that callback or falsely report `Stopped`. Cleanup coordination continues after a caller times out. Inspect `PendingTasks`, wait on `Done`, or call `Shutdown` again. An executable may impose process termination; the framework never terminates its host.
 
+Shutdown removes the cancellation callback registered on the first `Start`
+caller's context, even when that context stays live.
+
 The application logger records lifecycle events with safe structured fields: `application starting`, `application ready` (boot duration), `application startup failed`, `application shutdown started` (reason, stop delay, budget), `application cleanup failed`/`application cleanup timed out` (provider-qualified resource name and redacted `diagnostic`), and `application stopped` or `application stopped with failures`, which is written before `Done` closes so a process exiting when `Run` or `Shutdown` returns keeps it. Error text is never formatted.
 
 Every application has a maintenance gate. `WithMaintenance(gate)` supplies one (for example a gate shared with a fleet-wide store); otherwise the recorder's gate or a fresh gate is used. `App.Maintenance()`/`Runtime.Maintenance()` return it and every runtime context carries it for `maintenance.FromContext`. Shutdown drains it after the stop delay.

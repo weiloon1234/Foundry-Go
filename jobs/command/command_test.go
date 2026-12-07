@@ -95,7 +95,7 @@ func TestCommandRetryReconcilesOutputFailureAndNeverEmitsPayload(t *testing.T) {
 	if _, err := h.Backend.JobStart(t.Context(), key, claim.Ownership); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Backend.JobFinish(t.Context(), key, claim.Ownership, jobs.Result{State: jobs.Failed, Reason: jobs.HandlerFailed}); err != nil {
+	if _, _, err := h.Backend.JobFinish(t.Context(), key, claim.Ownership, jobs.Result{State: jobs.Failed, Reason: jobs.HandlerFailed}); err != nil {
 		t.Fatal(err)
 	}
 	parse := func(args ...string) jobcommand.Command {
@@ -189,7 +189,7 @@ func TestBulkQueueOperationsRetryFlushAndReportDepth(t *testing.T) {
 		if _, err := h.Backend.JobStart(t.Context(), key, claim.Ownership); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.Backend.JobFinish(t.Context(), key, claim.Ownership, jobs.Result{State: jobs.Failed, Reason: jobs.HandlerFailed}); err != nil {
+		if _, _, err := h.Backend.JobFinish(t.Context(), key, claim.Ownership, jobs.Result{State: jobs.Failed, Reason: jobs.HandlerFailed}); err != nil {
 			t.Fatal(err)
 		}
 	}

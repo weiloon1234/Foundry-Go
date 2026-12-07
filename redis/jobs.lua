@@ -53,6 +53,9 @@ local retained_bytes = tonumber(redis.call('HGET', KEYS[5], 'retained_bytes') or
 local failed = tonumber(redis.call('HGET', KEYS[5], 'failed') or '0')
 if not integer(live, 0, max_count) or not integer(live_bytes, 0, max_bytes) or not integer(retained, 0, max_count)
     or not integer(retained_bytes, 0, max_bytes) or not integer(failed, 0, retained) then return {-2} end
+local function fits_live(entries, bytes)
+    return entries <= limits.entries - live and bytes <= limits.bytes - live_bytes
+end
 local loaded, dirty, removed = {}, {}, {}
 local groups, dirty_groups, removed_groups = {}, {}, {}
 local quarantined = {}
@@ -375,6 +378,12 @@ end
 -- settle releases or cancels the catch/finally callbacks of a settled group and
 -- marks it finished once they are terminal too.
 settle = function(group)
+    -- A completion made terminal by an older script may predate the failure flag.
+    if group.completion ~= '' then
+        local completion = load_member(group, group.completion)
+        if not completion then corrupt = true; return end
+        if completion.state ~= 'succeeded' then group.failed = true end
+    end
     local pending = false
     for _, callback in ipairs({{group.catch, group.failed and not group.cancelling}, {group.finally, not group.cancelling}}) do
         local id, run = callback[1], callback[2]
@@ -401,12 +410,12 @@ advance = function(r)
         if settled(group) then settle(group) end
         return
     end
+    if r.state ~= 'succeeded' then group.failed = true end
     if r.id == group.completion then
         if group.remaining == 0 then settle(group) end
         return
     end
     group.remaining = group.remaining - 1
-    if r.state ~= 'succeeded' then group.failed = true end
     if group.kind == 'chain' then
         local next_id = group.members[r.position + 2]
         if next_id then
@@ -484,7 +493,7 @@ if op == 'workflow' then
             total = total + step.bytes
         end
         local active_groups = redis.call('HLEN', KEYS[7]) - redis.call('ZCARD', KEYS[8])
-        if live + #request.steps > limits.entries or total > limits.bytes - live_bytes or active_groups >= limits.entries then return {-8} end
+        if active_groups >= limits.entries or not fits_live(#request.steps, total) then return {-8} end
         local group = {id=request.id, kind=request.workflow_kind, members={}, completion=request.completion,
             catch=request.catch, finally=request.finally,
             remaining=0, finished=0, failed=false, cancelling=false, fingerprint=request.fingerprint, bytes=request.group_bytes}
@@ -527,7 +536,7 @@ elseif op == 'enqueue' then
         if envelope_of(r) ~= request.envelope then return {-3} end
         result.inserted = false
     else
-        if live >= limits.entries or request.bytes > limits.bytes - live_bytes then return {-8} end
+        if not fits_live(1, request.bytes) then return {-8} end
         if request.unique ~= '' then
             local expires = redis.call('ZSCORE', KEYS[6], request.unique)
             if expires and tonumber(expires) > now then return {-6} end
@@ -599,8 +608,7 @@ elseif op == 'workflow_status' then
     local group = load_group(request.id)
     if group and group.finished > 0 and group.finished + limits.retention <= now then remove_group(group, false); group = nil end
     if group then
-        local status = {id=group.id, kind=group.kind, total=0, pending=0, processed=0, succeeded=0, failed_jobs=0,
-            cancelled=0, failed=group.failed, cancelling=group.cancelling, finished=group.finished}
+        local status = {id=group.id, kind=group.kind, total=0, pending=0, processed=0, succeeded=0, failed_jobs=0, cancelled=0}
         for _, id in ipairs(group_ids(group)) do
             local item = expire(load_member(group, id))
             if item and id ~= group.catch and id ~= group.finally then
@@ -611,6 +619,7 @@ elseif op == 'workflow_status' then
                 else status.pending = status.pending + 1 end
             end
         end
+        status.failed = group.failed; status.cancelling = group.cancelling; status.finished = group.finished
         result.workflow = status
     end
 elseif op == 'stats' then
@@ -628,6 +637,7 @@ elseif op == 'retry' then
             or envelope_of(r) ~= request.envelope or r.created ~= request.expected_created
             or r.finished ~= request.expected_finished or r.attempts ~= request.expected_attempts
             or (r.retries or 0) ~= request.expected_retries then return {-7} end
+        if not fits_live(1, r.bytes) then return {-8} end
         r.retries = (r.retries or 0) + 1; r.last_retry = request.retry_token
         r.attempts = 0; r.finished = 0; r.available = now; r.abandoned = nil; r.exceptions = nil
         transition(r, 'waiting', 'manually_retried')
@@ -660,7 +670,7 @@ else
         result.owned = not not owned; result.cancelled = false
         if owned then r.expiry = now + request.ttl; dirty[r.id] = true; result.cancelled = r.cancelled end
     elseif op == 'finish' then
-        result.changed = not not owned
+        result.state = ''
         if owned then
             -- A refunded release returns an interrupted attempt to the budget.
             if request.refund and r.state == 'running' and r.attempts > 0 then r.attempts = r.attempts - 1 end
@@ -674,6 +684,7 @@ else
             if state == 'waiting' then r.available = now + request.delay end
             r.abandoned = nil
             transition(r, state, reason)
+            result.state = state; result.reason = reason
         end
     else return {-2} end
 end

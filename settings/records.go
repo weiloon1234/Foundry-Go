@@ -368,7 +368,7 @@ func (Batch) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("settings batch
 
 // Load reads the selected registered keys with at most one query. Cached keys
 // are served from the manager's cache; the others are read in one snapshot and
-// may populate it. The retained JSON is bounded by MaxLoadBytes.
+// may populate it. MaxLoadBytes bounds the combined cached and loaded JSON.
 func Load(ctx context.Context, m *Manager, keys ...Selection) (Batch, error) {
 	if err := m.Validate(); err != nil {
 		return Batch{}, err
@@ -386,7 +386,8 @@ func Load(ctx context.Context, m *Manager, keys ...Selection) (Batch, error) {
 
 // LoadGroup loads every registered key whose declared presentation group is
 // group, including keys without a stored row, which read as absent. Membership
-// follows declarations so typed code sees a stable set of keys.
+// follows declarations so typed code sees a stable set of keys. MaxLoadBytes
+// bounds the combined cached and loaded JSON.
 func LoadGroup(ctx context.Context, m *Manager, group Group) (Batch, error) {
 	if err := m.Validate(); err != nil {
 		return Batch{}, err
@@ -406,13 +407,22 @@ func (m *Manager) load(ctx context.Context, names []Name) (Batch, error) {
 	if ctx == nil {
 		return Batch{}, invalid()
 	}
+	if err := ctx.Err(); err != nil {
+		return Batch{}, err
+	}
 	slices.Sort(names)
 	names = slices.Compact(names)
 	result := Batch{manager: m, selected: make(map[Name]value.Optional[Record], len(names))}
 	epochs := make(map[Name]uint64, len(names))
 	missing := make([]string, 0, len(names))
+	cachedBytes := 0
 	for _, name := range names {
 		if hit, ok, epoch := m.cached(name); ok {
+			if record, present := hit.Get(); present {
+				if err := chargeBatchBytes(record, &cachedBytes); err != nil {
+					return Batch{}, err
+				}
+			}
 			result.selected[name] = hit
 		} else {
 			epochs[name] = epoch
@@ -432,20 +442,15 @@ func (m *Manager) load(ctx context.Context, names []Name) (Batch, error) {
 			loaded[Name(name)] = value.Optional[Record]{}
 		}
 		f := store.Settings
-		retained := 0
+		retained := cachedBytes
 		return orm.Each(ctx, tx, store.Settings.Query().Where(orm.In(f.Name, missing...)).OrderBy(orm.Asc(f.Name)), func(row store.Setting) error {
 			record, err := m.record(ctx, row)
 			if err != nil {
 				return err
 			}
-			size, err := recordBytes(record)
-			if err != nil {
+			if err := chargeBatchBytes(record, &retained); err != nil {
 				return err
 			}
-			if size > MaxLoadBytes-retained {
-				return safeerror.NewFault(fault.Conflict, "settings batch exceeds its byte limit")
-			}
-			retained += size
 			loaded[record.name] = value.Set(record)
 			return nil
 		})
@@ -458,6 +463,18 @@ func (m *Manager) load(ctx context.Context, names []Name) (Batch, error) {
 		result.selected[name] = record
 	}
 	return result, nil
+}
+
+func chargeBatchBytes(record Record, retained *int) error {
+	size, err := recordBytes(record)
+	if err != nil {
+		return err
+	}
+	if size > MaxLoadBytes-*retained {
+		return safeerror.NewFault(fault.Conflict, "settings batch exceeds its byte limit")
+	}
+	*retained += size
+	return nil
 }
 
 // From decodes this key from a Batch without I/O. A key that was not selected

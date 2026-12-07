@@ -96,6 +96,15 @@ func TestTypedJSONNullAndMissing(t *testing.T) {
 	}
 }
 
+func TestParseJSONCanonicalExpansionKeepsDefaultDiagnostic(t *testing.T) {
+	// The source fits in 1 MiB, but canonical JSON escapes each < as six bytes.
+	text := `"` + strings.Repeat("<", 174763) + `"`
+	const want = "invalid: invalid JSON syntax, representation or resource bound"
+	if _, err := value.ParseJSON[string](text); err == nil || err.Error() != want {
+		t.Fatalf("ParseJSON diagnostic = %v, want %q", err, want)
+	}
+}
+
 func TestJSONExactNumbersUnicodeAndBounds(t *testing.T) {
 	for _, text := range []string{`{"n":1e2}`, `{"n":100.00}`, `{"\u006e":100}`} {
 		v, err := value.ParseJSON[map[string]json.Number](text)

@@ -73,9 +73,6 @@ func (b *Backend) incrementEntry(ctx context.Context, key cache.EntryKey, delta 
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	if tags != nil {
-		b.protectTags(tags)
-	}
-	b.retain(item, now)
+	b.retain(item, now, tags)
 	return value, nil
 }
