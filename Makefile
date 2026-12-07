@@ -2,13 +2,14 @@ GO ?= go
 TEST_PACKAGE_BATCH_SIZE ?= 6
 TEST_TIMEOUT ?= 20m
 TEST_POSTGRES_SHARD ?= 1/1
+FUZZTIME ?= 30s
 # Keep these four tool packages on one line; testpostgres guards all non-test source for concurrency.
 # The Markdown reader is exempt because it is single-threaded, so the race detector has nothing
 # to find, and its worst-case parse tests (inputs at the size limit) run several times slower under it.
 RACE_EXEMPT_PACKAGES := ./internal/retirement ./internal/noraw ./cmd/foundry ./internal/docsource/markdown
 RACE_EXEMPT_IMPORTS = $(addprefix $(shell awk '$$1 == "module" { print $$2 }' go.mod)/,$(patsubst ./%,%,$(RACE_EXEMPT_PACKAGES)))
 # Heaviest first; PostgreSQL shards deal these import paths before ordinary packages.
-RACE_HEAVY_PACKAGES := github.com/weiloon1234/Foundry-Go/internal/generate github.com/weiloon1234/Foundry-Go/internal/agent foundry.test/consumer github.com/weiloon1234/Foundry-Go/database/orm github.com/weiloon1234/Foundry-Go/attachments foundry.test/goway
+RACE_HEAVY_PACKAGES := github.com/weiloon1234/Foundry-Go/internal/generate github.com/weiloon1234/Foundry-Go/internal/agent foundry.test/consumer github.com/weiloon1234/Foundry-Go/database/orm github.com/weiloon1234/Foundry-Go/attachments foundry.test/goway foundry.test/pluginbase foundry.test/plugindep
 GENERATION_DIRS := logging cloud/credentials infrastructure imaging application internal/auditstore internal/notificationstore internal/authtransport internal/extensionstore internal/attachmentstore internal/webhookstore webhook/capture httpclient/capture countries datatable database/orm/internal/enuminit telemetry tests/fixtures/consumer tests/fixtures/goway internal/challengestore internal/extensiontest internal/idempotencystore internal/jobarchive internal/mfastore internal/outboundcapturestore internal/outboxstore internal/sessionstore internal/tokenstore internal/webhookcapturestore tests/fixtures/deploy-acceptance
 FIXTURE_DIRS := tests/fixtures/plugin_base tests/fixtures/plugin_dep tests/fixtures/consumer tests/fixtures/goway
 export GOWORK := off
@@ -54,7 +55,7 @@ for task_generate_dir in $(GENERATION_DIRS); do \
 done
 endef
 
-.PHONY: toolchain-check fmt fmt-check vet test race fixture-check generate generate-check gopls-install gopls-tools-check agent-smoke typescript-tools-check typescript-check datatable-contracts test-postgres test-redis benchmark-orm benchmark-typescript docs-check routes-check models-check release-tools-check deploy-tools-check security-check security-tools-check verify publish-client-contracts
+.PHONY: toolchain-check fmt fmt-check vet test race fuzz fixture-check generate generate-check gopls-install gopls-tools-check agent-smoke typescript-tools-check typescript-check datatable-contracts test-postgres test-redis benchmark-orm benchmark-typescript docs-check routes-check models-check release-tools-check deploy-tools-check security-check security-tools-check verify publish-client-contracts
 
 toolchain-check:
 	$(GO) version
@@ -79,6 +80,10 @@ race:
 	@set -eu; for task_fixture_dir in $(FIXTURE_DIRS); do \
 		(cd "$$task_fixture_dir"; $(call test_packages,-race)); \
 	done
+
+fuzz: export FUZZTIME := $(FUZZTIME)
+fuzz:
+	@python3 tools/fuzz.py "$(GO)" "$(TEST_TIMEOUT)" . $(FIXTURE_DIRS) tests/fixtures/deploy-acceptance
 
 fixture-check:
 	$(call prepare_test_inputs)
