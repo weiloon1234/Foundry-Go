@@ -1,15 +1,27 @@
 # Changelog
 
-## Unreleased
+## v0.69.0 — 2026-12-07
 
+- **Behaviour change.** The TypeScript authenticated transport could replay a mutation after its handler returned a declared 401. Renewal and replay require the guard's bare `Bearer` challenge in `WWW-Authenticate`, even when the header carries other challenges. A handler must not return the framework's unauthenticated error after committing an effect; an application that serves CORS headers itself (a proxy or custom middleware) must expose `WWW-Authenticate`.
+- **Input rejection.** A collector could duplicate a built-in histogram sample. Its `_bucket`, `_sum` and `_count` names are now reserved at collector registration and sample emission.
+- **Input rejection.** `ContextFields` could decode successfully and lose all fields when canonicalization pushed it over the byte limit. Decoding now returns `fault.Invalid`.
+- **Input rejection.** A workflow larger than the 1 MiB outbox payload limit could fail with a generic JSON error. `Workflow.Enqueue` now refuses it with a fault that names the limit.
+- **Input rejection.** Portable TIFF admission could accept images whose live buffers exceeded `WorkingBytes` during strip inflation.
+- **Input rejection.** `Discard` could retire a prepared upload from another locale.
+- **Input rejection.** A JSON null in a named table's built-in string or secret field could become the literal text `null`.
+- **Input rejection.** Translation `SyncIn` could leave omitted locales after a concurrent commit. Use READ COMMITTED for synchronization.
+- **Input rejection.** XLSX import could accept more than 4096 ZIP directory entries when the declared count wrapped.
+- **Input rejection.** Frontend export could accept a misspelled plural form and produce a catalog the browser rejected. Export now reports the locale, file, and key.
+- **Input rejection.** Go generation could emit unconditional output for a Foundry declaration under an active build constraint. It now refuses the declaration at its source.
+- **Input rejection.** A public setting whose name needed TypeScript quoting could produce uncompilable output. Manifest export now rejects the setting by name and accepts valid Unicode identifiers.
+- **Input rejection.** Batch relation writes could commit a pivot whose hook changed its target to another visible row. They now verify each stored pivot against its requested target and roll back a mismatch.
+- **Input rejection.** `Count` and numbered pagination could count input rows when an order expression, including raw SQL, formed one implicit group. The count pass now retains expression orders and can reject invalid expressions it previously discarded.
 - PostgreSQL JSONB separator spaces could make an in-limit audit payload roll back its business write or stall telemetry persistence. The shared scan codec applies the byte limit after compacting, with a raw cap of twice that limit.
 - File cache `Increment` could replace a live record after a read failure, and `Expire` could report it absent. Operations that need the previous payload now return the read failure.
 - Cancelling a log file control could leave its barrier in the record queue and cause the next record to be dropped.
 - PostgreSQL cache `Add` could report success for a replacement that expired while waiting for a row lock. On the database-clock path, the conflict update now computes expiry after acquiring the lock.
 - A coordinated cache waiter could invoke its loader after its wait ended if the read following lease acquisition ran long. It now returns `fault.Timeout` before invoking the loader.
 - Public readiness could cache a `503` caused by maintenance and keep returning it after the application resumed. The cache now stores only dependency health.
-- **Input rejection.** A collector could duplicate a built-in histogram sample. Its `_bucket`, `_sum` and `_count` names are now reserved at collector registration and sample emission.
-- **Input rejection.** `ContextFields` could decode successfully and lose all fields when canonicalization pushed it over the byte limit. Decoding now returns `fault.Invalid`.
 - An OTLP export could report success after a truncated response body. Body reads now count errors within the response read cap as export failures.
 - Telemetry could lose runtime samples when a capture was rejected or a pending batch expired without counting them in `Dropped`.
 - `PutMany` could panic on a zero-value cache handle. It now returns `fault.Invalid`.
@@ -19,18 +31,14 @@
 - Failed renewals could keep a job handler's context live after its reservation expired, until the next heartbeat or until a stalled renewal-failure log returned.
 - A job could run again after its handler succeeded if a successful lease renewal was acknowledged after the previous lease deadline.
 - A job handler could start after `RetryUntil` expired during `Before` middleware.
-- **Input rejection.** A workflow larger than the 1 MiB outbox payload limit could fail with a generic JSON error. `Workflow.Enqueue` now refuses it with a fault that names the limit.
 - A dispatch using a saved context from a completed inline run could leave the job queued.
 - Closing a lease manager could leave semaphore contenders asleep between probes until their own deadline.
-
 - An attachment could become unreadable after several changes to its variant names. Reads now count only ready variants named in the current declaration.
 - Formatting a struct with private encryption context or ciphertext fields could expose the binding or envelope bytes.
-- **Input rejection.** Portable TIFF admission could accept images whose live buffers exceeded `WorkingBytes` during strip inflation.
 - A blocked lifecycle log handler could keep `Start` or `Shutdown` waiting past the caller's deadline.
 - A kernel factory or kernel that exited via `runtime.Goexit` could make `Run` report success.
 - Document that cache drain applies to started applications and that shutdown before startup can finish while a refresh is still running.
 - An invalid credential source that no selected disk used could prevent a storage probe.
-- **Input rejection.** `Discard` could retire a prepared upload from another locale.
 - Clarify that AWS cleanup can leave delete markers for objects without a recorded version ID, including objects stored before versioning was enabled.
 - Document that a blocked devserver output writer delays helper process-group cleanup.
 - Testkit local disk cleanup could close its backend while an admitted write was still running.
@@ -39,20 +47,13 @@
 - An outbound capture exclusion warning could disappear at build time when the application owned a file logger.
 - Selecting a configured database alias for migrations could skip its history when the alias supplied no target.
 - The storage HTTP error mapper could return 500 for a closed attachment manager.
-- **Input rejection.** A JSON null in a named table's built-in string or secret field could become the literal text `null`.
 - `Canvas` could paint its background over transparent source pixels.
 - GIF dithering could change colors even when the animation fit one 256-entry palette.
-- Browser clients could miss bearer challenges across origins and stop renewing tokens. Foundry's CORS middleware now exposes `WWW-Authenticate` automatically on allowed origins.
-- The TypeScript authenticated transport could replay a mutation after its handler returned a declared 401. Renewal and replay require the guard's bare `Bearer` challenge in `WWW-Authenticate`, even when the header carries other challenges.
-- **Input rejection.** Translation `SyncIn` could leave omitted locales after a concurrent commit. Use READ COMMITTED for synchronization.
+- Foundry's CORS middleware now exposes `WWW-Authenticate` automatically on allowed origins, so a browser client on another origin can read the bearer challenge the renewal rule above depends on.
 - XLSX export could write a tiny nonzero decimal as a number that reimported as zero. Decimals that cannot round-trip through a spreadsheet number now stay text.
 - `value.NewJSON` could silently replace invalid UTF-8 in a `value.List`. It now rejects that input.
 - A translation slot fetch could switch supported locales after splitting a large batch. The fetch now uses one locale snapshot.
-- **Input rejection.** XLSX import could accept more than 4096 ZIP directory entries when the declared count wrapped.
-- **Input rejection.** Frontend export could accept a misspelled plural form and produce a catalog the browser rejected. Export now reports the locale, file, and key.
 - `decodeReceived` could return an unknown enum value missing from its declared type for request-only schemas.
-- **Input rejection.** Go generation could emit unconditional output for a Foundry declaration under an active build constraint. It now refuses the declaration at its source.
-- **Input rejection.** A public setting whose name needed TypeScript quoting could produce uncompilable output. Manifest export now rejects the setting by name and accepts valid Unicode identifiers.
 - `models check` could record a constraint for an existing column or remember a phantom column from `ALTER TABLE IF EXISTS` on a missing table.
 - `docs render` could double the carriage returns when a CRLF source excerpt went into a CRLF document.
 - A generated union's `Match` could shadow a concrete payload type with its result type parameter.
@@ -61,8 +62,6 @@
 - `EncodeJSON` could fail when an `omitzero` interface held a typed nil pointer. It now omits the field as the native encoder does.
 - `ExistsAll` could report truncation when its final issue filled the cap. The flag now indicates that the cap prevented another check.
 - Routing guide: reuse another route's logic through a shared service, not by dispatching the route from a handler.
-- **Input rejection.** Batch relation writes could commit a pivot whose hook changed its target to another visible row. They now verify each stored pivot against its requested target and roll back a mismatch.
-- **Input rejection.** `Count` and numbered pagination could count input rows when an order expression, including raw SQL, formed one implicit group. The count pass now retains expression orders and can reject invalid expressions it previously discarded.
 - A write stream closed by cancellation before its completion hook was installed could lose its sticky-read window.
 - `LatestOfMany` and `OldestOfMany` could reject a relation already ordered by primary key. Earlier explicit orders take precedence, and the helpers add a primary-key tie-breaker only when needed.
 - `EachRead` with retrieval hooks could reject `DISTINCT ON` queries that `All` accepted. Batching retains explicit orders and fills in missing distinct keys before the primary-key tie-breaker.
