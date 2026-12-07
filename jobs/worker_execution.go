@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/attribution"
@@ -124,14 +125,11 @@ func (w *Worker) process(run workerRun, key Key, reservation Reservation, reserv
 	// Finalization begins only after all preparation, handler and middleware
 	// callbacks exit. Heartbeats therefore also cover context-ignoring admission.
 	complete := func(result Result, failure error) bool {
+		beat.handlerFinished()
 		close(beat.stop)
 		<-beat.done
 		validUntil = beat.renewed.Add(w.config.LeaseDuration)
-		if beat.err != nil {
-			state.completion, state.requested, state.failure = result, true, safeerror.Join("operation failed", failure, beat.err)
-			outcome = jobOutcome(result)
-			return true
-		}
+		// The backend decides whether this reservation can record the result.
 		return finish(result, failure)
 	}
 	invocation, stopTimeout := context.WithTimeout(work, envelope.Policy().Timeout)
@@ -206,7 +204,7 @@ func (w *Worker) process(run workerRun, key Key, reservation Reservation, reserv
 		return false
 	}
 	state.number = attempt
-	frame = &executionFrame{worker: w, typ: entry.typ, attempt: Attempt{ID: envelope.ID(), Name: envelope.Name(), Version: envelope.Version(), Queue: envelope.Queue(), Number: attempt, Retry: reservation.Retries}}
+	frame = &executionFrame{worker: w, typ: entry.typ, heartbeat: beat, attempt: Attempt{ID: envelope.ID(), Name: envelope.Name(), Version: envelope.Version(), Queue: envelope.Queue(), Number: attempt, Retry: reservation.Retries}}
 	frame.active.Store(true)
 	handlerContext := context.WithValue(invocation, executionKey{}, frame)
 	handlerErr := prepareErr
@@ -223,7 +221,7 @@ func (w *Worker) process(run workerRun, key Key, reservation Reservation, reserv
 			})
 		}
 	}
-	if expired {
+	if expired || frame.retryExpired {
 		frame.active.Store(false)
 		return complete(Result{State: Failed, Reason: RetryExpired}, nil)
 	}
@@ -284,24 +282,60 @@ func (w *Worker) unregistered(key Key, reservation Reservation, envelope Envelop
 // so it keeps retrying until the lease would really have expired; only then is
 // the handler cancelled. Loss affects this job only, never other reservations.
 type heartbeat struct {
-	stop    chan struct{}
-	done    chan struct{}
-	renewed time.Time
-	err     error
+	stop     chan struct{}
+	done     chan struct{}
+	renewed  time.Time
+	mu       sync.Mutex
+	returned bool
+}
+
+func (b *heartbeat) handlerFinished() {
+	b.mu.Lock()
+	b.returned = true
+	b.mu.Unlock()
+}
+
+func (b *heartbeat) cancelAtExpiry(cancel context.CancelCauseFunc) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.returned {
+		cancel(ErrOwnershipLost)
+	}
 }
 
 func (w *Worker) heartbeat(ctx context.Context, key Key, proof Ownership, cancel context.CancelCauseFunc, beat *heartbeat) {
-	defer close(beat.done)
+	// Logging can block. Keep at most one renewal log in flight and retain
+	// ownership until it returns without delaying renewals or cancellation.
+	logging := make(chan struct{}, 1)
+	defer func() {
+		logging <- struct{}{}
+		close(beat.done)
+	}()
 	ticker := time.NewTicker(w.config.HeartbeatInterval)
 	defer ticker.Stop()
-	failing := false
+	var expiry *time.Timer
+	var expired <-chan struct{}
+	stopExpiry := func() {
+		if expiry != nil && !expiry.Stop() {
+			<-expired
+		}
+		expiry, expired = nil, nil
+	}
+	defer stopExpiry()
 	for {
 		select {
 		case <-beat.stop:
 			return
+		case <-expired:
+			return
 		case <-ticker.C:
 		}
 		started := time.Now()
+		validUntil := beat.renewed.Add(w.config.LeaseDuration)
+		if expiry != nil && !started.Before(validUntil) {
+			beat.cancelAtExpiry(cancel)
+			return
+		}
 		operation, done := context.WithTimeout(context.Background(), w.config.OperationTimeout)
 		var status LeaseStatus
 		err := callback.Isolated("renew job reservation", func() error {
@@ -312,22 +346,39 @@ func (w *Worker) heartbeat(ctx context.Context, key Key, proof Ownership, cancel
 		done()
 		switch {
 		case err == nil && !status.Owned:
-			beat.err = ErrOwnershipLost
 			cancel(ErrOwnershipLost)
 			return
 		case err == nil:
-			beat.renewed, failing = started, false
+			stopExpiry()
+			beat.renewed = started
 			if status.CancellationRequested {
 				cancel(ErrCancelled)
 			}
 		default:
-			if !failing {
-				w.logBackendFailure(ctx, "renew", key, err)
-				failing = true
+			remaining := time.Until(validUntil)
+			if remaining <= 0 {
+				beat.cancelAtExpiry(cancel)
 			}
-			if time.Since(beat.renewed) >= w.config.LeaseDuration {
-				beat.err = ErrOwnershipLost
-				cancel(ErrOwnershipLost)
+			if expiry == nil {
+				if remaining > 0 {
+					elapsed := make(chan struct{})
+					expired = elapsed
+					// Cancel even if an in-flight renewal has yet to return.
+					expiry = time.AfterFunc(time.Until(validUntil), func() {
+						beat.cancelAtExpiry(cancel)
+						close(elapsed)
+					})
+				}
+				select {
+				case logging <- struct{}{}:
+					go func() {
+						defer func() { <-logging }()
+						w.logBackendFailure(ctx, "renew", key, err)
+					}()
+				default:
+				}
+			}
+			if remaining <= 0 {
 				return
 			}
 		}

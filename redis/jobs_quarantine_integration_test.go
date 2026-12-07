@@ -84,6 +84,21 @@ func (f quarantineFixture) advance(t *testing.T, d time.Duration) {
 		t.Fatal(err)
 	}
 }
+func (f *quarantineFixture) lowerRetainedLimit(t *testing.T) {
+	t.Helper()
+	config := f.backend.config
+	config.MaxRetained = 1
+	backend, err := NewJobBackend(f.client, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Start the operation under test over the limit, without evicting a healthy
+	// fixture record when it first becomes terminal.
+	if err := f.client.raw.HSet(t.Context(), f.keys[4], "config", backend.identity).Err(); err != nil {
+		t.Fatal(err)
+	}
+	f.backend = backend
+}
 func (f quarantineFixture) counters(t *testing.T) map[string]string {
 	t.Helper()
 	fields, err := f.client.raw.HGetAll(t.Context(), f.keys[4]).Result()

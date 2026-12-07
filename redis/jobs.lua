@@ -57,6 +57,7 @@ local function fits_live(entries, bytes)
     return entries <= limits.entries - live and bytes <= limits.bytes - live_bytes
 end
 local loaded, dirty, removed = {}, {}, {}
+local terminal_independent = {}
 local groups, dirty_groups, removed_groups = {}, {}, {}
 local quarantined = {}
 local envelope_writes = {}
@@ -323,8 +324,10 @@ local function transition(r, state, reason)
     if terminal(state) then r.finished = now end
     if terminal(state) and not was_terminal then
         live = live - 1; live_bytes = live_bytes - r.bytes; retained = retained + 1; retained_bytes = retained_bytes + r.bytes
+        if not r.workflow then terminal_independent[r.id] = true end
     elseif was_terminal and not terminal(state) then
         retained = retained - 1; retained_bytes = retained_bytes - r.bytes; live = live + 1; live_bytes = live_bytes + r.bytes
+        terminal_independent[r.id] = nil
     end
     if previous_state == 'failed' and state ~= 'failed' then failed = failed - 1 end
     if state == 'failed' and previous_state ~= 'failed' then failed = failed + 1 end
@@ -720,6 +723,19 @@ while over() and scanned < 512 and not corrupt do
         end
     end
     scanned = scanned + 64
+end
+-- Staged completions all have score now. Consider them before falling back
+-- to workflows even though they have yet to reach the terminal index.
+if over() and not corrupt then
+    local ids = {}
+    for id in pairs(terminal_independent) do
+        if not removed[id] then table.insert(ids, id) end
+    end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        if not over() or corrupt then break end
+        remove_independent(loaded[id], true)
+    end
 end
 local evicted_groups = 0
 while over() and evicted_groups < 16 and not corrupt do

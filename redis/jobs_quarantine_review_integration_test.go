@@ -84,15 +84,6 @@ func TestRedisQuarantineIndividualDeletionRequiresProof(t *testing.T) {
 	for _, path := range []string{"inspect", "list", "retention", "eviction"} {
 		t.Run(path, func(t *testing.T) {
 			f := newQuarantineFixture(t)
-			if path == "eviction" {
-				config := f.backend.config
-				config.MaxRetained = 1
-				var err error
-				f.backend, err = NewJobBackend(f.client, config)
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
 			f.workflow(t, true, 2, false)
 			r := f.reserve(t)
 			f.finish(t, r, jobs.Succeeded)
@@ -101,6 +92,7 @@ func TestRedisQuarantineIndividualDeletionRequiresProof(t *testing.T) {
 				independent := f.enqueue(t)
 				f.at(t, independent.ID(), 1)
 				f.finish(t, f.reserve(t), jobs.Succeeded)
+				f.lowerRetainedLimit(t)
 				var row jobStoredRecord
 				if err := json.Unmarshal([]byte(f.stored(t, 0, r.Envelope.ID())), &row); err != nil {
 					t.Fatal(err)
@@ -169,13 +161,6 @@ func TestRedisQuarantineWorkflowPositionMismatch(t *testing.T) {
 // Release F3: retired G and newly admitted G must have distinct staged lifetimes.
 func TestRedisQuarantineRecreatedGroupUnderRetainedPressure(t *testing.T) {
 	f := newQuarantineFixture(t)
-	config := f.backend.config
-	config.MaxRetained = 1
-	var err error
-	f.backend, err = NewJobBackend(f.client, config)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for range 2 {
 		e := f.enqueue(t)
 		f.finish(t, f.reserve(t), jobs.Succeeded)
@@ -184,12 +169,22 @@ func TestRedisQuarantineRecreatedGroupUnderRetainedPressure(t *testing.T) {
 	}
 	group := f.workflow(t, false, 1, false)
 	f.finish(t, f.reserve(t), jobs.Succeeded)
-	f.advance(t, config.Retention+time.Second)
+	gap := time.Minute
+	f.advance(t, gap)
+	newer := f.workflow(t, false, 1, false)
+	f.finish(t, f.reserve(t), jobs.Succeeded)
+	f.lowerRetainedLimit(t)
+	// The original group expires by age. The newer one is still inside its
+	// retention window and must be evicted under pressure by the replay itself.
+	f.advance(t, f.backend.config.Retention-gap/2)
 	if ok, err := f.backend.JobWorkflow(t.Context(), f.key, group.Envelope()); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	if _, err := f.client.raw.ZScore(t.Context(), f.keys[7], group.ID().String()).Result(); !errors.Is(err, driver.Nil) {
 		t.Fatal("recreated group retained old finished placement", err)
+	}
+	if exists, err := f.client.raw.HExists(t.Context(), f.keys[6], newer.ID().String()).Result(); err != nil || exists {
+		t.Fatal("recreation did not evict the newer finished group", err)
 	}
 	if len(f.quarantine(t).Records) != 2 {
 		t.Fatal("quarantine lost")
@@ -437,13 +432,6 @@ func TestRedisQuarantineCompletedProofExtendsAcrossByteBudget(t *testing.T) {
 	for _, remaining := range []int{2000, 1} {
 		t.Run(strconv.Itoa(remaining), func(t *testing.T) {
 			f := newQuarantineFixture(t)
-			config := f.backend.config
-			config.MaxRetained = 1
-			var err error
-			f.backend, err = NewJobBackend(f.client, config)
-			if err != nil {
-				t.Fatal(err)
-			}
 			groups := make([]jobs.Workflow, 17)
 			for i := range groups {
 				groups[i] = f.workflow(t, false, 1, false)
@@ -451,14 +439,10 @@ func TestRedisQuarantineCompletedProofExtendsAcrossByteBudget(t *testing.T) {
 			a := f.enqueue(t)
 			f.at(t, a.ID(), 1)
 			f.finish(t, f.reserve(t), jobs.Succeeded)
-			// Temporarily withhold this owned test entry from eviction, then
-			// restore it before the invocation under test.
-			if err := f.client.raw.ZRem(t.Context(), f.keys[3], a.ID().String()).Err(); err != nil {
-				t.Fatal(err)
-			}
 			b := f.enqueue(t)
 			f.at(t, b.ID(), 1)
 			f.finish(t, f.reserve(t), jobs.Succeeded)
+			f.lowerRetainedLimit(t)
 			if err := f.client.raw.ZAdd(t.Context(), f.keys[3], driver.Z{Score: 1, Member: a.ID().String()}).Err(); err != nil {
 				t.Fatal(err)
 			}

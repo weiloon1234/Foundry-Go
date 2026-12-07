@@ -55,6 +55,68 @@ func TestCalendarFiltersSkipOccurrencesSilently(t *testing.T) {
 	waitFor(t, func() bool { return calls.Load() == 1 })
 }
 
+// Guide (docs/guides/scheduler.md:70): a filtered occurrence "advances the schedule
+// silently, like a time the spec never produced". With catch-up Max=1 the most recent
+// occurrence that the spec produced inside the window must run, so an excluded
+// 00:02 must not displace the eligible 00:01.
+func TestCalendarFilterDoesNotDisplaceEligibleCatchUpOccurrence(t *testing.T) {
+	occurrences := make(chan schedule.Invocation, 4)
+	options := schedule.DefaultOptions()
+	options.Between = schedule.Between(wallTime(t, "00:00:00"), wallTime(t, "00:02:00"))
+	options.CatchUp = schedule.CatchUp{Window: 2 * time.Minute, Max: 1}
+	f := newFixture(t, every(t, "filtered.catchup", func(_ context.Context, invocation schedule.Invocation) error {
+		occurrences <- invocation
+		return nil
+	}, options))
+	// The fixture clock starts at 00:00 UTC; the scheduler starts at 00:02.
+	f.clock.Advance(2 * time.Minute)
+	f.start(t)
+	want := time.Date(2026, 9, 16, 0, 3, 0, 0, time.UTC)
+	waitFor(t, func() bool {
+		schedules := f.scheduler.Snapshot().Schedules
+		return len(schedules) == 1 && schedules[0].Next.Equal(want)
+	})
+	select {
+	case invocation := <-occurrences:
+		if !invocation.IntendedAt.Equal(time.Date(2026, 9, 16, 0, 1, 0, 0, time.UTC)) {
+			t.Fatal("catch-up ran the wrong occurrence", invocation.IntendedAt)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the eligible 00:01 occurrence was lost: the excluded 00:02 displaced it from catch-up")
+	}
+}
+
+func TestCalendarFilterAppliesToDenseCatchUpTail(t *testing.T) {
+	occurrences := make(chan schedule.Invocation, 1)
+	declaration, err := schedule.Every("filtered.dense", time.Millisecond, func(_ context.Context, invocation schedule.Invocation) error {
+		occurrences <- invocation
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := schedule.DefaultOptions()
+	options.Between = schedule.Between(wallTime(t, "00:00:00"), wallTime(t, "00:00:12"))
+	options.CatchUp = schedule.CatchUp{Window: 30 * time.Second, Max: 1}
+	declaration, err = declaration.With(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, declaration)
+	start := f.clock.Now()
+	f.clock.Advance(30 * time.Second)
+	f.start(t)
+	select {
+	case invocation := <-occurrences:
+		want := start.Add(12*time.Second - time.Millisecond)
+		if !invocation.IntendedAt.Equal(want) {
+			t.Fatal("catch-up ran the wrong occurrence", invocation.IntendedAt, want)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the dense filtered tail hid the last eligible occurrence")
+	}
+}
+
 func TestWhenPredicateRecordsFilteredSkip(t *testing.T) {
 	var calls atomic.Int32
 	allow := atomic.Bool{}

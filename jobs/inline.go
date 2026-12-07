@@ -30,22 +30,28 @@ type inlineRun struct {
 	dispatcher *Dispatcher
 	mu         sync.Mutex
 	keys       []Key
+	closed     bool
 }
 
-func (r *inlineRun) add(key Key) {
+func (r *inlineRun) add(key Key) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return false
+	}
 	for _, existing := range r.keys {
 		if existing == key {
-			return
+			return true
 		}
 	}
 	r.keys = append(r.keys, key)
+	return true
 }
 func (r *inlineRun) first() (Key, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.keys) == 0 {
+		r.closed = true
 		return Key{}, false
 	}
 	return r.keys[0], true
@@ -73,8 +79,7 @@ func (d *Dispatcher) runInline(ctx context.Context, key Key) {
 	if !d.inline() {
 		return
 	}
-	if run, ok := ctx.Value(inlineRunKey{}).(*inlineRun); ok && run.dispatcher == d {
-		run.add(key)
+	if run, ok := ctx.Value(inlineRunKey{}).(*inlineRun); ok && run.dispatcher == d && run.add(key) {
 		return
 	}
 	_, _ = d.drainInline(ctx, []Key{key})
@@ -116,6 +121,12 @@ func (d *Dispatcher) drainInline(ctx context.Context, keys []Key) (int, error) {
 		return 0, err
 	}
 	run := &inlineRun{dispatcher: d, keys: keys}
+	defer func() {
+		run.mu.Lock()
+		run.closed = true
+		run.keys = nil
+		run.mu.Unlock()
+	}()
 	work, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)

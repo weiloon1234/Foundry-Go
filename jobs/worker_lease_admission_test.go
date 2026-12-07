@@ -3,9 +3,11 @@ package jobs_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/jobs"
@@ -226,5 +228,191 @@ func TestLeaseLostBeforeStartDoesNotRunHandler(t *testing.T) {
 	}
 	if backend.started.Load() || ran.Load() {
 		t.Fatal("attempt started after its lease was lost")
+	}
+}
+
+// renewErrorBackend fails every renewal once the handler runs.
+type renewErrorBackend struct {
+	jobs.Backend
+	running <-chan struct{}
+}
+
+func (b renewErrorBackend) JobRenew(ctx context.Context, key jobs.Key, proof jobs.Ownership, ttl time.Duration) (jobs.LeaseStatus, error) {
+	select {
+	case <-b.running:
+		return jobs.LeaseStatus{}, errors.New("renewal failed")
+	default:
+		return b.Backend.JobRenew(ctx, key, proof, ttl)
+	}
+}
+
+// Worker guide (docs/guides/jobs-operations.md:49): "A renewal error keeps retrying until
+// the lease would really have expired; a lost lease cancels only its own handler". A
+// logger held in the first renewal-error record must not keep the handler's context
+// live beyond the reservation's expiry, because the queue may redeliver the job then.
+func TestRenewalErrorLoggerCannotKeepHandlerAliveAfterLeaseExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newWorkerFixture(t, jobs.DefaultPolicy("default"), nil)
+		running := make(chan struct{})
+		firstContext := make(chan context.Context, 1)
+		declaration, err := f.definition.Declare(func(ctx context.Context, _ payload) error {
+			firstContext <- ctx
+			close(running)
+			<-ctx.Done()
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		registry, err := jobs.NewRegistry(declaration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logger := &blockingJobLogHandler{entered: make(chan struct{}), release: make(chan struct{})}
+		config := jobs.DefaultWorkerConfig(f.key.Namespace(), f.key.Queue())
+		config.Concurrency = 1
+		config.PollInterval = time.Millisecond
+		config.LeaseDuration, config.HeartbeatInterval, config.OperationTimeout = 30*time.Second, 9*time.Second, 10*time.Second
+		worker, err := jobs.NewWorker(renewErrorBackend{Backend: f.backend, running: running}, registry, config, jobs.WithWorkerLogger(slog.New(logger)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := f.enqueue(t)
+		done := make(chan error, 1)
+		go func() { done <- worker.Run(context.Background()) }()
+		t.Cleanup(func() {
+			close(logger.release)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if err := worker.Stop(ctx); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		})
+		var first context.Context
+		select {
+		case first = <-firstContext:
+		case <-time.After(time.Second):
+			t.Fatal("the first handler did not start")
+		}
+		select {
+		case <-logger.entered:
+		case <-time.After(2 * config.HeartbeatInterval):
+			t.Fatal("renewal error was never logged")
+		}
+		found, err := f.definition.Inspect(t.Context(), f.dispatcher, id, "")
+		record, ok := found.Get()
+		if err != nil || !ok || record.State != jobs.Running {
+			t.Fatal("expected the original running reservation", record.State, err)
+		}
+		secondOwner, err := lease.NewOwner()
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Until(record.LeaseExpiresAt) - time.Nanosecond)
+		synctest.Wait()
+		if cause := context.Cause(first); cause != nil {
+			t.Fatal("handler cancelled before its reservation expired", cause)
+		}
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		redelivered, err := f.backend.JobReserve(t.Context(), f.key, secondOwner, time.Minute)
+		second, ok := redelivered.Get()
+		if err != nil || !ok || second.Envelope.ID() != record.Envelope.ID() {
+			t.Fatal("the second owner did not receive the expired job", ok, err)
+		}
+		if cause := context.Cause(first); cause != jobs.ErrOwnershipLost {
+			t.Fatal("the second owner acquired the job before the handler observed lease loss", cause)
+		}
+	})
+}
+
+type lateRenewalBackend struct {
+	jobs.Backend
+	renewals   int
+	failFinish bool
+}
+
+func (b *lateRenewalBackend) JobRenew(ctx context.Context, key jobs.Key, owner jobs.Ownership, ttl time.Duration) (jobs.LeaseStatus, error) {
+	b.renewals++
+	if b.renewals <= 2 {
+		return jobs.LeaseStatus{}, errors.New("renewal failed")
+	}
+	time.Sleep(time.Second) // Apply the renewal at second 28.
+	status, err := b.Backend.JobRenew(ctx, key, owner, ttl)
+	time.Sleep(3 * time.Second) // Return the reply at second 31.
+	return status, err
+}
+
+func (b *lateRenewalBackend) JobFinish(ctx context.Context, key jobs.Key, owner jobs.Ownership, result jobs.Result) (jobs.State, jobs.Reason, error) {
+	if b.failFinish {
+		b.failFinish = false
+		return "", jobs.NoReason, errors.New("completion request failed before delivery")
+	}
+	return b.Backend.JobFinish(ctx, key, owner, result)
+}
+
+func TestSuccessfulHandlerFinishesAfterLateRenewalReply(t *testing.T) {
+	for _, name := range []string{"first-finish-succeeds", "finish-needs-retry"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				active := make(chan context.Context, 1)
+				policy := jobs.DefaultPolicy("default")
+				handler := func(ctx context.Context, _ payload) error {
+					active <- ctx
+					time.Sleep(29 * time.Second)
+					return nil
+				}
+				f := newWorkerFixture(t, policy, nil)
+				declaration, err := f.definition.Declare(handler)
+				if err != nil {
+					t.Fatal(err)
+				}
+				registry, err := jobs.NewRegistry(declaration)
+				if err != nil {
+					t.Fatal(err)
+				}
+				backend := &lateRenewalBackend{Backend: f.backend, failFinish: name == "finish-needs-retry"}
+				config := jobs.DefaultWorkerConfig(f.key.Namespace(), f.key.Queue())
+				config.Concurrency = 1
+				config.LeaseDuration, config.HeartbeatInterval, config.OperationTimeout = 30*time.Second, 9*time.Second, 10*time.Second
+				worker, err := jobs.NewWorker(backend, registry, config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				id := f.enqueue(t)
+				done := make(chan error, 1)
+				go func() { done <- worker.Run(t.Context()) }()
+				t.Cleanup(func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+					defer cancel()
+					if err := worker.Stop(ctx); err != nil {
+						t.Error(err)
+						return
+					}
+					if err := <-done; err != nil {
+						t.Error(err)
+					}
+				})
+				var original context.Context
+				select {
+				case original = <-active:
+				case <-time.After(time.Second):
+					t.Fatal("handler did not start")
+				}
+				time.Sleep(30 * time.Second)
+				synctest.Wait()
+				if cause := context.Cause(original); cause != nil {
+					t.Fatal("local expiry cancelled a handler that already returned", cause)
+				}
+				record := waitRecord(t, f, id, jobs.Succeeded)
+				if record.Attempts != 1 {
+					t.Fatal("the completed handler ran again", record.Attempts)
+				}
+			})
+		})
 	}
 }

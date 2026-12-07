@@ -20,11 +20,13 @@ type Attempt struct {
 	Retry   uint32
 }
 type executionFrame struct {
-	worker  *Worker
-	typ     reflect.Type
-	attempt Attempt
-	active  atomic.Bool
-	noRetry atomic.Bool
+	worker       *Worker
+	typ          reflect.Type
+	heartbeat    *heartbeat
+	attempt      Attempt
+	active       atomic.Bool
+	noRetry      atomic.Bool
+	retryExpired bool
 }
 type executionKey struct{}
 

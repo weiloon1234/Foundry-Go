@@ -280,3 +280,46 @@ func TestRetryUntilPassingDuringAdmissionDoesNotStartTheAttempt(t *testing.T) {
 		}
 	})
 }
+
+// Policy guarantee (jobs/policy.go:31): "RetryUntil is an absolute deadline for
+// invoking the handler". A retry whose Before middleware returns after the deadline
+// must not invoke the handler. The attempt itself may be counted (known, accepted).
+func TestRetryUntilPassingDuringBeforeMiddlewareDoesNotInvokeTheHandler(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		policy := jobs.DefaultPolicy("default")
+		policy.Attempts, policy.Backoff, policy.Jitter = 3, []time.Duration{time.Millisecond}, 0
+		var handlerCalls, befores atomic.Int32
+		deadline := time.Now().Add(time.Second)
+		f := newWorkerFixture(t, policy, func(context.Context, payload) error {
+			if handlerCalls.Add(1) == 1 {
+				return errors.New("fail")
+			}
+			return nil
+		}, jobs.HandlerOptions[payload]{Middleware: []jobs.Middleware[payload]{{Before: func(context.Context, payload) error {
+			if befores.Add(1) == 2 {
+				time.Sleep(2 * time.Second) // entered before the deadline, returns after it
+			}
+			return nil
+		}}}})
+		receipt, err := f.definition.Dispatch(t.Context(), f.dispatcher, payload{Labels: map[string]string{}}, jobs.Options[payload]{RetryUntil: deadline})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runWorker(t, f)
+		var record jobs.Record
+		for {
+			found, err := f.definition.Inspect(t.Context(), f.dispatcher, receipt.ID, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if current, ok := found.Get(); ok && (current.State == jobs.Failed || current.State == jobs.Succeeded) {
+				record = current
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if handlerCalls.Load() != 1 || record.History[len(record.History)-1].Reason != jobs.RetryExpired {
+			t.Fatalf("handler invoked after RetryUntil passed during Before: handler calls=%d state=%s last=%s", handlerCalls.Load(), record.State, record.History[len(record.History)-1].Reason)
+		}
+	})
+}

@@ -146,8 +146,8 @@ older occurrences are skipped with history. Match polling/grace to required prec
 
 Opt into `Options.CatchUp` with both `Window` and `Max`: at most seven days and
 1,000 considered occurrences per schedule per tick. When the backlog exceeds
-`Max`, the most recent occurrences run even after a dense burst followed by
-a quiet period. The older ones are recorded as one
+`Max`, the most recent occurrences that pass the calendar filters run even
+after a dense burst followed by a quiet period. Older eligible occurrences are recorded as one
 `backlog_limited` skip. Catch-up resumes after a per-schedule cursor of the last
 completed or deliberately skipped occurrence. When the lease backend implements
 `schedule.CursorBackend` (the Redis coordination client does), the cursor is

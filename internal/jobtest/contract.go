@@ -25,8 +25,12 @@ type Payload struct {
 	Text  string `json:"text"`
 }
 
-func Run(t *testing.T, makeFixture func(*testing.T) Fixture) {
+func Run(t *testing.T, fixtureWithRetention func(*testing.T, int) Fixture) {
 	t.Helper()
+	makeFixture := func(t *testing.T) Fixture { return fixtureWithRetention(t, jobs.DefaultQueueConfig().MaxRetained) }
+	t.Run("retention-evicts-independent-before-workflows", func(t *testing.T) {
+		independentRetention(t, fixtureWithRetention(t, 1))
+	})
 	t.Run("manual-retry", func(t *testing.T) { manualRetry(t, makeFixture) })
 	t.Run("workflows", func(t *testing.T) { workflows(t, makeFixture); failureBoundaries(t, makeFixture) })
 	t.Run("workflow-callbacks", func(t *testing.T) { callbacks(t, makeFixture) })

@@ -3,6 +3,7 @@ package jobs_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/outbox/publisher"
 	"github.com/weiloon1234/Foundry-Go/testkit"
 	"github.com/weiloon1234/Foundry-Go/tracing"
+	"github.com/weiloon1234/Foundry-Go/value"
 )
 
 // Deliberate fault-injection adapter; real durable Redis is tested separately.
@@ -302,5 +304,101 @@ func TestWorkflowOutboxPublishesCommittedGroupAtomically(t *testing.T) {
 	}
 	if result, err := p.PublishOne(t.Context()); err != nil || result.Found {
 		t.Fatal("rolled-back workflow row existed", err)
+	}
+}
+
+func TestWorkflowOutboxEnforcesPayloadLimit(t *testing.T) {
+	writer := outboxtest.Open(t)
+	backend, err := memory.New(memory.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	peer := &durablePeer{Backend: backend}
+	definition := jobs.Define[largePayload]("outbox.workflow.large", 1, jobs.DefaultPolicy("default"))
+	declaration, err := definition.Declare(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := jobs.NewRegistry(declaration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher, err := jobs.NewDispatcher(peer, registry, jobs.DefaultDispatchConfig(keyspace.Namespace{Application: "publication", Environment: "test"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	producer, err := jobs.PrepareOutbox("jobs", dispatcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route, err := producer.PublicationRoute()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := publisher.DefaultConfig()
+	publicationClock := testkit.NewClock(time.Now())
+	config.Clock = publicationClock
+	p, err := publisher.New(writer, config, route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const members = 3
+	build := func(textBytes int) jobs.Workflow {
+		t.Helper()
+		steps := make([]jobs.Step, members)
+		for i := range steps {
+			size := textBytes / members
+			if i < textBytes%members {
+				size++
+			}
+			pending, err := definition.Capture(t.Context(), largePayload{Text: strings.Repeat("x", size)}, jobs.Options[largePayload]{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			steps[i] = pending.Step()
+		}
+		group, err := jobs.NewChain(steps...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return group
+	}
+	empty, err := build(0).Envelope().MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	buildAtSize := func(size int) jobs.Workflow {
+		t.Helper()
+		group := build(size - len(empty))
+		encoded, err := group.Envelope().MarshalJSON()
+		if err != nil || len(encoded) != size {
+			t.Fatal("unexpected workflow size", len(encoded), size, err)
+		}
+		return group
+	}
+	oversized := buildAtSize(value.JSONMaxBytes + 1)
+	fits := buildAtSize(value.JSONMaxBytes - 1)
+	if err := writer.Transaction(t.Context(), func(tx *database.Tx) error {
+		id, err := oversized.Enqueue(t.Context(), tx, producer)
+		if !id.IsZero() || !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), fmt.Sprintf("outbox payload limit of %d bytes", value.JSONMaxBytes)) {
+			t.Errorf("expected a fault naming the outbox payload limit, got %v", err)
+		}
+		_, err = fits.Enqueue(t.Context(), tx, producer)
+		return err
+	}); err != nil {
+		t.Fatal("workflow within the outbox payload limit could not be committed:", err)
+	}
+	publicationClock.Set(time.Now().Add(time.Second))
+	result, err := p.PublishOne(t.Context())
+	if err != nil || !result.Committed || result.State != outbox.Published {
+		t.Fatal("workflow row was not published", result, err)
+	}
+	found, err := fits.Status(t.Context(), dispatcher)
+	if status, ok := found.Get(); err != nil || !ok || status.Total != members {
+		t.Fatal("workflow members were not accepted", err)
+	}
+	if result, err := p.PublishOne(t.Context()); err != nil || result.Found {
+		t.Fatal("oversized workflow left an outbox row", result, err)
 	}
 }
