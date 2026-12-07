@@ -17,6 +17,7 @@ type clusterHandshake struct {
 	refused bool
 }
 
+// Header returns the staged handshake headers when present.
 func (w *clusterHandshake) Header() stdhttp.Header {
 	if w.headers != nil {
 		return w.headers
@@ -24,6 +25,7 @@ func (w *clusterHandshake) Header() stdhttp.Header {
 	return w.ResponseWriter.Header()
 }
 
+// WriteHeader checks cluster admission before sending a 101 response.
 func (w *clusterHandshake) WriteHeader(status int) {
 	if w.refused {
 		return
@@ -41,6 +43,7 @@ func (w *clusterHandshake) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 
+// Write forwards body bytes unless cluster admission was refused.
 func (w *clusterHandshake) Write(data []byte) (int, error) {
 	if w.refused {
 		return len(data), nil
@@ -48,6 +51,7 @@ func (w *clusterHandshake) Write(data []byte) (int, error) {
 	return w.ResponseWriter.Write(data)
 }
 
+// WriteHeaderNow commits the response headers when supported and admission has not been refused.
 func (w *clusterHandshake) WriteHeaderNow() {
 	if writer, ok := w.ResponseWriter.(interface{ WriteHeaderNow() }); ok && !w.refused {
 		writer.WriteHeaderNow()
@@ -75,6 +79,7 @@ type clusterHijacker struct {
 	hijacker stdhttp.Hijacker
 }
 
+// Hijack hands over the connection unless cluster admission was refused.
 func (w clusterHijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if w.refused {
 		return nil, nil, stdhttp.ErrNotSupported

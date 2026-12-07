@@ -50,20 +50,30 @@ func (s receiptState) validate() error {
 	return nil
 }
 
+type payloadCause interface {
+	error
+	Unwrap() error
+}
+
 // payloadEncodingError identifies a deterministic rejection from our encoder.
 // Storage I/O and failures decoding persisted rows use other error types.
-type payloadEncodingError struct{ error }
+type payloadEncodingError struct{ payloadCause }
 
-func (e payloadEncodingError) Unwrap() error { return e.error }
+func rejectPayload(cause error) payloadEncodingError {
+	// Both rejection paths supply a non-nil fault owned by safeerror. Owned
+	// preserves that fault as the immediate cause and supplies Unwrap.
+	message, _ := safeerror.OwnedMessage(cause)
+	return payloadEncodingError{safeerror.Owned(message, cause).(payloadCause)}
+}
 
 func encodePayload[T any](data T, limit int) (value.JSON[store.Envelope[T]], error) {
 	encoded, err := value.NewJSON(store.Envelope[T]{Version: 1, Data: data})
 	if err != nil {
-		return encoded, payloadEncodingError{safeerror.WrapFault(fault.Internal, "cannot encode telemetry payload", err)}
+		return encoded, rejectPayload(safeerror.WrapFault(fault.Internal, "cannot encode telemetry payload", err))
 	}
 	text, err := encoded.Text()
 	if err != nil || len(text) > limit {
-		return value.JSON[store.Envelope[T]]{}, payloadEncodingError{corruptPayload()}
+		return value.JSON[store.Envelope[T]]{}, rejectPayload(corruptPayload())
 	}
 	return encoded, nil
 }

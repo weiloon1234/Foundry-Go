@@ -164,6 +164,7 @@ type csvInput struct {
 	remaining int64
 }
 
+// Read enforces the upload byte limit and checks for cancellation.
 func (g *csvInput) Read(p []byte) (int, error) {
 	if err := g.ctx.Err(); err != nil {
 		return 0, err
@@ -199,6 +200,7 @@ type csvGuard struct {
 	quoted    bool
 }
 
+// Read skips the initial byte-order mark and enforces the CSV record byte limit.
 func (g *csvGuard) Read(p []byte) (int, error) {
 	if !g.started {
 		g.started = true

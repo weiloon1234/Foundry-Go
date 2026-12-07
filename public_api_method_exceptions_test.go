@@ -4,6 +4,8 @@ package foundry_test
 // decide their visibility separately. Entries do not exempt future methods or
 // receivers; the guard also rejects stale entries.
 var consumerAPIPrivateMethodExceptions = map[string]string{
+	// Lifecycle logger implements slog.Handler.
+	"application.lifecycleHandler": "Enabled Handle WithAttrs WithGroup",
 	// Existing schema transaction adapter; outside the approved DSL migration.
 	"application.schemaTransactor": "Transaction",
 	// Existing slot API implementations and owned-reader adapters; lead review deferred.
@@ -62,6 +64,7 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	// Existing bounded io.Reader implementations; outside the approved DSL migration.
 	"datatable/importer.budgetReader": "Close Read",
 	"datatable/importer.csvGuard":     "Read",
+	"datatable/importer.csvInput":     "Read",
 	// Existing io.Writer implementation; outside the approved DSL migration.
 	"devserver.prefixWriter": "Write",
 	// Existing bounded buffer and MIME io.Writer implementations; lead review deferred.
@@ -73,6 +76,8 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	// Existing plugin provider and task-name adapters; lead review deferred.
 	"foundation.pluginProvider": "Boot Dependencies ID Register",
 	"foundation.taskName":       "String",
+	// CLI kernel context overrides context.Context.Value.
+	"foundation.cliKernelContext": "Value",
 	// Existing HTTP, codec, body, diagnostic, and response-controller adapters; lead review deferred.
 	// Runtime proxy adapters implement io.Closer and native response control.
 	// Strict transport implements native response controls; callback cancellation hides request values.
@@ -180,4 +185,7 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	// Existing delivery error adapters; outside the approved DSL migration.
 	"websocket.clusterError": "Error Unwrap",
 	"websocket.notPublished": "Error Unwrap",
+	// Cluster upgrade implements native HTTP response and hijack interfaces.
+	"websocket.clusterHandshake": "Header Unwrap Write WriteHeader WriteHeaderNow",
+	"websocket.clusterHijacker":  "Hijack",
 }
