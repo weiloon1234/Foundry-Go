@@ -754,7 +754,9 @@ glob patterns relative to `Root`. A relative `Binary` also resolves under `Root`
 Every child process runs in an isolated process group;
 terminal disconnect (`SIGHUP`) and context cancellation terminate all child groups with
 `SIGTERM`, a 5-second drain window, and `SIGKILL` process reaping. A caller-owned
-input reader can outlive the child if its read blocks. `OnChange` runs inside
+input reader can outlive the child if its read blocks. A blocked output writer
+delays cleanup of the helper's process group. Pass writers that do not block.
+`OnChange` runs inside
 isolated callback containment (`internal/callback`) so application panics or `runtime.Goexit`
 do not crash the supervisor unhandled.
 

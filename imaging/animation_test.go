@@ -458,3 +458,25 @@ func TestGIFAnimationRetainsSmallPaletteColors(t *testing.T) {
 	assertPixel(t, decoded.Image[0], 0, 0, white)
 	assertPixel(t, decoded.Image[1], 0, 0, color.NRGBA{R: 17, G: 43, B: 81, A: 255})
 }
+
+// imaging.md: "GIF output retains exact colors when the animation fits one
+// 256-entry palette". Error diffusion from a partially transparent neighbour
+// must not move an opaque color that is itself a palette entry.
+func TestGIFAnimationKeepsOpaquePaletteColorsNextToPartialAlpha(t *testing.T) {
+	gray := color.NRGBA{R: 128, G: 128, B: 128, A: 255}
+	row := image.NewNRGBA(image.Rect(0, 0, 3, 1))
+	row.SetNRGBA(0, 0, color.NRGBA{R: 255, A: 191})
+	row.SetNRGBA(1, 0, gray)
+	row.SetNRGBA(2, 0, color.NRGBA{R: 100, G: 128, B: 128, A: 255})
+	input := apngFixture(t, 3, 1, 1, nil, []apngTestFrame{{img: row, delay: frameDelay{1, 100}}, {img: row, delay: frameDelay{1, 100}}})
+	result, err := testEngine(t, DefaultConfig()).ProcessBytes(t.Context(), input, NewPlan().Frames(PreserveAnimation).Format(GIF))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := gif.DecodeAll(result.Reader())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPixel(t, decoded.Image[0], 1, 0, gray)
+	assertPixel(t, decoded.Image[0], 2, 0, color.NRGBA{R: 100, G: 128, B: 128, A: 255})
+}

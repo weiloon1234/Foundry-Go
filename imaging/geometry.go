@@ -273,10 +273,10 @@ func resizeOntoCanvas(ctx context.Context, img image.Image, s step, bounds image
 		point := s.position.point(resized.Bounds(), bounds)
 		return drawFilter(ctx, resized, gift.Crop(bounds.Add(point)), l)
 	}
-	return drawCanvas(ctx, resized, bounds, s.background, s.position)
+	return drawCanvas(ctx, resized, bounds, s.background, s.position, draw.Over)
 }
 
-func drawCanvas(ctx context.Context, img image.Image, bounds image.Rectangle, background color.NRGBA, position Position) (image.Image, error) {
+func drawCanvas(ctx context.Context, img image.Image, bounds image.Rectangle, background color.NRGBA, position Position, op draw.Op) (image.Image, error) {
 	out := image.NewNRGBA(bounds)
 	draw.Draw(out, bounds, image.NewUniform(background), image.Point{}, draw.Src)
 	point := position.point(bounds, img.Bounds())
@@ -286,7 +286,7 @@ func drawCanvas(ctx context.Context, img image.Image, bounds image.Rectangle, ba
 			return nil, err
 		}
 		row := image.Rect(target.Min.X, y, target.Max.X, y+1)
-		draw.Draw(out, row, img, row.Min.Sub(point).Add(img.Bounds().Min), draw.Over)
+		draw.Draw(out, row, img, row.Min.Sub(point).Add(img.Bounds().Min), op)
 	}
 	return out, ctx.Err()
 }

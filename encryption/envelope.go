@@ -22,7 +22,7 @@ const maxEnvelopeBytes = len(version) + 1 + 128 + 1 + (MaxPlaintextBytes+overhea
 // structure only; authentication happens in Keyring.Decrypt. Encoded is the
 // explicit persistence boundary. Ordinary formatting and JSON redact it.
 type Ciphertext struct {
-	encoded string
+	encoded secret.String
 	id      KeyID
 }
 
@@ -43,7 +43,11 @@ func ParseCiphertext(encoded string) (Ciphertext, error) {
 	if err != nil || len(raw) < overhead || len(raw) > MaxPlaintextBytes+overhead || base64.RawURLEncoding.EncodeToString(raw) != parts[2] {
 		return invalid()
 	}
-	return Ciphertext{encoded: encoded, id: KeyID(parts[1])}, nil
+	return newCiphertext(encoded, KeyID(parts[1])), nil
+}
+
+func newCiphertext(encoded string, id KeyID) Ciphertext {
+	return Ciphertext{encoded: secret.New(encoded), id: id}
 }
 
 // EnvelopePrefix returns the text every envelope encrypted under id starts
@@ -57,13 +61,13 @@ func EnvelopePrefix(id KeyID) (string, error) {
 }
 
 // Encoded returns the encoded ciphertext envelope.
-func (c Ciphertext) Encoded() string { return c.encoded }
+func (c Ciphertext) Encoded() string { return c.encoded.Reveal() }
 
 // KeyID returns the envelope's key identifier.
 func (c Ciphertext) KeyID() KeyID { return c.id }
 
 // IsZero reports whether the ciphertext is uninitialized.
-func (c Ciphertext) IsZero() bool { return c.encoded == "" }
+func (c Ciphertext) IsZero() bool { return c.encoded.IsZero() }
 
 // Format writes the redaction marker instead of ciphertext.
 func (Ciphertext) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte(secret.Redacted)) }

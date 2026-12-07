@@ -28,7 +28,7 @@ func (r *Keyring) Encrypt(ctx context.Context, binding Context, plaintext secret
 		return Ciphertext{}, err
 	}
 	encoded := version + ":" + string(r.active.id) + ":" + base64.RawURLEncoding.EncodeToString(raw)
-	return Ciphertext{encoded: encoded, id: r.active.id}, nil
+	return newCiphertext(encoded, r.active.id), nil
 }
 
 // Decrypt returns no plaintext on any failure. Missing keys and failed
@@ -48,7 +48,7 @@ func (r *Keyring) Decrypt(ctx context.Context, binding Context, ciphertext Ciphe
 	if key == nil {
 		return failure()
 	}
-	_, payload, ok := strings.Cut(ciphertext.encoded[len(version)+1:], ":")
+	_, payload, ok := strings.Cut(ciphertext.Encoded()[len(version)+1:], ":")
 	if !ok {
 		return failure()
 	}

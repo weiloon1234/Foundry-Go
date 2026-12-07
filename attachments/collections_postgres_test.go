@@ -366,3 +366,28 @@ func TestPostgresAttachmentConcurrentReplacementsAcrossManagers(t *testing.T) {
 		t.Fatal("concurrent storage leak", err)
 	}
 }
+
+// attachments.md: "Use ForLocale(id) for exact writes and reads." Publication
+// refuses a prepared upload from another locale; Discard must refuse it too
+// and leave the upload publishable by its own locale.
+func TestPostgresAttachmentDiscardRefusesAnotherLocale(t *testing.T) {
+	f := openAttachments(t)
+	owner := member(t, 1)
+	english := testLocalized.ForLocale("en")
+	prepared, err := english.Prepare(t.Context(), f.manager, owner, uploadText("English"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testLocalized.ForLocale("fr").Discard(t.Context(), f.manager, prepared); !errors.Is(err, fault.Invalid) {
+		t.Errorf("discarding an English upload through the French collection returned %v", err)
+	}
+	var result Result[extensiontest.Member, int64]
+	err = f.Store.Write(t.Context(), func(ctx context.Context, tx *database.Tx) error {
+		var err error
+		result, err = english.AddIn(ctx, tx, f.manager, owner, prepared)
+		return err
+	})
+	if err != nil || result.Publication != Published {
+		t.Errorf("the English upload was lost to another locale's Discard: %v", err)
+	}
+}

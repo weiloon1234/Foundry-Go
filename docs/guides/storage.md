@@ -87,8 +87,11 @@ a source or changing the target. Individual flags describe single options and
 combination flags make provider limits explicit: `ConditionalVersionDelete`
 permits `IfMatch` together with `Version` on `Delete`. AWS leaves it false (a
 delete condition is evaluated against the current object), so an immutable
-version is deleted by `Version` alone, which removes exactly that version without
-a delete marker. `Capabilities.ValidatePut`, `ValidateRead`, `ValidateDelete` and
+version is deleted by `Version` alone. Deleting by the version ID recorded at
+write time removes that version without a delete marker. In AWS, cleanup can
+leave a marker for objects stored before versioning was enabled or for objects
+without a recorded version ID in a bucket with suspended versioning.
+`Capabilities.ValidatePut`, `ValidateRead`, `ValidateDelete` and
 `ValidateList` are the shared checks used by `Disk` and the adapters.
 
 These recipes need no application model; the transport and helper types they use are declared or described on this page.
@@ -479,8 +482,9 @@ retains HEAD/range/validator handling and closes readers automatically. Seeking
 reopens provider ranges pinned to a version or ETag; it does not buffer the whole
 object. `Stream` uses the existing finite streaming response without HTTP range
 negotiation. Presentation names and declared response media types remain explicit.
-Capacity exhaustion (`fault.Overloaded`, `LimitExceeded`), disk shutdown and
-server-side deadlines map to a retryable 503 `unavailable` response, not 500.
+Capacity exhaustion (`fault.Overloaded`, `LimitExceeded`), shutdown of a disk
+or attachment manager, and server-side deadlines map to a retryable 503
+`unavailable` response.
 
 When an application service reads storage or attachments itself, use
 `storage/http.ResponseError(err)` inside the deferred `http.StreamFrom` or

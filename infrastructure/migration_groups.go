@@ -36,6 +36,16 @@ type migrationEndpoint struct {
 	schema   string
 }
 
+func (s ConnectionSettings) migrationEndpoint(schema string) migrationEndpoint {
+	if schema == "" {
+		schema = s.Primary.Schema
+	}
+	if schema == "" {
+		schema = "public"
+	}
+	return migrationEndpoint{s.Primary.Host, s.Primary.Port, s.Primary.Database, schema}
+}
+
 // MigrationGroups resolves every target before any database I/O. A blank
 // connection selects the default alias and a blank schema selects the
 // connection's primary schema, or public for an unscoped connection. Targets
@@ -57,31 +67,29 @@ func (s DatabaseSettings) MigrationGroups(targets ...MigrationTarget) ([]Migrati
 		if !ok {
 			return nil, safeerror.NewFault(fault.Missing, "migration target database is not configured")
 		}
-		schema := target.Schema
-		if schema == "" {
-			schema = connection.Primary.Schema
-		}
-		if schema == "" {
-			schema = "public"
-		}
-		if !sqlname.Valid(schema) {
+		endpoint := connection.migrationEndpoint(target.Schema)
+		if !sqlname.Valid(endpoint.schema) {
 			return nil, safeerror.NewFault(fault.Invalid, "migration target requires a valid PostgreSQL schema")
 		}
 		if len(target.Definitions) == 0 {
 			continue
 		}
-		endpoint := migrationEndpoint{connection.Primary.Host, connection.Primary.Port, connection.Primary.Database, schema}
 		index, exists := byEndpoint[endpoint]
 		if !exists {
 			index = len(groups)
 			byEndpoint[endpoint] = index
-			groups = append(groups, MigrationGroup{Schema: schema})
+			groups = append(groups, MigrationGroup{Schema: endpoint.schema})
 		}
 		group := &groups[index]
 		if !slices.Contains(group.Connections, name) {
 			group.Connections = append(group.Connections, name)
 		}
 		group.Definitions = append(group.Definitions, target.Definitions...)
+	}
+	for name, connection := range s.Connections {
+		if index, ok := byEndpoint[connection.migrationEndpoint("")]; ok && !slices.Contains(groups[index].Connections, name) {
+			groups[index].Connections = append(groups[index].Connections, name)
+		}
 	}
 	for i := range groups {
 		slices.Sort(groups[i].Connections)

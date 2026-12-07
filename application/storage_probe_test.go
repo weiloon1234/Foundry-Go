@@ -10,6 +10,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/application"
 	"github.com/weiloon1234/Foundry-Go/cli"
+	"github.com/weiloon1234/Foundry-Go/cloud/credentials"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
@@ -103,5 +104,23 @@ func TestProbeStorageEmptyAndNilBuilder(t *testing.T) {
 	defer cancel()
 	if err := app.Shutdown(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// infrastructure.ConfigureStorage: "plans only disks and the credentials they
+// use"; a credential source no disk references must not block a local probe.
+func TestProbeStorageIgnoresUnusedInvalidCredentialSource(t *testing.T) {
+	s := settings()
+	s.HTTP.Enabled = false
+	disk := infrastructure.DefaultDiskSettings()
+	disk.Local.Root = t.TempDir()
+	s.Services.Storage.Disks = infrastructure.Disks{"default": disk}
+	s.Services.Credentials = infrastructure.CredentialSources{"unused": credentials.Settings{Mode: credentials.Static}}
+	var output bytes.Buffer
+	if err := application.ProbeStorage(t.Context(), application.New(s, quiet()), &output); err != nil {
+		t.Fatal(err)
+	}
+	if output.String() != "{\"schema\":1,\"disks\":[{\"disk\":\"default\",\"outcome\":\"ok\"}]}\n" {
+		t.Fatal(output.String())
 	}
 }

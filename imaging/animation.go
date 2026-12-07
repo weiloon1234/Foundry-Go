@@ -200,7 +200,7 @@ func encodeGIFSequence(ctx context.Context, out *boundedOutput, sequence imageSe
 			encoded.LoopCount = int(sequence.plays) - 1
 		}
 	}
-	colors, err := sequencePalette(ctx, sequence.frames)
+	colors, exact, err := sequencePalette(ctx, sequence.frames)
 	if err != nil {
 		return err
 	}
@@ -214,7 +214,19 @@ func encodeGIFSequence(ctx context.Context, out *boundedOutput, sequence imageSe
 			return invalid("GIF frame delay cannot represent this animation")
 		}
 		frame := image.NewPaletted(img.Bounds(), colors)
-		draw.FloydSteinberg.Draw(frame, frame.Bounds(), img, img.Bounds().Min)
+		if exact == nil {
+			draw.FloydSteinberg.Draw(frame, frame.Bounds(), img, img.Bounds().Min)
+		} else {
+			bounds := img.Bounds()
+			for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				for x := bounds.Min.X; x < bounds.Max.X; x++ {
+					frame.SetColorIndex(x, y, exact[gifPaletteColor(img.At(x, y))])
+				}
+			}
+		}
 		encoded.Image = append(encoded.Image, frame)
 		encoded.Delay = append(encoded.Delay, int(ticks))
 		encoded.Disposal = append(encoded.Disposal, gif.DisposalBackground)
@@ -225,34 +237,38 @@ func encodeGIFSequence(ctx context.Context, out *boundedOutput, sequence imageSe
 // Retain exact colors when the rendered animation already fits a GIF palette.
 // On richer images use a fixed dither palette, retaining black and white while
 // reserving transparency (dropping the final Plan9 entry would remove white).
-func sequencePalette(ctx context.Context, frames []image.Image) (color.Palette, error) {
+func sequencePalette(ctx context.Context, frames []image.Image) (color.Palette, map[color.NRGBA]uint8, error) {
 	var colors color.Palette
-	seen := make(map[color.NRGBA]bool, 256)
+	exact := make(map[color.NRGBA]uint8, 256)
 	for _, img := range frames {
 		bounds := img.Bounds()
 		for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			for x := bounds.Min.X; x < bounds.Max.X; x++ {
-				c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
-				if c.A < 128 {
-					c = color.NRGBA{}
-				} else {
-					c.A = 255
-				}
-				if seen[c] {
+				c := gifPaletteColor(img.At(x, y))
+				if _, seen := exact[c]; seen {
 					continue
 				}
 				if len(colors) == 256 {
 					fallback := slices.Clone(palette.Plan9)
 					fallback[1] = color.Transparent
-					return fallback, nil
+					return fallback, nil, nil
 				}
-				seen[c] = true
+				exact[c] = uint8(len(colors))
 				colors = append(colors, c)
 			}
 		}
 	}
-	return colors, nil
+	return colors, exact, nil
+}
+
+func gifPaletteColor(pixel color.Color) color.NRGBA {
+	c := color.NRGBAModel.Convert(pixel).(color.NRGBA)
+	if c.A < 128 {
+		return color.NRGBA{}
+	}
+	c.A = 255
+	return c
 }

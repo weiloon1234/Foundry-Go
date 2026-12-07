@@ -2,10 +2,10 @@ package http
 
 import (
 	"context"
-	"github.com/weiloon1234/Foundry-Go/internal/callback"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/storage"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -40,8 +40,9 @@ func Stream(disk *storage.Disk, key storage.ObjectKey, options storage.ReadOptio
 }
 
 // ResponseError maps storage failures to the shared HTTP envelope. Capacity
-// exhaustion (fault.Overloaded, LimitExceeded), disk shutdown and deadlines are
-// retryable 503 responses, not 500s; unclassified adapter failures remain 500.
+// exhaustion (fault.Overloaded, LimitExceeded), disk or attachment manager
+// shutdown, and deadlines are retryable 503 responses. Unclassified adapter
+// failures remain 500.
 // Use it after an application-level storage or attachment read, inside a deferred
 // http.StreamFrom or http.DownloadFrom source. Handle application/domain errors
 // separately first. A nil error returns nil; unclassified errors map to
@@ -65,7 +66,7 @@ func ResponseError(err error) error {
 			return foundryhttp.Unavailable.WithCause(err)
 		}
 	}
-	if callback.ErrorIs(err, fault.Overloaded) || callback.ErrorIs(err, context.DeadlineExceeded) || callback.ErrorIs(err, context.Canceled) {
+	if callback.ErrorIs(err, fault.Overloaded) || callback.ErrorIs(err, fault.Closed) || callback.ErrorIs(err, context.DeadlineExceeded) || callback.ErrorIs(err, context.Canceled) {
 		return foundryhttp.Unavailable.WithCause(err)
 	}
 	return foundryhttp.InternalError.WithCause(err)

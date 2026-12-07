@@ -105,6 +105,23 @@ func TestPaddingUpscalePositionAndAlphaPixels(t *testing.T) {
 	}
 }
 
+// Plan.Canvas: "background fills new pixels" - not pixels the source already has.
+func TestCanvasBackgroundFillsOnlyNewPixelsNotTransparentSourcePixels(t *testing.T) {
+	e := testEngine(t, DefaultConfig())
+	red, white := color.NRGBA{R: 255, A: 255}, color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+	source := image.NewNRGBA(image.Rect(0, 0, 2, 1))
+	source.SetNRGBA(0, 0, red)
+	// Pixel (1,0) stays fully transparent.
+	result, err := e.ProcessBytes(t.Context(), encodedPNG(t, source), NewPlan().Canvas(3, 1, white, TopLeft))
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := resultImage(t, result)
+	assertPixel(t, img, 0, 0, red)
+	assertPixel(t, img, 1, 0, color.NRGBA{})
+	assertPixel(t, img, 2, 0, white)
+}
+
 func TestAllCropAndCanvasAnchors(t *testing.T) {
 	e := testEngine(t, DefaultConfig())
 	source, err := png.Decode(bytes.NewReader(pngInput(t, 6, 6)))

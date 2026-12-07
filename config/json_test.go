@@ -30,6 +30,28 @@ func TestStructuredSettingsUseSameDecoderAcrossSources(t *testing.T) {
 	}
 }
 
+func TestStructuredSettingNullReachesItsCodec(t *testing.T) {
+	labels := config.JSON("app.labels", func(s *settings) *map[string][]string { return &s.Labels })
+	schema, err := config.New(labels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults := settings{Labels: map[string][]string{"team": {"framework"}}}
+	layer, err := config.DecodeObject(map[string]any{"app": map[string]any{"labels": nil}}, schema, "JSON file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, _, err := schema.Load(defaults, config.Inputs[settings]{Files: []config.Values{layer}})
+	if err != nil || loaded.Labels != nil {
+		t.Fatal("JSON null did not clear the object field's default", err)
+	}
+	named, err := config.DecodeTable(`{"main":{"app":{"labels":null}}}`, schema, func(string) settings { return defaults }, nil)
+	entry, ok := named["main"]
+	if err != nil || !ok || entry.Labels != nil {
+		t.Fatal("JSON null did not clear the named table field's default", err)
+	}
+}
+
 func TestNamespaceOwnershipAndNameSnapshots(t *testing.T) {
 	parent := config.JSON("app", func(s *settings) *map[string][]string { return &s.Labels })
 	for _, fields := range [][]config.Field[settings]{{parent, name}, {name, parent}} {

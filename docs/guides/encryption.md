@@ -85,7 +85,8 @@ acquiring resources; malformed material, a key without an ID, or the active ID
 repeated under `Previous` fails the build. An empty `KeyID` disables the key
 ring. `Services.Encryption()` returns it (`fault.Missing` when not configured),
 and `Services.CookieEncrypter()` returns an `http.CookieEncrypter` using it and
-the application clock for `Cookie.Encrypted`. The configured MFA store
+the application clock for `Cookie.Encrypted`. Maintenance bypass cookies use
+the same ring. The configured MFA store
 (`Features.Auth.MFA`) requires it; see [MFA](mfa.md#key-rotation).
 
 Resolve and retain the configured keyring during construction:

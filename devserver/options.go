@@ -76,6 +76,8 @@ type Options struct {
 	// Each helper copies a generic Streams.In reader in a goroutine. A blocked
 	// read keeps that goroutine until it returns. Pass a file or nil if the
 	// reader can block indefinitely.
+	// A blocked output writer delays cleanup of the helper's process group.
+	// Pass writers that do not block.
 	Helpers []Helper
 
 	// OnChange is an optional validation callback executed after a file change settles,

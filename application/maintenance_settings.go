@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/cache"
+	"github.com/weiloon1234/Foundry-Go/encryption"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
@@ -57,7 +58,7 @@ func (s MaintenanceSettings) configured() bool {
 
 // prepareMaintenance creates the one admission gate shared by every kernel and
 // the recorder. Public probe paths stay reachable while paused.
-func prepareMaintenance(s Settings, o options) (*maintenance.Gate, error) {
+func prepareMaintenance(s Settings, o options, keys *encryption.Keyring) (*maintenance.Gate, error) {
 	m := s.Maintenance
 	if m.Store != "" {
 		store, ok := s.Services.Cache.Stores[m.Store]
@@ -94,10 +95,6 @@ func prepareMaintenance(s Settings, o options) (*maintenance.Gate, error) {
 	}
 	// Bypass cookies are sealed with the application keys so every instance
 	// accepts them while the shared store holds only the secret's digest.
-	keys, err := s.Encryption.keyring()
-	if err != nil {
-		return nil, err
-	}
 	policy.Keys = keys
 	gate, err := maintenance.New(policy)
 	if err != nil {

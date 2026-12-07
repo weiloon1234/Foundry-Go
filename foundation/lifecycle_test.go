@@ -541,3 +541,33 @@ func TestCleanupDeadlineKeepsDependenciesOwnedUntilReturn(t *testing.T) {
 		t.Fatal("uncooperative cleanup lost ownership")
 	}
 }
+
+// foundation.md: "Each failure is reported exactly once: kernel errors come
+// from the kernel result" and a Goexit is a failure (task Goexit is fault.Panicked).
+func TestKernelGoexitIsReportedByRun(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		factory foundation.KernelFactory
+	}{
+		{"factory", func(*foundation.Runtime) (foundation.Kernel, error) { runtime.Goexit(); return nil, nil }},
+		{"run", func(*foundation.Runtime) (foundation.Kernel, error) {
+			return foundation.KernelFunc(func(context.Context) error { runtime.Goexit(); return nil }), nil
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var cleanups atomic.Int32
+			app := build(t, foundation.Module{Name: "a", OnRegister: func(r *foundation.Registrar) error { return r.Kernel(foundation.HTTP, test.factory) }, OnBoot: func(_ context.Context, r *foundation.Runtime) error {
+				return r.OnShutdown("resource", func(context.Context) error { cleanups.Add(1); return nil })
+			}})
+			result := make(chan error, 1)
+			go func() { result <- app.Run(t.Context(), foundation.HTTP) }()
+			err := await(t, result)
+			if !errors.Is(err, fault.Panicked) {
+				t.Errorf("Run did not report the kernel Goexit: %v", err)
+			}
+			if app.State() != foundation.Stopped || cleanups.Load() != 1 {
+				t.Errorf("state %s, cleanups %d", app.State(), cleanups.Load())
+			}
+		})
+	}
+}

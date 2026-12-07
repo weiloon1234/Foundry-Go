@@ -132,6 +132,7 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 	a.mu.Lock()
+	boot := a.state == Prepared
 	switch a.state {
 	case Prepared:
 		a.state = Starting
@@ -139,7 +140,6 @@ func (a *App) Start(ctx context.Context) error {
 		// Owner cancellation is a shutdown request, not an immediate kernel
 		// cancellation: the stop delay keeps serving while readiness fails.
 		a.runtime = newRuntime(context.WithoutCancel(ctx), a.services, a.settings.logger, a.settings.clock, a.settings.observability, a.settings.maintenance, a)
-		a.settings.logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelInfo, "application starting", slog.Int("providers", len(a.providers)))
 		a.stopWatching = [2]func() bool{
 			context.AfterFunc(ctx, func() { a.beginShutdown(stopRequested) }),
 			context.AfterFunc(a.runtime.ctx, func() { a.beginShutdown(stopFailed) }),
@@ -159,12 +159,14 @@ func (a *App) Start(ctx context.Context) error {
 			})
 			go func() { <-a.startDone; timer.Stop() }()
 		}
-		go a.boot()
 	case Stopping, Stopped:
 		a.mu.Unlock()
 		return safeerror.NewFault(fault.Closed, "application is stopping or stopped")
 	}
 	a.mu.Unlock()
+	if boot {
+		go a.boot(context.WithoutCancel(ctx))
+	}
 	select {
 	case <-a.startDone:
 		a.mu.Lock()
@@ -176,9 +178,10 @@ func (a *App) Start(ctx context.Context) error {
 	}
 }
 
-func (a *App) boot() {
+func (a *App) boot(logCtx context.Context) {
 	var err error = safeerror.NewFault(fault.Panicked, "provider boot exited without returning")
 	defer func() { a.completeBoot(err) }()
+	a.settings.logger.LogAttrs(logCtx, slog.LevelInfo, "application starting", slog.Int("providers", len(a.providers)))
 	err = a.bootProviders()
 }
 
@@ -256,6 +259,21 @@ func (a *App) startupDeadlineErrorLocked() error {
 func startupResult(expired, err error, canceled bool) error {
 	if canceled || err == expired {
 		return expired
+	}
+	// Retain wrappers and sibling failures when the provider returned this
+	// exact deadline cause. Other timeout faults can describe separate failures.
+	found := false
+	if err != nil {
+		_ = callback.Isolated("inspect startup deadline cause", func() error {
+			errorgraph.Walk(err, func(current error) bool {
+				found = current == expired
+				return !found
+			})
+			return nil
+		})
+	}
+	if found {
+		return err
 	}
 	return safeerror.Join("operation failed", expired, err)
 }
@@ -414,7 +432,7 @@ func (r *runtimeState) runKernel(lifetime, caller context.Context, kind KernelKi
 	}
 	var kernel Kernel
 	err := r.observe(runCtx, observability.Operation{Kind: observability.Kernel, Name: observationName(string(kind) + ".construct")}, func(context.Context) error {
-		return invoke("construct kernel "+string(kind), func() error {
+		return callback.Isolated("construct kernel "+string(kind), func() error {
 			var err error
 			kernel, err = definition.factory(&Runtime{r, definition.owner})
 			if err == nil && nilValue(kernel) {
@@ -425,7 +443,7 @@ func (r *runtimeState) runKernel(lifetime, caller context.Context, kind KernelKi
 	})
 	if err == nil {
 		err = r.observe(runCtx, observability.Operation{Kind: observability.Kernel, Name: observability.Name(kind)}, func(ctx context.Context) error {
-			return invoke("run kernel "+string(kind), func() error {
+			return callback.Isolated("run kernel "+string(kind), func() error {
 				if plain, ok := kernel.(httplisten.ManagedKernel); ok && kind == HTTP {
 					return plain(ctx, r.app.listenerShutdown())
 				}
@@ -546,37 +564,42 @@ func (a *App) beginShutdown(reason stopReason) {
 		if a.listenerDeadlineSet != nil {
 			close(a.listenerDeadlineSet)
 		}
-		runtime := a.runtime
 		stopWatching := a.stopWatching
 		a.stopWatching = [2]func() bool{}
 		a.mu.Unlock()
 		for _, stop := range stopWatching {
 			stop()
 		}
-		a.settings.logger.LogAttrs(context.Background(), slog.LevelInfo, "application shutdown started", slog.String("reason", string(reason)), slog.Duration("stop_delay", delay), slog.Duration("budget", a.settings.shutdownTimeout))
-		if delay == 0 {
-			a.settings.maintenance.Drain()
-			runtime.cancel(context.Canceled)
-		}
-		go a.stop(delay)
+		go a.stop(delay, reason)
 	})
 }
 
-func (a *App) stop(delay time.Duration) {
+func (a *App) stop(delay time.Duration, reason stopReason) {
 	runtime := a.runtime
+	drained := make(chan struct{})
+	drain := func() {
+		a.settings.maintenance.Drain()
+		runtime.cancel(context.Canceled)
+		close(drained)
+	}
 	if delay > 0 {
 		// Lame duck: readiness reports Stopping while kernels keep serving so load
 		// balancers can deregister this instance before admission closes. A
 		// failure during the delay stops immediately.
-		timer := time.NewTimer(delay)
-		select {
-		case <-timer.C:
-		case <-runtime.ctx.Done():
-			timer.Stop()
-		}
-		a.settings.maintenance.Drain()
-		runtime.cancel(context.Canceled)
+		go func() {
+			timer := time.NewTimer(time.Until(a.stopStarted.Add(delay)))
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-runtime.ctx.Done():
+			}
+			drain()
+		}()
+	} else {
+		drain()
 	}
+	a.settings.logger.LogAttrs(context.Background(), slog.LevelInfo, "application shutdown started", slog.String("reason", string(reason)), slog.Duration("stop_delay", delay), slog.Duration("budget", a.settings.shutdownTimeout))
+	<-drained
 	<-a.startDone
 	<-runtime.tasks.seal()
 	failures := []error{runtime.tasks.err()}

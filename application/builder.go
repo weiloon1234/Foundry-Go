@@ -274,7 +274,7 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 	if s.Worker.Archive, err = prepareJobArchive(s); err != nil {
 		return nil, err
 	}
-	// One parsed key ring serves Services.Encryption and every database pool.
+	// Services, database pools and maintenance cookies share one key ring.
 	keys, err := s.Encryption.keyring()
 	if err != nil {
 		return nil, err
@@ -302,7 +302,7 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 		appLogger = lifecycleLogger(logger, &logChannelsOpen)
 	}
 	options := []foundation.Option{foundation.WithClock(configured.clock), foundation.WithLogger(appLogger), foundation.WithShutdownTimeout(s.ShutdownTimeout), foundation.WithStopDelay(s.StopDelay), foundation.WithStartupTimeout(s.StartupTimeout)}
-	gate, err := prepareMaintenance(s, configured)
+	gate, err := prepareMaintenance(s, configured, keys)
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +390,7 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkOutboundCapture(ctx, outboundRecorder, fullOutbound, s.Features.OutboundCapture.Config.Exclude, logger); err != nil {
+	if err := checkOutboundCapture(ctx, outboundRecorder, fullOutbound, s.Features.OutboundCapture.Config.Exclude, app.Logger()); err != nil {
 		return nil, err
 	}
 	resources, err := FromResolver(app.Services())
