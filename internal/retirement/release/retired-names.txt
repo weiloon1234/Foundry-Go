@@ -760,3 +760,4 @@ validation	Field.Rules
 validation	Rule.Check
 websocket	ClusterBackend.WebSocketAppend
 websocket	ClusterConfig.ExcludeRemoteConnections
+websocket/plain	Conn.SetDeadline
