@@ -5,6 +5,11 @@
 - **Behaviour change.** A failed distributed WebSocket leave now closes the connection through the retry drain, normally with close code 1013. A hub already shutting down, for example after a policy conflict, keeps its own close code. The operation reply and close frame are best effort. Previously, the heartbeat could keep renewing a leftover membership for the life of the connection.
 - Pub/sub supervision now backs off when subscription cycles deliver no payloads and end before `MaxBackoff`, counting adapter cleanup before interruption detection. Previously, such cycles could cause retries at the initial delay indefinitely.
 - Invalid WebSocket upgrade requests are now rejected before cluster admission. Previously, they could trigger a cluster open and close.
+- Concurrent webhook registrations could exceed `MaxEndpoints` and cause `Publish` to fail with a fan-out conflict. Registrations now take a transaction advisory lock scoped to the schema before counting.
+- `Inbox.MarkAllRead` could leave later batches unread when a concurrent call marked some selected rows read. It now continues until a batch finds no unread records.
+- Outbound capture could record excluded calls whose URLs used a trailing host dot, dot segments, or duplicate slashes. Exclusions now match either the decoded path or its normalized wire segments.
+- `Request.QueryPair` could reorder and re-encode existing query parameters, changing signed or order-sensitive URLs. It now preserves the existing bytes, reuses a trailing separator, and validates the resulting URL.
+- Idempotent endpoint validation could report a missing response codec for a multi-status JSON response. It now reports the single-status requirement.
 
 ## v0.67.0 — 2026-12-07
 

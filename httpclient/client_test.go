@@ -267,3 +267,47 @@ func TestForeignTransportErrorsKeepSafeDiagnosticsAndActualKind(t *testing.T) {
 		t.Fatal("transport diagnostic leaked")
 	}
 }
+
+func TestQueryPairAppendsWithoutRewritingTheExistingQuery(t *testing.T) {
+	c := newClient(t, testConfig(), newFake(t))
+	const existing = "z=1&b=%20x&flag&a=2"
+	got := c.Get("items?"+existing).QueryPair("c", "3").URL()
+	if want := "https://upstream.test/v1/items?" + existing + "&c=3"; got != want {
+		t.Fatalf("URL = %s, want %s", got, want)
+	}
+}
+
+func TestQueryPairUsesAnExistingTrailingSeparatorAtTheURLLimit(t *testing.T) {
+	config := testConfig()
+	config.BaseURL = ""
+	c := newClient(t, config, newFake(t))
+	const (
+		start = "https://upstream.test/items?x="
+		pair  = "y=2"
+	)
+	raw := start + strings.Repeat("x", (16<<10)-len(start)-len("&"+pair)) + "&"
+	request := c.Get(raw).QueryPair("y", "2")
+	if err := request.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := request.URL(); got != raw+pair {
+		t.Fatalf("appended URL length = %d, want %d with the original bytes preserved", len(got), len(raw+pair))
+	}
+}
+
+func TestQueryPairRejectsQueriesThatExceedTheParserFieldLimit(t *testing.T) {
+	t.Setenv("GODEBUG", "urlmaxqueryparams=")
+	c := newClient(t, testConfig(), newFake(t))
+	const start = "items?a=1"
+	original := start + strings.Repeat("&", 9999) + "b=2"
+	request := c.Get(original)
+	if err := request.Validate(); err != nil {
+		t.Fatalf("initial query should be valid: %v", err)
+	}
+	if err := c.Get(original + "&c=3").Validate(); !errors.Is(err, fault.Invalid) {
+		t.Fatalf("Get accepted too many query fields: %v", err)
+	}
+	if err := request.QueryPair("c", "3").Validate(); !errors.Is(err, fault.Invalid) {
+		t.Fatalf("QueryPair accepted too many query fields: %v", err)
+	}
+}

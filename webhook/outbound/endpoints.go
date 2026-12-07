@@ -88,6 +88,10 @@ func (s *Service) CreateEndpoint(ctx context.Context, options EndpointOptions) (
 	var signing secret.String
 	err = s.calls.Run(ctx, "webhook endpoint registration", func(ctx context.Context) error {
 		return s.transaction(ctx, false, func(ctx context.Context, tx *database.Tx) error {
+			// Serialize registrations in this schema so the count sees the previous insert.
+			if _, err := tx.Exec(ctx, `SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 0))`, "foundry.webhook.outbound.endpoints:"+s.config.Schema); err != nil {
+				return err
+			}
 			count, err := orm.Count(ctx, tx, store.Endpoints.Query())
 			if err != nil {
 				return err

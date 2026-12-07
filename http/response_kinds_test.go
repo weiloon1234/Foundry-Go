@@ -60,8 +60,20 @@ func TestJSONResponsesPublishTheSelectedDeclaredStatus(t *testing.T) {
 			t.Fatal("invalid status set accepted", statuses)
 		}
 	}
-	if err := ValidateIdempotent(Idempotent(upsertEndpoint(), nil, idempotency.Definition{})); err == nil {
-		t.Fatal("idempotent endpoint accepted several statuses")
+}
+
+func TestIdempotentEndpointRequiresASingleSuccessStatus(t *testing.T) {
+	endpoint := upsertEndpoint()
+	if err := ValidateEndpoint(endpoint); err != nil {
+		t.Fatal(err)
+	}
+	store := declarationStore(t)
+	definition := idempotency.Definition{ID: "items.upsert", Version: 1}
+	if err := definition.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateIdempotent(Idempotent(endpoint, store, definition)); !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "single success status") {
+		t.Fatalf("expected an idempotent status error, got %v", err)
 	}
 }
 

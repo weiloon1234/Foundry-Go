@@ -3,8 +3,10 @@ package outbound_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -290,5 +292,96 @@ func TestPostgresOutboundCapturedClientNeverRecordsReceiverResponseBody(t *testi
 	}
 	if captured != 1 {
 		t.Fatal("expected one captured delivery attempt", captured)
+	}
+}
+
+// docs/guides/webhooks.md "Endpoint registry": endpoints are "at most
+// MaxEndpoints". Concurrent registrations must not overshoot the cap.
+func TestPostgresConcurrentCreateEndpointNeverExceedsMaxEndpoints(t *testing.T) {
+	const limit, racers = 2, 4
+	var schema string
+	h := openConfigured(t, 1, newRestrictedClient, racers+1, func(c *outbound.Config) {
+		schema = c.Schema
+		c.MaxEndpoints = limit
+	})
+	options := outbound.EndpointOptions{URL: h.receiver.server.URL + "/hooks", Events: []outbound.EventType{"invoice.paid"}}
+	if _, _, err := h.service.CreateEndpoint(t.Context(), options); err != nil {
+		t.Fatal(err)
+	}
+
+	table := `"` + schema + `"."foundry_webhook_endpoints"`
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	results := make(chan error, racers)
+	err := h.db.Transaction(ctx, func(tx *database.Tx) error {
+		// The first registration can count but cannot insert. The remaining
+		// registrations wait for its advisory lock before counting.
+		if _, err := tx.Exec(ctx, "LOCK TABLE "+table+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		for range racers {
+			wg.Go(func() {
+				_, _, err := h.service.CreateEndpoint(ctx, options)
+				results <- err
+			})
+		}
+		poll := time.NewTicker(5 * time.Millisecond)
+		defer poll.Stop()
+		for {
+			var waiting int
+			err := database.ScanOne(ctx, tx, `WITH locks AS MATERIALIZED (
+    SELECT locktype, relation, pid, granted, classid, objid, objsubid
+    FROM pg_catalog.pg_locks
+    WHERE database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database())
+), table_waiters AS (
+    SELECT pid FROM locks WHERE relation = pg_catalog.to_regclass($1) AND NOT granted
+)
+SELECT count(*) FROM (
+    SELECT pid FROM table_waiters
+    UNION
+    SELECT waiting.pid FROM locks AS waiting
+    JOIN locks AS holder USING (locktype, classid, objid, objsubid)
+    JOIN table_waiters ON table_waiters.pid = holder.pid
+    WHERE waiting.locktype = 'advisory' AND NOT waiting.granted AND holder.granted
+) AS blocked_registrations`, []any{table}, &waiting)
+			if err != nil {
+				return err
+			}
+			if waiting == racers {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("%d of %d registrations waited on the endpoint table or its registration lock: %w", waiting, racers, ctx.Err())
+			case <-poll.C:
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	for range racers {
+		if err := <-results; err != nil && !errors.Is(err, fault.Conflict) {
+			t.Errorf("endpoint registration: %v", err)
+		}
+	}
+	all, err := h.service.Endpoints(t.Context(), outbound.EndpointID{}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != limit {
+		t.Errorf("registry holds %d endpoints, want %d", len(all), limit)
+	}
+	var deliveries []outbound.DeliveryID
+	err = h.write(t, func(ctx context.Context, tx *database.Tx) error {
+		var err error
+		deliveries, err = outbound.Publish(ctx, tx, h.queue, invoicePaid, InvoicePaid{Invoice: "inv_cap"})
+		return err
+	})
+	if err != nil || len(deliveries) != limit {
+		t.Fatalf("publish returned %d deliveries and error %v, want %d deliveries", len(deliveries), err, limit)
 	}
 }

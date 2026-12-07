@@ -416,8 +416,9 @@ envelope `{"type":…,"timestamp":…,"data":…}` encoded once, bounded by
 delivery so every attempt and replay sends identical bytes.
 
 **Endpoint registry.** Endpoints (at most `MaxEndpoints`) store a URL, the
-event types `Publish` fans out to, and an active flag. The service requires an
-`httpclient.Client` with a restricted destination policy
+event types `Publish` fans out to, and an active flag. Concurrent registrations
+in the same schema wait for the current registration transaction to finish.
+The service requires an `httpclient.Client` with a restricted destination policy
 (`RestrictsDestinations`); each URL is checked against that policy when it is
 registered and again for every send, so customer URLs cannot reach internal
 services. `Send` targets one active endpoint; `Publish` targets every active

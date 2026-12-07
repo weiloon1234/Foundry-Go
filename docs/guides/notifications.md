@@ -189,8 +189,9 @@ Decode a record through its database channel and build the application's declare
 HTTP response DTO; records do not implicitly serialize their private payload.
 `MarkRead`/`MarkUnread` return false for both absent and foreign IDs. Repeating
 `MarkRead` preserves the original read instant. `MarkAllRead(ctx)` marks every
-unread record of the current recipient read in bounded transactions (500 rows
-each) and returns the number changed; already-read records keep their instant.
+unread record of the current recipient read in bounded transactions (up to 500
+rows each) until a batch finds no unread records. It returns the number of rows
+it changed. Records marked read by another call keep their first read instant.
 `Delete(ctx, id)` removes one of the current recipient's records (false for
 absent or foreign IDs); the notification and its delivery states are kept, so a
 retry never recreates it. Pagination count and rows use

@@ -110,8 +110,8 @@ type Exclusion struct {
 	Host string `json:"host,omitzero"`
 	// Method matches the upper-case request method.
 	Method string `json:"method,omitzero"`
-	// PathPrefix matches the decoded path segment by segment; it is validated
-	// like http.ParsePathPrefix.
+	// PathPrefix matches the decoded path or its normalized wire segments.
+	// It is validated like http.ParsePathPrefix.
 	PathPrefix string `json:"path_prefix,omitzero"`
 }
 

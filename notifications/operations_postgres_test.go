@@ -3,6 +3,8 @@ package notifications
 import (
 	"context"
 	"errors"
+	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -175,5 +177,82 @@ func TestNotificationInboxMarkAllReadAndDeleteStayOwnerScoped(t *testing.T) {
 	}
 	if page, err := inbox.List(owner, orm.PageRequest{Number: 1, Size: 10}, false); err != nil || page.Total != 2 {
 		t.Fatal("deleted record was recreated", err)
+	}
+}
+
+type inboxBatchClock func() time.Time
+
+func (c inboxBatchClock) Now() time.Time { return c() }
+
+func TestNotificationInboxMarkAllReadSurvivesConcurrentMarkRead(t *testing.T) {
+	a := newAuthority(t)
+	b := Bind(Define("digest", 1, textSchema[Input]()), a.recipient, databaseChannel().Channel())
+	m, _ := fixture(t, b.Registration())
+	const total = 2*inboxBatch + 200
+	for index := range total {
+		if _, err := captureNotification(t, b, 1, "n"+strconv.Itoa(index)).Send(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inbox, err := a.recipient.Inbox(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := a.context(t, 1)
+	unreadAtStart, err := inbox.UnreadCount(owner)
+	if err != nil || unreadAtStart != total {
+		t.Fatalf("initial unread count = %d, want %d (err %v)", unreadAtStart, total, err)
+	}
+	var oldest ID[Member]
+	for number := 1; ; number++ {
+		page, err := inbox.List(owner, orm.PageRequest{Number: number, Size: 100}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if int64(number) >= page.Pages {
+			oldest = page.Items[len(page.Items)-1].ID
+			break
+		}
+	}
+
+	// MarkAllRead reads the clock after selecting a batch, before updating it.
+	// Mark a known unread row from that batch through a separate transaction.
+	var writerFound bool
+	var writerErr error
+	markOldest := sync.OnceFunc(func() {
+		writerFound, writerErr = inbox.MarkRead(owner, oldest)
+	})
+	config := m.config
+	config.Clock = inboxBatchClock(func() time.Time {
+		markOldest()
+		return m.config.Clock.Now()
+	})
+	bulk, err := New(m.db, m.registry, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := bulk.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	bulkInbox, err := a.recipient.Inbox(bulk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := bulkInbox.MarkAllRead(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if writerErr != nil || !writerFound {
+		t.Fatalf("concurrent MarkRead did not mark the oldest unread row: %v", writerErr)
+	}
+	if want := int(unreadAtStart) - 1; changed != want {
+		t.Errorf("MarkAllRead changed %d records, want %d after the concurrent writer marked one", changed, want)
+	}
+	if count, err := inbox.UnreadCount(owner); err != nil || count != 0 {
+		t.Fatalf("MarkAllRead left %d unread records (err %v)", count, err)
 	}
 }

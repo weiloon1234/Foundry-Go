@@ -21,9 +21,11 @@ type PathCodec[V any] interface {
 	Format(V) (string, error)
 }
 
-// StringPath preserves ordinary and named string types. Path rejects empty single
-// segments, controls, dot segments and a slash-only segment. A final catch-all can
-// contain slashes and can be empty.
+// StringPath preserves ordinary and named string types. A single parameter
+// rejects an empty value, control characters, invalid UTF-8, and values equal to
+// ".", "..", or "/". A value containing slashes such as "../../etc/passwd" can
+// occupy one segment. Validate the value before using it as a file name.
+// A final catch-all can contain multiple segments and can be empty.
 func StringPath[V ~string]() PathCodec[V] {
 	return nativeURLCodec[V](stringPathCodec[V]{}, contract.Type{Kind: contract.StringKind}, TextURLSyntax)
 }

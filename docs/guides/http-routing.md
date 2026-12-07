@@ -118,12 +118,13 @@ itself (`/api`), while `"/"` keeps its exact trailing slash (`/api/`). An empty
 pattern is invalid outside a nonempty path scope.
 
 URL generation produces a relative path and escapes parameter values once.
-Slashes inside a single parameter are encoded; catch-all values retain their
-segment boundaries. Empty single parameters, control characters, invalid UTF-8
-and dot segments are rejected. A parameter equal to a single slash (`/`) is
-also rejected because the native router reserves that value for structural
-matching; incoming encoded slash-only segments return 400 before route selection. Catch-all values also reject empty interior or
-trailing segments. No incoming Host or forwarding header chooses the URL origin.
+Slashes inside a single parameter are encoded. A single parameter rejects an
+empty value, control characters, invalid UTF-8, and values equal to `.`, `..`,
+or `/`. A value such as `../../etc/passwd` can occupy one encoded segment.
+Validate the decoded value before using it as a file name. Incoming encoded
+slash-only segments return 400 before route selection. Catch-all values retain
+their segment boundaries and reject `.`, `..`, and empty interior or trailing
+segments. No incoming Host or forwarding header chooses the URL origin.
 
 ## Native behavior and inspection
 

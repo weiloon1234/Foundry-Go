@@ -65,7 +65,7 @@ func TestTypedPathModelIdentityRoundTrip(t *testing.T) {
 
 func TestPathEscapingRoundTripsExactlyOnce(t *testing.T) {
 	route := textRoute("/literal space/{text}")
-	for _, value := range []string{"hello world", "a/b", "a%2Fb", "a?b#c", "中文", "+:;@&=", "..value"} {
+	for _, value := range []string{"hello world", "a/b", "a%2Fb", "a?b#c", "中文", "+:;@&=", "..value", "../../etc/passwd"} {
 		t.Run(value, func(t *testing.T) {
 			location, err := RouteURL(route, textPath{Text: value})
 			if err != nil {
