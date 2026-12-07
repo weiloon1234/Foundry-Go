@@ -135,7 +135,7 @@ func (b *Backend) versions(ctx context.Context, keys []cache.EntryKey, replace b
 	// just the entries that are new or replaced.
 	for i, item := range items {
 		if created[i] {
-			b.retain(item, now)
+			b.retain(item, now, nil)
 		}
 	}
 	return versions, nil
@@ -171,10 +171,13 @@ func (b *Backend) checkTags(key cache.TaggedKey, now time.Time) (*tagState, erro
 	}
 	return state, nil
 }
-func (b *Backend) protectTags(state *tagState) {
+
+// protectTags moves the tags to the front and returns the last of that prefix.
+func (b *Backend) protectTags(state *tagState) *list.Element {
 	for _, element := range state.elements {
 		b.order.MoveToFront(element)
 	}
+	return state.elements[0]
 }
 
 // referenceTags is protectTags for read paths under the shared lock.

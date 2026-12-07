@@ -13,6 +13,8 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/jobs"
+	"github.com/weiloon1234/Foundry-Go/jobs/memory"
+	"github.com/weiloon1234/Foundry-Go/keyspace"
 )
 
 func runWorker(t *testing.T, f workerFixture) <-chan error {
@@ -291,5 +293,94 @@ func TestWorkerRejectsUnknownVersionsAndInvalidPayloads(t *testing.T) {
 				t.Fatal("poison delivery was not retained as failure")
 			})
 		})
+	}
+}
+
+// finishBarrierBackend holds a Failed finalization until the test releases it.
+type finishBarrierBackend struct {
+	jobs.Backend
+	submitting chan struct{}
+	release    chan struct{}
+}
+
+func (b finishBarrierBackend) JobFinish(ctx context.Context, key jobs.Key, owner jobs.Ownership, result jobs.Result) (jobs.State, jobs.Reason, error) {
+	if result.State == jobs.Failed {
+		close(b.submitting)
+		<-b.release
+	}
+	return b.Backend.JobFinish(ctx, key, owner, result)
+}
+
+type recordingSink struct{ recorded atomic.Int32 }
+
+func (s *recordingSink) RecordFailure(context.Context, jobs.FailedJob) error {
+	s.recorded.Add(1)
+	return nil
+}
+
+// FailureSink: "Recording is at most once per confirmed failure" (jobs/failure_sink.go).
+// A cancellation that wins the race against the worker's Failed finalization
+// leaves the queue record Cancelled, so no failure was confirmed and none may be recorded.
+func TestFailureSinkIgnoresJobCancelledWhileFailureWasBeingFinalized(t *testing.T) {
+	backend, err := memory.New(memory.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = backend.Close() })
+	policy := jobs.DefaultPolicy("default")
+	policy.Attempts = 1
+	definition := jobs.Define[payload]("work", 1, policy)
+	declaration, err := definition.Declare(func(context.Context, payload) error { return jobs.Permanent(errors.New("handler failed")) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := jobs.NewRegistry(declaration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	namespace := keyspace.Namespace{Application: "jobs", Environment: "test"}
+	dispatcher, err := jobs.NewDispatcher(backend, registry, jobs.DefaultDispatchConfig(namespace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	barrier := finishBarrierBackend{Backend: backend, submitting: make(chan struct{}), release: make(chan struct{})}
+	sink := &recordingSink{}
+	config := jobs.DefaultWorkerConfig(namespace, "default")
+	config.Concurrency = 1
+	config.PollInterval = time.Millisecond
+	worker, err := jobs.NewWorker(barrier, registry, config, jobs.WithFailureSink(sink))
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := definition.Dispatch(t.Context(), dispatcher, payload{Labels: map[string]string{}}, jobs.Options[payload]{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- worker.Run(context.Background()) }()
+	select {
+	case <-barrier.submitting:
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker never submitted the failure")
+	}
+	if ok, err := definition.Cancel(t.Context(), dispatcher, receipt.ID, ""); err != nil || !ok {
+		t.Fatal("cancel", ok, err)
+	}
+	close(barrier.release)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := worker.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	found, err := definition.Inspect(t.Context(), dispatcher, receipt.ID, "")
+	record, ok := found.Get()
+	if err != nil || !ok || record.State != jobs.Cancelled {
+		t.Fatal("the queue did not record the cancellation", record.State, err)
+	}
+	if recorded := sink.recorded.Load(); recorded != 0 {
+		t.Fatalf("a cancelled job was recorded as a confirmed failure %d time(s)", recorded)
 	}
 }

@@ -21,8 +21,8 @@ func operations(t *testing.T, makeFixture func(*testing.T) Fixture) {
 		if attempt, err := f.Backend.JobStart(t.Context(), f.Key, reservation.Ownership); err != nil || attempt != 1 {
 			t.Fatal(attempt, err)
 		}
-		if ok, err := f.Backend.JobFinish(t.Context(), f.Key, reservation.Ownership, jobs.Result{State: jobs.Waiting, Reason: jobs.WorkerStopped, Refund: true}); err != nil || !ok {
-			t.Fatal(ok, err)
+		if applied, _, err := f.Backend.JobFinish(t.Context(), f.Key, reservation.Ownership, jobs.Result{State: jobs.Waiting, Reason: jobs.WorkerStopped, Refund: true}); err != nil || applied == "" {
+			t.Fatal(applied, err)
 		}
 		record := inspectOne(t, f, envelope.ID())
 		if record.State != jobs.Waiting || record.Attempts != 0 {
@@ -54,14 +54,14 @@ func operations(t *testing.T, makeFixture func(*testing.T) Fixture) {
 			if _, err := f.Backend.JobStart(t.Context(), f.Key, reservation.Ownership); err != nil {
 				t.Fatal(err)
 			}
-			if ok, err := f.Backend.JobFinish(t.Context(), f.Key, reservation.Ownership, jobs.Result{State: jobs.Waiting, Reason: jobs.HandlerFailed}); err != nil || !ok {
-				t.Fatal(ok, err)
+			if applied, _, err := f.Backend.JobFinish(t.Context(), f.Key, reservation.Ownership, jobs.Result{State: jobs.Waiting, Reason: jobs.HandlerFailed}); err != nil || applied == "" {
+				t.Fatal(applied, err)
 			}
 		}
 		// A rate-limit release is not an exception.
 		reservation := reserveOne(t, f)
-		if ok, err := f.Backend.JobFinish(t.Context(), f.Key, reservation.Ownership, jobs.Result{State: jobs.Waiting, Reason: jobs.RateLimited}); err != nil || !ok {
-			t.Fatal(ok, err)
+		if applied, _, err := f.Backend.JobFinish(t.Context(), f.Key, reservation.Ownership, jobs.Result{State: jobs.Waiting, Reason: jobs.RateLimited}); err != nil || applied == "" {
+			t.Fatal(applied, err)
 		}
 		if record := inspectOne(t, f, envelope.ID()); record.Exceptions != 2 || record.Attempts != 2 {
 			t.Fatalf("exceptions=%d attempts=%d", record.Exceptions, record.Attempts)
@@ -114,8 +114,8 @@ func operations(t *testing.T, makeFixture func(*testing.T) Fixture) {
 		if _, err := f.Backend.JobStart(t.Context(), f.Key, reservation.Ownership); err != nil {
 			t.Fatal(err)
 		}
-		if ok, err := f.Backend.JobFinish(t.Context(), f.Key, reservation.Ownership, jobs.Result{State: jobs.Failed, Reason: jobs.HandlerFailed}); err != nil || !ok {
-			t.Fatal(ok, err)
+		if applied, _, err := f.Backend.JobFinish(t.Context(), f.Key, reservation.Ownership, jobs.Result{State: jobs.Failed, Reason: jobs.HandlerFailed}); err != nil || applied == "" {
+			t.Fatal(applied, err)
 		}
 		live := enqueueOne(t, f, definition)
 		delayed, err := definition.Capture(t.Context(), Payload{Text: "delayed"}, jobs.Options[Payload]{At: time.Now().Add(24 * time.Hour)})

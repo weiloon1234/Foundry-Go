@@ -201,3 +201,29 @@ func TestFailedBatchInvalidationDoesNotPartiallyRotateMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// PutTagged promises to replace an entry "under a current tag snapshot"
+// (cache/memory/tagged.go): a write that returns nil must stay readable under
+// the snapshot it was written with, even when eviction has to make room.
+func TestPutTaggedSurvivesEvictionPressureUnderItsOwnSnapshot(t *testing.T) {
+	config := memory.DefaultConfig()
+	config.MaxEntries = 2
+	b := tagBackend(t, config)
+	base := tagKey(t, "profiles", "key")
+	tag := tagKey(t, "teams", "a")
+	other := tagKey(t, "others", "unrelated")
+	current := snapshot(t, b, base, tag)
+	if err := b.Put(t.Context(), other, []byte("other"), cache.Forever()); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := b.Get(t.Context(), other); err != nil || !found {
+		t.Fatal("unrelated entry not readable", found, err)
+	}
+	if err := b.PutTagged(t.Context(), current, []byte("new"), cache.Forever()); err != nil {
+		t.Fatal(err)
+	}
+	data, found, err := b.GetTagged(t.Context(), current)
+	if err != nil || !found || string(data) != "new" {
+		t.Fatal("successful PutTagged is unreadable under its own snapshot", string(data), found, err)
+	}
+}

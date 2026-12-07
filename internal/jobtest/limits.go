@@ -67,8 +67,8 @@ func workflowLimits(t *testing.T, makeFixture func(*testing.T) Fixture) {
 		if _, err := f.Backend.JobStart(ctx, f.Key, claim.Ownership); err != nil {
 			t.Fatal(err)
 		}
-		if ok, err := f.Backend.JobFinish(ctx, f.Key, claim.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || !ok {
-			t.Fatal(ok, err)
+		if applied, _, err := f.Backend.JobFinish(ctx, f.Key, claim.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || applied == "" {
+			t.Fatal(applied, err)
 		}
 		ran[claim.Envelope.ID()] = true
 	}

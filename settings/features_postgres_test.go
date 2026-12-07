@@ -420,3 +420,45 @@ func TestPostgresSettingsListPagesInsteadOfFailingAndLoadsBatches(t *testing.T) 
 		t.Fatal("lookalike declaration decoded from a batch")
 	}
 }
+
+// settings.MaxLoadBytes: "A batch retains at most MaxLoadBytes of JSON" (docs/guides/settings.md).
+// Warming the per-key cache must not let LoadGroup retain more than a cold load may.
+func TestPostgresSettingsLoadGroupByteLimitHoldsWithWarmCache(t *testing.T) {
+	f := extensiontest.Open(t, Migrations())
+	const count = 300
+	chunk := strings.Repeat("x", 230<<10)
+	if count*len(chunk) <= MaxLoadBytes || len(chunk) >= MaxValueBytes {
+		t.Fatal("fixture no longer exceeds the batch limit with legal values")
+	}
+	var registrations []Registration
+	var keys []Key[string]
+	for i := range count {
+		key := Define(Name("warm.item"+strconv.Itoa(1000+i)), 1, contract.StringJSON[string](), Presentation{Group: "warm"})
+		keys = append(keys, key)
+		registrations = append(registrations, key.RegistrationWith(Options[string]{Cache: time.Minute}))
+	}
+	m, err := New(f.Store, registrations...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range keys {
+		if err := key.Ensure(t.Context(), m, chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := LoadGroup(t.Context(), m, "warm"); err == nil {
+		t.Fatal("cold LoadGroup accepted a selection above MaxLoadBytes")
+	}
+	for _, key := range keys {
+		if _, err := key.Find(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = LoadGroup(t.Context(), m, "warm")
+	if err == nil {
+		t.Fatalf("warm LoadGroup retained %d MiB, above MaxLoadBytes, that a cold load rejects", count*len(chunk)>>20)
+	}
+	if !errors.Is(err, fault.Conflict) {
+		t.Fatal(err)
+	}
+}

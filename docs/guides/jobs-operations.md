@@ -154,6 +154,8 @@ cycle conflicts after another manual retry has been applied. Missing/expired,
 waiting/running, successful, cancelled and workflow-member jobs are ineligible.
 Manual retries are capped by `jobs.MaxManualRetries`. History and terminal retention
 remain bounded; retried active work is not expired using its prior terminal time.
+The queue applies its live entry and byte limits before reopening a job.
+`jobs.ErrQueueFull` leaves the job failed and the saved token valid.
 
 Permanent errors suppress automatic retries, but an operator may explicitly retry
 after remediation. Retrying does not prove that a previous side effect failed.
@@ -162,8 +164,8 @@ workflow using its existing idempotency and authorization rules rather than
 silently resurrecting cancelled dependants.
 
 Built-in memory and Redis backends implement the optional `jobs.RetryBackend`.
-Existing custom `jobs.Backend` implementations still compile; unsupported manual
-retry returns an explicit error. Both built-in adapters compare the failed state
+Custom backends without `jobs.RetryBackend` return an explicit error on manual
+retry. Both built-in adapters compare the failed state
 atomically; concurrent submissions of one token apply at most once. Redis does
 not automatically repeat an ambiguous mutation.
 
@@ -309,8 +311,8 @@ or enable `worker.archive.enabled` with `worker.archive.database` and
 (table `foundry_failed_jobs`) to that schema; `000002_store_original_envelopes`
 stores each envelope as its original transport bytes (bounded by
 `jobs.MaxEnvelopeBytes` before writing), so `Store.Retry` decodes exactly what
-the queue carried. After the queue confirms a terminal
-failure the worker records the complete envelope (payload included), queue,
+the queue carried. After the queue confirms that it applied `jobs.Failed`,
+the worker records the complete envelope (payload included), queue,
 reason, attempts, exceptions and manual-retry cycle; one entry per execution and
 cycle. Recording is bounded by `OperationTimeout`, logged as a backend failure
 when it fails and never changes the job's outcome; a crash between finalization

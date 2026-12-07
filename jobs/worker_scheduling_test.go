@@ -124,7 +124,7 @@ func (b *lostLeaseBackend) JobRenew(context.Context, jobs.Key, jobs.Ownership, t
 		return jobs.LeaseStatus{Owned: true}, nil
 	}
 }
-func (b *lostLeaseBackend) JobFinish(ctx context.Context, key jobs.Key, owner jobs.Ownership, result jobs.Result) (bool, error) {
+func (b *lostLeaseBackend) JobFinish(ctx context.Context, key jobs.Key, owner jobs.Ownership, result jobs.Result) (jobs.State, jobs.Reason, error) {
 	b.finishes.Add(1)
 	return b.Backend.JobFinish(ctx, key, owner, result)
 }

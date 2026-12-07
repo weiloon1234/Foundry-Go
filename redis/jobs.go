@@ -171,6 +171,8 @@ type jobReply struct {
 	Next      string            `json:"next"`
 	Inserted  bool              `json:"inserted"`
 	Changed   bool              `json:"changed"`
+	State     jobs.State        `json:"state"`
+	Reason    jobs.Reason       `json:"reason"`
 	Owned     bool              `json:"owned"`
 	Cancelled bool              `json:"cancelled"`
 	Attempt   uint32            `json:"attempt"`
@@ -434,13 +436,14 @@ func (b *JobBackend) JobRenew(ctx context.Context, key jobs.Key, proof jobs.Owne
 	return jobs.LeaseStatus{Owned: reply.Owned, CancellationRequested: reply.Cancelled}, err
 }
 
-// JobFinish applies the validated result to owned work and reports whether state changed.
-func (b *JobBackend) JobFinish(ctx context.Context, key jobs.Key, proof jobs.Ownership, result jobs.Result) (bool, error) {
+// JobFinish reports the state and reason applied to owned work.
+// An expired or superseded owner returns an empty state and reason.
+func (b *JobBackend) JobFinish(ctx context.Context, key jobs.Key, proof jobs.Ownership, result jobs.Result) (jobs.State, jobs.Reason, error) {
 	if err := proof.Validate(); err != nil {
-		return false, err
+		return "", jobs.NoReason, err
 	}
 	if err := result.Validate(); err != nil {
-		return false, err
+		return "", jobs.NoReason, err
 	}
 	request := proofRequest("finish", proof)
 	request.State = result.State
@@ -450,7 +453,7 @@ func (b *JobBackend) JobFinish(ctx context.Context, key jobs.Key, proof jobs.Own
 		request.Delay = ceilMilliseconds(result.Delay)
 	}
 	reply, err := b.command(ctx, key, request)
-	return reply.Changed, err
+	return reply.State, reply.Reason, err
 }
 
 // JobCancel requests cancellation of the matching target and reports whether state changed.

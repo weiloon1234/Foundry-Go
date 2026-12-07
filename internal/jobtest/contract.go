@@ -30,6 +30,7 @@ func Run(t *testing.T, makeFixture func(*testing.T) Fixture) {
 	t.Run("manual-retry", func(t *testing.T) { manualRetry(t, makeFixture) })
 	t.Run("workflows", func(t *testing.T) { workflows(t, makeFixture); failureBoundaries(t, makeFixture) })
 	t.Run("workflow-callbacks", func(t *testing.T) { callbacks(t, makeFixture) })
+	t.Run("workflow-completion-failure", func(t *testing.T) { completionFailure(t, makeFixture) })
 	t.Run("workflow-limits", func(t *testing.T) { workflowLimits(t, makeFixture) })
 	t.Run("operations", func(t *testing.T) { operations(t, makeFixture) })
 	t.Run("ownership-and-identity", func(t *testing.T) {
@@ -98,8 +99,8 @@ func Run(t *testing.T, makeFixture func(*testing.T) Fixture) {
 		if _, err := f.Backend.JobStart(ctx, f.Key, claim.Ownership); !errors.Is(err, jobs.ErrOwnershipLost) {
 			t.Fatal(err)
 		}
-		if ok, err := f.Backend.JobFinish(ctx, f.Key, claim.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || ok {
-			t.Fatal(ok, err)
+		if applied, _, err := f.Backend.JobFinish(ctx, f.Key, claim.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || applied != "" {
+			t.Fatal(applied, err)
 		}
 		if attempt, err := f.Backend.JobStart(ctx, f.Key, second.Ownership); err != nil || attempt != 2 {
 			t.Fatal(attempt, err)
@@ -115,8 +116,8 @@ func Run(t *testing.T, makeFixture func(*testing.T) Fixture) {
 		if status, err := f.Backend.JobRenew(ctx, f.Key, second.Ownership, time.Minute); err != nil || !status.Owned || !status.CancellationRequested {
 			t.Fatal(status, err)
 		}
-		if ok, err := f.Backend.JobFinish(ctx, f.Key, second.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || !ok {
-			t.Fatal(ok, err)
+		if applied, reason, err := f.Backend.JobFinish(ctx, f.Key, second.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || applied != jobs.Cancelled || reason != jobs.CancelRequested {
+			t.Fatal(applied, reason, err)
 		}
 		found, err := f.Backend.JobInspect(ctx, f.Key, pending.Envelope().ID())
 		if err != nil {

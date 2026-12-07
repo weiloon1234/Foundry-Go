@@ -187,6 +187,7 @@ with at most one query, serving cached keys from the cache.
 `settings.LoadGroup(ctx, manager, "mail")` loads every key whose *declared* group
 is `mail`, including keys without a stored row. Decode with
 `MailPort.From(ctx, batch)` or `FromOr(ctx, batch, fallback)`; neither performs
-I/O, and reading a key that was not selected is an error. A batch retains at most
-`MaxLoadBytes` of JSON. `Remove` returns whether a row was deleted and is safe to
-repeat.
+I/O, and reading a key that was not selected is an error. `Load` and `LoadGroup`
+apply `MaxLoadBytes` to the combined JSON bytes of cached and newly loaded records.
+The same limit applies when every selected record is cached. `Remove` returns
+whether a row was deleted and is safe to repeat.

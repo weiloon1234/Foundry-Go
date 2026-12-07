@@ -70,8 +70,8 @@ func (f quarantineFixture) finish(t *testing.T, r jobs.Reservation, state jobs.S
 	if _, err := f.backend.JobStart(t.Context(), f.key, r.Ownership); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := f.backend.JobFinish(t.Context(), f.key, r.Ownership, jobs.Result{State: state}); err != nil || !ok {
-		t.Fatal(ok, err)
+	if applied, _, err := f.backend.JobFinish(t.Context(), f.key, r.Ownership, jobs.Result{State: state}); err != nil || applied == "" {
+		t.Fatal(applied, err)
 	}
 }
 func (f quarantineFixture) advance(t *testing.T, d time.Duration) {
@@ -128,7 +128,7 @@ func (f quarantineFixture) assertUnavailable(t *testing.T, e jobs.Envelope) {
 		func() error { _, err := f.backend.JobRenew(t.Context(), f.key, owned, time.Minute); return err },
 		func() error { _, err := f.backend.JobStart(t.Context(), f.key, owned); return err },
 		func() error {
-			_, err := f.backend.JobFinish(t.Context(), f.key, owned, jobs.Result{State: jobs.Succeeded})
+			_, _, err := f.backend.JobFinish(t.Context(), f.key, owned, jobs.Result{State: jobs.Succeeded})
 			return err
 		},
 		func() error { _, err := f.backend.JobForget(t.Context(), f.key, e.Target()); return err },

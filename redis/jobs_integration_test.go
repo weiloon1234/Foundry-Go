@@ -258,8 +258,8 @@ func TestRedisQueueCapacityCountsOnlyLiveWorkAndEvictsOldestTerminal(t *testing.
 		if _, err := backend.JobStart(t.Context(), key, reservation.Ownership); err != nil {
 			t.Fatal(err)
 		}
-		if ok, err := backend.JobFinish(t.Context(), key, reservation.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || !ok {
-			t.Fatal(ok, err)
+		if applied, _, err := backend.JobFinish(t.Context(), key, reservation.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || applied == "" {
+			t.Fatal(applied, err)
 		}
 		finished = append(finished, pending.Envelope().ID())
 	}
@@ -283,6 +283,65 @@ func TestRedisQueueCapacityCountsOnlyLiveWorkAndEvictsOldestTerminal(t *testing.
 	}
 	if _, err := backend.JobEnqueue(t.Context(), key, extra.Envelope()); !errors.Is(err, jobs.ErrQueueFull) || !errors.Is(err, fault.Overloaded) {
 		t.Fatal("live capacity was not enforced as overload", err)
+	}
+}
+
+// jobs.QueueConfig: "MaxEntries and MaxBytes cap live (unfinished) jobs". A manual
+// retry reopens a failed job as live work, so it is admitted only when it fits.
+func TestRedisManualRetryRespectsLiveQueueCapacity(t *testing.T) {
+	client, _, key := jobFixture(t)
+	config := jobs.DefaultQueueConfig()
+	config.MaxEntries = 1
+	backend, err := NewJobBackend(client, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := jobs.Define[jobtest.Payload]("capacity.retry", 1, jobs.DefaultPolicy(key.Queue()))
+	failed, err := d.Capture(t.Context(), jobtest.Payload{}, jobs.Options[jobtest.Payload]{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := backend.JobEnqueue(t.Context(), key, failed.Envelope()); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	owner, err := lease.NewOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := backend.JobReserve(t.Context(), key, owner, time.Minute)
+	reservation, ok := found.Get()
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	if _, err := backend.JobStart(t.Context(), key, reservation.Ownership); err != nil {
+		t.Fatal(err)
+	}
+	if applied, _, err := backend.JobFinish(t.Context(), key, reservation.Ownership, jobs.Result{State: jobs.Failed, Reason: jobs.HandlerFailed}); err != nil || applied == "" {
+		t.Fatal(applied, err)
+	}
+	inspected, err := backend.JobInspect(t.Context(), key, failed.Envelope().ID())
+	record, ok := inspected.Get()
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	token, err := record.RetryToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := d.Capture(t.Context(), jobtest.Payload{}, jobs.Options[jobtest.Payload]{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := backend.JobEnqueue(t.Context(), key, other.Envelope()); err != nil || !ok {
+		t.Fatal("failed job counted as live work", ok, err)
+	}
+	changed, err := backend.JobRetry(t.Context(), key, jobs.RetryRequest{Target: failed.Envelope().Target(), Token: token})
+	if !errors.Is(err, jobs.ErrQueueFull) || changed {
+		t.Fatal("retry was admitted past live capacity", changed, err)
+	}
+	inspected, err = backend.JobInspect(t.Context(), key, failed.Envelope().ID())
+	if record, ok = inspected.Get(); err != nil || !ok || record.State != jobs.Failed {
+		t.Fatal("rejected retry changed the failed job", err)
 	}
 }
 
@@ -380,8 +439,8 @@ func TestRedisFinishedWorkflowBytesAreRetainedNotLive(t *testing.T) {
 	if _, err := backend.JobStart(ctx, key, claim.Ownership); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := backend.JobFinish(ctx, key, claim.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || !ok {
-		t.Fatal(ok, err)
+	if applied, _, err := backend.JobFinish(ctx, key, claim.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || applied == "" {
+		t.Fatal(applied, err)
 	}
 	metadata := jobKeys(key)[4]
 	counter := func(field string) int64 {
@@ -443,5 +502,72 @@ func TestRedisWakeupsArePerQueue(t *testing.T) {
 	case <-theirs:
 		t.Fatal("enqueue woke another queue")
 	default:
+	}
+}
+
+func TestRedisWorkflowSettlesLegacyCancelledCompletion(t *testing.T) {
+	f := newQuarantineFixture(t)
+	ctx := t.Context()
+	group := f.workflow(t, true, 1, true)
+	envelope := group.Envelope()
+	completion, _ := envelope.Completion().Get()
+	catch, _ := envelope.Catch().Get()
+	finally, _ := envelope.Finally().Get()
+	if changed, err := f.backend.JobCancel(ctx, f.key, completion.Target()); err != nil || !changed {
+		t.Fatal("cancel blocked completion", changed, err)
+	}
+
+	// The previous script wrote the same cancellation and accounting with failed=false.
+	stored, err := f.client.raw.HGet(ctx, f.keys[6], group.ID().String()).Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(stored, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["failed"] = json.RawMessage("false")
+	stored, err = json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.client.raw.HSet(ctx, f.keys[6], group.ID().String(), stored).Err(); err != nil {
+		t.Fatal(err)
+	}
+	status := func() jobs.WorkflowStatus {
+		t.Helper()
+		found, err := f.backend.JobWorkflowStatus(ctx, f.key, group.ID())
+		value, present := found.Get()
+		if err != nil || !present {
+			t.Fatal("workflow status missing", err)
+		}
+		return value
+	}
+	// Pin the pre-upgrade state: Failed stays false until the remaining step settles.
+	if s := status(); s.Failed || s.Pending != 1 || s.Cancelled != 1 || s.Finished() {
+		t.Fatalf("legacy fixture: %+v", s)
+	}
+	step := f.reserve(t)
+	if step.Envelope.ID() != envelope.Steps()[0].ID() {
+		t.Fatal("legacy completion released a callback before the step settled")
+	}
+	f.finish(t, step, jobs.Succeeded)
+	if s := status(); !s.Failed || s.FailedJobs != 0 || s.Cancelled != 1 || s.Finished() {
+		t.Fatalf("settled workflow: %+v", s)
+	}
+	expected := map[jobs.ExecutionID]bool{catch.ID(): true, finally.ID(): true}
+	for range len(expected) {
+		callback := f.reserve(t)
+		if !expected[callback.Envelope.ID()] {
+			t.Fatal("unexpected callback")
+		}
+		delete(expected, callback.Envelope.ID())
+		f.finish(t, callback, jobs.Succeeded)
+	}
+	if found, err := f.backend.JobReserve(ctx, f.key, f.owner, time.Minute); err != nil || found.IsSet() {
+		t.Fatal("callback released more than once", err)
+	}
+	if s := status(); !s.Failed || !s.Finished() {
+		t.Fatalf("finished workflow: %+v", s)
 	}
 }

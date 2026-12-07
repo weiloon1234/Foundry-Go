@@ -41,13 +41,27 @@ func nodeBound() error {
 // Parse rejects duplicate object keys, lossy Unicode and PostgreSQL text NUL.
 // Numbers retain exact canonical decimal text, never an intermediate float.
 func Parse(data []byte) (string, any, error) {
-	root, err := parse(data, Limits{Bytes: MaxBytes, Depth: MaxDepth, Nodes: MaxNodes}, true)
+	return parseWithin(data, DefaultLimits())
+}
+
+func parseWithin(data []byte, limits Limits) (string, any, error) {
+	if !limits.valid() {
+		return "", nil, invalid()
+	}
+	canonicalBytes := min(limits.Bytes, MaxBytes)
+	// Raw input may contain whitespace that disappears in storage.
+	limits.Bytes = MaxBytes
+	limits.Nodes = min(limits.Nodes, MaxNodes)
+	root, err := parse(data, limits, true)
 	if err != nil {
 		return "", nil, err
 	}
 	encoded, err := json.Marshal(root)
 	if err != nil || len(encoded) > MaxBytes {
 		return "", nil, invalid()
+	}
+	if len(encoded) > canonicalBytes {
+		return "", nil, byteBound()
 	}
 	return string(encoded), root, nil
 }
@@ -60,15 +74,22 @@ func Decode(data []byte, limits Limits) (any, error) {
 	return parse(data, limits, false)
 }
 
+// Inspect reports the footprint using the same parser and counting rules as Decode.
+func Inspect(data []byte, limits Limits) (Limits, error) {
+	var measured Limits
+	_, err := parsePolicy(data, limits, false, false, &measured)
+	return measured, err
+}
+
 func parse(data []byte, limits Limits, storage bool) (any, error) {
-	return parsePolicy(data, limits, storage, storage)
+	return parsePolicy(data, limits, storage, storage, nil)
 }
 
 // Canonical preserves transport strings (including escaped NUL), sorts object
 // names, normalizes exact decimal numbers and retains array order. It shares the
 // same parser and budgets as Decode and storage Parse.
 func Canonical(data []byte, limits Limits) ([]byte, error) {
-	root, err := parsePolicy(data, limits, false, true)
+	root, err := parsePolicy(data, limits, false, true, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +119,7 @@ func precheck(data []byte, limits Limits, storage bool) error {
 	return nil
 }
 
-func parsePolicy(data []byte, limits Limits, storage, canonical bool) (any, error) {
+func parsePolicy(data []byte, limits Limits, storage, canonical bool, measured *Limits) (any, error) {
 	if err := precheck(data, limits, storage); err != nil {
 		return nil, err
 	}
@@ -110,6 +131,9 @@ func parsePolicy(data []byte, limits Limits, storage, canonical bool) (any, erro
 	}
 	if _, err := decoder.ReadToken(); err != io.EOF {
 		return nil, invalid()
+	}
+	if measured != nil {
+		*measured = Limits{Bytes: len(data), Nodes: budget.nodes, Depth: budget.depth}
 	}
 	return root, nil
 }
@@ -202,10 +226,10 @@ func delimiter(c byte) bool {
 }
 
 type parseBudget struct {
-	nodes, numberBytes int
-	limits             Limits
-	storage            bool
-	canonical          bool
+	nodes, depth, numberBytes int
+	limits                    Limits
+	storage                   bool
+	canonical                 bool
 }
 
 func (b *parseBudget) takeNode() bool {
@@ -220,6 +244,7 @@ func read(decoder *jsontext.Decoder, depth int, budget *parseBudget) (any, error
 	if depth > budget.limits.Depth {
 		return nil, depthBound()
 	}
+	budget.depth = max(budget.depth, depth)
 	if !budget.takeNode() {
 		return nil, nodeBound()
 	}

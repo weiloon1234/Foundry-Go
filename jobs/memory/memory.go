@@ -267,6 +267,10 @@ func (b *Backend) evict() {
 		delete(b.workflows, at)
 	}
 }
+func (b *Backend) fitsLive(entries int, bytes int64) bool {
+	return entries <= b.config.MaxEntries-b.live && bytes <= b.config.MaxBytes-b.liveBytes
+}
+
 func (b *Backend) transition(item *entry, state jobs.State, reason jobs.Reason, now time.Time) {
 	wasTerminal := item.record.State.Terminal()
 	r := &item.record
@@ -339,7 +343,7 @@ func (b *Backend) JobEnqueue(ctx context.Context, key jobs.Key, envelope jobs.En
 		}
 	}
 	size := int64(len(data) + len(envelope.PayloadJSON()) + 8*len(envelope.Policy().Backoff))
-	if size > b.config.MaxBytes-b.liveBytes || b.live >= b.config.MaxEntries {
+	if !b.fitsLive(1, size) {
 		return false, jobs.ErrQueueFull
 	}
 	if b.sequence == ^uint64(0) {
@@ -458,23 +462,23 @@ func (b *Backend) JobRenew(ctx context.Context, key jobs.Key, proof jobs.Ownersh
 	return jobs.LeaseStatus{Owned: true, CancellationRequested: item.record.CancellationRequested}, nil
 }
 
-// JobFinish applies the current owner's result, with cancellation taking precedence.
-// An expired or superseded owner changes nothing and returns false.
-func (b *Backend) JobFinish(ctx context.Context, key jobs.Key, proof jobs.Ownership, result jobs.Result) (bool, error) {
+// JobFinish reports the applied state and reason, with cancellation taking precedence.
+// An expired or superseded owner returns an empty state and reason.
+func (b *Backend) JobFinish(ctx context.Context, key jobs.Key, proof jobs.Ownership, result jobs.Result) (jobs.State, jobs.Reason, error) {
 	if err := proof.Validate(); err != nil {
-		return false, err
+		return "", jobs.NoReason, err
 	}
 	if err := result.Validate(); err != nil {
-		return false, err
+		return "", jobs.NoReason, err
 	}
 	now, release, err := b.begin(ctx, key)
 	if err != nil {
-		return false, err
+		return "", jobs.NoReason, err
 	}
 	defer release()
 	item, ok := b.owned(key, proof)
 	if !ok {
-		return false, nil
+		return "", jobs.NoReason, nil
 	}
 	if result.Refund && item.record.State == jobs.Running && item.record.Attempts > 0 {
 		item.record.Attempts--
@@ -489,7 +493,7 @@ func (b *Backend) JobFinish(ctx context.Context, key jobs.Key, proof jobs.Owners
 		state, reason = jobs.Failed, jobs.AttemptLimit
 	}
 	if state == jobs.Succeeded && item.record.State != jobs.Running {
-		return false, safeerror.NewFault(fault.Invalid, "unstarted job cannot succeed")
+		return "", jobs.NoReason, safeerror.NewFault(fault.Invalid, "unstarted job cannot succeed")
 	}
 	if state == jobs.Waiting {
 		item.record.AvailableAt = now.Add(result.Delay)
@@ -497,7 +501,7 @@ func (b *Backend) JobFinish(ctx context.Context, key jobs.Key, proof jobs.Owners
 	item.abandoned = 0
 	b.transition(item, state, reason, now)
 	b.evict()
-	return true, nil
+	return state, reason, nil
 }
 
 // JobCancel requests exact-target cancellation; waiting and blocked jobs become terminal immediately.

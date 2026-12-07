@@ -124,7 +124,7 @@ func (e Envelope) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := jsonwire.Decode(data, jsonwire.Limits{Bytes: MaxEnvelopeBytes, Depth: value.JSONMaxDepth, Nodes: value.JSONMaxNodes}); err != nil {
+	if _, err := jsonwire.Decode(data, jsonwire.DefaultLimits()); err != nil {
 		return nil, err
 	}
 	return data, nil

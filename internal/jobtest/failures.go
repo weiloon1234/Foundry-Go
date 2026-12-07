@@ -94,8 +94,12 @@ func failureBoundaries(t *testing.T, makeFixture func(*testing.T) Fixture) {
 			if started, err := f.Backend.JobStart(t.Context(), f.Key, r.Ownership); err != nil || started != attempt {
 				t.Fatal(started, err)
 			}
-			if ok, err := f.Backend.JobFinish(t.Context(), f.Key, r.Ownership, jobs.Result{State: jobs.Waiting, Reason: jobs.HandlerFailed}); err != nil || !ok {
-				t.Fatal(ok, err)
+			wantState, wantReason := jobs.Waiting, jobs.HandlerFailed
+			if attempt == 2 {
+				wantState, wantReason = jobs.Failed, jobs.AttemptLimit
+			}
+			if applied, reason, err := f.Backend.JobFinish(t.Context(), f.Key, r.Ownership, jobs.Result{State: jobs.Waiting, Reason: jobs.HandlerFailed}); err != nil || applied != wantState || reason != wantReason {
+				t.Fatal(applied, reason, err)
 			}
 		}
 		found, err := f.Backend.JobInspect(t.Context(), f.Key, p.Envelope().ID())

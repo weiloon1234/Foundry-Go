@@ -63,8 +63,8 @@ func manualRetry(t *testing.T, makeFixture func(*testing.T) Fixture) {
 		if state == jobs.Failed {
 			reason = jobs.HandlerFailed
 		}
-		if changed, err := f.Backend.JobFinish(t.Context(), f.Key, claim.Ownership, jobs.Result{State: state, Reason: reason}); err != nil || !changed {
-			t.Fatal(changed, err)
+		if applied, _, err := f.Backend.JobFinish(t.Context(), f.Key, claim.Ownership, jobs.Result{State: state, Reason: reason}); err != nil || applied == "" {
+			t.Fatal(applied, err)
 		}
 		return claim
 	}
@@ -104,8 +104,8 @@ func manualRetry(t *testing.T, makeFixture func(*testing.T) Fixture) {
 	if last.Reason != jobs.ManuallyRetried || last.Retry != 1 || len(after.History) < 2 || after.History[len(after.History)-2].Reason != jobs.HandlerFailed {
 		t.Fatal("retry history missing")
 	}
-	if changed, err := f.Backend.JobFinish(t.Context(), f.Key, oldOwner.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || changed {
-		t.Fatal("old lease mutated retried job", changed, err)
+	if applied, _, err := f.Backend.JobFinish(t.Context(), f.Key, oldOwner.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || applied != "" {
+		t.Fatal("old lease mutated retried job", applied, err)
 	}
 	if inserted, err := f.Backend.JobEnqueue(t.Context(), f.Key, pending.Envelope()); err != nil || inserted {
 		t.Fatal("outbox identity deduplication changed", inserted, err)
@@ -192,7 +192,7 @@ func manualRetry(t *testing.T, makeFixture func(*testing.T) Fixture) {
 	if !ok {
 		t.Fatal("unstarted reservation missing")
 	}
-	if _, err := f.Backend.JobFinish(t.Context(), f.Key, claim.Ownership, jobs.Result{State: jobs.Failed, Reason: jobs.Unregistered}); err != nil {
+	if _, _, err := f.Backend.JobFinish(t.Context(), f.Key, claim.Ownership, jobs.Result{State: jobs.Failed, Reason: jobs.Unregistered}); err != nil {
 		t.Fatal(err)
 	}
 	failed, err := f.Backend.JobInspect(t.Context(), f.Key, unstarted.Envelope().ID())

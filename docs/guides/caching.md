@@ -578,6 +578,9 @@ entry a read meets is a miss that the read then reclaims under the exclusive
 lock. Hits copy their bytes after releasing the lock. Writes, expiry changes,
 counters and tag creation or invalidation take the exclusive lock. An entry that
 cannot fit the total byte budget is rejected before replacing existing data.
+During a tagged write, eviction preserves the entry's tag metadata. If the
+entry and its tag metadata exceed the entry or byte budget together, the backend
+rejects the write before replacing the live value.
 Successful capacity eviction is normal cache behavior.
 
 Inject `testkit.NewClock` for deterministic expiry, including exact TTL boundaries.

@@ -328,12 +328,18 @@ inside queue transitions.
 
 `workflow.WithCatch(step)` and `workflow.WithFinally(step)` add callback jobs to a
 chain or batch. They are ordinary registered jobs with their own retries and are
-released only once every member (and the completion) is terminal: the catch job
-if any member failed or was cancelled by a failure, the finally job always. An
-untriggered catch ends cancelled with reason `not_triggered`; an explicit
-workflow cancellation cancels both callbacks. The workflow is finished only when
-its callbacks are terminal too. Workflows with callbacks carry transport
+released once every member, including the completion, is terminal. The catch job
+runs if any member failed or was cancelled. A failed or individually cancelled
+batch completion sets `WorkflowStatus.Failed` and releases catch. The workflow
+releases finally once. An untriggered catch ends cancelled with reason
+`not_triggered`. Cancelling the whole workflow cancels both callbacks. A
+workflow finishes once its callbacks are terminal too. Workflows with callbacks carry transport
 fields that older workers and publishers do not understand; upgrade every worker and publisher before dispatching them.
+
+At upgrade time, a Redis batch in flight can report `Failed=false` until
+settlement, and a catch job the previous version already cancelled when it
+released finally stays cancelled. Batches created after the upgrade mark
+failed or individually cancelled completions as failures and release catch.
 
 `workflow.Status(ctx, dispatcher)` (or `Dispatcher.WorkflowStatus`) reports
 `jobs.WorkflowStatus`: `Total`, `Pending`, `Processed`, `Succeeded`, `FailedJobs`
@@ -360,8 +366,16 @@ Independent failed jobs can be retried explicitly through `Definition.Retry`,
 from the observed failed record before retrying. The same token is idempotent
 after uncertain responses and cannot reopen a subsequent failure. IDs, envelopes
 and bounded history stay intact; each manual retry starts a new attempt budget.
+Retry uses the same live entry and byte limits as enqueue. `ErrQueueFull` leaves
+the job failed and the token valid for another attempt when capacity is available.
 Workflow members cannot be reopened individually because their dependent
 transitions have already been committed. See [retry semantics](jobs-operations.md).
+
+Custom queue backends implement `Backend.JobFinish` with a `(State, Reason, error)`
+return. Return the state and reason the backend applied, or an empty state and
+`NoReason` if the reservation lost ownership. The worker calls failure sinks only
+after the backend confirms `Failed`. A cancellation that wins finalization
+returns `Cancelled` and `CancelRequested`.
 
 <a id="recipe-enqueue-job"></a>
 ## Transactional publication

@@ -62,9 +62,9 @@ func (b failingWorkerBackend) JobRenew(ctx context.Context, key jobs.Key, owner 
 	}
 	return b.Backend.JobRenew(ctx, key, owner, duration)
 }
-func (b failingWorkerBackend) JobFinish(ctx context.Context, key jobs.Key, owner jobs.Ownership, result jobs.Result) (bool, error) {
+func (b failingWorkerBackend) JobFinish(ctx context.Context, key jobs.Key, owner jobs.Ownership, result jobs.Result) (jobs.State, jobs.Reason, error) {
 	if b.operation == "finish" {
-		return false, b.fail()
+		return "", jobs.NoReason, b.fail()
 	}
 	return b.Backend.JobFinish(ctx, key, owner, result)
 }

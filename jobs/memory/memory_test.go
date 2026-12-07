@@ -112,13 +112,13 @@ func TestLeaseExpiryRedeliveryAndStaleOwners(t *testing.T) {
 	if _, err := f.backend.JobStart(context.Background(), f.key, first.Ownership); !errors.Is(err, jobs.ErrOwnershipLost) {
 		t.Fatalf("stale start: %v", err)
 	}
-	if ok, err := f.backend.JobFinish(context.Background(), f.key, first.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || ok {
-		t.Fatalf("stale finish: %v %v", ok, err)
+	if applied, _, err := f.backend.JobFinish(context.Background(), f.key, first.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || applied != "" {
+		t.Fatalf("stale finish: %v %v", applied, err)
 	}
 	if attempt, err := f.backend.JobStart(context.Background(), f.key, second.Ownership); err != nil || attempt != 2 {
 		t.Fatalf("second start: %d %v", attempt, err)
 	}
-	if ok, err := f.backend.JobFinish(context.Background(), f.key, second.Ownership, jobs.Result{State: jobs.Waiting, Delay: time.Minute, Reason: jobs.HandlerFailed}); err != nil || !ok {
+	if applied, _, err := f.backend.JobFinish(context.Background(), f.key, second.Ownership, jobs.Result{State: jobs.Waiting, Delay: time.Minute, Reason: jobs.HandlerFailed}); err != nil || applied == "" {
 		t.Fatal(err)
 	}
 	owner, _ := lease.NewOwner()
@@ -162,7 +162,7 @@ func TestCancellationFencesSchemaAndKeepsRunningLease(t *testing.T) {
 	if record := f.record(t, message.ID()); record.State != jobs.Running {
 		t.Fatal("cancellation released a running handler")
 	}
-	if ok, err := f.backend.JobFinish(context.Background(), f.key, claim.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || !ok {
+	if applied, _, err := f.backend.JobFinish(context.Background(), f.key, claim.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil || applied == "" {
 		t.Fatal(err)
 	}
 	if f.record(t, message.ID()).State != jobs.Cancelled {
@@ -224,7 +224,7 @@ func TestDeduplicationConflictAndRetention(t *testing.T) {
 	if _, err := f.backend.JobStart(context.Background(), f.key, claim.Ownership); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.backend.JobFinish(context.Background(), f.key, claim.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil {
+	if _, _, err := f.backend.JobFinish(context.Background(), f.key, claim.Ownership, jobs.Result{State: jobs.Succeeded}); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := f.backend.JobEnqueue(context.Background(), f.key, message); err != nil || ok {
@@ -287,8 +287,8 @@ func (f fixture) finish(t *testing.T, state jobs.State) jobs.Reservation {
 	if state == jobs.Failed {
 		result.Reason = jobs.HandlerFailed
 	}
-	if ok, err := f.backend.JobFinish(context.Background(), f.key, reservation.Ownership, result); err != nil || !ok {
-		t.Fatal("finish", ok, err)
+	if applied, _, err := f.backend.JobFinish(context.Background(), f.key, reservation.Ownership, result); err != nil || applied == "" {
+		t.Fatal("finish", applied, err)
 	}
 	return reservation
 }
@@ -337,6 +337,38 @@ func TestCapacityCountsOnlyLiveWorkAndEvictsOldestTerminal(t *testing.T) {
 	}
 }
 
+// QueueConfig: "MaxEntries and MaxBytes cap live (unfinished) jobs" (jobs/queue_config.go).
+// A manual retry reopens a failed job as live work, so it is admitted only when it fits.
+func TestManualRetryRespectsLiveQueueCapacity(t *testing.T) {
+	f := setup(t, 1)
+	config := memory.DefaultConfig()
+	config.MaxEntries, config.Retention = 1, time.Hour
+	config.Clock = f.clock
+	backend, err := memory.New(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	f.backend = backend
+	failed := f.enqueue(t, 1)
+	f.finish(t, jobs.Failed)
+	token, err := f.record(t, failed.ID()).RetryToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.enqueue(t, 2) // The failed job no longer counts as live, so this fills the queue.
+	changed, err := backend.JobRetry(context.Background(), f.key, jobs.RetryRequest{Target: failed.Target(), Token: token})
+	if !errors.Is(err, jobs.ErrQueueFull) || changed {
+		t.Fatal("retry was admitted past live capacity", changed, err)
+	}
+	if state := f.record(t, failed.ID()).State; state != jobs.Failed {
+		t.Fatal("rejected retry changed the failed job", state)
+	}
+	if stats, err := backend.JobStats(context.Background(), f.key); err != nil || stats.Waiting != 1 {
+		t.Fatalf("live jobs after rejected retry: %+v %v", stats, err)
+	}
+}
+
 func TestRepeatedReservationExpiryFailsPoisonJob(t *testing.T) {
 	f := setup(t, 1)
 	envelope := f.enqueue(t, 1)
@@ -361,11 +393,11 @@ func TestRefundedReleaseReturnsInterruptedAttempt(t *testing.T) {
 	if attempt, err := f.backend.JobStart(context.Background(), f.key, reservation.Ownership); err != nil || attempt != 1 {
 		t.Fatal(attempt, err)
 	}
-	if _, err := f.backend.JobFinish(context.Background(), f.key, reservation.Ownership, jobs.Result{State: jobs.Succeeded, Refund: true}); err == nil {
+	if _, _, err := f.backend.JobFinish(context.Background(), f.key, reservation.Ownership, jobs.Result{State: jobs.Succeeded, Refund: true}); err == nil {
 		t.Fatal("refund accepted for a terminal result")
 	}
-	if ok, err := f.backend.JobFinish(context.Background(), f.key, reservation.Ownership, jobs.Result{State: jobs.Waiting, Reason: jobs.WorkerStopped, Refund: true}); err != nil || !ok {
-		t.Fatal(ok, err)
+	if applied, _, err := f.backend.JobFinish(context.Background(), f.key, reservation.Ownership, jobs.Result{State: jobs.Waiting, Reason: jobs.WorkerStopped, Refund: true}); err != nil || applied == "" {
+		t.Fatal(applied, err)
 	}
 	record := f.record(t, envelope.ID())
 	if record.State != jobs.Waiting || record.Attempts != 0 {

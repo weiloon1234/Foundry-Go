@@ -23,10 +23,7 @@ const (
 // object key order and numeric spelling are not retained. The zero value is
 // invalid, not JSON null or SQL NULL. Use JSON[Nullable[T]] for JSON null and
 // Nullable[JSON[T]] for a nullable SQL column.
-type JSON[T any] struct {
-	_    [0]*T
-	text string
-}
+type JSON[T any] jsonwire.Snapshot[T]
 
 // NewJSON snapshots a concrete Go value through its JSON representation.
 // Custom JSON/text methods own their validation and must be deterministic and
@@ -52,17 +49,14 @@ func ParseJSON[T any](text string) (JSON[T], error) {
 	if len(text) == 0 || len(text) > JSONMaxBytes {
 		return JSON[T]{}, invalidJSON()
 	}
-	canonical, node, err := jsonwire.Parse([]byte(text))
-	if err != nil {
-		return JSON[T]{}, err
-	}
-	if err := validateJSONShape(node, reflect.TypeFor[T](), 0); err != nil {
-		return JSON[T]{}, err
-	}
-	if _, err := decodeJSON[T](canonical); err != nil {
-		return JSON[T]{}, err
-	}
-	return JSON[T]{text: canonical}, nil
+	snapshot, err := jsonwire.ParseSnapshot[T]([]byte(text), func(canonical string, node any) error {
+		if err := validateJSONShape(node, reflect.TypeFor[T](), 0); err != nil {
+			return err
+		}
+		_, err := decodeJSON[T](canonical)
+		return err
+	})
+	return JSON[T](snapshot), err
 }
 
 func invalidJSONCause(err error) error {
@@ -74,25 +68,27 @@ func invalidJSON() error {
 }
 
 // IsZero reports whether the JSON document is uninitialized.
-func (v JSON[T]) IsZero() bool { return v.text == "" }
+func (v JSON[T]) IsZero() bool { return jsonwire.Snapshot[T](v).Text() == "" }
 
 // IsJSONNull reports whether the stored JSON text is the null literal.
-func (v JSON[T]) IsJSONNull() bool { return v.text == "null" }
+func (v JSON[T]) IsJSONNull() bool { return jsonwire.Snapshot[T](v).Text() == "null" }
 
 // Text returns canonical JSON for an explicit transport/codec boundary.
 func (v JSON[T]) Text() (string, error) {
-	if v.IsZero() {
+	text := jsonwire.Snapshot[T](v).Text()
+	if text == "" {
 		return "", invalidJSON()
 	}
-	return v.text, nil
+	return text, nil
 }
 
 // Decode creates an independent T. Dynamic interface values use json.Number.
 func (v JSON[T]) Decode() (T, error) {
-	if v.IsZero() {
-		return *new(T), invalidJSON()
+	text, err := v.Text()
+	if err != nil {
+		return *new(T), err
 	}
-	return decodeJSON[T](v.text)
+	return decodeJSON[T](text)
 }
 func decodeJSON[T any](text string) (T, error) {
 	var result T

@@ -102,8 +102,7 @@ func (b *Backend) writeTagged(ctx context.Context, key cache.TaggedKey, data []b
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	b.protectTags(state)
-	b.retain(item, now)
+	b.retain(item, now, state)
 	return true, nil
 }
 

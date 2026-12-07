@@ -229,8 +229,9 @@ type Backend interface {
 	JobStart(context.Context, Key, Ownership) (uint32, error)
 	// JobRenew extends a live reservation and reports ownership and cancellation status.
 	JobRenew(context.Context, Key, Ownership, time.Duration) (LeaseStatus, error)
-	// JobFinish applies result only for the current live reservation and reports whether it changed the record.
-	JobFinish(context.Context, Key, Ownership, Result) (bool, error)
+	// JobFinish applies result only for the current live reservation and returns the state
+	// and reason actually applied. With a nil error, an empty state and NoReason report loss of ownership.
+	JobFinish(context.Context, Key, Ownership, Result) (State, Reason, error)
 	// JobCancel requests cancellation only for the matching target.
 	JobCancel(context.Context, Key, Target) (bool, error)
 	// JobInspect returns an owned record snapshot when the identity is retained in key.
