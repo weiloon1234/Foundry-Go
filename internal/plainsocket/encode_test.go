@@ -39,12 +39,12 @@ func TestPreparationJoinsInputInspection(t *testing.T) {
 					e := NewListener().Endpoint(plain.DefaultLimits())
 					p := startPeer(t, e)
 					c := connection[string, InspectionOutput]{peer: p, out: d, codecLimits: JSONLimits(e.limits.MaxMessageBytes)}
-					at := time.Now().Add(time.Minute)
+					after := time.Minute
 					if kind == "extension" {
-						if err := c.SetDeadline(at, InspectionOutput{"old"}, 4001); err != nil {
+						if err := c.ExpireAfter(after, InspectionOutput{"old"}, 4001); err != nil {
 							t.Fatal(err)
 						}
-						at = at.Add(time.Minute)
+						after += time.Minute
 					}
 					done := make(chan error, 1)
 					go func() {
@@ -55,7 +55,7 @@ func TestPreparationJoinsInputInspection(t *testing.T) {
 						case "final":
 							done <- c.CloseWith(v, 4003)
 						default:
-							done <- c.SetDeadline(at, v, 4002)
+							done <- c.ExpireAfter(after, v, 4002)
 						}
 					}()
 					if err := <-done; err == nil {
@@ -87,7 +87,7 @@ func TestDelayedExpiryAndCreditAtDeadlinePublication(t *testing.T) {
 				c := connection[string, string]{peer: p, out: d, codecLimits: JSONLimits(limits.MaxMessageBytes)}
 				old := time.Now().Add(time.Second)
 				if event != "no initial credit" {
-					if err := c.SetDeadline(old, "old", 4001); err != nil {
+					if err := c.ExpireAfter(time.Until(old), "old", 4001); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -108,7 +108,7 @@ func TestDelayedExpiryAndCreditAtDeadlinePublication(t *testing.T) {
 					extension := connection[string, BlockedExpiry]{peer: p, out: d, codecLimits: c.codecLimits}
 					done := make(chan error, 1)
 					entered := make(chan struct{})
-					go func() { done <- extension.SetDeadline(old.Add(time.Second), BlockedExpiry{"new", entered, gate}, 4002) }()
+					go func() { done <- extension.ExpireAfter(2*time.Second, BlockedExpiry{"new", entered, gate}, 4002) }()
 					select {
 					case <-entered:
 					case err := <-done:
@@ -127,7 +127,7 @@ func TestDelayedExpiryAndCreditAtDeadlinePublication(t *testing.T) {
 				if !taken {
 					t.Fatal("could not occupy deadline credit")
 				}
-				if err := c.SetDeadline(old.Add(time.Second), "new", 4002); !errors.Is(err, fault.Overloaded) {
+				if err := c.ExpireAfter(2*time.Second, "new", 4002); !errors.Is(err, fault.Overloaded) {
 					t.Fatal(err)
 				}
 				if event == "no initial credit" {

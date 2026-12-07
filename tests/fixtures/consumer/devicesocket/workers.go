@@ -215,7 +215,7 @@ func (w *Workers) Serve(ctx context.Context, id WorkerIdentity, c Socket) error 
 	w.mu.Lock()
 	until, license := p.until, w.rows[id.Worker].Expires
 	w.mu.Unlock()
-	err = c.SetDeadline(until, expiry, plain.PolicyViolation)
+	err = c.ExpireAfter(time.Until(until), expiry, plain.PolicyViolation)
 	p.deadlineMu.Unlock()
 	if err != nil {
 		return err

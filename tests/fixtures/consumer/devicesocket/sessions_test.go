@@ -713,7 +713,7 @@ func TestPublishedHandleCalledFromRegistry(t *testing.T) {
 					f.w.mu.Lock()
 					c := f.w.live("worker").socket
 					f.w.mu.Unlock()
-					if err := c.SetDeadline(time.Now().Add(time.Second), final, 4101); err != nil {
+					if err := c.ExpireAfter(time.Second, final, 4101); err != nil {
 						done <- err
 						return
 					}

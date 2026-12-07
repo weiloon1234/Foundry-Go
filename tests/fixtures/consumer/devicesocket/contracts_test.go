@@ -24,7 +24,7 @@ var _ func(h.Route[h.NoPath], h.PlainAdmission[devicesocket.WorkerHeaders, devic
 type expectedSocket interface {
 	Read() (wire.WorkerFrame, error)
 	Send(context.Context, wire.CoordinatorFrame) error
-	SetDeadline(time.Time, wire.CoordinatorFrame, plain.CloseCode) error
+	ExpireAfter(time.Duration, wire.CoordinatorFrame, plain.CloseCode) error
 	CloseWith(wire.CoordinatorFrame, plain.CloseCode) error
 	Close(plain.CloseCode, string) error
 }
@@ -129,7 +129,7 @@ func TestInvalidCloseValuesLeaveSocketOpen(t *testing.T) {
 				}
 			}
 			for _, code := range []plain.CloseCode{999, 1001, 1003, 1006, 1007, 1009, 1011, 1013, 3000, 3999, 5000, 65535} {
-				for _, err := range []error{c.Close(code, ""), c.CloseWith(final, code), c.SetDeadline(time.Now().Add(time.Minute), final, code)} {
+				for _, err := range []error{c.Close(code, ""), c.CloseWith(final, code), c.ExpireAfter(time.Minute, final, code)} {
 					if !errors.Is(err, fault.Invalid) {
 						result <- errors.New("reserved close code accepted")
 						return nil

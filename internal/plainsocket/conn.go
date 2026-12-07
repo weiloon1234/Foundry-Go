@@ -209,14 +209,12 @@ func (c *connection[In, Out]) CloseWith(final Out, code plain.CloseCode) error {
 	return err
 }
 
-func (c *connection[In, Out]) SetDeadline(at time.Time, final Out, code plain.CloseCode) error {
+func (c *connection[In, Out]) ExpireAfter(after time.Duration, final Out, code plain.CloseCode) error {
+	at := time.Now().Add(after)
 	if err := code.Validate(); err != nil {
 		return err
 	}
 	p := c.peer
-	if at.IsZero() {
-		return safeerror.NewFault(fault.Invalid, "plain WebSocket deadline is zero")
-	}
 	l := p.listener
 	l.mu.Lock()
 	p.checkDeadline()

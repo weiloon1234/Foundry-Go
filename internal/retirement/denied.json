@@ -3104,5 +3104,11 @@
       "name": "ClusterConfig.ExcludeRemoteConnections",
       "noReplacement": true
     }
+  ],
+  "websocket/plain": [
+    {
+      "name": "Conn.SetDeadline",
+      "replacement": "plain.Conn.ExpireAfter"
+    }
   ]
 }

@@ -119,7 +119,7 @@ func (w *Workers) renew(ctx context.Context, p *session, proof wire.Proof, final
 	if !advances {
 		return "", nil
 	}
-	if err = p.socket.SetDeadline(next, final, plain.PolicyViolation); err != nil {
+	if err = p.socket.ExpireAfter(time.Until(next), final, plain.PolicyViolation); err != nil {
 		return "", err
 	}
 	w.mu.Lock()
@@ -161,7 +161,7 @@ func (w *Workers) ShortenLicense(id WorkerID, at time.Time) error {
 		w.mu.Lock()
 		until := p.until
 		w.mu.Unlock()
-		err = p.socket.SetDeadline(until, final, plain.PolicyViolation)
+		err = p.socket.ExpireAfter(time.Until(until), final, plain.PolicyViolation)
 		p.deadlineMu.Unlock()
 		result = errors.Join(result, err)
 	}
