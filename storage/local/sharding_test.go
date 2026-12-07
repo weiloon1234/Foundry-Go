@@ -181,3 +181,50 @@ func TestSameStoreCopyEnforcesObjectLimitsBeforePublishing(t *testing.T) {
 		t.Fatal("oversized copy left a destination", err)
 	}
 }
+
+// ServerCopier honors the declared checksum like a streamed copy: bytes that no
+// longer match it must never replace a healthy destination.
+func TestSameStoreCopyOfCorruptedSourceFailsIntegrityAndKeepsHealthyDestination(t *testing.T) {
+	root := t.TempDir()
+	disk, _ := openLocal(t, root)
+	data := []byte(strings.Repeat("payload", 100))
+	digest := storage.SHA256(sha256.Sum256(data))
+	sourceKey, targetKey := key(t, "copy/corrupt-source"), key(t, "copy/healthy-target")
+	if _, err := disk.PutBytes(t.Context(), sourceKey, data, storage.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	healthy := []byte("healthy destination")
+	if _, err := disk.PutBytes(t.Context(), targetKey, healthy, storage.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	name := sha256.Sum256([]byte(sourceKey.String()))
+	hexName := hex.EncodeToString(name[:])
+	file, err := os.OpenFile(filepath.Join(root, "objects", hexName[:2], hexName), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = file.WriteAt([]byte("X"), info.Size()-1); err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = disk.CopyTo(t.Context(), sourceKey, disk, targetKey, storage.CopyOptions{Destination: storage.PutOptions{Checksum: value.Set(digest)}})
+	var detail *storage.Error
+	if !errors.Is(err, storage.IntegrityFailed) || !errors.As(err, &detail) || detail.Outcome() != storage.Unchanged {
+		t.Error("copy of corrupted bytes was not rejected with IntegrityFailed and an Unchanged outcome", err)
+	}
+	body, _, openErr := disk.Open(t.Context(), targetKey, storage.ReadOptions{})
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	read, readErr := io.ReadAll(body)
+	_ = body.Close()
+	if readErr != nil || string(read) != string(healthy) {
+		t.Fatal("healthy destination was overwritten by corrupt bytes", readErr)
+	}
+}

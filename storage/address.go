@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/storageaddress"
 )
 
 // ObjectAddress identifies a provider object independently of disk names and
@@ -23,6 +24,12 @@ func NewObjectAddress(store, object string) (ObjectAddress, error) {
 
 // Format writes a label without exposing object identity.
 func (ObjectAddress) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("storage object address")) }
+
+func (a ObjectAddress) couldAlias(other ObjectAddress) bool {
+	// A managed local root already exposes its physical identity through its marker.
+	// S3 profiles can describe the same service differently, even for one bucket and key.
+	return a.object == other.object && storageaddress.SameS3Bucket(a.store, other.store)
+}
 
 // ObjectLocator lets safe moves reject aliases of the same physical object.
 // Locate performs no I/O. Return the same store identity across adapter instances

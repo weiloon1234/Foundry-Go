@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"hash"
 	"io"
+	"mime"
 	"slices"
 	"strings"
 	"time"
@@ -380,7 +381,7 @@ func (c Collection[M, K]) TemporaryURL(ctx context.Context, m *Manager, owner mo
 		if err != nil {
 			return err
 		}
-		result, err = c.temporaryURL(ctx, m, file, storage.LinkOptions{ExpiresIn: expires})
+		result, err = c.signTemporaryURL(ctx, m, file.disk, file.key, file.version, file.info.MediaType, storage.LinkOptions{ExpiresIn: expires})
 		return err
 	})
 	if err != nil {
@@ -426,7 +427,7 @@ func (c Collection[M, K]) TemporaryURLOf(ctx context.Context, m *Manager, file A
 	if options.Version != "" {
 		return storage.TemporaryURL{}, invalid()
 	}
-	return c.temporaryURL(ctx, m, file, options)
+	return c.signTemporaryURL(ctx, m, file.disk, file.key, file.version, file.info.MediaType, options)
 }
 func (c Collection[M, K]) publicURL(ctx context.Context, m *Manager, file Attachment[M, K]) (string, error) {
 	// A stable public URL renders inline; script-capable files would run in
@@ -440,35 +441,45 @@ func (c Collection[M, K]) publicURL(ctx context.Context, m *Manager, file Attach
 	}
 	return disk.PublicURL(ctx, file.key)
 }
-func (c Collection[M, K]) temporaryURL(ctx context.Context, m *Manager, file Attachment[M, K], options storage.LinkOptions) (storage.TemporaryURL, error) {
-	if activeContent(file.info.MediaType) && !c.definition.policy.InlineActiveContent {
+func (c Collection[M, K]) signTemporaryURL(ctx context.Context, m *Manager, diskID storage.DiskID, key storage.ObjectKey, version storage.VersionID, media storage.MediaType, options storage.LinkOptions) (storage.TemporaryURL, error) {
+	// Let disk validation reject oversized overrides without parsing them here.
+	if !c.definition.policy.InlineActiveContent && len(options.ResponseContentType) <= storage.MaxContentTypeBytes && (activeContent(media) || activeContent(options.ResponseContentType)) {
 		// Signed links to script-capable files always download.
-		switch {
-		case options.ResponseContentDisposition == "":
+		if options.ResponseContentDisposition == "" {
 			options.ResponseContentDisposition = "attachment"
-		case !strings.HasPrefix(strings.ToLower(options.ResponseContentDisposition), "attachment"):
-			return storage.TemporaryURL{}, ActiveContentRefused
+		} else {
+			if err := options.Validate(); err != nil {
+				return storage.TemporaryURL{}, err
+			}
+			disposition, _, err := mime.ParseMediaType(options.ResponseContentDisposition)
+			if err != nil || disposition != "attachment" {
+				return storage.TemporaryURL{}, ActiveContentRefused
+			}
 		}
 	}
-	disk, err := m.disks.Disk(file.disk)
+	disk, err := m.disks.Disk(diskID)
 	if err != nil {
 		return storage.TemporaryURL{}, err
 	}
-	options.Version = file.version
-	return disk.TemporaryURL(ctx, file.key, options)
+	options.Version = version
+	return disk.TemporaryURL(ctx, key, options)
 }
 
-// ActiveContentRefused reports an inline link to a script-capable attachment
-// (SVG, HTML, XML, JavaScript) whose policy does not set InlineActiveContent.
+// ActiveContentRefused reports a refused link to a script-capable attachment
+// (SVG, HTML, XML, JavaScript) whose policy requires a download.
 // It matches fault.Invalid.
 var ActiveContentRefused = safeerror.Sentinel(fault.Invalid, "script-capable attachment cannot be linked inline")
 
 // activeContent reports media browsers can execute scripts from when a
 // response renders inline: SVG and other XML documents, HTML and JavaScript.
 func activeContent(media storage.MediaType) bool {
-	text := strings.ToLower(string(media))
+	text, _, _ := mime.ParseMediaType(string(media))
 	switch text {
-	case "text/html", "application/xhtml+xml", "text/xml", "application/xml", "text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript":
+	case "text/html", "text/xml", "application/xml",
+		"application/ecmascript", "application/javascript", "application/x-ecmascript", "application/x-javascript",
+		"text/ecmascript", "text/javascript", "text/javascript1.0", "text/javascript1.1", "text/javascript1.2",
+		"text/javascript1.3", "text/javascript1.4", "text/javascript1.5", "text/jscript", "text/livescript",
+		"text/x-ecmascript", "text/x-javascript":
 		return true
 	}
 	return strings.HasSuffix(text, "+xml")

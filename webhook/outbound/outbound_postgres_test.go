@@ -58,6 +58,7 @@ type receiver struct {
 	verifier  *webhook.Verifier[account]
 	statuses  []int
 	bodyBytes int
+	ack       string // short JSON acknowledgement, when set
 	ids       []string
 	bodies    []string
 	verified  []bool
@@ -83,6 +84,12 @@ func (r *receiver) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(r.bodyBytes))
 		w.WriteHeader(status)
 		_, _ = w.Write(make([]byte, r.bodyBytes))
+		return
+	}
+	if r.ack != "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, r.ack)
 		return
 	}
 	w.WriteHeader(status)
@@ -119,6 +126,20 @@ type harness struct {
 
 func open(t *testing.T, attempts uint32) harness {
 	t.Helper()
+	return openWith(t, attempts, func(t *testing.T, config httpclient.Config) *httpclient.Client {
+		client, err := httpclient.New(config, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = client.Close(context.Background()) })
+		return client
+	})
+}
+
+// openWith builds the harness around the client that newClient constructs
+// from the destination-restricted test configuration.
+func openWith(t *testing.T, attempts uint32, newClient func(*testing.T, httpclient.Config) *httpclient.Client) harness {
+	t.Helper()
 	scope := pgtest.Isolate(t)
 	db := scope.Open(t)
 	registry, err := migrate.New(append(outbound.Migrations(), outbox.Migrations()...)...)
@@ -141,11 +162,7 @@ func open(t *testing.T, attempts uint32) harness {
 	port, _ := strconv.Atoi(address.Port())
 	clientConfig := httpclient.DefaultConfig("webhooks")
 	clientConfig.Destination = httpclient.DestinationPolicy{Mode: httpclient.RestrictedDestinations, Schemes: []httpclient.Scheme{httpclient.HTTP}, Ports: []uint16{uint16(port)}, Networks: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
-	client, err := httpclient.New(clientConfig, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = client.Close(context.Background()) })
+	client := newClient(t, clientConfig)
 	key, err := encryption.GenerateKey("webhooks")
 	if err != nil {
 		t.Fatal(err)

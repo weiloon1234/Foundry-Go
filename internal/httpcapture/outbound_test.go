@@ -108,3 +108,44 @@ func TestTapKeepsBoundedPrefixAndRefusedGrowthTurnsCountOnly(t *testing.T) {
 		t.Fatal("refused growth lost a record")
 	}
 }
+
+func TestOutboundCaptureDeclinesOnlyResponseBody(t *testing.T) {
+	c := outboundConfig()
+	c.Full = []string{"full"}
+	o, err := NewOutbound(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"redacted", "full"} {
+		t.Run(name, func(t *testing.T) {
+			request := facts(t, http.MethodPost, "https://api.test/x")
+			request.Data = []byte(`{"sent":true}`)
+			request.Length = int64(len(request.Data))
+			request.Headers.Set("Content-Type", "application/json")
+			response := []byte(`{"received":true}`)
+			ctx := WithoutResponseBody(t.Context())
+			a := o.Lane(name).Begin(ctx, request).Attempt(1)
+			a.RequestTap()
+			a.Received(&http.Response{StatusCode: http.StatusOK, Header: request.Headers.Clone()}, int64(len(response)))
+			tap := a.ResponseTap()
+			tap.Observe(response)
+			tap.End(TapEOF)
+			a.Finish(false, ResultCompleted, int64(len(request.Data)), int64(len(response)))
+			record := o.Recorder().Drain()
+			if record == nil {
+				t.Fatal("expected a captured attempt")
+			}
+			defer record.Release()
+			exchange := record.Snapshot
+			if status, _ := exchange.Status.Get(); status != http.StatusOK || len(exchange.ResponseHeaders) != 1 {
+				t.Fatal("response head was not captured")
+			}
+			if exchange.Request.Skip != Kept || string(exchange.Request.Bytes) != string(request.Data) {
+				t.Fatal("request body was not captured")
+			}
+			if body := exchange.Response; body.Skip != SkipDeclined || len(body.Bytes) != 0 || !body.Complete || body.Transferred != int64(len(response)) {
+				t.Fatal("response capture did not retain only transfer metadata", body)
+			}
+		})
+	}
+}

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Data-loss fix.** An aliased S3 move could delete the only copy. Moves now refuse matching object addresses, including equivalent spellings of a compatible endpoint, or matching ETags, sizes, and modification times observed during the move at the same bucket and key. Concurrent rewrites or inconsistent routing can still hide aliases. [Storage move rules](docs/guides/storage.md#conditions-listing-and-copies)
+- A same-store local copy could replace a healthy destination with corrupt source bytes, and a move could then delete the source.
+- A signed attachment or variant link could serve active content inline through a response type override, a legacy JavaScript MIME type, or a malformed download disposition.
+- Outbound HTTP capture could retain webhook receiver response bodies while the delivery client drained them.
+
 ## v0.66.0 — 2026-12-07
 
 - **Breaking.** `http.ApplyMiddleware` now enforces the idempotent-response contract around an already wrapped idempotent router and around a parent that dispatches to an idempotent router through `http.DefineFallback`. A previously accepted unmarked wrapper fails assembly with `middleware has no idempotent-response contract: <id>. If this wrapper preserves idempotent responses, mark it with PreservesIdempotentResponses()`. For a response-preserving wrapper, pass `wrapper.PreservesIdempotentResponses()` to `ApplyMiddleware`.

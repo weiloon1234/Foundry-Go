@@ -805,12 +805,7 @@ func (c Collection[M, K]) VariantTemporaryURLOf(ctx context.Context, m *Manager,
 	if err != nil {
 		return storage.TemporaryURL{}, err
 	}
-	disk, err := m.disks.Disk(stored.disk)
-	if err != nil {
-		return storage.TemporaryURL{}, err
-	}
-	options.Version = stored.version
-	return disk.TemporaryURL(ctx, stored.key, options)
+	return c.signTemporaryURL(ctx, m, stored.disk, stored.key, stored.version, stored.info.MediaType, options)
 }
 func (c Collection[M, K]) variantOf(m *Manager, file Attachment[M, K], variant Variant) (storedVariant, error) {
 	if err := c.owns(m, file); err != nil {
