@@ -142,7 +142,13 @@ shape and retain at most 128 shapes per request; configure
 
 The application shares one detector across its named database pools; each request
 has isolated counters. Existing query observers and the slow-query fingerprint
-retain their behavior. Warnings use the application logger after the request.
+retain their behavior. The detector delivers warnings through the application
+logger after the handler returns. It contains logger panics, `runtime.Goexit`,
+and returned errors. A blocking logger delays delivery and can prevent the
+client from receiving the response if the server's write timeout expires. The
+request stays owned until the logger returns.
+You can enable the detector on idempotent routers and on routers with strict
+error presentation.
 Concurrent queries count safely; close rows before inspecting a scope because
 query completion is reported when the stream closes. Framework savepoint commands still reach configured query observers but are
 excluded from detector counts using their execution-path provenance. BEGIN,

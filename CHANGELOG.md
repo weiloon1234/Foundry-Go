@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.66.0 — 2026-12-07
 
+- **Breaking.** `http.ApplyMiddleware` now enforces the idempotent-response contract around an already wrapped idempotent router and around a parent that dispatches to an idempotent router through `http.DefineFallback`. A previously accepted unmarked wrapper fails assembly with `middleware has no idempotent-response contract: <id>. If this wrapper preserves idempotent responses, mark it with PreservesIdempotentResponses()`. For a response-preserving wrapper, pass `wrapper.PreservesIdempotentResponses()` to `ApplyMiddleware`.
 - **Breaking.** Plain WebSocket expiry takes a duration measured from the call, so an application with its own clock passes the remaining time instead of converting to wall time. `c.SetDeadline(at, final, code)` → `c.ExpireAfter(time.Until(at), final, code)`, or `at.Sub(appClock.Now())` with an injected clock. Compute the duration immediately before the call. A zero or negative duration expires the socket at once.
+- `http.StatementDetector` is admitted on idempotent routers and on strict routers, including strict routers without idempotent operations. It contains logger panics, `runtime.Goexit`, and returned errors. A blocking logger delays delivery and can prevent the client from receiving the response if the server's write timeout expires. The request stays owned until the logger returns.
 - The host-side release reader hashes and reads each uploaded archive through one open file, so an upload replaced between the checksum and the extraction can no longer be extracted. Fresh feature publication compares the inspected and extracted manifests by canonical digest.
 
 ## v0.65.3 — 2026-12-07

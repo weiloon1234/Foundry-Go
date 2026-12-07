@@ -3,12 +3,16 @@ package http
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	stdhttp "net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/weiloon1234/Foundry-Go/database"
 )
 
 func TestOrdinaryChildInheritsKernelBodyLimit(t *testing.T) {
@@ -157,5 +161,116 @@ func TestOrdinaryEmptyMiddlewareHandlerIdentity(t *testing.T) {
 	child.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
 	if w.Code != 403 || w.Body.String() != "{\"status\":403,\"error_code\":\"forbidden\",\"message\":\"Access denied\"}\n" {
 		t.Fatalf("ordinary child %d %q", w.Code, w.Body)
+	}
+}
+
+func TestOrdinaryMiddlewareWireParity(t *testing.T) {
+	detector, err := database.NewStatementDetector(database.StatementDetectorConfig{Threshold: 1, MaxShapes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{ReplaceAttr: func(_ []string, attribute slog.Attr) slog.Attr {
+		if attribute.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return attribute
+	}}))
+	var writer stdhttp.ResponseWriter
+	route := DefineRoute(RouteSpec{ID: "ordinary", Method: GET, Access: Public}, StaticPath("/ordinary"))
+	router, err := NewRouter(HandleRaw(route, func(w stdhttp.ResponseWriter, r *stdhttp.Request, _ NoPath) {
+		if w != writer {
+			t.Error("middleware replaced the response writer")
+		}
+		for range 2 {
+			detector.Observe(r.Context(), database.QueryEvent{Statement: "select id from records"})
+		}
+		detector.Observe(r.Context(), database.QueryEvent{Statement: "select id from members"})
+		if r.URL.RawQuery == "reject" {
+			_ = WriteError(w, r, BadRequest)
+			return
+		}
+		w.WriteHeader(204)
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRouter := DefineMiddleware("test.check_router", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+		if next != router {
+			t.Errorf("constructor received %T instead of the original router", next)
+		}
+		return next, nil
+	})
+	chain, err := ApplyMiddleware(router, StatementDetector(detector, logger), checkRouter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kernel := range []bool{false, true} {
+		t.Run(map[bool]string{false: "direct", true: "kernel"}[kernel], func(t *testing.T) {
+			checkOrdinaryMiddlewareWireDepths(t, chain, kernel, &writer, &logs)
+		})
+	}
+}
+
+func checkOrdinaryMiddlewareWireDepths(t *testing.T, chain stdhttp.Handler, kernel bool, writer *stdhttp.ResponseWriter, logs *bytes.Buffer) {
+	t.Helper()
+	probes := []struct {
+		method, path string
+		status       int
+	}{{"GET", "/ordinary", 204}, {"GET", "/ordinary?reject", 400}, {"GET", "/missing", 404}, {"POST", "/ordinary", 405}}
+	type wire struct {
+		header     stdhttp.Header
+		body, logs string
+	}
+	baseline := make([]wire, len(probes))
+	for depth := range 5 {
+		entry := chain
+		if kernel {
+			entry = newHandlerLifetime().wrap(chain, nil, DefaultServerConfig())
+		}
+		for i, probe := range probes {
+			logs.Reset()
+			w := httptest.NewRecorder()
+			*writer = w
+			entry.ServeHTTP(w, httptest.NewRequest(probe.method, probe.path, nil))
+			if w.Code != probe.status {
+				t.Fatalf("depth %d %s %s: status %d, want %d", depth, probe.method, probe.path, w.Code, probe.status)
+			}
+			header := w.Result().Header.Clone()
+			body := w.Body.String()
+			if requestID := header.Get(RequestIDHeader); requestID != "" {
+				body = strings.ReplaceAll(body, requestID, "request-id")
+				header.Set(RequestIDHeader, "request-id")
+			}
+			got := wire{header, body, logs.String()}
+			if depth == 0 {
+				baseline[i] = got
+				if i < 2 {
+					first := strings.Index(got.logs, "repeated database statement shape")
+					if first < 0 || strings.Index(got.logs, "database statement shape observation incomplete") <= first || !strings.Contains(got.logs, `"count":2,"threshold":1`) {
+						t.Fatal(got.logs)
+					}
+				} else if got.logs != "" {
+					t.Fatal(got.logs)
+				}
+			} else if !reflect.DeepEqual(got, baseline[i]) {
+				t.Fatalf("depth %d %s %s: got %+v, want %+v", depth, probe.method, probe.path, got, baseline[i])
+			}
+		}
+		if depth == 4 {
+			break
+		}
+		previous := chain
+		pass := DefineMiddleware("test.pass", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+			if reflect.TypeOf(next) != reflect.TypeOf(previous) {
+				t.Errorf("constructor received %T, want %T", next, previous)
+			}
+			return next, nil
+		})
+		var err error
+		chain, err = ApplyMiddleware(chain, pass)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

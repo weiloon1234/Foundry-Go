@@ -2,9 +2,11 @@ package http_test
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	stdhttp "net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -52,6 +54,44 @@ func TestStatementDetectorMiddleware(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
+}
+
+func TestStatementDetectorOverflowOnlyAndDownstreamAbort(t *testing.T) {
+	detector, err := database.NewStatementDetector(database.StatementDetectorConfig{Threshold: 1, MaxShapes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	var calls int
+	delivery := slog.New(&abortProbeLogger{Handler: slog.NewJSONHandler(&logs, nil), afterLog: func() { calls++; runtime.Goexit() }})
+	chain, err := foundryhttp.ApplyMiddleware(stdhttp.HandlerFunc(func(_ stdhttp.ResponseWriter, r *stdhttp.Request) {
+		detector.Observe(r.Context(), database.QueryEvent{Statement: "select id from records"})
+		detector.Observe(r.Context(), database.QueryEvent{Statement: "select id from members"})
+		panic(stdhttp.ErrAbortHandler)
+	}), foundryhttp.StatementDetector(detector, delivery))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if aborted := recover(); aborted != stdhttp.ErrAbortHandler {
+			t.Fatalf("lost downstream abort: %v", aborted)
+		}
+		if got := logs.String(); calls != 1 || !strings.Contains(got, "database statement shape observation incomplete") || !strings.Contains(got, `"shape_capacity_exceeded":true`) {
+			t.Fatalf("overflow-only report: %d calls, %s", calls, got)
+		}
+	}()
+	chain.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+}
+
+type abortProbeLogger struct {
+	slog.Handler
+	afterLog func()
+}
+
+func (l *abortProbeLogger) Handle(ctx context.Context, record slog.Record) error {
+	err := l.Handler.Handle(ctx, record)
+	l.afterLog()
+	return err
 }
 
 func TestStatementSettingValuesRedacted(t *testing.T) {

@@ -18,7 +18,7 @@ const PasswordConfirmationMiddlewareID MiddlewareID = "foundry.password-confirma
 // it with ActorMiddleware. A confirmation route re-verifies the password
 // (auth.PasswordLogin.Confirm) and then calls session.Sessions.ConfirmCurrent.
 func (b *BrowserSessions[M, K]) RequirePasswordConfirmation(within time.Duration) Middleware {
-	return presentationMiddlewareFactory(PasswordConfirmationMiddlewareID, func(next stdhttp.Handler, hasStrict bool) (stdhttp.Handler, error) {
+	return presentationAwareMiddleware(PasswordConfirmationMiddlewareID, func(next stdhttp.Handler, hasStrict bool) (stdhttp.Handler, error) {
 		if err := b.Validate(); err != nil {
 			return nil, err
 		}

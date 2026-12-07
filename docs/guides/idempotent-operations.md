@@ -170,10 +170,16 @@ its mutation callback can run.
 transaction. Values and duplicates are bounded/validated. Exact response bytes,
 status and these application headers are persisted before commit. Compression and
 incidental security/request headers are regenerated on delivery. Cookies,
-credentials, framing and request/trace headers cannot be stored. Custom middleware
-must explicitly call `PreservesIdempotentResponses()` to attest that it preserves
-this contract; unknown wrappers reject Foundry assembly. Native wrappers outside
-Foundry's assembly remain the caller's responsibility.
+credentials, framing and request/trace headers cannot be stored. Foundry applies
+the same middleware requirement at every `ApplyMiddleware` call around an
+idempotent router, including around an already wrapped router or a parent that
+dispatches to an idempotent router through `DefineFallback`. If your custom
+wrapper preserves the contract, call `wrapper.PreservesIdempotentResponses()` on
+the middleware declaration you pass to `ApplyMiddleware`, `Use`,
+`ActorMiddleware`, or `RegisterMiddleware`. Strict error presentation also
+requires audited framework middleware. Foundry admits `http.StatementDetector`
+on idempotent routers and on idempotent routes through `Use`. Native wrappers
+outside Foundry's assembly remain the caller's responsibility.
 
 | Outcome | Behavior |
 | --- | --- |

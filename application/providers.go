@@ -110,7 +110,7 @@ func registerHTTP(builder *foundation.Builder, settings HTTPSettings, localesEna
 			// the request's read-your-writes scope.
 			sticky := routecontract.Audited(http.DefineMiddleware(StickyReadsMiddlewareID, func(next stdhttp.Handler) (stdhttp.Handler, error) {
 				return database.StickyReadsHandler(next), nil
-			}))
+			})).PreservesIdempotentResponses()
 			global = append([]http.Middleware{sticky}, global...)
 		}
 		serverOptions := make([]http.ServerOption, 0, len(observers)+2)
