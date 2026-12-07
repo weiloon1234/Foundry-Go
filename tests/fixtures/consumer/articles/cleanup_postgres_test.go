@@ -6,15 +6,21 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"slices"
 	"testing"
 
 	"foundry.test/consumer/articles"
 	"github.com/weiloon1234/Foundry-Go/application"
 	"github.com/weiloon1234/Foundry-Go/attachments"
 	"github.com/weiloon1234/Foundry-Go/database"
+	dbcommand "github.com/weiloon1234/Foundry-Go/database/command"
 	"github.com/weiloon1234/Foundry-Go/database/lifecycle"
+	"github.com/weiloon1234/Foundry-Go/database/prune"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/metadata"
+	pgtest "github.com/weiloon1234/Foundry-Go/testkit/postgres"
 	"github.com/weiloon1234/Foundry-Go/translations"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -233,6 +239,107 @@ func TestCleanupAfterDeletionThroughAnotherPool(t *testing.T) {
 	}
 	if page, err := translations.InspectOrphans(t.Context(), runtime.Translations, owner.Name(), translations.Cursor{}, 10); err != nil || len(page.Orphans) != 0 {
 		t.Fatal("translation rows survived the deletion", err)
+	}
+}
+
+// Lifecycle pruning promises the ordinary deletion lifecycle, so the configured
+// database command must run the generated deletion observer and remove the
+// extension data of a trashed article.
+func TestConfiguredPruneRunCleansExtensionDataOfTrashedModel(t *testing.T) {
+	t.Run("prepared", func(t *testing.T) { testConfiguredPruneRun(t, false) })
+	t.Run("inside CLI kernel", func(t *testing.T) { testConfiguredPruneRun(t, true) })
+}
+
+func testConfiguredPruneRun(t *testing.T, running bool) {
+	t.Helper()
+	s, schema, create := articleSettings(t, withWriter, func(s *application.Settings) {
+		connection := s.Services.Database.Connections["writer"]
+		connection.Primary.Schema = s.Features.Extensions.Schema
+		s.Services.Database.Connections["writer"] = connection
+	})
+	// The scoped writer validates its search path when it starts.
+	create(pgtest.Open(t))
+	f := startArticleApplication(t, s, schema, nil)
+	runtime, err := f.services.ModelExtensions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := articles.ArticleSlots.From(runtime)
+	article := f.createArticle(t, "pruned")
+	ref := articles.ArticleIdentity.ReferenceOf(article)
+	if err := translations.FieldOf(x.Title).Set(t.Context(), runtime.Translations, ref, "en", "Hello"); err != nil {
+		t.Fatal(err)
+	}
+	if err := metadata.KeyOf(x.SEO).Set(t.Context(), runtime.Metadata, ref, articles.SEO{Canonical: value.Set("/hello")}); err != nil {
+		t.Fatal(err)
+	}
+	upload, err := attachments.OneCollection(x.Logo).Replace(t.Context(), runtime.Attachments, ref, attachments.Upload{Source: bytes.NewReader(pngImage(t, 40)), OriginalName: "logo.png"})
+	if err != nil || upload.Publication != attachments.Published {
+		t.Fatal("logo publication", err)
+	}
+	if err := f.store.Write(t.Context(), func(ctx context.Context, tx *database.Tx) error {
+		_, err := orm.Delete(ctx, tx, articles.Articles.Table.Query(), articles.Articles.Table.Key(), article.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := prune.New(prune.ORMSoftModel("app.articles", articles.Articles.Query().OnlyTrashed(), articles.Articles.Soft, prune.Lifecycle))
+	if err != nil {
+		t.Fatal(err)
+	}
+	invocation, err := dbcommand.Parse([]string{"prune", "run", "--database", "writer"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	var commandApp *application.App
+	run := func(ctx context.Context) error {
+		return commandApp.RunDatabaseCommand(ctx, invocation, application.DatabaseCommandResources{Prunables: registry}, &output)
+	}
+	commandApp = buildArticleApplication(t, s, foundation.Module{
+		Name: "test.prune-command",
+		OnBoot: func(_ context.Context, r *foundation.Runtime) error {
+			if !slices.Equal(r.SelectedKernels(), []foundation.KernelKind{foundation.CLI}) {
+				return errors.New("prune application did not select the CLI kernel")
+			}
+			return nil
+		},
+		OnRegister: func(r *foundation.Registrar) error {
+			return r.Kernel(foundation.CLI, func(*foundation.Runtime) (foundation.Kernel, error) {
+				return foundation.KernelFunc(func(ctx context.Context) error {
+					if err := run(ctx); err != nil {
+						return err
+					}
+					if commandApp.State() != foundation.Running {
+						return errors.New("nested prune stopped its CLI application")
+					}
+					return nil
+				}), nil
+			})
+		},
+	})
+	if running {
+		err = commandApp.Run(t.Context(), foundation.CLI)
+	} else {
+		err = run(t.Context())
+	}
+	if err != nil {
+		t.Fatal("configured prune run failed", err, output.String())
+	}
+	select {
+	case <-commandApp.Done():
+	default:
+		t.Fatal("configured prune run returned before its application shut down")
+	}
+	if state, err := runtime.Attachments.Inspect(t.Context(), upload.Operation); err != nil || state.State != attachments.Cleaned {
+		t.Error("configured prune left the logo", err)
+	}
+	owner := articles.ArticleOwner
+	if page, err := metadata.InspectOrphans(t.Context(), runtime.Metadata, owner.Name(), metadata.Cursor{}, 10); err != nil || len(page.Orphans) != 0 {
+		t.Error("metadata rows survived the configured prune", err)
+	}
+	if page, err := translations.InspectOrphans(t.Context(), runtime.Translations, owner.Name(), translations.Cursor{}, 10); err != nil || len(page.Orphans) != 0 {
+		t.Error("translation rows survived the configured prune", err)
 	}
 }
 

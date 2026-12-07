@@ -43,19 +43,19 @@ const (
 // App owns provider startup, a selected kernel and reverse-order shutdown.
 // Services are available after Build; external resources become ready at Start.
 type App struct {
-	mu         sync.Mutex
-	settings   settings
-	providers  []providerEntry
-	services   *Services
-	inspection Inspection
-	kernels    map[KernelKind]kernelDefinition
-	state      State
-	runtime    *runtimeState
-	startDone  chan struct{}
-	startErr   error
-	bootErr    error
-	// startupExpired is the cause the startup deadline cancelled boot with.
-	startupExpired      error
+	mu                  sync.Mutex
+	settings            settings
+	providers           []providerEntry
+	services            *Services
+	inspection          Inspection
+	kernels             map[KernelKind]kernelDefinition
+	state               State
+	runtime             *runtimeState
+	startDone           chan struct{}
+	startErr            error
+	bootErr             error
+	startupDeadline     time.Time
+	startupTimeoutErr   error
 	done                chan struct{}
 	cleanupErr          error
 	shutdownErr         error
@@ -140,20 +140,18 @@ func (a *App) Start(ctx context.Context) error {
 		// cancellation: the stop delay keeps serving while readiness fails.
 		a.runtime = newRuntime(context.WithoutCancel(ctx), a.services, a.settings.logger, a.settings.clock, a.settings.observability, a.settings.maintenance, a)
 		a.settings.logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelInfo, "application starting", slog.Int("providers", len(a.providers)))
-		go a.boot()
 		a.stopWatching = [2]func() bool{
 			context.AfterFunc(ctx, func() { a.beginShutdown(stopRequested) }),
 			context.AfterFunc(a.runtime.ctx, func() { a.beginShutdown(stopFailed) }),
 		}
 		if timeout := a.settings.startupTimeout; timeout > 0 {
 			runtime := a.runtime
-			expired := safeerror.NewFault(fault.Timeout, "application startup exceeded its deadline")
-			timer := time.AfterFunc(timeout, func() {
+			expired := safeerror.WrapFault(fault.Timeout, "application startup exceeded its deadline", context.DeadlineExceeded)
+			a.startupDeadline = time.Now().Add(timeout)
+			a.startupTimeoutErr = expired
+			timer := time.AfterFunc(time.Until(a.startupDeadline), func() {
 				a.mu.Lock()
 				starting := a.state == Starting
-				if starting {
-					a.startupExpired = expired
-				}
 				a.mu.Unlock()
 				if starting {
 					runtime.cancel(expired)
@@ -161,6 +159,7 @@ func (a *App) Start(ctx context.Context) error {
 			})
 			go func() { <-a.startDone; timer.Stop() }()
 		}
+		go a.boot()
 	case Stopping, Stopped:
 		a.mu.Unlock()
 		return safeerror.NewFault(fault.Closed, "application is stopping or stopped")
@@ -204,28 +203,33 @@ func (a *App) bootProviders() error {
 }
 
 func (a *App) completeBoot(err error) {
-	// Providers usually return ctx.Err() when the startup deadline cancels
-	// them; report the deadline itself, not an interrupt. Error classification
-	// runs outside the application mutex.
-	if err != nil && lifecycle.CancellationOnly(err) {
-		a.mu.Lock()
-		expired := a.startupExpired
-		a.mu.Unlock()
-		if expired != nil && context.Cause(a.runtime.ctx) == expired {
-			err = expired
-		}
-	}
 	a.mu.Lock()
 	elapsed, stopping := time.Since(a.started), a.state == Stopping
+	expired := a.startupDeadlineErrorLocked()
 	a.mu.Unlock()
+	canceled := err != nil && lifecycle.CancellationOnly(err)
+	logFailure := func(err error) {
+		a.settings.logger.LogAttrs(context.Background(), slog.LevelError, "application startup failed", slog.Duration("duration", time.Since(a.started)), slog.Any("diagnostic", errordiag.Describe(err)))
+	}
 	// Log before releasing Start's waiters (and so the shutdown that follows
 	// a failure), so the record precedes anything a caller observes next.
-	if err != nil && !lifecycle.CancellationOnly(err) {
-		a.settings.logger.LogAttrs(context.Background(), slog.LevelError, "application startup failed", slog.Duration("duration", elapsed), slog.Any("diagnostic", errordiag.Describe(err)))
+	if expired != nil {
+		err = startupResult(expired, err, canceled)
+		logFailure(err)
+	} else if err != nil && !canceled {
+		logFailure(err)
 	} else if err == nil && !stopping {
 		a.settings.logger.LogAttrs(context.Background(), slog.LevelInfo, "application ready", slog.Duration("duration", elapsed))
 	}
 	a.mu.Lock()
+	if late := a.startupDeadlineErrorLocked(); expired == nil && late != nil {
+		// The clock can pass the deadline while logging, even if the timer
+		// callback has not run yet.
+		a.mu.Unlock()
+		err = startupResult(late, err, canceled)
+		logFailure(err)
+		a.mu.Lock()
+	}
 	if err == nil && a.state == Stopping {
 		err = context.Canceled
 	}
@@ -240,6 +244,20 @@ func (a *App) completeBoot(err error) {
 		a.runtime.cancel(err)
 		a.beginShutdown(stopFailed)
 	}
+}
+
+func (a *App) startupDeadlineErrorLocked() error {
+	if a.startupDeadline.IsZero() || time.Now().Before(a.startupDeadline) {
+		return nil
+	}
+	return a.startupTimeoutErr
+}
+
+func startupResult(expired, err error, canceled bool) error {
+	if canceled || err == expired {
+		return expired
+	}
+	return safeerror.Join("operation failed", expired, err)
 }
 
 // Run starts providers and executes one registered runtime kernel. Completion,
@@ -289,6 +307,29 @@ func (a *App) RunKernels(ctx context.Context, kinds ...KernelKind) error {
 	a.runClaimed = true
 	a.selected = slices.Clone(kinds)
 	a.mu.Unlock()
+	return a.runKernels(ctx, kinds, definitions)
+}
+
+// RunCLI runs a one-shot command on a prepared application under the CLI
+// kernel selection. It boots providers and shuts them down around the command.
+func (a *App) RunCLI(ctx context.Context, command KernelFunc) error {
+	if ctx == nil || command == nil {
+		return safeerror.NewFault(fault.Invalid, "CLI run requires a context and command")
+	}
+	a.mu.Lock()
+	if a.state != Prepared || a.runClaimed {
+		a.mu.Unlock()
+		return safeerror.NewFault(fault.Conflict, "CLI run requires a prepared application")
+	}
+	a.runClaimed = true
+	a.selected = []KernelKind{CLI}
+	a.mu.Unlock()
+	return a.runKernels(ctx, []KernelKind{CLI}, []kernelDefinition{{factory: func(*Runtime) (Kernel, error) {
+		return command, nil
+	}}})
+}
+
+func (a *App) runKernels(ctx context.Context, kinds []KernelKind, definitions []kernelDefinition) error {
 	if err := a.Start(ctx); err != nil {
 		// Start reported the boot failure; shutdown reports only cleanup.
 		return safeerror.Join("operation failed", err, a.awaitStop(stopRequested))
@@ -349,13 +390,27 @@ collect:
 }
 
 func (r *runtimeState) runKernel(lifetime, caller context.Context, kind KernelKind, definition kernelDefinition) error {
-	runCtx, cancel := context.WithCancel(lifetime)
-	defer cancel()
 	// A CLI kernel stops as soon as its caller is interrupted. Service kernels
 	// stop when the application lifetime ends, after any configured stop delay.
+	parent := lifetime
 	if kind == CLI {
-		stop := context.AfterFunc(caller, cancel)
+		parent = cliKernelContext{Context: caller, values: context.WithoutCancel(lifetime)}
+	}
+	runCtx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+	if kind == CLI {
+		cancelFromLifetime := func() {
+			// A caller cancellation can also trigger lifetime shutdown.
+			// Let the caller parent deliver its own Err and cause in that case.
+			if caller.Err() == nil {
+				cancel(context.Cause(lifetime))
+			}
+		}
+		stop := context.AfterFunc(lifetime, cancelFromLifetime)
 		defer stop()
+		if lifetime.Err() != nil {
+			cancelFromLifetime()
+		}
 	}
 	var kernel Kernel
 	err := r.observe(runCtx, observability.Operation{Kind: observability.Kernel, Name: observationName(string(kind) + ".construct")}, func(context.Context) error {
@@ -384,6 +439,20 @@ func (r *runtimeState) runKernel(lifetime, caller context.Context, kind KernelKi
 		return nil
 	}
 	return err
+}
+
+// cliKernelContext inherits the caller's deadline and cancellation while
+// retaining the application's runtime metadata.
+type cliKernelContext struct {
+	context.Context
+	values context.Context
+}
+
+func (c cliKernelContext) Value(key any) any {
+	if value := c.values.Value(key); value != nil {
+		return value
+	}
+	return c.Context.Value(key)
 }
 
 // awaitStop begins shutdown and waits until the whole application budget has
@@ -546,17 +615,11 @@ func (a *App) stop(delay time.Duration) {
 			failures = append(failures, err)
 		}
 	}
-	result := safeerror.Join("operation failed", failures...)
+	result := shutdownBudgetResult(deadline, safeerror.Join("operation failed", failures...))
 	a.mu.Lock()
 	bootErr := a.bootErr
 	elapsed := time.Since(a.stopStarted)
 	a.mu.Unlock()
-	// Shutdown also reports a boot failure; Run reported it through Start.
-	// Inspect callback errors outside the application mutex.
-	shutdownErr := result
-	if bootErr != nil && !lifecycle.CancellationOnly(bootErr) {
-		shutdownErr = safeerror.Join("operation failed", bootErr, result)
-	}
 	// Log before releasing waiters: a process that exits as soon as Run or
 	// Shutdown returns must not lose its final lifecycle record.
 	if result != nil {
@@ -564,12 +627,26 @@ func (a *App) stop(delay time.Duration) {
 	} else {
 		a.settings.logger.LogAttrs(context.Background(), slog.LevelInfo, "application stopped", slog.Duration("duration", elapsed))
 	}
+	result = shutdownBudgetResult(deadline, result)
+	// Shutdown also reports a boot failure; Run reported it through Start.
+	// Inspect callback errors outside the application mutex.
+	shutdownErr := result
+	if bootErr != nil && !lifecycle.CancellationOnly(bootErr) {
+		shutdownErr = safeerror.Join("operation failed", bootErr, result)
+	}
 	a.mu.Lock()
 	a.cleanupErr = result
 	a.shutdownErr = shutdownErr
 	a.state = Stopped
 	close(a.done)
 	a.mu.Unlock()
+}
+
+func shutdownBudgetResult(deadline time.Time, err error) error {
+	if time.Now().Before(deadline) || carriesTimeout(err) {
+		return err
+	}
+	return safeerror.Join("operation failed", err, safeerror.WrapFault(fault.Timeout, "application shutdown exceeded its deadline", context.DeadlineExceeded))
 }
 
 // carriesTimeout reports whether a cleanup's own error already is a framework

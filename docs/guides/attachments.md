@@ -375,8 +375,10 @@ locks an existing owner while recording the intent, so the per-owner bound stays
 exact, and accepts a model the transaction will create, with its key chosen
 first. `ReplaceIn` and `AddIn` then publish it inside the caller's transaction
 of the extension store's pool, joined through a savepoint, using only that
-transaction's connection and at any isolation level, since the upload was
-committed before its snapshot. Preparing after a repeatable-read snapshot instead
+transaction's connection. For `AddIn` or `ReplaceIn` on a capped `Multiple`
+collection, publish in a READ COMMITTED transaction so the cap check sees earlier publications.
+Both methods return `fault.Invalid` at REPEATABLE READ or SERIALIZABLE.
+Preparing after a repeatable-read snapshot instead
 returns `fault.Invalid` with “prepared upload is not visible to this transaction;
 prepare it before the transaction begins”. The result remains `Unpublished` and
 retains its operation ID; `errors.As` exposes the underlying `*fault.Error`.
@@ -499,14 +501,16 @@ Each variant has its own journal row (`foundry_attachment_variants`, migration
 `foundry-attachment-variants/<scope>/` prefix are invalid and are not read or
 cleaned by the framework. The orphan sweep lists only the current scope prefix.
 It is written with an absence condition and becomes ready only while its
-original is still ready, replacing the previous ready variant of that name.
+original is still ready. Missing-only jobs check again at publication and
+discard their staged file if that variant became ready meanwhile.
 Variants follow the original: replace, detach, clear, owner deletion and orphan
 pruning delete them before the original, and the original stays `cleanup` (and
 is retried) until every variant is confirmed deleted. `DetachKeepFile` hands
 over only the original; its variants are removed. `ReconcilePending` retries
 variant cleanup and settles aged `writing`/`uncertain` variant intents with the
-same cutoff as originals; because an unresolved variant is never ready, a
-present object is deleted rather than published.
+same cutoff as originals. It deletes present objects for fenced variants,
+including writes that returned a version ID without an ETag. When the journal
+has a version ID, cleanup deletes that exact version.
 
 Loaded attachments (`Collection.Load`, `List`, `First`, `Find`, `LoadLocalized`) carry their
 ready variants from one extra bounded query. `Attachment.Variant(v)` and
@@ -519,9 +523,12 @@ original.
 `Collection.RegenerateVariants(ctx, manager, RegenerationOptions{Limit: 50})`
 processes one batch of ready attachments in ID order under one write slot and
 returns `Next` until the collection is exhausted. By default every variant is
-regenerated and replaces the previous one (for example after changing a plan);
-`Missing: true` only fills gaps. Failed attachments are listed and keep their
-previous variants. The `attachment-variants` command (`command.VariantDeclaration`)
+regenerated. The new set becomes ready in one transaction that retires the
+previous variants. `Missing: true` only fills gaps. Failed regenerations are
+listed and keep their previous variants. A lost commit acknowledgement returns
+`VariantPublicationUnknown` with the original's operation ID and stops the
+batch. Read the current variants before retrying. The reconciliation sweep
+settles unfinished writes and retries physical deletion. The `attachment-variants` command (`command.VariantDeclaration`)
 runs the same batches: `attachments variants --owner profiles --collection photos
 [--missing] [--batch 20] [--format json]`. It reports counts and failed operation
 IDs only, and exits with an error when any attachment failed.

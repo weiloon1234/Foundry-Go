@@ -86,7 +86,8 @@ func New(config Config) (*Policy, error) {
 	}
 	p := bluemonday.NewPolicy()
 	p.AllowElements(allowed...)
-	p.SkipElementsContent("applet", "base", "embed", "frame", "frameset", "iframe", "link", "math", "meta", "object", "script", "style", "svg", "template")
+	p.AllowElementsContent("base", "embed", "frame", "link", "meta")
+	p.SkipElementsContent("applet", "frameset", "iframe", "math", "object", "script", "style", "svg", "template")
 	if seen["a"] {
 		p.AllowAttrs("title").OnElements("a")
 		if config.AllowRelativeURLs {

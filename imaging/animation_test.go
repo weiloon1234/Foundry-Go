@@ -158,6 +158,38 @@ func TestAPNGSeparatePosterAndSingleFrameAnimation(t *testing.T) {
 	assertPixel(t, resultImage(t, poster), 0, 0, red)
 }
 
+func TestAPNGToGIFLoopCounts(t *testing.T) {
+	e := testEngine(t, DefaultConfig())
+	red := color.NRGBA{R: 255, A: 255}
+	frame := apngTestFrame{img: solidImage(4, 4, red), delay: frameDelay{3, 10}}
+	for _, test := range []struct {
+		name      string
+		frames    []apngTestFrame
+		plays     uint32
+		loopCount int
+	}{
+		{"still", []apngTestFrame{frame}, 65537, -1},
+		{"once", []apngTestFrame{frame, frame}, 1, -1},
+		{"three plays", []apngTestFrame{frame, frame}, 3, 2},
+		{"infinite", []apngTestFrame{frame, frame}, 0, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := apngFixture(t, 4, 4, test.plays, nil, test.frames)
+			result, err := e.ProcessBytes(t.Context(), input, NewPlan().Frames(PreserveAnimation).Format(GIF))
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoded, err := gif.DecodeAll(result.Reader())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(decoded.Image) != len(test.frames) || decoded.LoopCount != test.loopCount {
+				t.Fatalf("got %d frame(s) with GIF loop count %d", len(decoded.Image), decoded.LoopCount)
+			}
+		})
+	}
+}
+
 func TestGIFAnimationRoundTripsAcrossPNG(t *testing.T) {
 	colors := color.Palette{color.Transparent, color.NRGBA{R: 255, A: 255}, color.NRGBA{G: 255, A: 255}, color.NRGBA{B: 255, A: 255}}
 	frame := func(bounds image.Rectangle, index uint8) *image.Paletted {

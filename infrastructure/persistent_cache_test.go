@@ -171,3 +171,56 @@ func TestShutdownWaitsForInFlightCacheRefresh(t *testing.T) {
 		t.Fatal("shutdown returned before the refresh exited")
 	}
 }
+
+// Shutdown keeps dependencies owned until admitted work exits: a refresh that
+// outlives the shutdown budget must keep the application from reporting Done.
+func TestShutdownBudgetDoesNotFinishWhileCacheRefreshRuns(t *testing.T) {
+	plan, err := infrastructure.Configure(memorySettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := plan.Register(foundation.NewBuilder(foundation.WithShutdownTimeout(20 * time.Millisecond))).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	store, err := services(t, app).Caches.Store("second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, err := values.Bind(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bound.Flexible(t.Context(), "refreshed", time.Millisecond, time.Hour, func(context.Context) (string, error) { return "old", nil }); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var exited atomic.Bool
+	if _, err := bound.Flexible(t.Context(), "refreshed", time.Millisecond, time.Hour, func(context.Context) (string, error) {
+		close(entered)
+		<-release // ignores cancellation, like a slow loader
+		exited.Store(true)
+		return "new", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	stopped := make(chan error, 1)
+	go func() { stopped <- app.Shutdown(context.Background()) }()
+	select {
+	case <-app.Done():
+		t.Error("application finished while a cache refresh was still running")
+	case <-time.After(500 * time.Millisecond):
+	}
+	close(release)
+	if err := <-stopped; !errors.Is(err, fault.Timeout) {
+		t.Errorf("shutdown returned %v after exceeding its budget, want fault.Timeout", err)
+	}
+	if !exited.Load() {
+		t.Fatal("shutdown returned before the refresh exited")
+	}
+}

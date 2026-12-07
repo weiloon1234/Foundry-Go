@@ -436,12 +436,14 @@ observer takes part only in deletions: creates, updates, `UpdateAll` and
 deletions take the observed path and set-based deletions (`DeleteAll`,
 `ForceDeleteAll`), which would skip cleanup, still need `orm.WithoutModelHooks(query)`.
 
-When the model is deleted through the extension store's connection, cleanup joins
-the deletion transaction, so a parent rollback keeps the data and suppresses file
-deletion. Through any other connection it cannot share that transaction: it runs
-after the deletion commits, in a store transaction that first checks the owner is
-still gone, so an owner deleted and created again keeps its data. A rolled-back
-deletion schedules nothing. By default that cleanup is process-local after-commit
+When the model is deleted through the extension store's connection, cleanup
+joins the deletion transaction. The deletion and extension changes are atomic,
+and a parent rollback keeps the data and suppresses file deletion. Through
+another connection, cleanup starts a separate store transaction after the
+deletion commits. It checks that the owner is still absent before deleting the
+extension data. An owner created again under the same key between the check and
+the delete can lose the old extension data. Give new owners fresh keys.
+A rolled-back deletion schedules nothing. By default cross-pool cleanup is process-local after-commit
 work: a failure is returned as the committed deletion's after-commit error, and a
 crash before it runs leaves orphans for the inspection and pruning commands below.
 The other connection must reach the model's table in the same database, as every
@@ -467,9 +469,10 @@ a deletion through another connection enqueues the `foundry.extensions.cleanup`
 job (`slots.CleanupRequest`: owner name and persisted identity) inside its own
 transaction. A rollback leaves no job, a commit keeps it, and a crash loses
 nothing: the job waits in the outbox until a worker consuming the connection's
-default queue runs it. The handler is idempotent. In a store transaction it skips
-an owner that exists again and otherwise runs every configured manager's cleanup
-(`CleanupIdentity`), which finds nothing left on a repeated delivery. Retries
+default queue runs it. The handler checks for the owner and calls each
+configured manager's `CleanupIdentity` when the owner is absent. A repeated
+delivery after successful cleanup finds no old data. The same key-reuse limit
+applies. Retries
 follow the default job policy; an exhausted or permanently failed job appears in
 [failed-job inspection](jobs-operations.md#inspect-and-explicitly-retry) and can be
 retried there, and an unknown owner or malformed identity fails permanently.

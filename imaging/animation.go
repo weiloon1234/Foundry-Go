@@ -189,14 +189,16 @@ func cloneCanvas(canvas *image.NRGBA) *image.NRGBA {
 }
 
 func encodeGIFSequence(ctx context.Context, out *boundedOutput, sequence imageSequence) error {
-	if sequence.plays > 65536 {
-		return invalid("GIF loop count cannot represent this animation")
-	}
-	encoded := gif.GIF{LoopCount: 0}
-	if sequence.plays == 1 {
-		encoded.LoopCount = -1
-	} else if sequence.plays > 1 {
-		encoded.LoopCount = int(sequence.plays) - 1
+	encoded := gif.GIF{LoopCount: -1}
+	if len(sequence.frames) > 1 {
+		if sequence.plays > 65536 {
+			return invalid("GIF loop count cannot represent this animation")
+		}
+		if sequence.plays == 0 {
+			encoded.LoopCount = 0
+		} else if sequence.plays > 1 {
+			encoded.LoopCount = int(sequence.plays) - 1
+		}
 	}
 	colors, err := sequencePalette(ctx, sequence.frames)
 	if err != nil {

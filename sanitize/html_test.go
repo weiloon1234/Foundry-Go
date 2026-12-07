@@ -349,6 +349,41 @@ func TestSanitizerCMSFragmentRetainsPassiveMarkup(t *testing.T) {
 	assertSanitizedURL(t, policy, `<a href="tel:+60123456789">Call</a>`, "href", "tel:+60123456789")
 }
 
+// A void active element has no content and no closing tag, so the passive text
+// that follows it must survive both the allowlist policy and StripTags.
+func TestSanitizerKeepsPassiveTextAfterVoidActiveElement(t *testing.T) {
+	policy, err := sanitize.New(sanitize.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{
+		`<embed src="https://example.test/x">`,
+		`<link rel="stylesheet" href="https://example.test/x">`,
+		`<meta http-equiv="refresh" content="0;url=https://example.test/x">`,
+		`<base href="https://example.test/x">`,
+		`<frame src="https://example.test/x">`,
+		`<param name="movie" value="https://example.test/x">`,
+	} {
+		t.Run(tag, func(t *testing.T) {
+			input := `<p>before</p>` + tag + `<p>after</p>`
+			output, err := policy.HTML(t.Context(), input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if output != "<p>before</p><p>after</p>" {
+				t.Errorf("HTML = %q", output)
+			}
+			text, err := sanitize.StripTags(t.Context(), input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text != "beforeafter" {
+				t.Errorf("StripTags = %q", text)
+			}
+		})
+	}
+}
+
 func FuzzSanitizerPassiveOutput(f *testing.F) {
 	for _, seed := range []string{`<p>hello</p>`, `<a href="javascript:alert(1)">x</a>`, `<svg/onload=alert(1)>`, `<math><style><!--</style><img src=x onerror=alert(1)>`} {
 		f.Add(seed)

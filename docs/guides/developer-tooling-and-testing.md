@@ -750,9 +750,11 @@ func runDevelopmentServer(ctx context.Context, projectRoot, localEnvPath string,
 Standard module conventions (root `*.go`, `cmd/`, `internal/`, `go.mod`, `go.sum`) are
 watched automatically while ignoring test sources, hidden directories, `node_modules`,
 `testdata` and `vendor`. Extra paths in `Watched` support directories, explicit files and
-glob patterns relative to `Root`. Every child process runs in an isolated process group;
+glob patterns relative to `Root`. A relative `Binary` also resolves under `Root`.
+Every child process runs in an isolated process group;
 terminal disconnect (`SIGHUP`) and context cancellation terminate all child groups with
-`SIGTERM`, a 5-second drain window, and `SIGKILL` process reaping. `OnChange` runs inside
+`SIGTERM`, a 5-second drain window, and `SIGKILL` process reaping. A caller-owned
+input reader can outlive the child if its read blocks. `OnChange` runs inside
 isolated callback containment (`internal/callback`) so application panics or `runtime.Goexit`
 do not crash the supervisor unhandled.
 

@@ -65,6 +65,29 @@
 - The logging guide could lead operators to treat successful UDP syslog startup as proof of a receiver. It now explains the transport's startup behavior.
 - A file cache sweep could delete an expired record with a bad checksum. It now counts the record as corrupt and leaves it in place.
 - The caching guide could lead callers to expect `ForgetMany` to abort on an unusable entry. It now describes removal without counting the entry as a live hit.
+- **Breaking narrowing.** A capped multiple-attachment collection could exceed its file cap and become unreadable after `AddIn` or `ReplaceIn` at REPEATABLE READ or SERIALIZABLE. Publish in a READ COMMITTED transaction.
+- A failed attachment regeneration could retire a previous variant before the remaining new variants were ready.
+- A committed variant replacement with a lost acknowledgement could be listed as failed. Regeneration now returns the unknown outcome with the attachment's operation ID.
+- Cross-pool extension cleanup can erase old extension data when an owner is recreated under the same key after the absence check. Use fresh keys for new owners.
+- Overlapping missing-only attachment jobs could replace a ready variant and invalidate its links.
+- Configured `prune run` could skip model deletion observers and leave extension data behind. It now uses the running application's services or owns a one-shot CLI run that preserves its caller's deadline.
+- Loaded attachment links could accept files from another owner scope with matching collection and disk labels.
+- Browser guards with equivalent cookie domains could overwrite each other's session cookies.
+- Portable TIFF decoding could exceed its admitted workspace by holding the canvas, inflated pixels, and strip or tile tables together.
+- Configured cache shutdown could finish while a refresh still needed the store's dependencies.
+- Loaded attachment and variant signing could outlive attachment manager shutdown.
+- A blocked devserver input reader could keep cancellation from reaping child process groups.
+- Scoped test cleanup could lose the first shutdown error and remove a PostgreSQL schema while the application still ran. A completed shutdown that repeats an already-reported boot error lets the test handle that error.
+- Attachment detach could delete the original while a variant write still awaited acknowledgement.
+- Variant cleanup could leave a retained version behind, including when a metadata read omitted a recorded version. A missing variant ETag could keep a detached original pending indefinitely.
+- A startup deadline during the ready log record could surface as an interrupt or allow startup to report success before the timer callback ran.
+- A shutdown with no cleanup callbacks could report success after exceeding its budget.
+- An owned logging channel could drop the first and last application lifecycle records. The bootstrap logger now writes them to standard error.
+- A FIFO used as a mounted configuration value or deployment descriptor could block startup before type validation.
+- A relative devserver binary name could launch an executable from `PATH` instead of the freshly built server.
+- A one-frame animation could fail GIF conversion solely because its play count exceeded the GIF loop limit. Single-frame conversions produce still GIFs.
+- Denied void elements such as `embed` could cause HTML sanitization to discard the passive text after them.
+- A successful storage probe could leave its uploaded version and a delete marker behind. An unacknowledged write could also leave a version without reporting the key.
 
 ## v0.67.0 — 2026-12-07
 

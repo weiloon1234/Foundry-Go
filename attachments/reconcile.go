@@ -170,7 +170,7 @@ func (m *Manager) reconcile(ctx context.Context, id model.ID[store.File], allowS
 // cannot remove a later live generation. The namespace must remain exclusively
 // attachment-owned. General storage operations must still require capabilities.
 func attachmentDelete(disk *storage.Disk, version, etag string) storage.DeleteOptions {
-	if disk.Capabilities().ConditionalDelete {
+	if version != "" || disk.Capabilities().ConditionalDelete {
 		return pinnedDelete(version, etag)
 	}
 	return storage.DeleteOptions{}

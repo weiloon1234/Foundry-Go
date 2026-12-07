@@ -12,6 +12,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -370,6 +372,182 @@ func TestPostgresAttachmentVariantRegenerationPagesAndReplaces(t *testing.T) {
 	}
 	if _, err := f.manager.RegenerateVariants(t.Context(), extensiontest.Members.Name(), testSingle.Name(), RegenerationOptions{Limit: 1}); !errors.Is(err, fault.Invalid) {
 		t.Fatal("collection without variants regenerated", err)
+	}
+}
+
+func readyVariants(t *testing.T, f attachmentFixture, id OperationID) []store.Variant {
+	t.Helper()
+	var ready []store.Variant
+	for _, row := range variantRows(t, f, id) {
+		if row.State == string(VariantReady) {
+			ready = append(ready, row)
+		}
+	}
+	return ready
+}
+func assertVariantsStillReady(t *testing.T, f attachmentFixture, id OperationID, previous []store.Variant) {
+	t.Helper()
+	current := variantRows(t, f, id)
+	for _, row := range previous {
+		index := slices.IndexFunc(current, func(candidate store.Variant) bool { return candidate.ID == row.ID })
+		if index < 0 || current[index].State != string(VariantReady) {
+			t.Errorf("variant %s no longer ready", row.Name)
+			continue
+		}
+		key, err := storage.ParseKey(row.ObjectKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.disk.Stat(t.Context(), key, storage.ReadOptions{}); err != nil {
+			t.Errorf("object of ready variant %s was deleted: %v", row.Name, err)
+		}
+	}
+}
+
+// Failed regenerations are listed and keep their previous variants: a failed
+// second variant must not leave the first already replaced and deleted.
+func TestPostgresAttachmentFailedRegenerationKeepsPreviousVariants(t *testing.T) {
+	f := openAttachments(t, testPhotos.Registration())
+	result, err := testPhotos.Add(t.Context(), f.manager, member(t, 1), pngUpload(t, 10, 10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := readyVariants(t, f, result.Operation)
+	if len(previous) != 2 {
+		t.Fatal("fixture did not generate both variants", len(previous))
+	}
+	var puts atomic.Int32
+	f.backend.setPut(func(ctx context.Context, key storage.ObjectKey, source io.Reader, options storage.PutOptions) (storage.ObjectInfo, error) {
+		if strings.Contains(key.String(), "/variants/") && puts.Add(1) == 2 {
+			return storage.ObjectInfo{}, storage.Failure(storage.Unavailable, storage.PutOperation, storage.Unchanged, nil)
+		}
+		return f.backend.Backend.Put(ctx, key, source, options)
+	})
+	page, err := testPhotos.RegenerateVariants(t.Context(), f.manager, RegenerationOptions{Limit: 10})
+	if err != nil || !slices.Contains(page.Failed, result.Operation) {
+		t.Fatal("regeneration did not report the failed attachment", err, page)
+	}
+	assertVariantsStillReady(t, f, result.Operation, previous)
+	files, err := testPhotos.List(t.Context(), f.manager, member(t, 1))
+	if err != nil || len(files) != 1 || len(files[0].Variants()) != len(previous) {
+		t.Fatalf("previous variant set is no longer listed: %v", err)
+	}
+}
+
+// GenerateVariants generates only variants without a ready file, so a duplicate
+// delivery that overlaps the first must not replace the variants it published.
+func TestPostgresAttachmentOverlappingMissingOnlyGenerationKeepsReadyVariants(t *testing.T) {
+	f := openAttachmentsOn(t, nil, func(inner storage.Backend) storage.Backend {
+		return &versionedBackend{Backend: inner, current: make(map[storage.ObjectKey]storage.VersionID), versionOnly: true}
+	}, testPhotos.Registration())
+	f.backend.setPut(func(ctx context.Context, key storage.ObjectKey, source io.Reader, options storage.PutOptions) (storage.ObjectInfo, error) {
+		if strings.Contains(key.String(), "/variants/") {
+			return storage.ObjectInfo{}, storage.Failure(storage.Unavailable, storage.PutOperation, storage.Unchanged, nil)
+		}
+		return f.backend.Backend.Put(ctx, key, source, options)
+	})
+	result, err := testPhotos.Add(t.Context(), f.manager, member(t, 1), pngUpload(t, 10, 10))
+	if err == nil || !result.PendingVariants {
+		t.Fatal("fixture did not leave variants pending", err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var held atomic.Bool
+	var once sync.Once
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	f.backend.setPut(func(ctx context.Context, key storage.ObjectKey, source io.Reader, options storage.PutOptions) (storage.ObjectInfo, error) {
+		if strings.Contains(key.String(), "/variants/") && held.CompareAndSwap(false, true) {
+			once.Do(func() { close(entered) })
+			<-release
+		}
+		return f.backend.Backend.Put(ctx, key, source, options)
+	})
+	first := make(chan error, 1)
+	go func() { first <- f.manager.GenerateVariants(context.Background(), result.Operation) }()
+	<-entered
+	if err := f.manager.GenerateVariants(t.Context(), result.Operation); err != nil {
+		unblock()
+		<-first
+		t.Fatal(err)
+	}
+	completed := readyVariants(t, f, result.Operation)
+	unblock()
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if len(completed) != 2 {
+		t.Fatal("second delivery did not generate both variants", len(completed))
+	}
+	assertVariantsStillReady(t, f, result.Operation, completed)
+	var discarded int
+	for _, row := range variantRows(t, f, result.Operation) {
+		if row.State != string(VariantCleaned) || row.ObjectVersion == "" {
+			continue
+		}
+		discarded++
+		key, err := storage.ParseKey(row.ObjectKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.disk.Stat(t.Context(), key, storage.ReadOptions{Version: storage.VersionID(row.ObjectVersion)}); !errors.Is(err, storage.NotFound) {
+			t.Errorf("losing variant version still exists: %v", err)
+		}
+	}
+	if discarded != len(completed) {
+		t.Errorf("cleaned %d losing versions, want %d", discarded, len(completed))
+	}
+}
+
+// Variant cleanup keeps the original in cleanup until every variant is
+// confirmed deleted, including a variant whose acknowledgement is still held.
+func TestPostgresAttachmentDetachKeepsOriginalWhileVariantWriteIsHeld(t *testing.T) {
+	f := openAttachments(t, testPhotos.Registration())
+	owner := member(t, 1)
+	f.backend.setPut(func(ctx context.Context, key storage.ObjectKey, source io.Reader, options storage.PutOptions) (storage.ObjectInfo, error) {
+		if strings.Contains(key.String(), "/variants/") {
+			return storage.ObjectInfo{}, storage.Failure(storage.Unavailable, storage.PutOperation, storage.Unchanged, nil)
+		}
+		return f.backend.Backend.Put(ctx, key, source, options)
+	})
+	result, err := testPhotos.Add(t.Context(), f.manager, owner, pngUpload(t, 10, 10))
+	if err == nil || !result.PendingVariants {
+		t.Fatal("fixture did not leave variants pending", err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var held atomic.Bool
+	var once sync.Once
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	f.backend.setPut(func(ctx context.Context, key storage.ObjectKey, source io.Reader, options storage.PutOptions) (storage.ObjectInfo, error) {
+		if !strings.Contains(key.String(), "/variants/") {
+			return f.backend.Backend.Put(ctx, key, source, options)
+		}
+		info, err := f.backend.Backend.Put(ctx, key, source, options)
+		if held.CompareAndSwap(false, true) {
+			once.Do(func() { close(entered) })
+			<-release // the object is stored; its acknowledgement is held
+		}
+		return info, err
+	})
+	generated := make(chan error, 1)
+	go func() { generated <- f.manager.GenerateVariants(context.Background(), result.Operation) }()
+	<-entered
+	_, detachErr := testPhotos.Detach(t.Context(), f.manager, owner, attachmentOf(t, result).ID())
+	original := journal(t, f, result.Operation)
+	key, parseErr := storage.ParseKey(original.ObjectKey)
+	if parseErr != nil {
+		t.Fatal(parseErr)
+	}
+	_, statErr := f.disk.Stat(t.Context(), key, storage.ReadOptions{})
+	unblock()
+	<-generated
+	if statErr != nil || original.State != string(CleanupPending) {
+		t.Errorf("original was deleted (state %s, stat %v, detach %v) while a variant write was unsettled", original.State, statErr, detachErr)
+	}
+	if state, err := f.manager.Reconcile(t.Context(), result.Operation); err != nil || state.State != Cleaned {
+		t.Fatalf("original did not settle after the variant write completed: %v", err)
 	}
 }
 

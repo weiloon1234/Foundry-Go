@@ -92,8 +92,13 @@ func (p *Plan) cache(name cache.StoreName, settings CacheSettings) {
 		if err != nil {
 			return err
 		}
-		if err := r.OnShutdown("store", store.Close); err != nil {
-			return safeerror.Join("operation failed", err, store.Close(ctx))
+		closeStore := func(ctx context.Context) error {
+			err := store.Close(ctx)
+			<-store.Done()
+			return safeerror.Join("operation failed", err, store.Close(context.Background()))
+		}
+		if err := r.OnShutdown("store", closeStore); err != nil {
+			return safeerror.Join("operation failed", err, closeStore(ctx))
 		}
 		return nil
 	}, OnRegister: func(r *foundation.Registrar) error {

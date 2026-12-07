@@ -3,6 +3,8 @@ package imaging
 import (
 	"bytes"
 	"encoding/binary"
+	"image"
+	"image/color"
 )
 
 func jpegOrientation(data []byte) (uint8, error) {
@@ -112,22 +114,22 @@ func tiffScalar(entry []byte, order binary.ByteOrder) (int, error) {
 		return 0, unsupported()
 	}
 }
-func tiffDetails(data []byte, l Limits) (int, uint8, error) {
+func tiffDetails(data []byte, l Limits, config image.Config) (int, uint8, int64, error) {
 	order, offset, err := tiffOrder(data)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	seen := make(map[uint32]bool)
 	orientation := uint8(1)
-	var pixels int64
+	var pixels, workspace int64
 	for offset != 0 {
 		if seen[offset] || len(seen) >= l.Frames {
-			return 0, 0, limited()
+			return 0, 0, 0, limited()
 		}
 		seen[offset] = true
 		entries, next, err := tiffIFD(data, order, offset)
 		if err != nil {
-			return 0, 0, err
+			return 0, 0, 0, err
 		}
 		w, h := 0, 0
 		for _, e := range entries {
@@ -141,26 +143,125 @@ func tiffDetails(data []byte, l Limits) (int, uint8, error) {
 					var o int
 					o, err = tiffScalar(e, order)
 					if o < 1 || o > 8 {
-						return 0, 0, unsupported()
+						return 0, 0, 0, unsupported()
 					}
 					orientation = uint8(o)
 				}
 			}
 			if err != nil {
-				return 0, 0, err
+				return 0, 0, 0, err
 			}
 		}
 		if err := l.dimensions(w, h); err != nil {
-			return 0, 0, err
+			return 0, 0, 0, err
 		}
-		pixels += int64(w) * int64(h)
+		pagePixels := int64(w) * int64(h)
+		if len(seen) == 1 {
+			workspace, err = tiffDecodeWorkspace(data, order, entries, config)
+			if err != nil {
+				return 0, 0, 0, err
+			}
+		}
+		pixels += pagePixels
 		if pixels > l.Pixels {
-			return 0, 0, limited()
+			return 0, 0, 0, limited()
 		}
 		offset = next
 	}
 	if len(seen) == 0 {
-		return 0, 0, unsupported()
+		return 0, 0, 0, unsupported()
 	}
-	return len(seen), orientation, nil
+	return len(seen), orientation, workspace, nil
+}
+
+// tiffDecodeOverhead allows for decompressor and directory bookkeeping.
+const tiffDecodeOverhead = 64 << 10
+
+// tiffDecodeWorkspace counts the canvas, raw source buffer growth, and the
+// decoder's two uint arrays for strip or tile tables.
+func tiffDecodeWorkspace(data []byte, order binary.ByteOrder, entries [][]byte, config image.Config) (int64, error) {
+	width, height := int64(config.Width), int64(config.Height)
+	bitsPerPixel := int64(1) // TIFF defaults to one bit per sample.
+	stripHeight, tileWidth, tileHeight := height, int64(0), int64(0)
+	for _, entry := range entries {
+		tag := order.Uint16(entry)
+		switch tag {
+		case 258, 278, 322, 323:
+			n, err := tiffFirstValue(data, order, entry)
+			if err != nil {
+				return 0, err
+			}
+			switch tag {
+			case 258:
+				// DecodeConfig has already checked the sample count and depth.
+				bitsPerPixel = n * int64(order.Uint32(entry[4:]))
+			case 278:
+				if n > 0 {
+					stripHeight = min(n, height)
+				}
+			case 322:
+				tileWidth = n
+			case 323:
+				tileHeight = n
+			}
+		}
+	}
+	canvasBytes := int64(4)
+	switch config.ColorModel {
+	case color.GrayModel:
+		canvasBytes = 1
+	case color.Gray16Model:
+		canvasBytes = 2
+	case color.RGBA64Model, color.NRGBA64Model:
+		canvasBytes = 8
+	default:
+		if _, paletted := config.ColorModel.(color.Palette); paletted {
+			canvasBytes = 1
+		}
+	}
+	blocks := (height + stripHeight - 1) / stripHeight
+	rawBytes := ((width*bitsPerPixel + 7) / 8) * height
+	if tileWidth > 0 {
+		if tileHeight <= 0 || tileWidth > max(width+16, 1024) || tileHeight > max(height+16, 1024) {
+			return 0, unsupported()
+		}
+		blocks = ((width + tileWidth - 1) / tileWidth) * ((height + tileHeight - 1) / tileHeight)
+		// A padded tile can be larger than a small decoded canvas.
+		rawBytes = max(rawBytes, ((tileWidth*bitsPerPixel+7)/8)*tileHeight)
+	}
+	return canvasBytes*width*height + 2*rawBytes + 16*blocks + tiffDecodeOverhead, nil
+}
+
+func tiffFirstValue(data []byte, order binary.ByteOrder, entry []byte) (int64, error) {
+	var size int
+	switch order.Uint16(entry[2:]) {
+	case 1:
+		size = 1
+	case 3:
+		size = 2
+	case 4:
+		size = 4
+	default:
+		return 0, unsupported()
+	}
+	count := uint64(order.Uint32(entry[4:]))
+	if count == 0 {
+		return 0, unsupported()
+	}
+	value := entry[8:]
+	if count*uint64(size) > uint64(len(value)) {
+		offset := uint64(order.Uint32(value))
+		if offset+uint64(size) > uint64(len(data)) {
+			return 0, unsupported()
+		}
+		value = data[offset:]
+	}
+	switch size {
+	case 1:
+		return int64(value[0]), nil
+	case 2:
+		return int64(order.Uint16(value)), nil
+	default:
+		return int64(order.Uint32(value)), nil
+	}
 }

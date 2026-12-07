@@ -49,8 +49,9 @@ adding `img`. The default allowlist contains basic text/list/anchor tags.
 
 Input is bounded to 1 MiB and output to 4 MiB by default; either limit can be
 reduced. Cancellation or a bound failure returns no partial fragment.
-`sanitize.StripTags` removes every tag and discards active-element content,
-returning escaped HTML text. Calls share one immutable empty-allowlist policy with
+`sanitize.StripTags` removes every tag and returns escaped HTML text.
+Text from malformed active-element nesting can survive as escaped text.
+Calls share one immutable empty-allowlist policy with
 the default bounds, built on first use.
 Results are for HTML body content, not JavaScript, CSS, URLs or attribute contexts.
 The underlying sanitizer uses an HTML tokenizer and does not promise to repair

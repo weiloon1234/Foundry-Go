@@ -2,11 +2,16 @@ package imaging
 
 import (
 	"bytes"
+	"compress/zlib"
 	"encoding/binary"
 	"image"
 	"image/color"
 	"image/jpeg"
+	"slices"
+	"strings"
 	"testing"
+
+	"golang.org/x/image/tiff"
 )
 
 func TestFillRejectsOversizedIntermediateEvenWhenFinalCanvasFits(t *testing.T) {
@@ -95,5 +100,126 @@ func TestThinImageResamplingAndBlurIncludeWeightsAndRows(t *testing.T) {
 	}
 	if _, err := e.ProcessBytes(t.Context(), input, NewPlan().Resize(1, 999).Resampling(NearestNeighbor)); err != nil {
 		t.Fatal("bounded nearest-neighbor processing rejected", err)
+	}
+}
+
+// A four-channel, 16-bit Deflate strip can grow to twice its raw size
+// while the decoded canvas is live.
+func TestSixteenBitDeflateTIFFStripIsAdmittedAtItsLivePeak(t *testing.T) {
+	const side = 1024
+	img := image.NewNRGBA64(image.Rect(0, 0, side, side))
+	var b bytes.Buffer
+	if err := tiff.Encode(&b, img, &tiff.Options{Compression: tiff.Deflate}); err != nil {
+		t.Fatal(err)
+	}
+	config := DefaultConfig()
+	config.Backend = PortableBackend
+	config.Limits.OutputBytes = 1 << 20
+	budget := int64(b.Len()) + side*side*(8+2*8) + 16 + tiffDecodeOverhead
+	plan := NewPlan().Crop(0, 0, 1, 1).Format(PNG)
+	config.Limits.WorkingBytes = budget - 1
+	if result, err := testEngine(t, config).ProcessBytes(t.Context(), b.Bytes(), plan); err == nil || !strings.Contains(err.Error(), "image exceeds configured resource limits") || result.Size() != 0 {
+		t.Fatalf("expected a workspace refusal below %d bytes: %v", budget, err)
+	}
+	config.Limits.WorkingBytes = budget
+	result, err := testEngine(t, config).ProcessBytes(t.Context(), b.Bytes(), plan)
+	if err != nil || result.Size() == 0 || result.Info().Width != 1 || result.Info().Height != 1 {
+		t.Fatalf("expected a decoded and cropped image at %d bytes: %v", budget, err)
+	}
+}
+
+// tiff16Deflate builds one RGB strip or an RGBA tile table. The tiles all
+// reference the same compressed zero block, so the fixture stays small.
+func tiff16Deflate(t *testing.T, side, tile, samples int) []byte {
+	t.Helper()
+	type field struct {
+		tag, kind    uint16
+		count, value uint32
+	}
+	short := func(tag uint16, n uint16) field { return field{tag, 3, 1, uint32(n)} }
+	long := func(tag uint16, n int) field { return field{tag, 4, 1, uint32(n)} }
+	entries := []field{
+		long(256, side), long(257, side), {258, 3, uint32(samples), 0},
+		short(259, 8), short(262, 2), short(277, uint16(samples)),
+	}
+	blockSide, blocks := side, 1
+	tagOffset, tagSize := uint16(273), uint16(279)
+	if tile == 0 {
+		entries = append(entries, long(278, side))
+	} else {
+		blockSide, blocks = tile, (side/tile)*(side/tile)
+		tagOffset, tagSize = 324, 325
+		entries = append(entries, long(322, tile), long(323, tile))
+	}
+	if samples == 4 {
+		entries = append(entries, short(338, 2))
+	}
+	var packed bytes.Buffer
+	z := zlib.NewWriter(&packed)
+	if _, err := z.Write(make([]byte, blockSide*blockSide*samples*2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	bitsOffset := 8 + 2 + (len(entries)+2)*12 + 4
+	entries[2].value = uint32(bitsOffset)
+	blockOffset := bitsOffset + samples*2
+	if blocks == 1 {
+		entries = append(entries, long(tagOffset, blockOffset), long(tagSize, packed.Len()))
+	} else {
+		entries = append(entries, field{tagOffset, 4, uint32(blocks), uint32(blockOffset)},
+			field{tagSize, 4, uint32(blocks), uint32(blockOffset + 4*blocks)})
+		blockOffset += 8 * blocks
+	}
+	slices.SortFunc(entries, func(a, b field) int { return int(a.tag) - int(b.tag) })
+	order := binary.LittleEndian
+	data := []byte("II\x2a\x00")
+	data = order.AppendUint32(data, 8)
+	data = order.AppendUint16(data, uint16(len(entries)))
+	for _, entry := range entries {
+		data = order.AppendUint16(data, entry.tag)
+		data = order.AppendUint16(data, entry.kind)
+		data = order.AppendUint32(data, entry.count)
+		data = order.AppendUint32(data, entry.value)
+	}
+	data = order.AppendUint32(data, 0)
+	for range samples {
+		data = order.AppendUint16(data, 16)
+	}
+	if blocks > 1 {
+		for range blocks {
+			data = order.AppendUint32(data, uint32(blockOffset))
+		}
+		for range blocks {
+			data = order.AppendUint32(data, uint32(packed.Len()))
+		}
+	}
+	return append(data, packed.Bytes()...)
+}
+
+func TestPortableTIFFWorkspaceIncludesSourcePixelsAndBlockTables(t *testing.T) {
+	for _, test := range []struct {
+		name                        string
+		side, tile, samples, blocks int
+	}{
+		{"16-bit RGB strip", 1024, 0, 3, 1},
+		{"16-bit RGBA tiles", 4096, 16, 4, 65536},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := tiff16Deflate(t, test.side, test.tile, test.samples)
+			limits := DefaultLimits()
+			// The portable codec decodes both formats to an 8-byte canvas.
+			budget := int64(len(input)) + int64(test.side)*int64(test.side)*int64(8+4*test.samples) + 16*int64(test.blocks) + tiffDecodeOverhead
+			limits.WorkingBytes = budget - 1
+			if _, err := Inspect(input, limits); err == nil || !strings.Contains(err.Error(), "image exceeds configured resource limits") {
+				t.Fatalf("expected workspace refusal: %v", err)
+			}
+			limits.WorkingBytes = budget
+			if info, err := Inspect(input, limits); err != nil || info.Format != TIFF {
+				t.Fatalf("expected admission at the full workspace budget: %+v, %v", info, err)
+			}
+		})
 	}
 }

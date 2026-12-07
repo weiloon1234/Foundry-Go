@@ -15,15 +15,19 @@ run the probe.
 The command writes, reads, compares, and deletes a random 32-byte object on every
 configured disk, one disk at a time. Each bucket briefly contains an object named
 `foundry-deploy-probe/<32 random hex characters>` within the disk's namespace.
-Write, read, and delete share a 20-second budget per disk. Failed reads and writes
-with applied or unknown outcomes get a separate 10-second cleanup attempt.
+When the upload returns a version ID, the probe deletes that exact version.
+Write, read, and delete share a 20-second budget per disk. Failed reads and
+unversioned writes with applied or unknown outcomes get a separate 10-second
+cleanup attempt. An ambiguous write on a version-capable disk leaves version
+inspection and removal to the operator.
 The probe boots only storage infrastructure, without opening database or Redis
 connections.
 
 A failed probe refuses the deployment or configuration edit. Its safe report names
 the disk, stage, and storage error code. Check that disk's bucket and credentials.
-If deletion fails, `leftover_key` identifies the probe object to remove. No list
-permission is needed to prove deletion. A release without this command is refused
+If deletion fails or a write may have applied without acknowledgement,
+`leftover_key` identifies the probe object to inspect. No list permission is
+needed for the successful probe path. A release without this command is refused
 with `storage_probe_unavailable` when the instance has cloud disks. Register the
 command in the application's console catalog and rebuild the release.
 

@@ -16,6 +16,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/application"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/extensions"
+	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/i18n"
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
 	pgtest "github.com/weiloon1234/Foundry-Go/testkit/postgres"
@@ -62,12 +63,23 @@ func articleSettings(t *testing.T, configure ...func(*application.Settings)) (ap
 func startApplication(t *testing.T, configure ...func(*application.Settings)) fixture {
 	t.Helper()
 	s, schema, create := articleSettings(t, configure...)
+	return startArticleApplication(t, s, schema, create)
+}
+
+func buildArticleApplication(t *testing.T, s application.Settings, providers ...foundation.Provider) *application.App {
+	t.Helper()
 	app, err := application.New(s, application.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))).
 		Models(articles.ORMExtensionDeclaration()).
-		Build(t.Context())
+		Register(providers...).Build(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
+	return app
+}
+
+func startArticleApplication(t *testing.T, s application.Settings, schema string, create func(*database.DB)) fixture {
+	t.Helper()
+	app := buildArticleApplication(t, s)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -83,7 +95,9 @@ func startApplication(t *testing.T, configure ...func(*application.Settings)) fi
 	if err != nil {
 		t.Fatal(err)
 	}
-	create(db)
+	if create != nil {
+		create(db)
+	}
 	store, err := services.ExtensionStore()
 	if err != nil {
 		t.Fatal(err)

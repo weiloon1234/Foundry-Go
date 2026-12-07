@@ -30,6 +30,9 @@ const (
 	MaxVariants = 8
 	// maxVariantIntents bounds unresolved variant journal rows per original.
 	maxVariantIntents = 64
+	// This Uncertain row has been fenced and can only be deleted. It cannot
+	// enter Cleanup because that journal state requires an ETag.
+	variantCleanupWithoutETag = "cleanup_without_etag"
 )
 
 // VariantName is a stable semantic identifier stored with each derived file.
@@ -254,13 +257,72 @@ func (m *Manager) generate(ctx context.Context, id model.ID[store.File], replace
 		return err
 	}
 	var failures error
+	var staged []stagedVariant
 	for _, variant := range variants {
 		if err := ctx.Err(); err != nil {
-			return joinFailures(failures, err)
+			failures = joinFailures(failures, err)
+			break
 		}
-		failures = joinFailures(failures, m.produceVariant(ctx, original, variant, data))
+		output, err := m.produceVariant(ctx, original, variant, data)
+		failures = joinFailures(failures, err)
+		if output.release == nil {
+			continue
+		}
+		defer output.release()
+		if replace {
+			staged = append(staged, output)
+		} else {
+			failures = joinFailures(failures, m.finishVariants(ctx, original, []stagedVariant{output}, false, false))
+		}
+	}
+	if len(staged) != 0 {
+		failures = joinFailures(failures, m.finishVariants(ctx, original, staged, true, failures != nil || len(staged) != len(variants)))
 	}
 	return failures
+}
+
+type stagedVariant struct {
+	id      model.ID[store.Variant]
+	object  storage.ObjectInfo
+	release func()
+}
+
+func (m *Manager) finishVariants(ctx context.Context, original store.File, staged []stagedVariant, replace, discard bool) error {
+	ctx, cancel := m.cleanupContext(ctx)
+	defer cancel()
+	retired, err := m.publishVariants(ctx, original.ID, staged, replace, discard)
+	if err != nil {
+		if transactionOutcome(err) == database.Unknown {
+			unknown := &VariantPublicationUnknown{operation: operationID(original.ID), cause: err}
+			return safeerror.Owned(unknown.Error(), unknown)
+		}
+		disk, diskErr := m.disks.Disk(storage.DiskID(original.Disk))
+		if diskErr != nil {
+			return joinFailures(err, diskErr)
+		}
+		// Discard only rows that still belong to this writer and never reached Ready.
+		for _, output := range staged {
+			cleanup, stop := m.cleanupContext(ctx)
+			discarded, discardErr := m.publishVariants(cleanup, original.ID, []stagedVariant{output}, false, true)
+			if len(discarded) == 1 && discardErr == nil {
+				_, discardErr = m.cleanupVariant(cleanup, output.id)
+			} else {
+				discardErr = joinFailures(discardErr, m.fenceVariant(cleanup, original, output.id, disk, output.object.Key, output.object.Version))
+			}
+			stop()
+			err = joinFailures(err, discardErr)
+		}
+		return err
+	}
+	for _, id := range retired {
+		_, cleanupErr := m.cleanupVariant(ctx, id)
+		if !replace || discard {
+			err = joinFailures(err, cleanupErr)
+		}
+		// A committed replacement is complete. Failed retirement cleanup stays
+		// journaled for ReconcilePending.
+	}
+	return err
 }
 
 func (m *Manager) variantSource(ctx context.Context, id model.ID[store.File], replace bool) (store.File, []Variant, error) {
@@ -330,67 +392,60 @@ func (m *Manager) readOriginal(ctx context.Context, original store.File) ([]byte
 
 var errOriginalSuperseded = safeerror.NewFault(fault.Conflict, "attachment original is no longer ready")
 
-// produceVariant writes one derived file under its own intent and publishes
-// it only while the original is still ready, retiring the previous ready
-// variant of the same name.
-func (m *Manager) produceVariant(ctx context.Context, original store.File, variant Variant, data []byte) error {
-	output, err := m.image.ProcessBytes(ctx, data, variant.plan)
+// produceVariant writes a derived file under its own intent. Its caller holds
+// the writer admission until it publishes or discards the acknowledged object.
+func (m *Manager) produceVariant(ctx context.Context, original store.File, variant Variant, data []byte) (output stagedVariant, _ error) {
+	image, err := m.image.ProcessBytes(ctx, data, variant.plan)
 	if err != nil {
-		return err
+		return stagedVariant{}, err
 	}
-	if output.Size() > MaxBufferedBytes {
-		return storageFailure(storage.LimitExceeded, storage.PutOperation, storage.Unchanged, nil)
+	if image.Size() > MaxBufferedBytes {
+		return stagedVariant{}, storageFailure(storage.LimitExceeded, storage.PutOperation, storage.Unchanged, nil)
 	}
 	hash := sha256.New()
-	if _, err := io.Copy(hash, output.Reader()); err != nil {
-		return err
+	if _, err := io.Copy(hash, image.Reader()); err != nil {
+		return stagedVariant{}, err
 	}
 	var digest storage.SHA256
 	copy(digest[:], hash.Sum(nil))
 	id, err := model.NewIDAt[store.Variant](time.Now())
 	if err != nil {
-		return err
+		return stagedVariant{}, err
 	}
 	key, err := variantKey(original.Scope, id)
 	if err != nil {
-		return err
+		return stagedVariant{}, err
 	}
 	release := m.markVariantWriting(id)
-	defer release()
-	info := output.Info()
-	media := storage.MediaType(info.Format.MediaType())
-	if err := m.stageVariant(ctx, original, id, variant.name, key, media, output.Size(), digest, info); err != nil {
-		if callback.ErrorIs(err, errOriginalSuperseded) {
-			return nil
+	defer func() {
+		if output.release == nil {
+			release()
 		}
-		return err
+	}()
+	info := image.Info()
+	media := storage.MediaType(info.Format.MediaType())
+	if err := m.stageVariant(ctx, original, id, variant.name, key, media, image.Size(), digest, info); err != nil {
+		if callback.ErrorIs(err, errOriginalSuperseded) {
+			return stagedVariant{}, nil
+		}
+		return stagedVariant{}, err
 	}
 	disk, err := m.disks.Disk(storage.DiskID(original.Disk))
 	if err != nil {
-		return err
+		return stagedVariant{}, err
 	}
-	stored, putErr := disk.Put(ctx, key, output.Reader(), storage.PutOptions{ContentType: media, Size: value.Set(output.Size()), Checksum: value.Set(digest), Condition: storage.IfAbsent()})
+	stored, putErr := disk.Put(ctx, key, image.Reader(), storage.PutOptions{ContentType: media, Size: value.Set(image.Size()), Checksum: value.Set(digest), Condition: storage.IfAbsent()})
 	if putErr == nil && stored.Object.ETag == "" {
 		putErr = storageFailure(storage.IntegrityFailed, storage.PutOperation, storage.Applied, nil)
 	}
 	if putErr != nil {
-		journalErr := m.recordVariantFailure(ctx, id, putErr)
+		journalErr := m.recordVariantFailure(ctx, id, stored.Object.Version, putErr)
 		if journalErr != nil {
-			journalErr = joinFailures(journalErr, m.fenceVariant(ctx, original, id, disk, key))
+			journalErr = joinFailures(journalErr, m.fenceVariant(ctx, original, id, disk, key, stored.Object.Version))
 		}
-		return joinFailures(putErr, journalErr)
+		return stagedVariant{}, joinFailures(putErr, journalErr)
 	}
-	publishCtx, cancel := m.cleanupContext(ctx)
-	defer cancel()
-	retired, err := m.publishVariant(publishCtx, original.ID, id, stored.Object)
-	if err != nil {
-		err = joinFailures(err, m.fenceVariant(ctx, original, id, disk, key))
-	}
-	for _, previous := range retired {
-		_, cleanupErr := m.cleanupVariant(publishCtx, previous)
-		err = joinFailures(err, cleanupErr)
-	}
-	return err
+	return stagedVariant{id: id, object: stored.Object, release: release}, nil
 }
 
 func (m *Manager) stageVariant(ctx context.Context, original store.File, id model.ID[store.Variant], name VariantName, key storage.ObjectKey, media storage.MediaType, size int64, digest storage.SHA256, info imaging.Info) error {
@@ -421,7 +476,7 @@ func (m *Manager) stageVariant(ctx context.Context, original store.File, id mode
 
 // recordVariantFailure mirrors original uploads: only an explicit Unchanged
 // result proves nothing was published; everything else awaits settlement.
-func (m *Manager) recordVariantFailure(ctx context.Context, id model.ID[store.Variant], cause error) error {
+func (m *Manager) recordVariantFailure(ctx context.Context, id model.ID[store.Variant], version storage.VersionID, cause error) error {
 	next := VariantUncertain
 	if storageUnchanged(cause) {
 		next = VariantCleaned
@@ -440,67 +495,78 @@ func (m *Manager) recordVariantFailure(ctx context.Context, id model.ID[store.Va
 		if err != nil {
 			return err
 		}
-		_, err = orm.Update(ctx, tx, store.Variants.Query(), store.Variants.Key(), id, orm.Set(store.Variants.State, string(next)), orm.Set(store.Variants.LastFailure, "upload_failed"), orm.Set(store.Variants.UpdatedAt, now))
+		_, err = orm.Update(ctx, tx, store.Variants.Query(), store.Variants.Key(), id, orm.Set(store.Variants.State, string(next)), orm.Set(store.Variants.LastFailure, "upload_failed"), orm.Set(store.Variants.ObjectVersion, string(version)), orm.Set(store.Variants.UpdatedAt, now))
 		return err
 	})
 }
 
-// publishVariant makes an acknowledged variant ready and retires the previous
-// ready variant of that name. If the original stopped being ready meanwhile,
-// the new variant itself is retired. Retired rows are returned for cleanup.
-func (m *Manager) publishVariant(ctx context.Context, fileID model.ID[store.File], id model.ID[store.Variant], object storage.ObjectInfo) ([]model.ID[store.Variant], error) {
+// publishVariants commits a replacement set together. A missing-only writer
+// rechecks the ready rows while holding the original's publication lock.
+func (m *Manager) publishVariants(ctx context.Context, fileID model.ID[store.File], staged []stagedVariant, replace, discard bool) ([]model.ID[store.Variant], error) {
 	var retired []model.ID[store.Variant]
 	err := m.store.Write(ctx, func(ctx context.Context, tx *database.Tx) error {
-		retired = nil
 		original, err := orm.RequireLocked(ctx, tx, orm.Lock(store.Files.Query()).Where(orm.Eq(store.Files.Key(), fileID)))
 		if err != nil {
 			return err
-		}
-		row, err := orm.RequireLocked(ctx, tx, orm.Lock(store.Variants.Query()).Where(orm.Eq(store.Variants.Key(), id)))
-		if err != nil {
-			return err
-		}
-		if err := m.validateVariant(row, original); err != nil {
-			return err
-		}
-		checksum, ok := object.Checksum.Get()
-		if row.State != string(VariantWriting) || row.WriterID != m.writer || row.ObjectKey != object.Key.String() || row.Size != object.Size || !ok || checksum.String() != row.Digest {
-			return invalid()
 		}
 		now, err := m.store.Now()
 		if err != nil {
 			return err
 		}
-		pinned := []orm.Assignment[store.Variant]{orm.Set(store.Variants.ETag, string(object.ETag)), orm.Set(store.Variants.ObjectVersion, string(object.Version)), orm.Set(store.Variants.UpdatedAt, now)}
-		if original.State != string(Ready) {
-			if _, err := orm.Update(ctx, tx, store.Variants.Query(), store.Variants.Key(), id, append(pinned, orm.Set(store.Variants.State, string(VariantCleanup)), orm.Set(store.Variants.LastFailure, "original_superseded"))...); err != nil {
-				return err
-			}
-			retired = append(retired, id)
-			return nil
-		}
 		v := store.Variants
-		previous, err := orm.AllLocked(ctx, tx, orm.Lock(store.Variants.Query().Where(orm.Eq(v.FileID, fileID), orm.Eq(v.Name, row.Name), orm.Eq(v.State, string(VariantReady)))))
-		if err != nil {
-			return err
-		}
-		for _, old := range previous {
-			if _, err := orm.Update(ctx, tx, store.Variants.Query(), store.Variants.Key(), old.ID, orm.Set(store.Variants.State, string(VariantCleanup)), orm.Set(store.Variants.UpdatedAt, now)); err != nil {
+		for _, output := range staged {
+			id, object := output.id, output.object
+			row, err := orm.RequireLocked(ctx, tx, orm.Lock(v.Query()).Where(orm.Eq(v.Key(), id)))
+			if err != nil {
 				return err
 			}
-			retired = append(retired, old.ID)
+			if err := m.validateVariant(row, original); err != nil {
+				return err
+			}
+			if discard && (row.State != string(VariantWriting) || row.WriterID != m.writer) {
+				continue
+			}
+			checksum, ok := object.Checksum.Get()
+			if row.State != string(VariantWriting) || row.WriterID != m.writer || row.ObjectKey != object.Key.String() || row.Size != object.Size || !ok || checksum.String() != row.Digest {
+				return invalid()
+			}
+			pinned := []orm.Assignment[store.Variant]{orm.Set(v.ETag, string(object.ETag)), orm.Set(v.ObjectVersion, string(object.Version)), orm.Set(v.UpdatedAt, now)}
+			state := VariantCleanup
+			if original.State != string(Ready) {
+				pinned = append(pinned, orm.Set(v.LastFailure, "original_superseded"))
+			}
+			if original.State == string(Ready) && !discard {
+				previous, err := orm.AllLocked(ctx, tx, orm.Lock(v.Query().Where(orm.Eq(v.FileID, fileID), orm.Eq(v.Name, row.Name), orm.Eq(v.State, string(VariantReady)))))
+				if err != nil {
+					return err
+				}
+				if replace || len(previous) == 0 {
+					state = VariantReady
+					for _, old := range previous {
+						if _, err := orm.Update(ctx, tx, v.Query(), v.Key(), old.ID, orm.Set(v.State, string(VariantCleanup)), orm.Set(v.UpdatedAt, now)); err != nil {
+							return err
+						}
+						retired = append(retired, old.ID)
+					}
+				}
+			}
+			if _, err := orm.Update(ctx, tx, v.Query(), v.Key(), id, append(pinned, orm.Set(v.State, string(state)))...); err != nil {
+				return err
+			}
+			if state == VariantCleanup {
+				retired = append(retired, id)
+			}
 		}
-		_, err = orm.Update(ctx, tx, store.Variants.Query(), store.Variants.Key(), id, append(pinned, orm.Set(store.Variants.State, string(VariantReady)))...)
-		return err
+		return nil
 	})
 	return retired, err
 }
 
 // retireVariants moves an original's ready variants to cleanup inside the
-// caller's transaction and returns every variant awaiting cleanup.
+// caller's transaction and returns every variant that still needs settlement.
 func (m *Manager) retireVariants(ctx context.Context, tx *database.Tx, fileID model.ID[store.File]) ([]model.ID[store.Variant], error) {
 	v := store.Variants
-	rows, err := orm.AllLocked(ctx, tx, orm.Lock(store.Variants.Query().Where(orm.Eq(v.FileID, fileID), orm.In(v.State, string(VariantReady), string(VariantCleanup))).OrderBy(orm.Asc(v.ID)).Limit(maxVariantIntents)))
+	rows, err := orm.AllLocked(ctx, tx, orm.Lock(store.Variants.Query().Where(orm.Eq(v.FileID, fileID), orm.Ne(v.State, string(VariantCleaned))).OrderBy(orm.Asc(v.ID)).Limit(maxVariantIntents)))
 	if err != nil {
 		return nil, err
 	}
@@ -559,8 +625,8 @@ func (m *Manager) cleanupVariant(ctx context.Context, id model.ID[store.Variant]
 	if err != nil {
 		return true, err
 	}
-	if row.State != string(VariantCleanup) {
-		return false, nil
+	if !variantAwaitingDeletion(row) {
+		return row.State != string(VariantCleaned), nil
 	}
 	if err := m.validateVariant(row, original); err != nil {
 		return true, err
@@ -597,7 +663,7 @@ func (m *Manager) cleanupVariant(ctx context.Context, id model.ID[store.Variant]
 			deleteErr = nil
 			return nil
 		}
-		if current.State != string(VariantCleanup) || current.ETag != row.ETag || current.ObjectVersion != row.ObjectVersion {
+		if !variantAwaitingDeletion(current) || current.ETag != row.ETag || current.ObjectVersion != row.ObjectVersion {
 			return invalid()
 		}
 		now, err := m.store.Now()
@@ -611,13 +677,17 @@ func (m *Manager) cleanupVariant(ctx context.Context, id model.ID[store.Variant]
 		draft := []orm.Assignment[store.Variant]{orm.Set(store.Variants.Attempts, attempts), orm.Set(store.Variants.UpdatedAt, now)}
 		if deleteErr == nil {
 			draft = append(draft, orm.Set(store.Variants.State, string(VariantCleaned)), orm.Set(store.Variants.LastFailure, ""))
-		} else {
+		} else if current.State == string(VariantCleanup) {
 			draft = append(draft, orm.Set(store.Variants.LastFailure, "storage_delete_failed"))
 		}
 		_, err = orm.Update(ctx, tx, store.Variants.Query(), store.Variants.Key(), id, draft...)
 		return err
 	})
 	return deleteErr != nil || journalErr != nil, joinFailures(deleteErr, journalErr)
+}
+
+func variantAwaitingDeletion(row store.Variant) bool {
+	return row.State == string(VariantCleanup) || row.State == string(VariantUncertain) && row.LastFailure == variantCleanupWithoutETag
 }
 
 // sweepVariants retries variant cleanup and settles variant intents whose
@@ -634,7 +704,7 @@ func (m *Manager) sweepVariants(ctx context.Context, cutoff temporal.DateTime, l
 	var rows []store.Variant
 	err := m.store.Read(ctx, func(ctx context.Context, tx *database.Tx) error {
 		v := store.Variants
-		found, err := orm.All(ctx, tx, store.Variants.Query().Where(orm.Or(orm.Eq(v.State, string(VariantCleanup)), orm.And(orm.In(v.State, string(VariantWriting), string(VariantUncertain)), orm.Lte(v.UpdatedAt, cutoff)))).OrderBy(orm.Asc(v.UpdatedAt), orm.Asc(v.ID)).Limit(limit+len(active)))
+		found, err := orm.All(ctx, tx, store.Variants.Query().Where(orm.Or(orm.Eq(v.State, string(VariantCleanup)), orm.And(orm.Eq(v.State, string(VariantUncertain)), orm.Eq(v.LastFailure, variantCleanupWithoutETag)), orm.And(orm.In(v.State, string(VariantWriting), string(VariantUncertain)), orm.Lte(v.UpdatedAt, cutoff)))).OrderBy(orm.Asc(v.UpdatedAt), orm.Asc(v.ID)).Limit(limit+len(active)))
 		for _, row := range found {
 			if !active[row.ID] && len(rows) < limit {
 				rows = append(rows, row)
@@ -650,7 +720,7 @@ func (m *Manager) sweepVariants(ctx context.Context, cutoff temporal.DateTime, l
 		if err := ctx.Err(); err != nil {
 			return joinFailures(failures, err)
 		}
-		if row.State == string(VariantCleanup) {
+		if variantAwaitingDeletion(row) {
 			_, cleanupErr := m.cleanupVariant(ctx, row.ID)
 			failures = joinFailures(failures, cleanupErr)
 		} else {
@@ -675,7 +745,7 @@ func (m *Manager) settleVariant(ctx context.Context, id model.ID[store.Variant],
 		if err := m.validateVariant(row, original); err != nil {
 			return err
 		}
-		if row.State != string(VariantWriting) && row.State != string(VariantUncertain) || row.UpdatedAt.UTC().After(cutoff.UTC()) {
+		if variantAwaitingDeletion(row) || row.State != string(VariantWriting) && row.State != string(VariantUncertain) || row.UpdatedAt.UTC().After(cutoff.UTC()) {
 			return nil
 		}
 		now, err := m.store.Now()
@@ -698,7 +768,7 @@ func (m *Manager) settleVariant(ctx context.Context, id model.ID[store.Variant],
 	if err != nil {
 		return err
 	}
-	info, statErr := disk.Stat(ctx, key, storage.ReadOptions{})
+	info, statErr := disk.Stat(ctx, key, storage.ReadOptions{Version: storage.VersionID(row.ObjectVersion)})
 	absent := callback.ErrorIs(statErr, storage.NotFound)
 	if statErr != nil && !absent {
 		return statErr
@@ -708,18 +778,25 @@ func (m *Manager) settleVariant(ctx context.Context, id model.ID[store.Variant],
 		if err != nil {
 			return err
 		}
-		if current.State != string(VariantUncertain) || current.WriterID != m.writer {
+		if current.State != string(VariantUncertain) || current.WriterID != m.writer || !current.UpdatedAt.UTC().Equal(row.UpdatedAt.UTC()) {
 			return attachmentFailure(fault.Conflict, "variant settlement changed concurrently")
 		}
 		now, err := m.store.Now()
 		if err != nil {
 			return err
 		}
-		draft := []orm.Assignment[store.Variant]{orm.Set(store.Variants.UpdatedAt, now), orm.Set(store.Variants.LastFailure, "")}
+		state, reason := VariantCleanup, ""
 		if absent {
-			draft = append(draft, orm.Set(store.Variants.State, string(VariantCleaned)))
-		} else {
-			draft = append(draft, orm.Set(store.Variants.State, string(VariantCleanup)), orm.Set(store.Variants.ETag, string(info.ETag)), orm.Set(store.Variants.ObjectVersion, string(info.Version)))
+			state = VariantCleaned
+		} else if info.ETag == "" {
+			state, reason = VariantUncertain, variantCleanupWithoutETag
+		}
+		draft := []orm.Assignment[store.Variant]{
+			orm.Set(store.Variants.UpdatedAt, now), orm.Set(store.Variants.LastFailure, reason),
+			orm.Set(store.Variants.State, string(state)), orm.Set(store.Variants.ETag, string(info.ETag)),
+		}
+		if current.ObjectVersion == "" && info.Version != "" {
+			draft = append(draft, orm.Set(store.Variants.ObjectVersion, string(info.Version)))
 		}
 		_, err = orm.Update(ctx, tx, store.Variants.Query(), store.Variants.Key(), id, draft...)
 		return err
@@ -805,7 +882,7 @@ func (c Collection[M, K]) VariantTemporaryURLOf(ctx context.Context, m *Manager,
 	if err != nil {
 		return storage.TemporaryURL{}, err
 	}
-	return c.signTemporaryURL(ctx, m, stored.disk, stored.key, stored.version, stored.info.MediaType, options)
+	return c.signLoadedTemporaryURL(ctx, m, stored.disk, stored.key, stored.version, stored.info.MediaType, options)
 }
 func (c Collection[M, K]) variantOf(m *Manager, file Attachment[M, K], variant Variant) (storedVariant, error) {
 	if err := c.owns(m, file); err != nil {
@@ -849,6 +926,24 @@ type RegenerationPage struct {
 	Failed      []OperationID
 	Next        RegenerationCursor
 }
+
+// VariantPublicationUnknown identifies an attachment whose variant publication
+// commit was not acknowledged. Read the current attachment before retrying.
+type VariantPublicationUnknown struct {
+	operation OperationID
+	cause     error
+}
+
+// Error returns the safe publication diagnostic.
+func (*VariantPublicationUnknown) Error() string {
+	return "attachment variant publication outcome is unknown"
+}
+
+// Operation identifies the original attachment to inspect.
+func (e *VariantPublicationUnknown) Operation() OperationID { return e.operation }
+
+// Unwrap preserves the database commit outcome.
+func (e *VariantPublicationUnknown) Unwrap() error { return e.cause }
 
 const MaxRegenerationBatch = 100
 
@@ -904,6 +999,11 @@ func (m *Manager) RegenerateVariants(ctx context.Context, owner extensions.Owner
 				return err
 			}
 			if err := m.generate(ctx, id, !options.Missing); err != nil {
+				var unknown *VariantPublicationUnknown
+				if callback.ErrorAs(err, &unknown) {
+					page.Next = RegenerationCursor{}
+					return err
+				}
 				page.Failed = append(page.Failed, operationID(id))
 				continue
 			}
@@ -912,9 +1012,12 @@ func (m *Manager) RegenerateVariants(ctx context.Context, owner extensions.Owner
 		return nil
 	})
 	if err != nil {
-		return RegenerationPage{}, err
+		var unknown *VariantPublicationUnknown
+		if !callback.ErrorAs(err, &unknown) {
+			return RegenerationPage{}, err
+		}
 	}
-	return page, nil
+	return page, err
 }
 
 // withVariants reloads the ready variants of one just-published attachment.

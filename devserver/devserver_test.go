@@ -266,6 +266,58 @@ func TestRebuildBuildCommandCompilerFlags(t *testing.T) {
 	}
 }
 
+type lockedOutput struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (o *lockedOutput) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buffer.Write(p)
+}
+func (o *lockedOutput) String() string { o.mu.Lock(); defer o.mu.Unlock(); return o.buffer.String() }
+
+// Binary is the path where the built executable is placed. A relative name is
+// built under Root and must launch that built file, never a same-named command
+// resolved through PATH.
+func TestRebuildLaunchesRelativeBinaryBuiltUnderRoot(t *testing.T) {
+	t.Setenv("GOFLAGS", "-trimpath")
+	root := t.TempDir()
+	for name, content := range map[string]string{
+		"go.mod":             "module test-app\n\ngo 1.24\n",
+		"cmd/server/main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"time\"\n)\n\nfunc main() { fmt.Println(\"fresh-build-marker\"); for { time.Sleep(time.Hour) } }\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opts, err := Options{Root: root, Target: "./cmd/server", Binary: "dev-binary"}.Validate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status bytes.Buffer
+	var output lockedOutput
+	server := devServer{root: opts.Root, binary: opts.Binary, target: opts.Target, status: &status, output: &output, watcher: newWatcher(root, nil), opts: opts}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	server.rebuild(ctx)
+	defer server.stop()
+	if !server.running() {
+		t.Fatalf("relative binary %q did not launch; status: %q", opts.Binary, status.String())
+	}
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(output.String(), "fresh-build-marker"); {
+		if time.Now().After(deadline) {
+			t.Fatalf("launched process was not the freshly built binary; output: %q", output.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestRebuildPreservesPreviousServerOnFailure(t *testing.T) {
 	root := t.TempDir()
 	var status bytes.Buffer

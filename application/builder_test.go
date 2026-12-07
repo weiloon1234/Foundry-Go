@@ -157,6 +157,64 @@ func TestBuildAndFailedBootDoNotLeakOwnedLogFiles(t *testing.T) {
 		t.Fatal("closed app still wrote to owned sink")
 	}
 }
+
+func TestOwnedFileLoggerRoutesLifecycleRecords(t *testing.T) {
+	s := settings()
+	s.HTTP.Enabled = false
+	dir := t.TempDir()
+	path := filepath.Join(dir, "events.jsonl")
+	bootstrapPath := filepath.Join(dir, "bootstrap.jsonl")
+	stderr, err := os.Create(bootstrapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousStderr := os.Stderr
+	os.Stderr = stderr
+	t.Cleanup(func() {
+		os.Stderr = previousStderr
+		if err := stderr.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	s.Log.Channels["default"] = logging.ChannelSettings{Sink: logging.SinkConfig{Driver: logging.File, Path: path}}
+	app, err := application.New(s).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := app.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-app.Done()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootstrap, err := os.ReadFile(bootstrapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		message string
+		inFile  bool
+	}{
+		{"application starting", false},
+		{"application ready", true},
+		{"application shutdown started", true},
+		{"application stopped", false},
+	} {
+		message := `"msg":"` + test.message + `"`
+		fileCount := strings.Count(string(data), message)
+		bootstrapCount := strings.Count(string(bootstrap), message)
+		if fileCount+bootstrapCount != 1 || (fileCount == 1) != test.inFile {
+			t.Errorf("%q reached the file %d time(s) and stderr %d time(s)", test.message, fileCount, bootstrapCount)
+		}
+	}
+}
 func TestBuilderSnapshotsAndRejectsInvalidConfigurationBeforeIO(t *testing.T) {
 	s := settings()
 	builder := application.New(s, quiet()).HTTP(plainRoutes)

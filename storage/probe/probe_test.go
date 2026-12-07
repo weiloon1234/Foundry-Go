@@ -123,8 +123,8 @@ func TestDiskFailuresAndCleanup(t *testing.T) {
 		leftover    bool
 	}{
 		{"write", backend{putErr: forbidden}, "write", "storage_forbidden", 0, false},
-		{"unknown-write", backend{putErr: unknown}, "write", "storage_unavailable", 1, false},
-		{"applied-write", backend{putErr: applied}, "write", "storage_unavailable", 1, false},
+		{"unknown-write", backend{putErr: unknown}, "write", "storage_unavailable", 1, true},
+		{"applied-write", backend{putErr: applied}, "write", "storage_unavailable", 1, true},
 		{"unknown-write-cleanup", backend{putErr: unknown, deleteErr: storage.Forbidden}, "write", "storage_unavailable", 1, true},
 		{"read", backend{readErr: storage.Failure(storage.Forbidden, storage.OpenOperation, storage.NotApplicable, private)}, "read", "storage_forbidden", 1, false},
 		{"mismatch", backend{mismatch: true}, "read", "storage_probe_mismatch", 1, false},
@@ -144,7 +144,7 @@ func TestDiskFailuresAndCleanup(t *testing.T) {
 			if test.leftover && got.LeftoverKey != b.keys[0].String() {
 				t.Fatal("lost cleanup key", got)
 			}
-			if !test.leftover && len(b.objects) != 0 {
+			if b.deleteErr == nil && len(b.objects) != 0 {
 				t.Fatal("probe left an object")
 			}
 			encoded, err := json.Marshal(got)
@@ -164,5 +164,95 @@ func TestReadFailureCleansUpAfterCancellation(t *testing.T) {
 	}
 	if b.cleanupContextErr != nil || b.cleanupRemaining <= 0 || b.cleanupRemaining > 10*time.Second {
 		t.Fatal("cleanup context was cancelled or unbounded")
+	}
+}
+
+// versionedBackend models a versioned bucket: Put returns a new version, a
+// delete without a selector adds a delete marker and keeps every version, and a
+// delete by version removes exactly that version.
+type versionedBackend struct {
+	storage.Backend
+	versions  map[storage.VersionID][]byte
+	markers   int
+	cancelPut context.CancelFunc
+}
+
+func (*versionedBackend) Capabilities() storage.Capabilities {
+	return storage.Capabilities{Versions: true}
+}
+func (b *versionedBackend) Put(_ context.Context, key storage.ObjectKey, input io.Reader, _ storage.PutOptions) (storage.ObjectInfo, error) {
+	data, err := io.ReadAll(input)
+	if err != nil {
+		return storage.ObjectInfo{}, err
+	}
+	version := storage.VersionID("v" + string(rune('1'+len(b.versions))))
+	b.versions[version] = data
+	info := metadata(key, len(data))
+	info.Version = version
+	if b.cancelPut != nil {
+		b.cancelPut()
+	}
+	return info, nil
+}
+
+func TestDiskReportsPossibleLeftoverForUnacknowledgedVersion(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	b := &versionedBackend{versions: make(map[storage.VersionID][]byte), cancelPut: cancel}
+	disk, err := storage.NewDisk("uploads", b, storage.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, stop := context.WithTimeout(context.Background(), time.Second)
+		defer stop()
+		if err := disk.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	got := probe.Disk(ctx, disk)
+	if got.Outcome != "failed" || got.Stage != "write" || !strings.HasPrefix(got.LeftoverKey, "foundry-deploy-probe/") {
+		t.Fatalf("unacknowledged write did not report a possible leftover: %+v", got)
+	}
+	if len(b.versions) != 1 || b.markers != 0 {
+		t.Fatalf("probe made an unqualified delete: versions=%d markers=%d", len(b.versions), b.markers)
+	}
+}
+func (b *versionedBackend) Open(_ context.Context, key storage.ObjectKey, _ storage.ReadOptions) (io.ReadCloser, storage.ReadInfo, error) {
+	for _, data := range b.versions {
+		return io.NopCloser(bytes.NewReader(bytes.Clone(data))), storage.ReadInfo{Object: metadata(key, len(data)), Length: int64(len(data))}, nil
+	}
+	return nil, storage.ReadInfo{}, storage.NotFound
+}
+func (b *versionedBackend) Delete(_ context.Context, _ storage.ObjectKey, options storage.DeleteOptions) error {
+	if options.Version == "" {
+		b.markers++
+		return nil
+	}
+	delete(b.versions, options.Version)
+	return nil
+}
+
+// The guide says the bucket only briefly contains the probe object, so a
+// successful probe of a versioned bucket must leave neither a version nor a
+// delete marker behind.
+func TestDiskSuccessLeavesNoVersionOrDeleteMarker(t *testing.T) {
+	b := &versionedBackend{versions: make(map[storage.VersionID][]byte)}
+	disk, err := storage.NewDisk("uploads", b, storage.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := disk.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	if got := probe.Disk(t.Context(), disk); got != (probe.Result{Disk: "uploads", Outcome: "ok"}) {
+		t.Fatal(got)
+	}
+	if len(b.versions) != 0 || b.markers != 0 {
+		t.Fatalf("probe left %d versions and %d delete markers", len(b.versions), b.markers)
 	}
 }

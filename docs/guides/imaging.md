@@ -224,8 +224,9 @@ composites source frame rectangles with their disposal/blending rules, then appl
 the entire plan to each displayed canvas. For GIF animation, the declared
 logical-screen background applies when the frame palette is opaque. Insertions,
 text and shapes work on every frame. Output must be GIF, PNG (APNG) or WebP; unsupported outputs reject instead of
-silently discarding animation. TIFF pages are not animations. Static inputs stay
-static even with the preserve policy.
+silently discarding animation. A single-frame animation converts to a still GIF
+with no loop extension. Multi-frame GIF output keeps the loop count. TIFF pages
+are not animations. Static inputs stay static even with the preserve policy.
 
 Inputs: `ctx context.Context`, `engine *imaging.Engine`, `uploadReader io.Reader`.
 
@@ -376,7 +377,7 @@ phase. Per-pixel costs were measured on the engine's codecs:
 
 | Phase | Bytes per pixel |
 | --- | --- |
-| Decode | JPEG 20 (progressive coefficient blocks), WebP 12, PNG/TIFF 9 (16-bit decode), GIF 6, AVIF separately below, others 8 |
+| Decode | JPEG 20 (progressive coefficient blocks), WebP 12, PNG 9, GIF 6, TIFF and AVIF separately below, others 8 |
 | Decoded image | 8 for PNG/TIFF/AVIF, otherwise 4 |
 | Transform | input image + 4 per output pixel; resize/fit/blur add 8 per peak-canvas pixel, fill/padding add 12, sharpen adds 16 |
 | Encode | final image + WebP 128 lossless or 192 lossy (padded to 16×16 blocks), plus 16 MiB fixed workspace, AVIF 6, ICO 8, others 2; plus the owned `OutputBytes` allowance and 4 more with `Background` |
@@ -384,6 +385,13 @@ phase. Per-pixel costs were measured on the engine's codecs:
 Resampling weights and filter pixel rows/columns are admitted in addition to
 canvas scratch. Their cost can dominate on very thin images; nearest-neighbor
 does not allocate resampling weights.
+
+Portable TIFF decode admission uses a conservative bound for the decoder. It
+counts the decoded canvas, twice the size of the uncompressed source image at
+its original depth, and 16 bytes per strip or tile for the offset and byte-count
+tables. A fixed 64 KiB allowance covers decompressor and directory overhead.
+When a padded tile exceeds the source image, the bound uses that tile's size
+for the uncompressed buffer.
 
 AVIF admission counts coded frame headers (including hidden pictures), grid
 canvases and selected sequence samples before calling the decoder. It reserves
@@ -405,9 +413,9 @@ The decoder applies matrix/range conversion; ICC conversion, HDR tone mapping
 and gain-map reconstruction are not part of this portable path.
 
 With the defaults, a 25-megapixel photo (the `Pixels` limit) is admitted for
-decoding in the JPEG/PNG/WebP/GIF/BMP/TIFF/ICO codecs and for ordinary pipelines such as fit,
-rotate, adjustments or JPEG/PNG/AVIF re-encoding; its JPEG decode phase is the
-largest at about 500 MiB. A full-size 25-megapixel lossless WebP encode needs
+decoding in the JPEG/PNG/WebP/GIF/BMP/ICO codecs and for ordinary pipelines such
+as fit, rotate, adjustments or JPEG/PNG/AVIF re-encoding. TIFF admission also
+depends on the sample format and block size. A full-size 25-megapixel lossless WebP encode needs
 an admission allowance above 3 GiB and is rejected unless `WorkingBytes` is raised; resize first.
 Allow additional process memory for codec pools and garbage collection: `WorkingBytes`
 is admission accounting, not a heap quota. The WebP codec pools reusable buffers;

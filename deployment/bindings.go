@@ -16,6 +16,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonwire"
+	"github.com/weiloon1234/Foundry-Go/internal/regularfile"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/storage"
 )
@@ -423,7 +424,10 @@ func readRuntimeDescriptor(path string) ([]byte, os.FileInfo, error) {
 	if !absolutePath(path) {
 		return nil, nil, invalidBindings()
 	}
-	file, err := os.Open(path)
+	file, err := regularfile.Open(path)
+	if err == regularfile.ErrSpecial {
+		return nil, nil, invalidBindings()
+	}
 	if err != nil {
 		return nil, nil, safeerror.WrapFault(fault.Internal, "cannot open deployment binding descriptor", err)
 	}

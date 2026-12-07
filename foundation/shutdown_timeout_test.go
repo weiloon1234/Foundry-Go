@@ -63,3 +63,35 @@ func TestCompletedShutdownKeepsTimeoutClassificationWhenCleanupFails(t *testing.
 		})
 	}
 }
+
+// A shutdown that exceeded the budget reports fault.Timeout when it completes,
+// also when no cleanup callback exists to notice the expired deadline.
+func TestCompletedShutdownWithoutCleanupsReportsExceededBudget(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	app, err := foundation.NewBuilder(foundation.WithShutdownTimeout(20 * time.Millisecond)).Register(foundation.Module{Name: "a", OnBoot: func(_ context.Context, r *foundation.Runtime) error {
+		return r.Go("held", func(context.Context) error {
+			close(entered)
+			<-release // ignores cancellation, then returns nil
+			return nil
+		})
+	}}).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	// The first wait is bounded past the budget, so the budget has expired
+	// before the task is released.
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	if err := app.Shutdown(ctx); !errors.Is(err, fault.Timeout) {
+		t.Fatal("held task did not keep shutdown pending", err)
+	}
+	close(release)
+	<-app.Done()
+	if err := stop(t, app); !errors.Is(err, fault.Timeout) {
+		t.Fatalf("shutdown that outlived its budget completed with %v", err)
+	}
+}

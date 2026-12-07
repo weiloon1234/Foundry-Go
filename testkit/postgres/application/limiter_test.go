@@ -68,6 +68,7 @@ type mockTB struct {
 	cleanups  []func()
 	mu        sync.Mutex
 	fatalMsgs []string
+	errorMsgs []string
 }
 
 func newMockTB(parent testing.TB, name string, ctx context.Context) *mockTB {
@@ -106,6 +107,14 @@ func (m *mockTB) Fatal(args ...any) {
 	defer m.mu.Unlock()
 	m.fatalMsgs = append(m.fatalMsgs, fmt.Sprint(args...))
 }
+
+func (m *mockTB) Errorf(format string, args ...any) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.errorMsgs = append(m.errorMsgs, fmt.Sprintf(format, args...))
+}
+
+func (m *mockTB) Error(args ...any) { m.Errorf("%s", fmt.Sprint(args...)) }
 
 func (m *mockTB) finish() {
 	m.mu.Lock()
@@ -413,6 +422,100 @@ func TestLimiter_ShutdownTimeoutRetainsSlotUntilDependenciesClose(t *testing.T) 
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("acquire during pending shutdown = %v, want deadline exceeded", err)
+	}
+}
+
+func TestLimiter_ExpectedStartupFailureReportsOnlyIndependentCleanupFailures(t *testing.T) {
+	resetLimiterForTest(t)
+	env := makeTestEnvironment(t)
+	bootErr := errors.New("expected boot failure")
+	closeErr := errors.New("independent cleanup failure")
+	for _, test := range []struct {
+		name     string
+		closeErr error
+	}{
+		{"boot error only", nil},
+		{"boot and cleanup errors", closeErr},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			app, err := foundation.NewBuilder(
+				foundation.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
+			).Register(foundation.Module{
+				Name: "failed-start",
+				OnBoot: func(_ context.Context, r *foundation.Runtime) error {
+					if err := r.OnShutdown("resource", func(context.Context) error { return test.closeErr }); err != nil {
+						return err
+					}
+					return bootErr
+				},
+			}).Build(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			mock := newMockTB(t, t.Name(), nil)
+			err = env.Start(mock, scopedFoundationApplication{app})
+			if !errors.Is(err, bootErr) || errors.Is(err, closeErr) != (test.closeErr != nil) {
+				t.Fatalf("unexpected startup result: %v", err)
+			}
+			mock.finish()
+			if reported := len(mock.errorMsgs) != 0; reported != (test.closeErr != nil) {
+				t.Fatalf("cleanup reported %v after shutdown", mock.errorMsgs)
+			}
+		})
+	}
+}
+
+// Startup failure whose shutdown wait times out: the earlier-registered schema
+// cleanup runs after the application cleanup, so the application must be fully
+// shut down by then (or the cleanup must report that it is not).
+func TestLimiter_SchemaCleanupFollowsCompleteApplicationShutdown(t *testing.T) {
+	resetLimiterForTest(t)
+	t.Setenv(concurrencyVariable, "1")
+	env := makeTestEnvironment(t)
+	releaseTask := make(chan struct{})
+	var unblock sync.Once
+	app, err := foundation.NewBuilder(
+		foundation.WithShutdownTimeout(20*time.Millisecond),
+		foundation.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
+	).Register(foundation.Module{
+		Name: "pending-shutdown",
+		OnBoot: func(_ context.Context, r *foundation.Runtime) error {
+			if err := r.Go("held-task", func(context.Context) error {
+				<-releaseTask
+				return nil
+			}); err != nil {
+				return err
+			}
+			return errors.New("startup failed after admitting a task")
+		},
+	}).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		unblock.Do(func() { close(releaseTask) })
+		<-app.Done()
+	})
+	mock := newMockTB(t, "TestSchemaCleanupOrdering", nil)
+	var schemaActive, cleanupReported atomic.Bool
+	// Registered first, like testkit/postgres.Namespace: it runs after the
+	// application cleanup and drops the schema the application may still use.
+	mock.Cleanup(func() {
+		select {
+		case <-app.Done():
+		default:
+			schemaActive.Store(true)
+		}
+	})
+	if err := env.Start(mock, scopedFoundationApplication{app}); err == nil {
+		t.Fatal("expected a startup failure")
+	}
+	mock.finish()
+	mock.mu.Lock()
+	cleanupReported.Store(len(mock.errorMsgs) > 0)
+	mock.mu.Unlock()
+	if schemaActive.Load() && !cleanupReported.Load() {
+		t.Fatal("schema cleanup ran while the application was still active and nothing reported it")
 	}
 }
 

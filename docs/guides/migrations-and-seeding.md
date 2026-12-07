@@ -531,7 +531,20 @@ func RunDatabaseCommand(ctx context.Context, settings application.Settings, args
 
 Each `infrastructure.MigrationTarget` names a connection (blank selects the default) and a schema (blank selects the connection's primary schema, or `public` for an unscoped connection). `DatabaseSettings.MigrationGroups` is the one resolution used by `Build`, `RunDatabaseCommand` and the PostgreSQL testkit. Targets addressing the same primary host, port, database and schema share one history, so they merge: a repeated identical definition collapses, a conflicting one fails, and each group must be a valid `migrate` registry. An undetected alias, such as a second hostname for one server, still shares the history table; the runner's drift check then refuses to apply rather than guessing.
 
-`RunDatabaseCommand` needs only a built application. It selects `--database` or the default connection, never every connection; opens only that connection's primary pool; never starts providers, so unrelated services need not be reachable; and closes the pool before returning. Every history group on that database gets a runner whose history is `<schema>.schema_migrations` and whose `SearchPath` is that schema, so framework features configured for a schema other than the connection's are created where their stores read them. This is also where the PostgreSQL testkit keeps history. History written by a hand-built runner with `DefaultPostgresConfig` lives in `foundry_ops.schema_migrations` instead, which the helper does not read; keep using that runner for such a deployment instead of letting the helper see an empty history. `seed run` and `prune run` use the same pool with the registries in `DatabaseCommandResources`; the pool carries the application's `Encryption` key ring, so [encrypted model fields](encryption.md#encrypted-model-fields) seal and open as they do in the running application.
+For migration and seeding, `RunDatabaseCommand` opens only the selected
+connection's primary pool and closes it before returning. Providers stay
+unstarted. Each history group on that database gets a runner with
+`<schema>.schema_migrations` as its history and that schema as its search path,
+so framework features are created where their stores read them. The PostgreSQL
+testkit uses the same history layout. A hand-built runner using
+`DefaultPostgresConfig` keeps history in `foundry_ops.schema_migrations`. Keep
+that runner for deployments that already use that history.
+
+`seed run` uses the short-lived pool with the application encryption key ring,
+so [encrypted model fields](encryption.md#encrypted-model-fields) work as they
+do in the running application. [`prune run`](model-pruning.md#command) uses the
+selected application database with model observers. It owns boot and shutdown
+when invoked on a prepared application and borrows services from a running app.
 
 ## Development scaffolding
 

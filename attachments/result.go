@@ -71,6 +71,7 @@ type UploadInfo struct {
 // Attachment adds the typed owner reference.
 type File[M any] struct {
 	id         ID[M]
+	scope      string
 	collection Name
 	locale     value.Optional[i18n.LocaleID]
 	info       UploadInfo

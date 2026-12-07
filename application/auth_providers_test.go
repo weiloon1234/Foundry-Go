@@ -2,6 +2,7 @@ package application_test
 
 import (
 	"context"
+	"errors"
 	stdhttp "net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/auth/token"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/codec"
+	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
 	"github.com/weiloon1234/Foundry-Go/model"
@@ -127,5 +129,31 @@ func TestConfiguredGuardSharesApplicationAuthorization(t *testing.T) {
 		if code := serve(id); code != expected {
 			t.Fatalf("operator %d status %d, want %d", id, code, expected)
 		}
+	}
+}
+
+// Each browser policy owns its cookie: policies whose cookie name, path and
+// equivalent domains (case and one leading dot are not significant once the
+// cookie is built) collide must fail Build with fault.Duplicate.
+func TestBrowserGuardsRejectEquivalentCookieDomains(t *testing.T) {
+	s := captureSettings()
+	s.HTTP.Enabled = false
+	s.Features.Auth.Sessions.Enabled = true
+	first := application.DefaultBrowserGuardSettings("first")
+	first.Cookie = "shared_session"
+	first.Options.Domain = ".EXAMPLE.TEST"
+	second := first
+	second.Options.Domain = "example.test"
+	s.Features.Auth.Browser.Default = "first"
+	identical := second
+	identical.Options.Domain = first.Options.Domain
+	s.Features.Auth.Browser.Guards = application.BrowserGuards{"first": first, "second": identical}
+	if _, err := application.New(s, quiet()).Build(t.Context()); !errors.Is(err, fault.Duplicate) {
+		t.Fatalf("control: identical cookie scopes were not rejected: %v", err)
+	}
+	s.Features.Auth.Browser.Guards = application.BrowserGuards{"first": first, "second": second}
+	_, err := application.New(s, quiet()).Build(t.Context())
+	if !errors.Is(err, fault.Duplicate) {
+		t.Fatalf("equivalent cookie domains passed duplicate validation: %v", err)
 	}
 }

@@ -17,6 +17,9 @@ var typedDiagnosticOwners = map[string]int{
 	// their typed causes keep Accepts from normalizing I/O failure as rejection.
 	"attachments/upload.go#prepareInput#ReadError":       1,
 	"attachments/upload.go#prepareCaptured#CleanupError": 1,
+	// Regeneration captures fixed text while retaining the attachment ID and
+	// the original database commit outcome.
+	"attachments/variants.go#finishVariants#VariantPublicationUnknown": 1,
 	// Check findings are captured by Err and Caused before their typed value escapes.
 	"internal/diagnostic/diagnostic.go#At#Diagnostic": 1,
 	"internal/diagnostic/diagnostic.go#Caused#caused": 1,

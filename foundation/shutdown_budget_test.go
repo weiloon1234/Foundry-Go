@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/cli"
@@ -60,6 +61,24 @@ func TestGracefulServiceStopReturnsNilAndCommandInterruptionDoesNot(t *testing.T
 			}
 		})
 	}
+}
+
+func TestRunCLIPreservesCallerDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		app := build(t)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		err := app.RunCLI(ctx, func(command context.Context) error {
+			<-command.Done()
+			if maintenance.FromContext(command) != app.Maintenance() {
+				return errors.New("CLI context lost application maintenance metadata")
+			}
+			return command.Err()
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || cli.Status(err) != cli.TimedOut {
+			t.Fatalf("CLI lost the caller's deadline: %v (exit %d)", err, cli.Status(err))
+		}
+	})
 }
 
 func TestKernelFailureIsReportedOnce(t *testing.T) {
@@ -164,6 +183,7 @@ func TestStartupTimeoutFailsBoot(t *testing.T) {
 		// Ordinary providers return ctx.Err(); the deadline is still reported
 		// as a startup failure, not as an interrupt (CLI exit 130).
 		"ctx.Err": func(ctx context.Context) error { return ctx.Err() },
+		"wrapped": func(ctx context.Context) error { return fault.Wrap(fault.Internal, "provider canceled", ctx.Err()) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			var output lockedBuffer
@@ -175,8 +195,11 @@ func TestStartupTimeoutFailsBoot(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = app.Start(t.Context())
-			if !errors.Is(err, fault.Timeout) || errors.Is(err, context.Canceled) || cli.Status(err) == cli.Interrupted {
+			if !errors.Is(err, fault.Timeout) || cli.Status(err) != cli.TimedOut {
 				t.Fatal("startup deadline not reported as a failure", err, cli.Status(err))
+			}
+			if name != "wrapped" && errors.Is(err, context.Canceled) {
+				t.Fatal("startup deadline retained a bare cancellation", err)
 			}
 			if err := stop(t, app); !errors.Is(err, fault.Timeout) {
 				t.Fatal(err)
@@ -185,6 +208,54 @@ func TestStartupTimeoutFailsBoot(t *testing.T) {
 				t.Fatal("startup deadline was not logged as a failure", output.String())
 			}
 		})
+	}
+}
+
+// holdReadyHandler blocks the "application ready" record, the point after every
+// provider has returned and before boot completion classifies its result.
+type holdReadyHandler struct {
+	slog.Handler
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (h holdReadyHandler) Handle(ctx context.Context, record slog.Record) error {
+	if record.Message == "application ready" {
+		close(h.entered)
+		<-h.release
+	}
+	return h.Handler.Handle(ctx, record)
+}
+
+// A startup deadline that expires while the ready record is held is still a
+// startup timeout, not an interrupt, for both Start and Shutdown.
+func TestStartupTimeoutDuringReadyRecordStaysATimeout(t *testing.T) {
+	var output lockedBuffer
+	handler := holdReadyHandler{Handler: slog.NewJSONHandler(&output, nil), entered: make(chan struct{}), release: make(chan struct{})}
+	app, err := foundation.NewBuilder(foundation.WithLogger(slog.New(handler)), foundation.WithShutdownTimeout(time.Second), foundation.WithStartupTimeout(30*time.Millisecond)).Register(foundation.Module{Name: "fast", OnBoot: func(context.Context, *foundation.Runtime) error { return nil }}).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan error, 1)
+	go func() { started <- app.Start(t.Context()) }()
+	await(t, handler.entered)
+	for deadline := time.Now().Add(2 * time.Second); app.State() != foundation.Stopping; {
+		if time.Now().After(deadline) {
+			close(handler.release)
+			t.Fatal("startup deadline never stopped the application")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(handler.release)
+	startErr := await(t, started)
+	if !errors.Is(startErr, fault.Timeout) || errors.Is(startErr, context.Canceled) || cli.Status(startErr) == cli.Interrupted {
+		t.Errorf("Start lost the startup timeout: %v", startErr)
+	}
+	if err := stop(t, app); !errors.Is(err, fault.Timeout) {
+		t.Errorf("Shutdown lost the startup timeout: %v", err)
+	}
+	if !strings.Contains(output.String(), "application startup failed") {
+		t.Error("startup deadline was not logged as a failure")
 	}
 }
 
