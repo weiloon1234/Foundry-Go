@@ -14,6 +14,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	h "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/internal/plainsocket"
+	"github.com/weiloon1234/Foundry-Go/testkit"
 	hostkit "github.com/weiloon1234/Foundry-Go/testkit/websocket/plain"
 	"github.com/weiloon1234/Foundry-Go/websocket/plain"
 )
@@ -77,7 +78,7 @@ func expectFrames(t *testing.T, p *hostkit.Peer, code int, want ...string) {
 	}
 }
 func TestTerminalQueueOrder(t *testing.T) {
-	for _, event := range []string{"final", "failed final", "discard", "open return", "error", "panic", "Goexit", "expiry", "drain"} {
+	for _, event := range []string{"final", "failed final", "discard", "open return", "error", "panic", "Goexit", "expiry", "zero expiry", "negative expiry", "drain"} {
 		t.Run(event, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				end := make(chan struct{})
@@ -134,11 +135,23 @@ func TestTerminalQueueOrder(t *testing.T) {
 					}
 					expectFrames(t, p, 1000, "first")
 				case "expiry":
-					if err := c.SetDeadline(time.Now().Add(time.Second), HeldDTO{"expiry"}, 4999); err != nil {
+					if err := c.ExpireAfter(time.Second, HeldDTO{"expiry"}, 4999); err != nil {
 						t.Fatal(err)
 					}
 					time.Sleep(time.Second)
 					expectFrames(t, p, 4999, "first", "second", "expiry")
+				case "zero expiry", "negative expiry":
+					var after time.Duration
+					if event == "negative expiry" {
+						after = -time.Second
+					}
+					if err := c.ExpireAfter(after, HeldDTO{"expiry"}, 4999); !errors.Is(err, fault.Closed) {
+						t.Fatal("immediate expiry", err)
+					}
+					if err := c.ExpireAfter(time.Minute, HeldDTO{"late"}, 4001); !errors.Is(err, fault.Closed) {
+						t.Fatal("expiry on closed socket", err)
+					}
+					expectFrames(t, p, 4999, "first", "second")
 				case "error", "panic", "Goexit":
 					close(end)
 					synctest.Wait()
@@ -155,6 +168,50 @@ func TestTerminalQueueOrder(t *testing.T) {
 	}
 }
 
+func TestExpiryUsesElapsedTimeWithFrozenApplicationClock(t *testing.T) {
+	const lifetime = 500 * time.Millisecond
+	const maxWait = lifetime + 5*time.Second
+	appClock := testkit.NewClock(time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC))
+	expires := appClock.Now().Add(lifetime)
+	_, p, c := terminalHost(t, func(ctx context.Context, _ terminalSocket) error { <-ctx.Done(); return nil })
+
+	type frameRead struct {
+		data []byte
+		err  error
+		at   time.Time
+	}
+	frameCtx, cancelFrame := context.WithTimeout(t.Context(), maxWait)
+	defer cancelFrame()
+	reading := make(chan struct{})
+	frame := make(chan frameRead, 1)
+	go func() {
+		close(reading)
+		data, err := p.ReadText(frameCtx)
+		frame <- frameRead{data, err, time.Now()}
+	}()
+	<-reading
+	after := expires.Sub(appClock.Now())
+	started := time.Now()
+	if err := c.ExpireAfter(after, HeldDTO{"expired"}, 4001); err != nil {
+		t.Fatal(err)
+	}
+	read := <-frame
+	cancelFrame()
+	var got HeldDTO
+	if read.err != nil || json.Unmarshal(read.data, &got) != nil || got.Label != "expired" {
+		t.Fatalf("expected expired frame, got %s (%v)", read.data, read.err)
+	}
+	if elapsed := read.at.Sub(started); elapsed < lifetime || elapsed > maxWait {
+		t.Fatalf("expiry after %v, want between %v and %v", elapsed, lifetime, maxWait)
+	}
+	closeCtx, cancelClose := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelClose()
+	_, err := p.ReadText(closeCtx)
+	if code := hostkit.CloseStatus(err); code != 4001 {
+		t.Fatalf("close %d, want 4001 (%v)", code, err)
+	}
+}
+
 func TestDeadlinePreparationOwnsPermitAndCredit(t *testing.T) {
 	for _, winner := range []string{"shorter", "expiry", "final"} {
 		t.Run(winner, func(t *testing.T) {
@@ -167,14 +224,14 @@ func TestDeadlinePreparationOwnsPermitAndCredit(t *testing.T) {
 				defer release()
 				until := time.Now().Add(time.Second)
 				res := make(chan error, 1)
-				go func() { res <- c.SetDeadline(until, HeldDTO{"slow"}, plain.PolicyViolation) }()
+				go func() { res <- c.ExpireAfter(time.Until(until), HeldDTO{"slow"}, plain.PolicyViolation) }()
 				<-gate.entered
-				if err := c.SetDeadline(until, HeldDTO{"equal"}, plain.PolicyViolation); !errors.Is(err, fault.Overloaded) {
+				if err := c.ExpireAfter(time.Until(until), HeldDTO{"equal"}, plain.PolicyViolation); !errors.Is(err, fault.Overloaded) {
 					t.Fatal("unfinished equal deadline", err)
 				}
 				switch winner {
 				case "shorter":
-					if err := c.SetDeadline(until.Add(-time.Millisecond), HeldDTO{"shorter"}, plain.PolicyViolation); !errors.Is(err, fault.Overloaded) {
+					if err := c.ExpireAfter(time.Until(until.Add(-time.Millisecond)), HeldDTO{"shorter"}, plain.PolicyViolation); !errors.Is(err, fault.Overloaded) {
 						t.Fatal("shorter deadline did not fail closed", err)
 					}
 					expectFrames(t, p, 1008)
@@ -296,20 +353,20 @@ func TestDeadlineExtensionKeepsInstalledPairUntilPublication(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				host, p, c := terminalHost(t, func(ctx context.Context, _ terminalSocket) error { <-ctx.Done(); return nil })
 				old := time.Now().Add(time.Second)
-				if err := c.SetDeadline(old, HeldDTO{"old"}, 4001); err != nil {
+				if err := c.ExpireAfter(time.Until(old), HeldDTO{"old"}, 4001); err != nil {
 					t.Fatal(err)
 				}
 				next := old.Add(time.Second)
 				switch event {
 				case "invalid":
-					if err := c.SetDeadline(next, HeldDTO{strings.Repeat("x", 513)}, 4002); err == nil {
+					if err := c.ExpireAfter(time.Until(next), HeldDTO{strings.Repeat("x", 513)}, 4002); err == nil {
 						t.Fatal("invalid extension admitted")
 					}
 					time.Sleep(time.Second)
 					expectFrames(t, p, 4001, "old")
 					return
 				case "internal":
-					if err := c.SetDeadline(next, HeldDTO{"exit"}, 4002); err == nil {
+					if err := c.ExpireAfter(time.Until(next), HeldDTO{"exit"}, 4002); err == nil {
 						t.Fatal("failed extension admitted")
 					}
 					expectFrames(t, p, 1011)
@@ -321,12 +378,12 @@ func TestDeadlineExtensionKeepsInstalledPairUntilPublication(t *testing.T) {
 				release := sync.OnceFunc(func() { close(block.release) })
 				defer release()
 				done := make(chan error, 1)
-				go func() { done <- c.SetDeadline(next, HeldDTO{"new"}, 4002) }()
+				go func() { done <- c.ExpireAfter(time.Until(next), HeldDTO{"new"}, 4002) }()
 				<-block.entered
-				if err := c.SetDeadline(old, HeldDTO{"equal"}, 4004); err != nil {
+				if err := c.ExpireAfter(time.Until(old), HeldDTO{"equal"}, 4004); err != nil {
 					t.Fatal("installed equal deadline failed", err)
 				}
-				if err := c.SetDeadline(next.Add(time.Second), HeldDTO{"other"}, 4005); !errors.Is(err, fault.Overloaded) {
+				if err := c.ExpireAfter(time.Until(next.Add(time.Second)), HeldDTO{"other"}, 4005); !errors.Is(err, fault.Overloaded) {
 					t.Fatal("competing extension", err)
 				}
 				switch event {
@@ -350,7 +407,7 @@ func TestDeadlineExtensionKeepsInstalledPairUntilPublication(t *testing.T) {
 					host.Stop()
 					expectFrames(t, p, 1001)
 				case "shortening":
-					if err := c.SetDeadline(old.Add(-time.Millisecond), HeldDTO{"short"}, 4008); !errors.Is(err, fault.Overloaded) {
+					if err := c.ExpireAfter(time.Until(old.Add(-time.Millisecond)), HeldDTO{"short"}, 4008); !errors.Is(err, fault.Overloaded) {
 						t.Fatal(err)
 					}
 					expectFrames(t, p, 1008)
@@ -372,14 +429,13 @@ func TestInvalidNewCutoffAndStaleExtensionFailure(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				_, p, c := terminalHost(t, func(ctx context.Context, _ terminalSocket) error { <-ctx.Done(); return nil })
-				now := time.Now()
 				if mode != "invalid first" {
-					if err := c.SetDeadline(now.Add(time.Minute), HeldDTO{"old"}, 4001); err != nil {
+					if err := c.ExpireAfter(time.Minute, HeldDTO{"old"}, 4001); err != nil {
 						t.Fatal(err)
 					}
 				}
 				if mode != "prompt close" {
-					if err := c.SetDeadline(now.Add(time.Second), HeldDTO{strings.Repeat("x", 513)}, 4002); err == nil {
+					if err := c.ExpireAfter(time.Second, HeldDTO{strings.Repeat("x", 513)}, 4002); err == nil {
 						t.Fatal("accepted invalid expiry final")
 					}
 					expectFrames(t, p, 1011)
@@ -391,7 +447,7 @@ func TestInvalidNewCutoffAndStaleExtensionFailure(t *testing.T) {
 				release := sync.OnceFunc(func() { close(gate.release) })
 				defer release()
 				done := make(chan error, 1)
-				go func() { done <- c.SetDeadline(now.Add(2*time.Minute), HeldDTO{"obsolete"}, 4002) }()
+				go func() { done <- c.ExpireAfter(2*time.Minute, HeldDTO{"obsolete"}, 4002) }()
 				<-gate.entered
 				if err := c.Close(4003, "retired"); err != nil {
 					t.Fatal(err)

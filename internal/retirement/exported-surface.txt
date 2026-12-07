@@ -16489,9 +16489,9 @@ websocket/plain	func	DefaultLimits
 websocket/plain	method	CloseCode.Validate
 websocket/plain	method	Conn.Close
 websocket/plain	method	Conn.CloseWith
+websocket/plain	method	Conn.ExpireAfter
 websocket/plain	method	Conn.Read
 websocket/plain	method	Conn.Send
-websocket/plain	method	Conn.SetDeadline
 websocket/plain	method	Limits.Validate
 websocket/plain	type	CloseCode
 websocket/plain	type	Conn
