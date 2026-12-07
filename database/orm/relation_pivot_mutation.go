@@ -13,6 +13,23 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
+func planPivotWrite[P any](r *relationPlan, kind querycore.MutationKind, draft []Assignment[P]) (writePlan, error) {
+	table := r.join.pivot.table
+	for _, assignment := range draft {
+		if assignment.owner != table {
+			continue
+		}
+		field := assignment.core.Field
+		if assignment.adjust != nil {
+			field = assignment.adjust.Field
+		}
+		if field == r.join.first || field == r.join.second {
+			return writePlan{}, invalid("the relation sets its endpoint keys from the selected models. Remove the assignment to " + field.Column)
+		}
+	}
+	return planWrite(newQuery(table), kind, draft, false, true)
+}
+
 func relationPivotDefaults(defaults []querycore.MutationAssignment, c *columnCore, raw any) ([]querycore.MutationAssignment, error) {
 	if c == nil || c.storedAssignment == nil {
 		return nil, invalid("pivot key has no assignment codec")
@@ -44,10 +61,13 @@ func createPivots(ctx context.Context, tx *database.Tx, r *relationPlan, source 
 		for _, a := range defaults {
 			if !p.present(a.Field.Column) {
 				c := pivotColumn(table, a.Field.Column)
-				// Match generated FoundryCreateMutation: stored defaults cannot
-				// invent a distinct input, even when a hook could supply one later.
 				if c.mutator.Input != nil && c.mutator.Input != c.mutator.Output {
-					return nil, invalid("relation key with a distinct mutation input requires an explicit assignment")
+					if a.Field != r.join.first && a.Field != r.join.second {
+						return nil, invalid("relation default with a distinct mutation input requires an explicit assignment")
+					}
+					// The selected endpoint supplies a stored key. There is no
+					// way to reconstruct a different setter input from it.
+					a.AssignmentValue = a.AssignmentValue.AsStored()
 				}
 				p.assignments = append(p.assignments, a)
 			}

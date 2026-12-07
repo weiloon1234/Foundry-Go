@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"foundry.test/consumer/tenantqueries"
@@ -18,9 +20,9 @@ const (
 	beta  tenantqueries.TenantID = "beta"
 )
 
-func tenantDB(t *testing.T) *database.DB {
+func tenantDB(t *testing.T, options ...database.Option) *database.DB {
 	t.Helper()
-	db := pgtest.Isolate(t).Open(t)
+	db := pgtest.Isolate(t).Open(t, options...)
 	for _, ddl := range []string{
 		`CREATE TABLE tenant_documents(id uuid PRIMARY KEY, tenant_id text NOT NULL, title text NOT NULL, published boolean NOT NULL, views bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL, deleted_at timestamptz)`,
 		`CREATE UNIQUE INDEX tenant_documents_title ON tenant_documents(tenant_id, title) WHERE deleted_at IS NULL`,
@@ -185,6 +187,153 @@ func TestLookupDefaultsComeFromFiltersAndScopes(t *testing.T) {
 		})
 	if err != nil || updated.ID != created.ID || updated.Views != 1 {
 		t.Fatal("UpdateOrCreate", updated, err)
+	}
+}
+
+func tenantDBWithStatementCount(t *testing.T) (*database.DB, *atomic.Int64) {
+	t.Helper()
+	var statements atomic.Int64
+	db := tenantDB(t, database.WithQueryObserver(func(context.Context, database.QueryEvent) {
+		statements.Add(1)
+	}))
+	return db, &statements
+}
+
+func requirePivotDraftRefused(t *testing.T, statements *atomic.Int64, column string, run func() error) {
+	t.Helper()
+	before := statements.Load()
+	err := run()
+	if !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "sets its endpoint keys from the selected models") || !strings.Contains(err.Error(), column) {
+		t.Fatal("endpoint draft was not rejected with the column diagnostic", err)
+	}
+	if count := statements.Load() - before; count != 0 {
+		t.Fatal("rejected endpoint draft ran statements", count)
+	}
+}
+
+func TestPivotWritesRejectExplicitDraftKeysThatLinkAnotherTarget(t *testing.T) {
+	db, statements := tenantDBWithStatementCount(t)
+	ctx := tenantqueries.WithTenant(t.Context(), alpha)
+	document := seedDocument(t, db, alpha, "guide", true)
+	tags := make([]tenantqueries.Tag, 0, 3)
+	for _, code := range []tenantqueries.TagCode{"a", "b", "c"} {
+		tag, err := orm.Insert(ctx, db, tenantqueries.Tags.Table, orm.Set(tenantqueries.Tags.Key(), code), orm.Set(tenantqueries.Tags.Name, string(code)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tags = append(tags, tag)
+	}
+	link := tenantqueries.DocumentLinks
+	linked := func() []tenantqueries.TagCode {
+		pivots, err := orm.All(t.Context(), db, tenantqueries.DocumentTags.Query().OrderBy(orm.Asc(tenantqueries.DocumentTags.TagCode)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		codes := make([]tenantqueries.TagCode, len(pivots))
+		for i, pivot := range pivots {
+			codes[i] = pivot.TagCode
+		}
+		return codes
+	}
+	fields := tenantqueries.DocumentTags
+	draft := []orm.Assignment[tenantqueries.DocumentTag]{orm.Set(fields.Weight, 1)}
+	if _, err := orm.Sync(ctx, db, link, document, tags[:1], draft, nil); err != nil {
+		t.Fatal(err)
+	}
+	wrongTarget := append(slices.Clone(draft), orm.Set(fields.TagCode, tags[2].Code))
+	matchingTarget := append(slices.Clone(draft), orm.Set(fields.TagCode, tags[1].Code))
+	for _, c := range []struct {
+		name, column string
+		run          func() error
+	}{
+		{"Sync", "tag_code", func() error {
+			_, err := orm.Sync(ctx, db, link, document, tags[1:2], wrongTarget, nil)
+			return err
+		}},
+		{"SyncWithoutDetaching", "tag_code", func() error {
+			_, err := orm.SyncWithoutDetaching(ctx, db, link, document, tags[1:2], wrongTarget, nil)
+			return err
+		}},
+		{"AttachMany", "tag_code", func() error {
+			_, err := orm.AttachMany(ctx, db, link, document, tags[1:2], matchingTarget...)
+			return err
+		}},
+		{"Toggle", "tag_code", func() error {
+			_, err := orm.Toggle(ctx, db, link, document, tags[:2], wrongTarget...)
+			return err
+		}},
+		{"Attach", "document_id", func() error {
+			_, err := orm.Attach(ctx, db, link, document, tags[1], orm.Set(fields.DocumentID, document.ID))
+			return err
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			requirePivotDraftRefused(t, statements, c.column, c.run)
+			if got := linked(); !slices.Equal(got, []tenantqueries.TagCode{"a"}) {
+				t.Fatal("rejected create draft changed the links", got)
+			}
+		})
+	}
+	if _, err := orm.Sync(ctx, db, link, document, tags[:2], draft, nil); err != nil {
+		t.Fatal("Sync rejected extra pivot columns", err)
+	}
+	if _, err := orm.AttachMany(ctx, db, link, document, tags[2:], draft...); err != nil {
+		t.Fatal("AttachMany rejected extra pivot columns", err)
+	}
+	if got := linked(); !slices.Equal(got, []tenantqueries.TagCode{"a", "b", "c"}) {
+		t.Fatal("derived keys produced unexpected links", got)
+	}
+}
+
+func TestPivotSyncRejectsRetainedDraftThatLinksAnotherTarget(t *testing.T) {
+	db, statements := tenantDBWithStatementCount(t)
+	ctx := tenantqueries.WithTenant(t.Context(), alpha)
+	document := seedDocument(t, db, alpha, "retained link", true)
+	var tags []tenantqueries.Tag
+	for _, code := range []tenantqueries.TagCode{"a", "b"} {
+		tag, err := orm.Insert(ctx, db, tenantqueries.Tags.Table, orm.Set(tenantqueries.Tags.Key(), code), orm.Set(tenantqueries.Tags.Name, string(code)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tags = append(tags, tag)
+	}
+	link := tenantqueries.DocumentLinks
+	f := tenantqueries.DocumentTags
+	before, err := orm.Attach(ctx, db, link, document, tags[0], orm.Set(f.Weight, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongTarget := []orm.Assignment[tenantqueries.DocumentTag]{orm.Set(f.TagCode, tags[1].Code), orm.Set(f.Weight, 2)}
+	for _, c := range []struct {
+		name, column string
+		run          func() error
+	}{
+		{"Sync", "tag_code", func() error {
+			_, err := orm.Sync(ctx, db, link, document, tags[:1], nil, wrongTarget)
+			return err
+		}},
+		{"SyncWithoutDetaching", "tag_code", func() error {
+			_, err := orm.SyncWithoutDetaching(ctx, db, link, document, tags[:1], nil, wrongTarget)
+			return err
+		}},
+		{"UpdatePivot", "tag_code", func() error {
+			_, err := orm.UpdatePivot(ctx, db, link, document, tags[0], orm.Set(f.TagCode, tags[0].Code), orm.Set(f.Weight, 2))
+			return err
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			requirePivotDraftRefused(t, statements, c.column, c.run)
+			rows, err := orm.All(ctx, db, f.Query().Where(orm.Eq(f.DocumentID, document.ID)))
+			if err != nil || len(rows) != 1 || rows[0].ID != before.ID || rows[0].TagCode != tags[0].Code || rows[0].Weight != 1 {
+				t.Fatal("rejected update draft changed the retained link", rows, err)
+			}
+		})
+	}
+	if changes, err := orm.Sync(ctx, db, link, document, tags[:1], nil, []orm.Assignment[tenantqueries.DocumentTag]{orm.Set(f.Weight, 3)}); err != nil || len(changes.Updated) != 1 || changes.Updated[0].Weight != 3 {
+		t.Fatal("Sync rejected an update retaining the original target", changes, err)
+	}
+	if changes, err := orm.Sync(ctx, db, link, document, tags[:1], nil, nil); err != nil || len(changes.Attached)+len(changes.Detached)+len(changes.Updated) != 0 {
+		t.Fatal("no-op Sync changed the link", changes, err)
 	}
 }
 

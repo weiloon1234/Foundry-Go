@@ -16,6 +16,7 @@ func (r renderer) schema(typ contract.Type) object {
 		result["type"] = "boolean"
 	case contract.StringKind:
 		result["type"] = "string"
+		nonEmptyString(result, typ)
 		switch typ.Format {
 		case contract.UUIDFormat:
 			result["format"] = "uuid"
@@ -112,6 +113,7 @@ func (r renderer) schema(typ contract.Type) object {
 
 func (r renderer) key(key contract.JSONKeyInfo) object {
 	result := object{"type": "string", "x-foundry-key": key}
+	nonEmptyString(result, key.Value)
 	if key.Value.Kind == contract.IntegerKind {
 		pattern := "^(0|[1-9][0-9]*)$"
 		if key.Value.Signed {
@@ -140,6 +142,12 @@ func (r renderer) key(key contract.JSONKeyInfo) object {
 		result["maxLength"] = len(strconv.FormatUint(^uint64(0), 10)) + 1
 	}
 	return result
+}
+
+func nonEmptyString(result object, typ contract.Type) {
+	if typ.Kind == contract.StringKind && typ.NonEmpty {
+		result["minLength"] = 1
+	}
 }
 
 func (r renderer) taggedVariant(union contract.Type, variant contract.Variant) object {

@@ -158,7 +158,7 @@ class WireCodec {
   transform(id: string, input: unknown, limits: JSONLimits, encode: boolean, semantic = false, tolerant = false, extensions: readonly Property[] = [], received = false): unknown {
     tolerant = tolerant && !encode;
     limitsValid(limits); let steps = 0;
-    const visit = (id: string, value: unknown, path: string, depth: number): unknown => {
+    const visit = (id: string, value: unknown, path: string, depth: number, quotedText?: string): unknown => {
       if (depth > limits.Depth) reject(path, "limit");
       let type: WireType;
       for (;;) {
@@ -166,6 +166,7 @@ class WireCodec {
         if (value === null) { if (!type.nullable) reject(path, "null"); return null; }
         if (type.kind !== "alias") break; id = type.element!;
       }
+      if ((type.kind === "integer" || type.kind === "number" && type.bits) && quotedText !== undefined && value instanceof JSONNumber && value.text !== quotedText) reject(path, "value");
       switch (type.kind) {
         case "dynamic": return parseWire(writeWire(value, limits), limits);
         case "quoted": {
@@ -173,7 +174,7 @@ class WireCodec {
           if (encode) { const inner = visit(type.element!, value, path, depth); if (inner === null) reject(path, "null"); return semantic ? inner : writeWire(inner, limits); }
           if (typeof value !== "string") reject(path, "type");
           const inner = parseWire(value, { ...limits, Depth: 0, Nodes: 1 }); if (inner === null) reject(path, "null");
-          return visit(type.element!, inner, path, depth);
+          return visit(type.element!, inner, path, depth, value);
         }
         case "union": {
           const record = object(value, path), discriminator = type.discriminator!, tagPath = pointer(path, discriminator);
@@ -278,7 +279,17 @@ class WireCodec {
         if (encode) { if (exact ? typeof value !== "string" : typeof value !== "number" || !Number.isFinite(value)) reject(path, "type"); wire = new JSONNumber(String(value)); }
         if (!(wire instanceof JSONNumber)) reject(path, "type");
         result = exact ? wire.text : Number(wire.text);
-        if (!exact && (!Number.isFinite(result as number) || type.bits === 32 && !Number.isFinite(Math.fround(result as number)))) reject(path, "value");
+        if (typeof result === "number") {
+          if (!Number.isFinite(result)) reject(path, "value");
+          if (type.bits === 32 && !Number.isFinite(Math.fround(result))) {
+            // A decimal just below the float32 overflow midpoint can round to
+            // that midpoint as a JS double. Go rounds directly to float32.
+            const magnitude = new JSONNumber(wire.text.replace(/^-/, ""));
+            const midpoint = new JSONNumber("340282356779733661637539395458142568448");
+            if (compareNumbers(magnitude, midpoint)! >= 0) reject(path, "value");
+            result = Math.sign(result) * Math.fround(3.4028234663852886e38);
+          }
+        }
         break;
       }
       default: reject(path, "schema");

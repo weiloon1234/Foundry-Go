@@ -272,7 +272,7 @@ func TestTypeScriptClientAgainstRealHTTPAndWebSocket(t *testing.T) {
 			t.Fatalf("invalid TypeScript compiler input %q", name)
 		}
 	}
-	for _, name := range append(compilerInputs, "request-headers.mjs", "error-details.mjs", "error-shape.mjs", "runtime.mjs", "surfaces.mjs", "messages.mjs", "portal-session.mjs", "token-session.mjs", "browser-storage.mjs", "cookie-refresh.mjs", "authenticated-transport.mjs", "fetch-transport.mjs") {
+	for _, name := range append(compilerInputs, "request-headers.mjs", "error-details.mjs", "error-shape.mjs", "runtime.mjs", "quoted-number-cases.json", "surfaces.mjs", "messages.mjs", "portal-session.mjs", "token-session.mjs", "browser-storage.mjs", "cookie-refresh.mjs", "authenticated-transport.mjs", "fetch-transport.mjs") {
 		data, err := os.ReadFile(filepath.Join("testdata", name))
 		if err != nil {
 			t.Fatal(err)

@@ -24,9 +24,9 @@ if err != nil {
 }
 ```
 
-`membership` is a complete `Membership` model. Foundry refreshes the stored member and group by their typed primary identities, then derives the pivot keys from the relationship metadata. Omitted draft keys receive those defaults before the usual UUID preparation and creating/saving hooks. The pivot's `MutateRole` setter, managed timestamps and local/provider observers run through the same pipeline as ordinary `orm.Insert`. The original draft and supplied endpoint structs remain unchanged.
+`membership` is a complete `Membership` model. Foundry refreshes the stored member and group by their typed primary identities, then derives the pivot keys from the relationship metadata before the usual UUID preparation and creating/saving hooks. The pivot's `MutateRole` setter, managed timestamps and local/provider observers run through the same pipeline as ordinary `orm.Insert`. The original draft and supplied endpoint structs remain unchanged.
 
-Explicit draft inputs remain explicit. A hook or setter can transform them, but the stored result must still link the selected endpoints and satisfy the relationship's target/pivot filters. A failed postcondition rolls back the relation write and its queued after-commit callbacks. A distinct custom setter input cannot be manufactured from a stored key; supply that typed input in the draft when necessary. Typed `orm.Assignment[P]` values carry input and owner roles into the shared write pipeline.
+Supply only extra pivot columns in create and update drafts. The relation sets its endpoint keys from the selected models. Assigning either key returns `fault.Invalid` before any statement runs, even when the value matches the selected model. When a pivot endpoint has a distinct setter input type, the relation copies the selected model's stored key through the pivot codec. Typed `orm.Assignment[P]` values carry input and owner roles into the shared write pipeline.
 
 Repeated attachments create separate pivots unless a database constraint rejects the duplicate. Declare the domain's uniqueness policy in a migration. A uniqueness violation returns the ordinary classified database error and rolls back the attempted link.
 
@@ -132,7 +132,7 @@ Relation writes accept the same `database.Transactor` capability as ordinary mod
 
 Target rows are refreshed under shared row locks, and so are source rows for `Attach`, `AttachMany`, `Detach` and `ForceDetach`; the other writes lock the source row exclusively, as described above. The locks are held through the relation transaction. When the caller supplies a transaction, those locks remain until its outer commit or rollback. Internal ownership reads skip `Retrieved` callbacks. Detach locks its complete bounded candidate set before mutation; it does not claim to remove links inserted after that selection. Hook code may perform more database work in the same transaction, and ordinary database deadlock/conflict errors remain possible. A pre-write cardinality check does not replace physical uniqueness constraints.
 
-Attach validates the actual stored pivot through the existing relationship-existence AST after its normal write pipeline. This covers explicit key inputs, transformed values and scoped links without introducing a separate SQL compiler. Detach invokes the same single-model mutation pipeline for each locked candidate; hooks, changes and after-commit behavior are not duplicated in a relation-specific implementation.
+Attach checks the stored pivot and scoped endpoints through the existing relationship-existence query after its normal write pipeline. Application pivot hooks and database triggers can still change rows after a relation write. Detach invokes the same single-model mutation pipeline for each locked candidate.
 
 ## Acceptance coverage
 

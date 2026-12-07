@@ -19,7 +19,15 @@ type AssignmentValue struct {
 	Value     *InputState // Private type erasure; metadata checks the exact V before mutation.
 	CopyValue func() any
 	// seal encrypts an encrypted field's plaintext for its row before binding.
-	Seal Sealer
+	Seal   Sealer
+	stored bool
+}
+
+// AsStored keeps a value derived from an existing stored key out of the input
+// mutator pipeline. A replacement assignment carries its own input state.
+func (v AssignmentValue) AsStored() AssignmentValue {
+	v.stored = true
+	return v
 }
 
 func (v AssignmentValue) InputValue() any {

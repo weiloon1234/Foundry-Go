@@ -255,6 +255,10 @@ func (f Fixture) Manifest(ctx context.Context) (*manifest.Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
+	quotedFloats, err := QuotedFloatsJSON().Description()
+	if err != nil {
+		return nil, err
+	}
 	frontend, err := localization.FrontendFS()
 	if err != nil {
 		return nil, err
@@ -271,7 +275,7 @@ func (f Fixture) Manifest(ctx context.Context) (*manifest.Manifest, error) {
 		PublicConfig:  publicConfig,
 		Enums:         []enum.Definition{enumeration},
 		Permissions:   []auth.PermissionDescription{permission},
-		Schemas:       []contract.Schema{dynamic, labelSchema, ownerIndex},
+		Schemas:       []contract.Schema{dynamic, labelSchema, ownerIndex, quotedFloats},
 	})
 	// doc-example:end manifest-sources
 }

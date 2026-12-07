@@ -22,12 +22,14 @@
       },
       "DateTime": {
         "format": "date-time",
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/temporal.DateTime",
         "type": "string",
         "x-foundry-format": "date_time",
         "x-foundry-type-id": "github.com/weiloon1234/Foundry-Go/temporal.DateTime"
       },
       "Decimal": {
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/decimal.Decimal",
         "type": "string",
         "x-foundry-format": "decimal",
@@ -307,6 +309,7 @@
       },
       "MemberID": {
         "format": "uuid",
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/model.ID[foundry.test/consumer/reporting.Member]",
         "type": "string",
         "x-foundry-format": "uuid",
@@ -569,6 +572,7 @@
       },
       "OrderID": {
         "format": "uuid",
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/model.ID[foundry.test/consumer/reporting.Order]",
         "type": "string",
         "x-foundry-format": "uuid",

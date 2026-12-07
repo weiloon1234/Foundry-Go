@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking.** Relation writes could accept draft assignments that sent pivots to the wrong endpoints. Remove assignments to either endpoint key from pivot create and update drafts. The relation derives both keys from the selected models.
+- **Breaking.** A default upsert could update and return a soft-deleted row. Conflict updates now honor the destination's soft-delete visibility and registered scopes. Use `WithTrashed()` to keep the previous conflict eligibility.
+- XLSX exports could give distant dates the same serial number or round a date-time forward into the next second, day, or year. Serial conversion now uses calendar days and truncates the wall time to milliseconds.
+- The `WallTime` and `LocalDateTime` SQL codecs could silently truncate text with more than six fractional digits. Scans now reject that text before changing the destination.
+- `ExistsAll` could report a present value as missing when data changed between lookups. Each reported index now has its own failed observation.
+- Generated OpenAPI documents and standalone JSON Schemas could allow an empty string that a `NonEmpty` codec rejects. The shared renderer now emits `minLength: 1` for those strings.
+- Generated TypeScript clients could accept whitespace inside quoted integers and floats that Go rejects. Regenerate application clients to pick up the corrected decoder.
+
 ## v0.66.0 — 2026-12-07
 
 - **Breaking.** `http.ApplyMiddleware` now enforces the idempotent-response contract around an already wrapped idempotent router and around a parent that dispatches to an idempotent router through `http.DefineFallback`. A previously accepted unmarked wrapper fails assembly with `middleware has no idempotent-response contract: <id>. If this wrapper preserves idempotent responses, mark it with PreservesIdempotentResponses()`. For a response-preserving wrapper, pass `wrapper.PreservesIdempotentResponses()` to `ApplyMiddleware`.

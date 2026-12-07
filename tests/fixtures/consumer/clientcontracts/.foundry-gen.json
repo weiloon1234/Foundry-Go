@@ -17,6 +17,7 @@
     "payload_foundry.gen.go": "703e390a977c189d88e97ede926c5c9d27919567001ba94fdbc279289161090c",
     "queue_failure_foundry.gen.go": "f1974df26c9ab37c04dce496708b5c28e61e50425730a05fb1d37c62f4774a1d",
     "queue_status_foundry.gen.go": "2fc1b5534760a239f3030a52e27729121d767d92754688e877ea17d691a163f7",
+    "quoted_floats_foundry.gen.go": "6eb543babd0c3964a22dc7dbab41fb2f1670d0e298662fc89bd035ee3084fe9b",
     "service_failure_foundry.gen.go": "47be24c2ec18c5a01700a4b39c556c57d2342330f8749601dec0194d888843c2",
     "table_download_query_foundry.gen.go": "160b594d16c097363755699ec3eb4f64dffc452fc93dcfd57bfab1592ab82dc6",
     "table_export_request_foundry.gen.go": "38d9e6f8083a5a9ee952a0580dae28a37cba4d341ed6168ca9603a22a652afd2",

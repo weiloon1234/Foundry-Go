@@ -58,6 +58,36 @@ func TestSoftDeleteScopesPreserveExplicitFilters(t *testing.T) {
 		t.Fatal("base mutated")
 	}
 }
+
+func TestUpsertCompilesEffectiveSoftDeleteVisibility(t *testing.T) {
+	f := transferSoftFields()
+	q := f.Query()
+	policy := OnConflict(ConflictKey(f.Key())).DoUpdate(ConflictIncoming(f.Name))
+	for _, c := range []struct {
+		name  string
+		query Query[transferSoft]
+		where string
+		err   error
+	}{
+		{"active", q, ` WHERE ("foundry_upsert"."deleted_at" IS NULL)`, fault.Conflict},
+		{"all", q.WithTrashed(), "", nil},
+		{"trashed", q.OnlyTrashed(), ` WHERE ("foundry_upsert"."deleted_at" IS NOT NULL)`, fault.Conflict},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var statements []string
+			db := testDB(t, testConnector{statements: &statements, columns: []string{"id", "name", "deleted_at"}})
+			got, err := Upsert(t.Context(), db, c.query, policy, Set(f.Key(), 1), Set(f.Name, "value"))
+			if !errors.Is(err, c.err) || got.IsSet() || len(statements) != 1 {
+				t.Fatal(got, err, statements)
+			}
+			want := `DO UPDATE SET "name" = "excluded"."name"` + c.where + " RETURNING "
+			if !strings.Contains(statements[0], want) {
+				t.Fatal(statements[0])
+			}
+		})
+	}
+}
+
 func TestSoftDeleteRelationsScopeTargetsAndPivotsIndependently(t *testing.T) {
 	d := transferSoftFields()
 	one := HasOneOf(d.Child, d.Key(), d.Key())

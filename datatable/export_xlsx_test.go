@@ -22,6 +22,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/datatable/importer"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/temporal"
 )
 
 type sheetCell struct {
@@ -414,6 +415,94 @@ func TestXLSXTypedCellsUseExactNumbersAndPresentationZoneDates(t *testing.T) {
 		if cell.Type != wants[i].typ || cell.Style != wants[i].style || cell.Value != wants[i].value || decodeSpreadsheetText(cell.Text) != wants[i].text || cell.Formula != nil {
 			t.Fatal("typed cell changed meaning", i, cell)
 		}
+	}
+}
+
+// The guide promises typed dates and date-times through 9999-12-31, so every
+// supported day must keep its own serial number.
+func TestXLSXDatesBeyondTwoCenturiesKeepDistinctSerials(t *testing.T) {
+	epochDays := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC).Unix() / 86400
+	serial := func(year int, month time.Month, day int) int64 {
+		return time.Date(year, month, day, 0, 0, 0, 0, time.UTC).Unix()/86400 - epochDays
+	}
+	cases := []struct {
+		cell exportCell
+		day  int64
+		late bool
+	}{
+		{exportCell{text: "2200-01-01", kind: dateCell}, serial(2200, 1, 1), false},
+		{exportCell{text: "9999-12-31", kind: dateCell}, serial(9999, 12, 31), false},
+		{exportCell{text: "9999-12-31T00:00:00Z", kind: dateTimeCell}, serial(9999, 12, 31), false},
+		{exportCell{text: "2200-01-01T00:00:00", kind: localDateTimeCell}, serial(2200, 1, 1), false},
+		{exportCell{text: "9999-12-31T23:59:59.999999", kind: localDateTimeCell}, serial(9999, 12, 31), true},
+		{exportCell{text: "2026-09-25T23:59:59.999999Z", kind: dateTimeCell}, serial(2026, 9, 25), true},
+	}
+	var cells []exportCell
+	for _, c := range cases {
+		cells = append(cells, c.cell)
+	}
+	var output bytes.Buffer
+	writer, err := newReportWriter(&output, xlsxLayout(), []string{"Value"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.abort()
+	if err := writer.writeRow(cells); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.finish(); err != nil {
+		t.Fatal(err)
+	}
+	_, sheet := readWorkbook(t, output.Bytes())
+	got := sheet.Rows[1].Cells
+	for i, c := range cases {
+		if c.late {
+			serial, err := strconv.ParseFloat(got[i].Value, 64)
+			wall, ok := spreadsheet.Time(serial)
+			if err != nil || serial <= float64(c.day) || serial >= float64(c.day+1) || !ok || wall.Format("2006-01-02T15:04:05.000") != c.cell.text[:19]+".999" {
+				t.Errorf("%s: serial %q, imported as %v", c.cell.text, got[i].Value, wall)
+			}
+		} else if got[i].Value != strconv.FormatInt(c.day, 10) {
+			t.Errorf("case %d (%s): serial %q, want %d", i, c.cell.text, got[i].Value, c.day)
+		}
+	}
+}
+
+func TestXLSXDateTimesTruncateBeforeRoundTrip(t *testing.T) {
+	zone := temporal.ZoneName("Etc/GMT+5")
+	location, err := zone.Location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout := xlsxLayout()
+	layout.location = location
+	var output bytes.Buffer
+	writer, err := newReportWriter(&output, layout, []string{"Instant"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.abort()
+	for _, text := range []string{"9999-12-31T23:59:59.999999Z", "2026-09-26T04:59:59.999999Z"} {
+		if err := writer.writeRow([]exportCell{{text: text, kind: dateTimeCell}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.finish(); err != nil {
+		t.Fatal(err)
+	}
+	definition := importer.Define(importer.Spec[temporal.DateTime]{TimeZone: zone, Columns: []importer.Column[temporal.DateTime]{
+		importer.Field("Instant", foundryhttp.TextQuery[temporal.DateTime, *temporal.DateTime](), func(row *temporal.DateTime, instant temporal.DateTime) { *row = instant }),
+	}})
+	var got []string
+	report, err := definition.Run(t.Context(), importer.XLSXSource(bytes.NewReader(output.Bytes()), int64(output.Len())), func(_ context.Context, rows []importer.Row[temporal.DateTime]) error {
+		for _, row := range rows {
+			got = append(got, row.Value.String())
+		}
+		return nil
+	})
+	want := []string{"9999-12-31T23:59:59.999Z", "2026-09-26T04:59:59.999Z"}
+	if err != nil || report.Failed != 0 || !reflect.DeepEqual(got, want) {
+		t.Fatal("XLSX round trip changed the instant beyond millisecond truncation", got, report, err)
 	}
 }
 

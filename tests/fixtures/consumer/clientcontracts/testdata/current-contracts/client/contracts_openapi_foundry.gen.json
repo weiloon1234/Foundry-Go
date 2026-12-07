@@ -186,12 +186,14 @@
         "x-foundry-type-id": "github.com/weiloon1234/Foundry-Go/http/pagination.CursorResponse[foundry.test/consumer/httppagination.MemberResponse]"
       },
       "Cursor_Member": {
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/database/orm.Cursor[foundry.test/consumer/mutatorqueries.Member]",
         "type": "string",
         "x-foundry-type-id": "github.com/weiloon1234/Foundry-Go/database/orm.Cursor[foundry.test/consumer/mutatorqueries.Member]"
       },
       "Date": {
         "format": "date",
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/temporal.Date",
         "type": "string",
         "x-foundry-format": "date",
@@ -199,12 +201,14 @@
       },
       "DateTime": {
         "format": "date-time",
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/temporal.DateTime",
         "type": "string",
         "x-foundry-format": "date_time",
         "x-foundry-type-id": "github.com/weiloon1234/Foundry-Go/temporal.DateTime"
       },
       "Decimal": {
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/decimal.Decimal",
         "type": "string",
         "x-foundry-format": "decimal",
@@ -375,8 +379,21 @@
         "type": "object",
         "x-foundry-type-id": "github.com/weiloon1234/Foundry-Go/datatable.Filter"
       },
+      "Float32": {
+        "format": "float",
+        "title": "float32",
+        "type": "number",
+        "x-foundry-type-id": "float32"
+      },
+      "Float64": {
+        "format": "double",
+        "title": "float64",
+        "type": "number",
+        "x-foundry-type-id": "float64"
+      },
       "Genericdto_UserID": {
         "format": "uuid",
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/model.ID[foundry.test/consumer/genericdto.User]",
         "type": "string",
         "x-foundry-format": "uuid",
@@ -427,6 +444,7 @@
         "x-foundry-type-id": "int64"
       },
       "Interval": {
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/temporal.Interval",
         "type": "string",
         "x-foundry-format": "interval",
@@ -582,6 +600,7 @@
         "x-foundry-type-id": "go:4af101177fe720bf0766557228231c42b38635920ef7206f518a04030b3dcdf0"
       },
       "LocalDateTime": {
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/temporal.LocalDateTime",
         "type": "string",
         "x-foundry-format": "local_date_time",
@@ -691,6 +710,7 @@
             },
             "propertyNames": {
               "format": "uuid",
+              "minLength": 1,
               "not": {
                 "const": "00000000-0000-0000-0000-000000000000"
               },
@@ -840,6 +860,7 @@
       },
       "Models_UserID": {
         "format": "uuid",
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/model.ID[foundry.test/consumer/models.User]",
         "type": "string",
         "x-foundry-format": "uuid",
@@ -847,6 +868,7 @@
       },
       "Mutatorqueries_MemberID": {
         "format": "uuid",
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/model.ID[foundry.test/consumer/mutatorqueries.Member]",
         "type": "string",
         "x-foundry-format": "uuid",
@@ -1105,6 +1127,7 @@
       },
       "OrderID": {
         "format": "uuid",
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/model.ID[foundry.test/consumer/models.Order]",
         "type": "string",
         "x-foundry-format": "uuid",
@@ -1398,10 +1421,63 @@
       },
       "ProjectID": {
         "format": "uuid",
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/model.ID[foundry.test/consumer/genericdto.Project]",
         "type": "string",
         "x-foundry-format": "uuid",
         "x-foundry-type-id": "github.com/weiloon1234/Foundry-Go/model.ID[foundry.test/consumer/genericdto.Project]"
+      },
+      "QuotedFloats": {
+        "additionalProperties": false,
+        "properties": {
+          "narrow": {
+            "$ref": "#/components/schemas/Quoted_Float32"
+          },
+          "wide": {
+            "$ref": "#/components/schemas/Quoted_Float64"
+          }
+        },
+        "required": [
+          "narrow",
+          "wide"
+        ],
+        "title": "foundry.test/consumer/clientcontracts.QuotedFloats",
+        "type": "object",
+        "x-foundry-type-id": "foundry.test/consumer/clientcontracts.QuotedFloats"
+      },
+      "Quoted_Float32": {
+        "contentMediaType": "application/json",
+        "contentSchema": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/Float32"
+            }
+          ],
+          "not": {
+            "type": "null"
+          }
+        },
+        "title": "quoted:float32",
+        "type": "string",
+        "x-foundry-quoted": true,
+        "x-foundry-type-id": "quoted:float32"
+      },
+      "Quoted_Float64": {
+        "contentMediaType": "application/json",
+        "contentSchema": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/Float64"
+            }
+          ],
+          "not": {
+            "type": "null"
+          }
+        },
+        "title": "quoted:float64",
+        "type": "string",
+        "x-foundry-quoted": true,
+        "x-foundry-type-id": "quoted:float64"
       },
       "Quoted_Int64": {
         "contentMediaType": "application/json",
@@ -1451,6 +1527,7 @@
       },
       "Reporting_MemberID": {
         "format": "uuid",
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/model.ID[foundry.test/consumer/reporting.Member]",
         "type": "string",
         "x-foundry-format": "uuid",
@@ -1587,6 +1664,7 @@
         "x-foundry-type-id": "string"
       },
       "Time": {
+        "minLength": 1,
         "title": "github.com/weiloon1234/Foundry-Go/temporal.Time",
         "type": "string",
         "x-foundry-format": "time",
@@ -11959,6 +12037,7 @@
             "name": "after",
             "required": false,
             "schema": {
+              "minLength": 1,
               "type": "string",
               "x-foundry-value": {
                 "$ref": "#/components/schemas/Cursor_Member"
@@ -11973,6 +12052,7 @@
             "name": "before",
             "required": false,
             "schema": {
+              "minLength": 1,
               "type": "string",
               "x-foundry-value": {
                 "$ref": "#/components/schemas/Cursor_Member"

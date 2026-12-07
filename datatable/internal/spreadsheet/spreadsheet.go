@@ -182,20 +182,27 @@ var (
 	endDay   = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
 )
 
+const (
+	secondsPerDay      = 86_400
+	millisecondsPerDay = secondsPerDay * 1_000
+)
+
 // Serial returns the serial number of a wall-clock time (its location is
-// ignored). ok is false outside 1900-03-01 through 9999-12-31.
+// ignored), truncating the time of day to milliseconds. ok is false outside
+// 1900-03-01 through 9999-12-31.
 func Serial(wall time.Time) (string, bool) {
 	wall = time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), time.UTC)
 	if wall.Before(firstDay) || !wall.Before(endDay) {
 		return "", false
 	}
-	elapsed := wall.Sub(epoch)
-	days := int64(elapsed / (24 * time.Hour))
-	remainder := elapsed % (24 * time.Hour)
-	if remainder == 0 {
+	seconds := wall.Unix() - epoch.Unix()
+	days := seconds / secondsPerDay
+	milliseconds := (seconds%secondsPerDay)*1_000 + int64(wall.Nanosecond())/int64(time.Millisecond)
+	if milliseconds == 0 {
 		return strconv.FormatInt(days, 10), true
 	}
-	return strconv.FormatFloat(float64(days)+remainder.Seconds()/86400, 'f', -1, 64), true
+	serial := float64(days) + float64(milliseconds)/millisecondsPerDay
+	return strconv.FormatFloat(serial, 'f', -1, 64), true
 }
 
 // Time converts a serial number to UTC wall-clock time, rounded to the
@@ -206,7 +213,7 @@ func Time(serial float64) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	days := math.Floor(serial)
-	milliseconds := math.Round((serial - days) * 86_400_000)
+	milliseconds := math.Round((serial - days) * millisecondsPerDay)
 	wall := epoch.AddDate(0, 0, int(days)).Add(time.Duration(milliseconds) * time.Millisecond)
 	if days < 61 || wall.Before(firstDay) || !wall.Before(endDay) {
 		return time.Time{}, false

@@ -84,6 +84,8 @@ The codec cannot override a database column's declared scale. PostgreSQL rounds 
 
 These codecs accept years 1–9999 and microsecond precision. Sub-microsecond timestamps fail rather than being silently truncated. Absent dates/local date-times fail; zero wall time is midnight and zero instant is Go's year-one instant. Infinity, leap seconds and PostgreSQL's 24:00 wall-time representation are outside the Foundry value contract. PostgreSQL date/time storage has its own ranges and precision limits. [PostgreSQL date/time types](https://www.postgresql.org/docs/18/datatype-datetime.html)
 
+Text decoded by `WallTime()` and `LocalDateTime()` can contain at most six fractional digits. Trailing zeros count toward the six-digit limit.
+
 ## Verification
 
 Unit tests check width/representation failures, nullable states, enum validation, failed-scan destination preservation, buffer ownership and temporal meaning. Decimal arithmetic is compared with `math/big.Rat`, including a targeted fuzz run. Independent consumer tests require compiler failures for wrong ID owners, wrong codec values, float decimal mutations and text operators on decimals.

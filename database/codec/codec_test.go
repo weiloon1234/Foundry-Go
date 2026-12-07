@@ -150,6 +150,31 @@ func TestIDsDecimalsAndBufferOwnership(t *testing.T) {
 	}
 }
 
+// docs/guides/database-codecs.md: sub-microsecond values fail rather than being
+// silently truncated, for text-backed scans as for driver time values.
+func TestTemporalTextScansRejectSubMicrosecondPrecision(t *testing.T) {
+	if _, err := codec.WallTime().Decode("12:34:56.1234567"); err == nil {
+		t.Fatal("sub-microsecond wall time text silently truncated")
+	}
+	if _, err := codec.LocalDateTime().Decode("2026-09-11T12:34:56.1234567"); err == nil {
+		t.Fatal("sub-microsecond local date-time text silently truncated")
+	}
+	wall, err := temporal.NewTime(1, 2, 3, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := codec.WallTime().Scan(&wall).Scan("12:34:56.1234567"); err == nil || wall.String() != "01:02:03" {
+		t.Fatal("wall time scan accepted sub-microsecond text or changed the receiver", err, wall)
+	}
+	local, err := temporal.ParseLocalDateTime("2020-01-02T03:04:05")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := codec.LocalDateTime().Scan(&local).Scan("2026-09-11T12:34:56.1234567"); err == nil || local.String() != "2020-01-02T03:04:05" {
+		t.Fatal("local date-time scan accepted sub-microsecond text or changed the receiver", err, local)
+	}
+}
+
 func TestTemporalMeaningPrecisionAndFailedScans(t *testing.T) {
 	zone := time.FixedZone("explicit", 8*3600)
 	instant := time.Date(2026, 9, 11, 12, 34, 56, 123456000, zone)

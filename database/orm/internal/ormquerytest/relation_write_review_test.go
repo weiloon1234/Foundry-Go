@@ -49,8 +49,8 @@ type inputKeyPivotTable struct {
 
 func TestRelationWriteNullableStoredKeysWithDistinctInputs(t *testing.T) {
 	for _, operation := range []string{"attach", "attach_many", "sync", "keep", "toggle", "detach", "sync_existing"} {
-		for _, mode := range []string{"omitted", "missing_parent", "missing_target", "explicit", "hook_override", "hook_cannot_fill", "invalid_input"} {
-			if (operation == "detach" || operation == "sync_existing") && mode != "omitted" {
+		for _, mode := range []string{"derived", "explicit_source", "explicit_target", "hook_override"} {
+			if (operation == "detach" || operation == "sync_existing") && mode != "derived" {
 				continue
 			}
 			t.Run(operation+"/"+mode, func(t *testing.T) {
@@ -68,32 +68,16 @@ func TestRelationWriteNullableStoredKeysWithDistinctInputs(t *testing.T) {
 				})
 				var p inputKeyPivotTable
 				var opts []orm.Option
-				if mode == "hook_override" || mode == "hook_cannot_fill" {
+				if mode == "hook_override" {
 					opts = append(opts, orm.WithHooks(func() orm.Hooks[inputKeyPivot] {
 						return orm.Hooks[inputKeyPivot]{Creating: func(_ context.Context, _ *database.Tx, w *orm.Write[inputKeyPivot]) error {
 							hooks++
 							if calls != 0 {
 								t.Fatal("mutator ran before hook")
 							}
-							for _, field := range []struct {
-								setter func(pivotKeyInput) orm.Assignment[inputKeyPivot]
-								want   pivotKeyInput
-							}{{func() func(arg0 pivotKeyInput) orm.Assignment[inputKeyPivot] {
-								receiver := p.ParentID
-								return func(arg0 pivotKeyInput) orm.Assignment[inputKeyPivot] {
-									return orm.Set(receiver, arg0)
-								}
-							}(), "91"}, {func() func(arg0 pivotKeyInput) orm.Assignment[inputKeyPivot] {
-								receiver := p.TargetID
-								return func(arg0 pivotKeyInput) orm.Assignment[inputKeyPivot] {
-									return orm.Set(receiver, arg0)
-								}
-							}(), "81"}} {
-								input, set := orm.WriteNullableGet(w, field.setter).Get()
-								v, nonNull := input.Get()
-								if !orm.WriteIsSet(w, field.setter) || !set || !nonNull || v != field.want {
-									t.Fatal("hook lost typed input", v, set, nonNull)
-								}
+							if !orm.WriteIsSet(w, func(v pivotKeyInput) orm.Assignment[inputKeyPivot] { return orm.Set(p.ParentID, v) }) ||
+								!orm.WriteIsSet(w, func(v pivotKeyInput) orm.Assignment[inputKeyPivot] { return orm.Set(p.TargetID, v) }) {
+								t.Fatal("hook draft lost the derived endpoints")
 							}
 							return orm.WriteSet(w, orm.Set(p.TargetID, "81"))
 						}}
@@ -124,14 +108,10 @@ func TestRelationWriteNullableStoredKeysWithDistinctInputs(t *testing.T) {
 				source, target := inputKeyParent{ID: 1, Code: value.Of(storedPivotKey(999))}, inputKeyTarget{ID: 10, Code: value.Of(storedPivotKey(888))}
 				create := []orm.Assignment[inputKeyPivot]{orm.Set(p.Key(), 100)}
 				switch mode {
-				case "missing_parent":
-					create = append(create, orm.Set(p.TargetID, "81"))
-				case "missing_target":
+				case "explicit_source":
 					create = append(create, orm.Set(p.ParentID, "91"))
-				case "explicit", "hook_override":
-					create = append(create, orm.Set(p.ParentID, "91"), orm.Set(p.TargetID, "81"))
-				case "invalid_input":
-					create = append(create, orm.Set(p.ParentID, "invalid"), orm.Set(p.TargetID, "81"))
+				case "explicit_target":
+					create = append(create, orm.Set(p.TargetID, "81"))
 				}
 				var err error
 				var attached []inputKeyPivot
@@ -165,13 +145,13 @@ func TestRelationWriteNullableStoredKeysWithDistinctInputs(t *testing.T) {
 					}
 				}
 				readsOnly := operation == "detach" || operation == "sync_existing"
-				omitted := mode == "omitted" || mode == "missing_parent" || mode == "missing_target" || mode == "hook_cannot_fill"
-				wantStatements, wantCalls, wantHooks := 5, 2, 0
+				explicit := mode == "explicit_source" || mode == "explicit_target"
+				wantStatements, wantCalls, wantHooks := 5, 0, 0
 				if operation == "sync" || operation == "keep" || operation == "toggle" {
 					wantStatements++
 				}
 				if mode == "hook_override" {
-					wantHooks = 1
+					wantCalls, wantHooks = 1, 1
 				}
 				switch {
 				case readsOnly:
@@ -179,22 +159,19 @@ func TestRelationWriteNullableStoredKeysWithDistinctInputs(t *testing.T) {
 						t.Fatal(attached, err)
 					}
 					wantStatements, wantCalls, wantHooks = 4, 0, 0
-				case omitted || mode == "invalid_input":
-					if err == nil || len(attached) != 0 {
-						t.Fatal("accepted missing/invalid input", attached, err)
+				case explicit:
+					column := "parent_id"
+					if mode == "explicit_target" {
+						column = "target_id"
 					}
-					if omitted && !errors.Is(err, fault.Invalid) {
-						t.Fatal(err)
+					if !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), column) || len(attached) != 0 {
+						t.Fatal("accepted an explicit endpoint", attached, err)
 					}
 					var candidate *orm.WriteError[inputKeyPivot]
 					if errors.As(err, &candidate) {
 						t.Fatal("pre-write failure exposed candidate")
 					}
-					wantStatements -= 2
-					wantCalls, wantHooks = 0, 0
-					if mode == "invalid_input" {
-						wantCalls = 1
-					}
+					wantStatements = 0
 				default:
 					if err != nil || len(attached) != 1 {
 						t.Fatal(attached, err)
@@ -208,7 +185,7 @@ func TestRelationWriteNullableStoredKeysWithDistinctInputs(t *testing.T) {
 				}
 				for i, s := range statements {
 					if strings.HasPrefix(s, "INSERT") {
-						if omitted || mode == "invalid_input" {
+						if explicit {
 							t.Fatal("invalid input executed INSERT", statements)
 						}
 						if fmt.Sprint(binds[i]) != "[100 91 81]" {
@@ -218,6 +195,17 @@ func TestRelationWriteNullableStoredKeysWithDistinctInputs(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestUpdatePivotRejectsEndpointAdjustmentBeforeSQL(t *testing.T) {
+	_, _, fields, relation := writeRelationTables()
+	var statements []string
+	began := false
+	db := hookDB(t, testConnector{statements: &statements, onBegin: func() { began = true }})
+	_, err := orm.UpdatePivot(t.Context(), db, relation, writeParent{ID: 1}, writeTarget{ID: 10}, orm.Increment(fields.TargetID, 1))
+	if !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "target_id") || began || len(statements) != 0 {
+		t.Fatal("endpoint adjustment escaped preflight", err, began, statements)
 	}
 }
 

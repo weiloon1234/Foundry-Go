@@ -44,11 +44,21 @@ func (p writePlan) withConflict(policy *conflictPolicy) (writePlan, error) {
 		return p, invalid("conflict policy belongs to a different table declaration")
 	}
 	p.conflict = &policy.core
-	c, err := p.query.ast.WriteCompiler(querycore.InsertModel, false, len(p.query.relations) > 0)
+	c, err := p.compilerQuery().WriteCompiler(querycore.InsertModel, false, len(p.query.relations) > 0)
 	if err == nil {
 		err = p.validateConflict(&c)
 	}
 	return p, err
+}
+
+func (p writePlan) compilerQuery() querycore.QueryCore {
+	q := p.query.ast
+	if p.conflict != nil && p.conflict.Action == querycore.ConflictDoUpdate {
+		// The insert shape has no visibility filter. Keep the selected mode on
+		// the original query to compile and classify the conflict update.
+		q.SoftDeleteScope = querycore.ActiveRecords
+	}
+	return q
 }
 
 func (p writePlan) validateConflict(c *querycore.Compiler) error {
