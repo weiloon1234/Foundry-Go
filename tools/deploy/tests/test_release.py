@@ -4,7 +4,7 @@ No services are started. These fixtures exercise the production state machine,
 archive validation, atomic links, locks and recovery on an isolated temporary host.
 """
 import copy
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager
 import base64
 import io
 import json
@@ -22,7 +22,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import capacity
 from contracts import (DeployError, POSTGRES_PORT, UnitIdentity, atomic_json, atomic_write, bind_storage,
-                       canonical_digest, digest, dump_env, identity, now, parse_env, runtime_storage, storage_bindings)
+                       digest, dump_env, identity, now, parse_env, runtime_storage, storage_bindings)
 from host import Host, Paths
 import release
 from runtime_config import (CREDENTIAL_KEYS, ENCRYPTION_KEYS, runtime_environment,
@@ -2244,79 +2244,6 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(result["warnings"].count("retention_incomplete"), 1)
         self.assertEqual(self.state()["current"]["version"], manifest["version"])
         self.assertEqual(self.state()["last_attempt"]["outcome"], "succeeded")
-
-    def test_standard_missing_rollback_review_keeps_manager_diagnostic(self):
-        from test_manage import manager
-        import upgrades
-        current = self.select_fixture_release()["version"]
-        request = {**upgrades.protocol_metadata(), "project": self.project, "profile": self.profile,
-                   "target": "20261013T000000Z-abcdef12", "expected_current": current,
-                   "operation_id": str(uuid.uuid4())}
-        output = io.StringIO()
-        stdin = io.TextIOWrapper(io.BytesIO(json.dumps(request).encode()))
-        with stdin, patch.object(sys, "stdin", stdin), patch.object(sys, "argv", ["manage.py", "release-plan"]), \
-             patch.object(manager, "Host", return_value=self.host), redirect_stdout(output):
-            self.assertEqual(manager.main(), 1)
-        self.assertEqual(json.loads(output.getvalue())["error"]["code"], "host_operation_failed")
-
-    def test_legacy_rollback_review_accepts_scheduled_receipts_and_rejects_registry_drift(self):
-        first, one = self.bundle(1)
-        second, two = self.bundle(2)
-        self.deploy(first)
-        self.deploy(second)
-        host_registry, entry = self.host.require_identity(self.project, self.profile)
-        configure_scheduled_backup(self.host, host_registry, entry)
-        arguments = (self.host, self.project, self.profile, one["version"], two["version"], str(uuid.uuid4()))
-        review = release.legacy_rollback_plan(*arguments)
-        registry_before, entry_before = self.host.require_identity(self.project, self.profile)
-        run_scheduled_backup(self.host)
-        registry_after, entry_after = self.host.require_identity(self.project, self.profile)
-        self.assertGreater(registry_after["revision"], registry_before["revision"])
-        self.assertTrue(entry_after["backup"]["last_complete_id"])
-        self.assertNotEqual(entry_after["backup"]["last_complete_id"], entry_before["backup"]["last_complete_id"])
-        self.assertTrue(release.rollback(*arguments, plan_token=review["plan_token"])["ok"])
-        self.assertEqual(self.state()["current"]["version"], one["version"])
-
-        arguments = (self.host, self.project, self.profile, two["version"], one["version"], str(uuid.uuid4()))
-        review = release.legacy_rollback_plan(*arguments)
-        host_registry, entry = self.host.require_identity(self.project, self.profile)
-        host_registry["shared"]["postgresql"]["capacity"] = capacity.postgres(4096)
-        self.host.journal(host_registry)
-        with patch.object(release, "switch_to", wraps=release.switch_to) as switch:
-            with self.assertRaises(DeployError) as error:
-                release.rollback(*arguments, plan_token=review["plan_token"])
-            self.assertEqual(error.exception.code, "stale_plan")
-            self.assertEqual(error.exception.detail, "Changed observation keys: host_configuration_sha256.")
-
-            entry["configuration_revision"] += 1
-            self.host.journal(host_registry, entry)
-            with self.assertRaises(DeployError) as error:
-                release.rollback(*arguments, plan_token=review["plan_token"])
-            self.assertEqual(error.exception.code, "stale_plan")
-            self.assertEqual(error.exception.detail,
-                             "Changed observation keys: configuration_revision, host_configuration_sha256.")
-        switch.assert_not_called()
-        self.assertEqual(self.state()["current"]["version"], one["version"])
-
-    def test_legacy_rollback_rejects_pre_digest_review(self):
-        first, one = self.bundle(1)
-        second, two = self.bundle(2)
-        self.deploy(first)
-        self.deploy(second)
-        operation = str(uuid.uuid4())
-        arguments = (self.host, self.project, self.profile, one["version"], two["version"], operation)
-        review = release.legacy_rollback_plan(*arguments)
-        review.pop("host_configuration_sha256")
-        review.pop("plan_token")
-        review[PRE_DIGEST_REGISTRY_OBSERVATION] = self.host.read_registry()["revision"]
-        review["plan_token"] = canonical_digest(review)
-        path = self.host.paths.instance_state(self.entry["name"]) / "rollback-plans" / (operation + ".json")
-        atomic_json(path, review, mode=0o600)
-        with self.assertRaises(DeployError) as error:
-            release.rollback(*arguments, plan_token=review["plan_token"])
-        self.assertEqual(error.exception.code, "stale_plan")
-        self.assertEqual(error.exception.detail, "Changed observation keys: host_configuration_sha256.")
-        self.assertEqual(self.state()["current"]["version"], two["version"])
 
     def test_runtime_map_retention_preserves_protected_versions_and_foreign_paths(self):
         maps = self.host.paths.data(self.entry["name"]) / "private-source-maps"

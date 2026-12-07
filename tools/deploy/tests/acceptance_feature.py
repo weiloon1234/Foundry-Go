@@ -1407,7 +1407,9 @@ def apply_retention_tools(host, project, profile, previous):
     from acceptance_upgrade import invoke
     from upgrades import protocol, tool_bundle
     tools = Path(__file__).resolve().parents[1]
-    record = host.read_registry()["tools"]
+    registry = host.read_registry()
+    assert registry["shared"].get("backup"), "Baseline must configure backups before the tools upgrade"
+    record = registry["tools"]
     assert (previous / "lib/release_publication.py").is_file()
     assert not (previous / "lib/release_retention.py").exists()
     assert protocol(previous)["generation"] == protocol(tools)["generation"] == 20
@@ -1419,6 +1421,13 @@ def apply_retention_tools(host, project, profile, previous):
     planned = invoke("tools-plan", envelope, tools=tools)
     assert planned["upgrade"]["from_digest"] == record["bundle_sha256"]
     assert invoke("tools-apply", {**envelope, "plan_token": planned["plan_token"]}, tools=tools)["outcome"] == "succeeded"
+    active_path = host.read_registry()["tools"]["active_path"]
+    assert active_path != record["active_path"]
+    loaded = host.run(["systemctl", "show", "foundry-backup-diff-cluster.service", "--property=ExecStart", "--value"])
+    assert f"/usr/bin/python3 -I {active_path}/lib/backup.py scheduled diff cluster" in loaded.stdout
+    timer = "foundry-backup-diff-cluster.timer"
+    assert host.run(["systemctl", "is-enabled", timer]).stdout.strip() == "enabled"
+    assert host.run(["systemctl", "is-active", timer]).stdout.strip() == "active"
     assert {path.name for path in releases.iterdir()} == before
 
 

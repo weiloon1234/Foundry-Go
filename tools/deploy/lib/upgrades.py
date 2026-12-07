@@ -728,8 +728,9 @@ def install_tools(host, registry: dict, tools_dir: Path, allow_upgrade: bool = F
     atomic_json(journal_path, journal, 0o600)
     _installed(host, registry["tools"])
     if registry.get("shared", {}).get("backup"):
-        # Execute the selected bundle's implementation, not this old process's imports.
-        host.run(["/usr/bin/python3", "-I", str(destination / "lib/backup.py"), "rebind"], timeout=1800)
+        from backup import _repository_lock, rebind
+        with _repository_lock(host):
+            rebind(host, registry)
         registry = host.read_registry()
     from provision import _install_unit
     ready = [entry for entry in registry["instances"].values() if entry["provisioning"]["state"] == "ready"]

@@ -1210,29 +1210,45 @@ class UpgradeTests(unittest.TestCase):
 
 
     def test_upgrade_stays_pending_until_new_bundle_rebinds_backup_commands(self):
+        import backup
+
         self.install()
         self.host.registry["shared"] = {"backup": {"owner": "foundry"},
                                          "postgresql": {"unit": "foundry-postgresql.service"}}
         (self.source / "lib/new_module.py").write_text("# updated bundle\n")
+        digest = upgrades.tool_bundle(self.source)[2]
         operation = str(uuid.uuid4())
-        calls = []
-        original_run = self.host.run
-        def command(args, **kwargs):
-            if len(args) > 3 and args[3] == "prune":
-                return original_run(args, **kwargs)
-            calls.append(args)
-            if len(calls) == 1:
+        fail = True
+
+        def checked_rebind(host, registry):
+            self.assertIs(host, self.host)
+            self.assertIsNotNone(host.host_lock_fd)
+            with self.assertRaises(DeployError) as busy:
+                with backup._repository_lock(host):
+                    self.fail("Upgrade did not hold the backup repository lock")
+            self.assertEqual(busy.exception.code, "backup_busy")
+            self.assertEqual(registry["tools"]["bundle_sha256"], digest)
+            self.assertEqual(registry["tools"]["upgrade_operation"], operation)
+            if fail:
                 raise DeployError("backup_rebind_failed", "loaded command is old")
-            return subprocess.CompletedProcess(args, 0, "", "")
-        with patch.object(self.host, "run", side_effect=command, create=True):
-            with self.assertRaises(DeployError):
+
+        with patch.object(backup, "rebind", side_effect=checked_rebind) as rebind, \
+                patch.object(self.host, "run", wraps=self.host.run) as run:
+            with self.assertRaises(DeployError) as caught:
                 self.install(allow_upgrade=True, operation_id=operation)
+            self.assertEqual(caught.exception.code, "backup_rebind_failed")
+            rebind.assert_called_once()
             self.assertEqual(self.host.registry["tools"]["upgrade_operation"], operation)
+            self.assertEqual(self.host.registry["tools"]["bundle_sha256"], digest)
+
+            fail = False
+            rebind.reset_mock()
             result = self.install(allow_upgrade=True, operation_id=operation)
+            rebind.assert_called_once()
         self.assertEqual(result["outcome"], "succeeded")
-        self.assertEqual(calls[0], calls[1])
-        self.assertEqual(calls[0][-1], "rebind")
-        self.assertIn(self.host.registry["tools"]["bundle_sha256"], calls[0][-2])
+        self.assertEqual(result["bundle_sha256"], digest)
+        for command in run.call_args_list:
+            self.assertNotIn("rebind", command.args[0])
         self.assertIsNone(self.host.registry["tools"]["upgrade_operation"])
 
 

@@ -107,6 +107,9 @@ bundle. The next reviewed deployment installs units pinned to the installed libr
 
 ## Diagnose a stale release review
 
+Feature release reviews report changed observation keys in `stale_plan`. For a
+standard instance, confirm `ACTION=rollback` directly with `EXPECTED_CURRENT`.
+
 `host_configuration_sha256` binds a host registry snapshot, including shared
 services, instance selections, and backup policy, destination, and restore drill
 evidence. It ignores the journal revision, host and instance update timestamps,

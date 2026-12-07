@@ -1569,7 +1569,11 @@ class LocalDeploymentTests(unittest.TestCase):
             os.environ.pop("TARGET")
             current = target
             cli.deploy(project, profile, {})
+        self.assertFalse(any(action == "release-plan" for action, _ in requests))
         rollbacks = [request for action, request in requests if action == "rollback"]
+        self.assertEqual(len(rollbacks), 2)
+        for rollback in rollbacks:
+            self.assertNotIn("plan_token", rollback)
         self.assertEqual(rollbacks[0], rollbacks[1])
         self.assertEqual(rollbacks[0]["target"], target)
         self.assertNotEqual(rollbacks[0]["expected_current"], target)

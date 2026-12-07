@@ -23,9 +23,9 @@ import unicodedata
 import urllib.request
 import uuid
 
-from contracts import (ATTEMPT_HISTORY, DeployError, HOST_PATHS, LAYOUT_VERSION, MAX_JSON, RELEASE_REGISTRY_OBSERVATION,
+from contracts import (ATTEMPT_HISTORY, DeployError, HOST_PATHS, LAYOUT_VERSION, MAX_JSON,
                        SCHEMA, VERSION_PATTERN, check_path, digest, dump_env, instance_paths, is_feature, now,
-                       parse_env, parse_json, read_json, release_registry_digest, require, reserve_runtime_storage,
+                       parse_env, parse_json, read_json, require, reserve_runtime_storage,
                        select_runtime_storage, valid_timestamp, valid_uuid)
 from runtime_config import (ENCRYPTION_KEYS, MAX_CONFIGURATION_CHANGES, PIPELINE_KEYS, pipeline_keys, validate_runtime_environment,
                             candidate_values, rotation_changes, validate_configuration_changes, _read_value_file)
@@ -1580,46 +1580,13 @@ def activate(host, project, profile, archive, checksum, operation_id=None):
                 shutil.rmtree(staging)
 
 
-
-def legacy_rollback_plan(host, project, profile, target, expected_current, operation_id):
-    from contracts import atomic_json, canonical_digest, contract_uuid
-    from admission import protected_directory
-    contract_uuid(operation_id)
-    with host.lock("host"), host.lock(profile["instance_id"]):
-        registry, entry = host.require_identity(project, profile)
-        path = host.paths.instance_state(entry["name"]) / "rollback-plans" / (operation_id + ".json")
-        if path.exists():
-            from admission import read_owned
-            saved = read_owned(host, path, lambda value: value)
-            require(saved["target"] == target and saved["expected_current"] == expected_current,
-                    "operation_conflict", "Rollback review identity changed.")
-            return saved
-        require_idle(host.load_state(entry))
-        require(current_version(host, entry) == expected_current, "stale_current", "Refresh the current release before reviewing rollback.")
-        manifest = read_json(release_path(host, entry, target) / "manifest.json")
-        verified_release(host, entry, manifest)
-        declaration = target_declaration(host, entry, manifest)
-        require(declaration["topology"] == {key: value for key, value in entry["topology"].items() if key != "sha256"},
-                "release_topology", "Legacy operation shape cannot change topology; use a capable feature transition.")
-        value = {"ok": True, "operation_id": operation_id, "target": target, "expected_current": expected_current,
-                 RELEASE_REGISTRY_OBSERVATION: release_registry_digest(registry),
-                 "configuration_revision": entry["configuration_revision"],
-                 "archive_sha256": declaration["archive_sha256"], "manifest_sha256": declaration["manifest_sha256"],
-                 "topology_sha256": declaration["topology_sha256"],
-                 "migrations": migration_report(host, entry, release_path(host, entry, target))}
-        value["plan_token"] = canonical_digest(value)
-        path = host.paths.instance_state(entry["name"]) / "rollback-plans" / (operation_id + ".json")
-        protected_directory(host, path.parent, 0o700)
-        require(not path.exists() or read_json(path) == value, "operation_conflict", "Rollback review identity changed.")
-        atomic_json(path, value, mode=0o600)
-        return value
-
 def rollback(host, project, profile, target, expected_current, operation_id, plan_token=None):
     _, selected_entry = host.require_identity(project, profile)
     from feature_lifecycle import request_operation
     if is_feature(selected_entry):
         return request_operation(host, "rollback", project, profile, operation_id=operation_id,
                                  target=target, expected_current=expected_current, plan_token=plan_token)
+    require(plan_token is None, "invalid_request", "Standard rollback takes no plan token. Use ACTION=rollback.")
     require(valid_version(target) and valid_version(expected_current) and valid_uuid(operation_id),
             "invalid_rollback", "Rollback requires explicit target, expected current and an operation UUIDv4.")
     _, entry = host.require_identity(project, profile)
@@ -1648,18 +1615,6 @@ def rollback(host, project, profile, target, expected_current, operation_id, pla
             require(prior["outcome"] not in ("running", "needs_reconciliation"),
                     "reconciliation_required", "Reconcile the interrupted rollback before retrying.")
             raise DeployError(prior.get("error") or "rollback_failed", "This rollback completed unsuccessfully; use a new operation ID.")
-        if plan_token is not None:
-            from contracts import canonical_digest
-            from admission import read_owned
-            plan_path = host.paths.instance_state(entry["name"]) / "rollback-plans" / (operation_id + ".json")
-            plan = read_owned(host, plan_path, lambda value: value)
-            require(plan_token == plan["plan_token"] == canonical_digest({k: v for k, v in plan.items() if k != "plan_token"})
-                    and plan["target"] == target and plan["expected_current"] == expected_current,
-                    "stale_plan", "Rollback review is stale.")
-            current = {RELEASE_REGISTRY_OBSERVATION: release_registry_digest(registry),
-                       "configuration_revision": entry["configuration_revision"]}
-            changed = sorted(key for key, value in current.items() if plan.get(key) != value)
-            require(not changed, "stale_plan", "Changed observation keys: " + ", ".join(changed) + ".")
         require_idle(state)
         check_live_state(host, entry, state)
         validate_runtime_environment(host, entry)

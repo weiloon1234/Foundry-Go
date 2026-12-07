@@ -117,6 +117,9 @@ and does not reverse database migrations. `ACTION=reconcile` inspects interrupte
 operations and requires process identity evidence before adopting a live release.
 An unproven outcome remains blocked for reconciliation.
 
+For a standard instance, confirm `ACTION=rollback` directly with `EXPECTED_CURRENT`.
+Release plans and rollback plan tokens are available only for feature instances.
+
 Feature rollback can review any retained target with its recorded declaration and published artifact
 trees, including after its last launch record has been cleaned. Review verifies each tree against
 the target's member inventory. If review returns `rollback_artifacts_required`, upload the
