@@ -4,6 +4,71 @@ This policy covers the Foundry-Go public surface. Go source names and diagnostic
 schemas are native contracts, not byte-for-byte Rust API compatibility. Public
 releases follow the rollout rules below.
 
+<a id="release-lines"></a>
+## Release lines
+
+v1 is the stable line, declared at v1.0.0. Applications and plugins pin a v1
+release and can take any later v1 release without changing handwritten code.
+
+| Release | Contains |
+| --- | --- |
+| Patch, `v1.M.P` | Corrections only. |
+| Minor, `v1.M.0` | Corrections and compatible additions. |
+| Major, `v2.0.0` | Breaking changes, collected and released together with a migration guide. |
+
+A v1 release does not:
+
+- remove, rename or change the signature of an exported declaration of a
+  non-`internal` package, or change generated output so that handwritten code
+  using it stops compiling after regeneration;
+- change a contract a retained peer depends on: the manifest version, the
+  OpenAPI and TypeScript output of an unchanged declaration, the generated
+  client's exported names, or the realtime protocol version;
+- rename or remove a configuration key, a CLI command or a flag;
+- make data written by an earlier v1 release unreadable;
+- raise the deploy tools floor for hosts and clients
+  (`minimum_host_generation` and `minimum_client_generation` in
+  `tools/deploy/protocol.json`).
+
+A minor release may add an exported declaration, an optional configuration key,
+a forward migration or a higher deploy tools generation. Its changelog entry
+states the rollout step. A patch release adds none of these unless the
+correction itself needs a forward migration, and then its entry says so.
+
+### Corrections
+
+A correction fixes behaviour that was wrong: lost or silently changed data, a
+security exposure, unbounded work, or a result that contradicts its guide. A
+correction may refuse input or a call that an earlier release accepted with a
+wrong result. It ships in a patch or minor release. Its changelog entry starts
+with `Input rejection.`, `Behaviour change.`, `Security fix.` or
+`Data-loss fix.`, and names what is refused and what to use instead. A
+correction never removes a declaration.
+
+### Development and support
+
+- `main` carries the v1 line while every change on it is compatible.
+- The owner opens the next major line; a breaking change waits for that. When
+  it opens, `release/v1` is branched from the newest v1 tag, the module path on
+  `main` becomes `github.com/weiloon1234/Foundry-Go/v2`, and candidates are
+  tagged `v2.0.0-rc.N`. The release baselines are recorded only at the final
+  v2.0.0. From the opening on, `release/v1` receives corrections only, each
+  landed on `main` first.
+- A line has one spelling for each capability. A major release removes what it
+  replaces; no deprecated alias ships beside its replacement. The
+  [retired-names ledger](../internal/retirement/denied.json) records the
+  replacement of each removed name.
+- The newest v1 release receives corrections. After v2.0.0, v1 receives
+  security and data-loss corrections for 90 days.
+- Releases before v1.0.0 are not supported lines. v1.0.0 has the runtime source
+  of v0.69.0, so moving to it is a pin change.
+
+The retired-names check enforces the rule for removals and renames: while the
+module path serves the major of the last recorded release, a removed exported
+name fails the check whether or not the ledger names it. A signature change is
+not checked by that tool; the independent consumer fixtures compile against the
+public API, and a change that makes them edit a call is a breaking change.
+
 ## Strict HTTP error presentation
 
 Default-only applications keep manifest version 14, realtime protocol 2 and
@@ -26,8 +91,8 @@ member under its unknown-field check.
    successes through their retention period.
 
 Adding a framework failure class breaks the exhaustive policies of opted-in
-applications. Ship that change at the documented pre-1.0 breaking minor
-boundary, name the new class in the upgrade note, and require an explicit
+applications. Ship that change in a major release
+([release lines](#release-lines)), name the new class in the upgrade note, and require an explicit
 source mapping before router assembly succeeds. For example,
 `scope service: missing failure mapping for unsupported_media_type` identifies
 the scope and the mapping its application must add.
@@ -171,7 +236,7 @@ Each API release ships its matching guides and retirement rules. Guide names and
 explicit anchor IDs are reference contracts. Preserve an ID when its heading
 moves or changes. Removing or renaming a referenced page or ID requires a
 documented transition, with a redirect link at the old owner when practical.
-Corrections ship in a new normal or patch release, never by changing a published
+Corrections ship in a new minor or patch release, never by changing a published
 tag or overwriting module-cache documentation.
 
 Framework documentation checks require explicit targets for local `agent-entry`
@@ -286,11 +351,9 @@ release surface. `internal` packages are implementation details. Exported struct
 should be initialized by named fields or provided constructors so additive fields
 do not force positional-literal changes.
 
-Before 1.0, a minor release may contain documented breaking changes; a patch
-release preserves supported public signatures and wire contracts except an
-explicitly documented security correction. Once a stable major is declared,
-breaking source changes require the corresponding Go major module path and a
-migration guide. This document does not choose a tag or publish any version.
+[Release lines](#release-lines) states what a patch, minor and major release may
+contain. A breaking source change requires the next Go major module path and a
+migration guide.
 
 Pin the framework version in each application and plugin. Run generation with
 that same version and keep generated outputs together with their ownership

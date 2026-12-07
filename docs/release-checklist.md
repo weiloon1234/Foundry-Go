@@ -7,6 +7,21 @@ The repository uses the approved [MIT license](../LICENSE). Publishing, tagging,
 committing, pushing, merging and production deployment remain operator actions.
 The local candidate tooling performs none of them.
 
+## Release line and version
+
+Choose the version from the [release lines](compatibility.md#release-lines) rule
+before the gate:
+
+- Corrections only: the next patch.
+- A compatible addition (an exported declaration, an optional configuration key,
+  a forward migration, a higher deploy tools generation): the next minor.
+- Anything a v1 release may not contain does not ship on v1. It waits for the
+  next major line, which the owner opens.
+
+After the next major line opens, land a correction on `main` first, apply the
+same change to `release/v1`, run the gate on that branch and tag the v1 patch
+from it.
+
 ## Source and compatibility gate
 
 Finish the milestone's source, tests, consumers and documentation first. Confirm
@@ -42,8 +57,11 @@ commit replaces it: in the same commit that renames the `CHANGELOG.md` heading
 go run ./internal/cmd/exportsurface --release vX.Y.Z
 ```
 
-The command refuses a malformed tag, and refuses to replace the baseline while a removed
-or changed identifier has no ledger entry. Otherwise it rewrites
+The command refuses a malformed tag, a tag whose major the module path does not serve,
+and a tag lower than the recorded release. It refuses to replace the baseline while a
+removed or changed identifier has no ledger entry; on a stable line (the module path
+serves the major of the recorded release, v1 or later) it refuses every removed or
+changed identifier, ledgered or not. Otherwise it rewrites
 `internal/retirement/release/exported-surface.txt`,
 `internal/retirement/release/retired-names.txt` and
 `internal/retirement/exported-surface.txt` from the current tree, so the next

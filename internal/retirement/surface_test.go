@@ -457,3 +457,171 @@ func TestLedgerShapeFailuresAreInOwnerOrder(t *testing.T) {
 		t.Fatalf("failures are not in owner order: %v", findingLines(found))
 	}
 }
+
+// removalRoot builds a root with a go.mod, a recorded release line and a ledger.
+func removalRoot(t *testing.T, module, release, ledger string) string {
+	t.Helper()
+	root := t.TempDir()
+	files := map[string]string{
+		"go.mod":           "module " + module + "\n\ngo 1.22\n",
+		LedgerFile:         ledger,
+		ReleaseLedgerFile:  "\n",
+		ReleaseSurfaceFile: release + "pkg\tfunc\tGone\npkg\tfunc\tKept\n",
+		SurfaceFile:        "",
+	}
+	for name, text := range files {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func TestStableLineRefusesRemovalsLedgeredOrNot(t *testing.T) {
+	const module = "github.com/weiloon1234/Foundry-Go"
+	ledgered := `{"pkg":[{"name":"Gone","noReplacement":true}]}`
+	for _, test := range []struct {
+		name, module, release, ledger string
+		wantErr                       string
+	}{
+		{"v0 ledgered passes", module, "v0.69.0", ledgered, ""},
+		{"v0 unledgered gets ledger advice", module, "v0.69.0", "{}", "pkg.Gone (func) was removed since the previous release; add it to"},
+		{"v1 ledgered is refused", module, "v1.0.0", ledgered, "pkg.Gone (func) was removed since v1.0.0; v1 is a stable line and keeps every exported declaration: restore it, or make the change on the next major line (docs/compatibility.md, \"Release lines\")"},
+		{"v1 unledgered is refused the same way", module, "v1.0.0", "{}", "[removal-on-stable-line] pkg.Gone (func) was removed since v1.0.0; v1 is a stable line"},
+		{"v1 baseline on a v2 module ledgered passes", module + "/v2", "v1.4.2", ledgered, ""},
+		{"v1 baseline on a v2 module unledgered gets ledger advice", module + "/v2", "v1.4.2", "{}", "pkg.Gone (func) was removed since the previous release; add it to"},
+		{"v2 baseline on a v2 module is refused", module + "/v2", "v2.0.0", ledgered, "pkg.Gone (func) was removed since v2.0.0; v2 is a stable line"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := removalRoot(t, test.module, "# Recorded at release "+test.release+".\n", test.ledger)
+			err := CheckRemovalsOf(root, surfaceOf("pkg\tfunc\tKept"))
+			if test.wantErr == "" {
+				if err != nil {
+					t.Fatalf("want a pass: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+				t.Fatalf("want %q, got %v", test.wantErr, err)
+			}
+			if strings.Contains(test.wantErr, "stable line") && strings.Contains(err.Error(), LedgerFile+" under") {
+				t.Fatalf("a stable line must not advise a ledger entry: %v", err)
+			}
+		})
+	}
+}
+
+func TestStableLineReportsOneFindingForAPackageOrType(t *testing.T) {
+	previous := []byte("# Recorded at release v1.0.0.\ngone\tfunc\tOne\ngone\ttype\tTwo\ngone\tfield\tTwo.F\npkg\ttype\tBox\npkg\tmethod\tBox.M\npkg\tfield\tBox.F\npkg\tfunc\tFlip\n")
+	found, err := RemovedOnStableLine(previous, surfaceOf("pkg\tconst\tFlip"), "v1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := findingLines(found)
+	if strings.Count(got, "package gone was removed since v1.0.0") != 1 || strings.Count(got, "pkg.Box (type) was removed") != 1 || strings.Contains(got, "Box.M") || strings.Contains(got, "Box.F") || strings.Contains(got, "gone.One") {
+		t.Fatalf("one finding per package and per type: %s", got)
+	}
+	if !strings.Contains(got, "pkg.Flip changed from func to const since v1.0.0") || len(found) != 3 {
+		t.Fatalf("a kind change is a finding: %d %s", len(found), got)
+	}
+}
+
+func TestRemovalCheckNeedsModuleAndReleaseLine(t *testing.T) {
+	const module = "github.com/weiloon1234/Foundry-Go"
+	root := removalRoot(t, module, "# Recorded at release v0.69.0.\n", "{}")
+	if err := os.Remove(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRemovalsOf(root, surfaceOf("pkg\tfunc\tGone", "pkg\tfunc\tKept")); err == nil {
+		t.Fatal("a missing go.mod must be an error")
+	}
+	root = removalRoot(t, "", "# Recorded at release v0.69.0.\n", "{}")
+	if err := CheckRemovalsOf(root, surfaceOf("pkg\tfunc\tGone", "pkg\tfunc\tKept")); err == nil {
+		t.Fatal("a go.mod without a module path must be an error")
+	}
+	root = removalRoot(t, module, "", "{}")
+	if err := CheckRemovalsOf(root, surfaceOf("pkg\tfunc\tGone", "pkg\tfunc\tKept")); err == nil || !strings.Contains(err.Error(), "must start with the line") {
+		t.Fatalf("a baseline without its release line must be an error: %v", err)
+	}
+}
+
+func TestModulePathForms(t *testing.T) {
+	for _, test := range []struct {
+		name, gomod, want string
+		ok                bool
+	}{
+		{"plain", "module example.com/m\n\ngo 1.22\n", "example.com/m", true},
+		{"quoted", "module \"example.com/m\"\n", "example.com/m", true},
+		{"trailing comment", "module example.com/m // the module\n", "example.com/m", true},
+		{"tab separator", "module\texample.com/m\n", "example.com/m", true},
+		{"crlf", "module example.com/m\r\n\r\ngo 1.22\r\n", "example.com/m", true},
+		{"no module line", "go 1.22\n", "", false},
+		{"block form", "module (\n\texample.com/m\n)\n", "", false},
+		{"module prefix word", "modulefoo example.com/m\n", "", false},
+		{"v2 path unchanged", "module example.com/m/v2\n", "example.com/m/v2", true},
+		{"v10 path unchanged", "module example.com/m/v10\n", "example.com/m/v10", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, ok := ModulePath([]byte(test.gomod))
+			if ok != test.ok || ok && got != test.want {
+				t.Fatalf("ModulePath(%q) = %q, %v; want %q, %v", test.gomod, got, ok, test.want, test.ok)
+			}
+		})
+	}
+}
+
+func TestReleaseTagProblemOrderingAndModule(t *testing.T) {
+	const module = "github.com/weiloon1234/Foundry-Go"
+	for _, test := range []struct {
+		name, module, recorded, tag, want string
+	}{
+		{"numeric minor compare", module, "v1.10.0", "v1.9.0", "v1.9.0 is lower than the recorded release v1.10.0"},
+		{"unsuffixed serves v0 below v1", module, "v1.0.0", "v0.70.0", "v0.70.0 is lower than the recorded release v1.0.0"},
+		{"equal accepted", module, "v1.2.3", "v1.2.3", ""},
+		{"next patch accepted", module, "v1.2.3", "v1.2.4", ""},
+		{"v10 module serves v10", module + "/v10", "v10.0.0", "v10.0.0", ""},
+		{"v10 module refuses v2", module + "/v10", "v10.0.0", "v2.0.0", "serves only v10"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := removalRoot(t, test.module, "# Recorded at release "+test.recorded+".\n", "{}")
+			got, err := ReleaseTagProblem(root, test.tag)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.want == "" && got != "" || !strings.Contains(got, test.want) {
+				t.Fatalf("problem = %q, want %q", got, test.want)
+			}
+		})
+	}
+	root := removalRoot(t, module, "# Recorded at release v1.0.0.\n", "{}")
+	if err := os.Remove(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReleaseTagProblem(root, "v1.0.1"); err == nil {
+		t.Fatal("a root without go.mod must be an error")
+	}
+	root = removalRoot(t, module, "", "{}")
+	if _, err := ReleaseTagProblem(root, "v1.0.1"); err == nil || !strings.Contains(err.Error(), "must start with the line") {
+		t.Fatalf("a baseline without its release line must be an error: %v", err)
+	}
+}
+
+func TestStableLineStillReportsLostEntriesAndKindChanges(t *testing.T) {
+	const module = "github.com/weiloon1234/Foundry-Go"
+	root := removalRoot(t, module, "# Recorded at release v1.0.0.\n", "{}")
+	if err := os.WriteFile(filepath.Join(root, ReleaseLedgerFile), []byte("pkg\tOld\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := CheckRemovalsOf(root, surfaceOf("pkg\tfunc\tGone", "pkg\tfunc\tKept"))
+	if err == nil || !strings.Contains(err.Error(), "ledger-entry-lost") || strings.Contains(err.Error(), "removal-on-stable-line") {
+		t.Fatalf("a dropped ledger entry is still reported on a frozen line: %v", err)
+	}
+	err = CheckRemovalsOf(root, surfaceOf("pkg\tconst\tGone", "pkg\tfunc\tKept"))
+	if err == nil || !strings.Contains(err.Error(), "pkg.Gone changed from func to const since v1.0.0; v1 is a stable line") {
+		t.Fatalf("a kind change uses the stable-line rule: %v", err)
+	}
+}

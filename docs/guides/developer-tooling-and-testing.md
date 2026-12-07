@@ -171,13 +171,19 @@ The ledger checks print findings in the shared shape (see
 valid JSON of the entry schema or an entry with neither or both of `replacement` and
 `noReplacement`; `removal-unledgered` for an identifier removed or changed kind since
 the previous release with no entry (fix: add the entry the message names to
-`denied.json`); `ledger-entry-lost` for an entry the previous release held and the
+`denied.json`); `removal-on-stable-line` for an identifier removed or changed kind on
+a stable line, ledgered or not (fix: restore it; the removal belongs to the next
+major line); `ledger-entry-lost` for an entry the previous release held and the
 ledger dropped (fix: restore it); and `surface-stale` for a recorded inventory that no
 longer matches the source (fix: run `go run ./internal/cmd/exportsurface`, review the
 diff). Each names the file it is about and has no line.
 
-Removing an exported identifier of the framework requires its ledger entry in the
-same change. `make generate` records the exported API of the importable packages in
+A stable line keeps every exported identifier
+([release lines](../compatibility.md#release-lines)): while the module path in
+`go.mod` serves the major of the recorded release, v1 or later, a removal fails
+whatever the ledger says. Otherwise (the recorded release is v0, or the module path
+no longer serves its major) removing an exported identifier of the framework requires
+its ledger entry in the same change. `make generate` records the exported API of the importable packages in
 `internal/retirement/exported-surface.txt`; `make generate-check` refuses a stale
 record and any identifier present in the previous release's record
 (`internal/retirement/release/`) that is gone, or changed kind (function to constant),
@@ -969,6 +975,7 @@ mismatch:
 | `ambiguous-api` | `developer-tooling-and-testing#pinned-documentation-checks` |  |
 | `ledger-shape` | `developer-tooling-and-testing#retired-names` |  |
 | `removal-unledgered` | `developer-tooling-and-testing#retired-names` |  |
+| `removal-on-stable-line` | `developer-tooling-and-testing#retired-names` |  |
 | `ledger-entry-lost` | `developer-tooling-and-testing#retired-names` |  |
 | `surface-stale` | `developer-tooling-and-testing#retired-names` |  |
 | `doc-limit` | `developer-tooling-and-testing#document-limits` |  |

@@ -2,11 +2,17 @@
 
 ## Supported versions
 
-Foundry-Go is currently pre-release. Security corrections target the current
-maintained development branch; historical private candidates are not supported
-release lines. When public versions are published, maintainers must list their
-supported ranges here. This policy does not announce a release or a response-time
-SLA. The [compatibility policy](docs/compatibility.md) owns API rollout rules.
+| Version | Support |
+| --- | --- |
+| v1, newest release | Security and other corrections |
+| v0.x | Not supported. Move to v1.0.0, which has the runtime source of v0.69.0 |
+
+A correction ships in a new v1 patch or minor release, never by changing a
+published tag; pin the newest v1 release to receive it. After a later major is
+released, the previous major receives security and data-loss corrections for 90
+days. This policy does not promise a response time. The
+[compatibility policy](docs/compatibility.md#release-lines) owns the release
+lines and what each release may contain.
 
 ## Report privately
 
