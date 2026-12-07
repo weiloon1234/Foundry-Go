@@ -14,7 +14,6 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/database/postgres"
-	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/testkit"
@@ -311,28 +310,5 @@ func TestPivotHookFailureRollsBackTheWholeOperation(t *testing.T) {
 				t.Fatal("after-commit callbacks ran for a rolled-back operation", trace.Committed)
 			}
 		})
-	}
-}
-
-// Audit 4 claim 1: a batch pivot write must fail, and leave no link, when a
-// lifecycle callback re-points a created pivot at a target that was not requested
-// (docs/guides/model-relation-writes.md: Sync "links exactly the targets").
-func TestBatchPivotWriteRejectsCallbackReplacedTarget(t *testing.T) {
-	f := start(t)
-	members := pivothooks.ProjectLinks.Members
-	member := []orm.Assignment[pivothooks.Assignment]{orm.Set(pivothooks.Assignments.Role, "member")}
-	var repointed bool
-	trace := &pivothooks.Trace{OnCreated: func(ctx context.Context, tx *database.Tx) error {
-		result, err := tx.Exec(ctx, `UPDATE hook_assignments SET person_id = $1::uuid`, f.people["bob"].ID.String())
-		repointed = err == nil && result.RowsAffected == 1
-		return err
-	}}
-	_, err := orm.Sync(pivothooks.WithTrace(t.Context(), trace), f.db, members, f.project, f.persons("ann"), member, nil)
-	var rejected *fault.Error
-	if !repointed || !errors.Is(err, fault.Invalid) || !errors.As(err, &rejected) || rejected.Message() != "orm: stored pivot does not satisfy relation endpoints and filters" {
-		t.Fatalf("expected stored-link verification to reject the re-pointed pivot, re-pointed=%t: %v", repointed, err)
-	}
-	if links := f.links(t); len(links) != 0 {
-		t.Fatalf("a rejected Sync left links %v", links)
 	}
 }

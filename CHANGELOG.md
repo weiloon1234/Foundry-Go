@@ -14,7 +14,6 @@
 - **Input rejection.** Frontend export could accept a misspelled plural form and produce a catalog the browser rejected. Export now reports the locale, file, and key.
 - **Input rejection.** Go generation could emit unconditional output for a Foundry declaration under an active build constraint. It now refuses the declaration at its source.
 - **Input rejection.** A public setting whose name needed TypeScript quoting could produce uncompilable output. Manifest export now rejects the setting by name and accepts valid Unicode identifiers.
-- **Input rejection.** Batch relation writes could commit a pivot whose hook changed its target to another visible row. They now verify each stored pivot against its requested target and roll back a mismatch.
 - **Input rejection.** `Count` and numbered pagination could count input rows when an order expression, including raw SQL, formed one implicit group. The count pass now retains expression orders and can reject invalid expressions it previously discarded.
 - PostgreSQL JSONB separator spaces could make an in-limit audit payload roll back its business write or stall telemetry persistence. The shared scan codec applies the byte limit after compacting, with a raw cap of twice that limit.
 - File cache `Increment` could replace a live record after a read failure, and `Expire` could report it absent. Operations that need the previous payload now return the read failure.
@@ -69,6 +68,7 @@
 - The hook guide could lead a `Creating` hook to expect a generated UUID. A UUID the framework generates is assigned after `Creating`, and `Created` can read it.
 - A confirmed distributed presence leave could return `unavailable` or `operation_timed_out` when only the notification publish failed. The client now receives `unsubscribed`, and other hubs reconcile periodically.
 - Password hasher documentation could imply that a deadline discarded a completed hash or match. The timeout bounds admission, and a started computation returns its result.
+- Relation writes guide: a batch pivot write does not re-read a pivot's target after lifecycle hooks; a hook must not change the target of a pivot it receives.
 
 ## v0.68.0 — 2026-12-07
 

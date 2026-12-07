@@ -267,7 +267,7 @@ func writePivots(ctx context.Context, tx *database.Tx, p *relationPlan, source u
 			if single {
 				return requirePivotEndpoints(ctx, tx, p, source, targets[0], created)
 			}
-			return requirePivotLinks(ctx, tx, p, sourceKey, desired, created)
+			return requirePivotLinks(ctx, tx, p, sourceKey, created)
 		})
 		return out, err
 	}
@@ -332,7 +332,7 @@ func writePivots(ctx context.Context, tx *database.Tx, p *relationPlan, source u
 	}
 	if len(attach) > 0 {
 		out.attached, err = createPivots(ctx, tx, p, sourceKey, attach, create, hooked, func(created []unsafe.Pointer) error {
-			return requirePivotLinks(ctx, tx, p, sourceKey, attach, created)
+			return requirePivotLinks(ctx, tx, p, sourceKey, created)
 		})
 	}
 	return out, err
