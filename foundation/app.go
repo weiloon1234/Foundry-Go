@@ -448,6 +448,7 @@ type cliKernelContext struct {
 	values context.Context
 }
 
+// Value looks up a key in the runtime metadata before consulting the caller.
 func (c cliKernelContext) Value(key any) any {
 	if value := c.values.Value(key); value != nil {
 		return value

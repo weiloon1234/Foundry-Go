@@ -1546,6 +1546,9 @@ attachments	method*	Manager.Settle
 attachments	method*	Manager.Validate
 attachments	method*	OperationID.UnmarshalJSON
 attachments	method*	OperationID.UnmarshalText
+attachments	method*	VariantPublicationUnknown.Error
+attachments	method*	VariantPublicationUnknown.Operation
+attachments	method*	VariantPublicationUnknown.Unwrap
 attachments	type	Attachment
 attachments	type	Batch
 attachments	type	BeforeContext
@@ -1595,6 +1598,7 @@ attachments	type	Variant
 attachments	type	VariantInfo
 attachments	type	VariantJob
 attachments	type	VariantName
+attachments	type	VariantPublicationUnknown
 attachments	type	VariantQueue
 attachments	type	VariantRequest
 attachments	type	VariantState
@@ -4464,6 +4468,7 @@ database/command	func	Parse
 database/command	method	Command.Database
 database/command	method	Command.NeedsDatabase
 database/command	method	Command.Run
+database/command	method	Command.RunsPruning
 database/command	type	Command
 database/command	type	MigrationTarget
 database/command	type	Resources
@@ -8010,6 +8015,7 @@ foundation	method*	App.Maintenance
 foundation	method*	App.Observability
 foundation	method*	App.PendingTasks
 foundation	method*	App.Run
+foundation	method*	App.RunCLI
 foundation	method*	App.RunKernels
 foundation	method*	App.Services
 foundation	method*	App.Shutdown
@@ -11692,6 +11698,7 @@ jobs	method	ExecutionID.Bytes
 jobs	method	ExecutionID.IsZero
 jobs	method	ExecutionID.MarshalText
 jobs	method	ExecutionID.String
+jobs	method	FailedForgetBackend.JobForgetFailed
 jobs	method	FailedJob.Format
 jobs	method	FailureSink.RecordFailure
 jobs	method	ForgetBackend.JobForget
@@ -11824,6 +11831,7 @@ jobs	type	Envelope
 jobs	type	EnvelopeVersion
 jobs	type	Execution
 jobs	type	ExecutionOf
+jobs	type	FailedForgetBackend
 jobs	type	FailedJob
 jobs	type	FailureSink
 jobs	type	ForgetBackend
@@ -11962,6 +11970,7 @@ jobs/memory	method*	Backend.JobCancelWorkflow
 jobs/memory	method*	Backend.JobEnqueue
 jobs/memory	method*	Backend.JobFinish
 jobs/memory	method*	Backend.JobForget
+jobs/memory	method*	Backend.JobForgetFailed
 jobs/memory	method*	Backend.JobInspect
 jobs/memory	method*	Backend.JobList
 jobs/memory	method*	Backend.JobQuarantined
@@ -12031,6 +12040,7 @@ lease	method	Leases.ForceRelease
 lease	method	Leases.Restore
 lease	method	Leases.TryAcquire
 lease	method	Leases.With
+lease	method	Leases.WithLifetime
 lease	method	Leases.WithProof
 lease	method	Owner.Bytes
 lease	method	Owner.Format
@@ -12922,6 +12932,7 @@ outbox/publisher	method*	Publisher.Prune
 outbox/publisher	method*	Publisher.PublishBatch
 outbox/publisher	method*	Publisher.PublishOne
 outbox/publisher	method*	Publisher.Requeue
+outbox/publisher	method*	Publisher.RequeueAll
 outbox/publisher	method*	Publisher.Run
 outbox/publisher	method*	Publisher.Stats
 outbox/publisher	type	Config
@@ -13365,6 +13376,7 @@ redis	method*	JobBackend.JobCancelWorkflow
 redis	method*	JobBackend.JobEnqueue
 redis	method*	JobBackend.JobFinish
 redis	method*	JobBackend.JobForget
+redis	method*	JobBackend.JobForgetFailed
 redis	method*	JobBackend.JobInspect
 redis	method*	JobBackend.JobList
 redis	method*	JobBackend.JobQuarantined
