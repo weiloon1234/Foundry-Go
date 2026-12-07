@@ -76,7 +76,7 @@ func NewCoordinatedStore(manager *lease.Manager, config Config, coordination Coo
 // as it appears instead of waiting for the lease or failing on a slow loader.
 func (c Cache[K, V]) fill(ctx, owner context.Context, access entryAccess, ttl TTL, loader func(context.Context) (V, error), settings rememberSettings, outcome *fillOutcome) ([]byte, error) {
 	if c.store.coordination == nil {
-		return c.load(ctx, owner, access, ttl, loader, settings, outcome, func(ctx context.Context, data []byte, ttl TTL) error {
+		return c.load(ctx, owner, access, ttl, loader, settings, outcome, time.Time{}, func(ctx context.Context, data []byte, ttl TTL) error {
 			return access.backend.Put(ctx, access.key, data, ttl)
 		})
 	}
@@ -93,11 +93,15 @@ func (c Cache[K, V]) fill(ctx, owner context.Context, access entryAccess, ttl TT
 		var data []byte
 		loaded := false
 		ran, err := coordination.leases.WithProof(ctx, access.fillKey, coordination.config.LeaseDuration, 0, func(ctx context.Context, proof lease.Proof) error {
-			if waiting && !time.Now().Before(deadline) {
-				return fillWaitTimeout()
+			var waitDeadline time.Time
+			if waiting {
+				if !time.Now().Before(deadline) {
+					return fillWaitTimeout()
+				}
+				waitDeadline = deadline
 			}
 			var err error
-			data, err = c.load(ctx, owner, access, ttl, loader, settings, outcome, func(ctx context.Context, data []byte, ttl TTL) error {
+			data, err = c.load(ctx, owner, access, ttl, loader, settings, outcome, waitDeadline, func(ctx context.Context, data []byte, ttl TTL) error {
 				return backend.PutLeased(ctx, access.key, data, ttl, proof)
 			})
 			loaded = err == nil

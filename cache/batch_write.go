@@ -60,7 +60,9 @@ func (c Cache[K, V]) PutMany(ctx context.Context, ttl TTL, entries ...Entry[K, V
 		}
 		return nil
 	})
-	c.store.counters.writes.Add(written)
+	if written != 0 {
+		c.store.counters.writes.Add(written)
+	}
 	c.report(ctx, Event{Operation: OperationPutMany}, started, err)
 	return err
 }

@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/logging"
 	"github.com/weiloon1234/Foundry-Go/secret"
 )
@@ -86,6 +88,30 @@ func TestContextFieldsCrossAsynchronousBoundaries(t *testing.T) {
 	}
 	if attrs := restored.Attrs(); len(attrs) != 2 || attrs[1].Value.String() != secret.Redacted {
 		t.Fatal("decoded snapshot bypassed redaction", attrs)
+	}
+}
+
+// docs/guides/logging.md "ContextFields is a bounded JSON object; decoding reapplies
+// every limit": canonicalization can expand in-limit input beyond the byte cap.
+func TestContextFieldsRejectCanonicalExpansionPastTheByteLimit(t *testing.T) {
+	var input bytes.Buffer
+	encoder := json.NewEncoder(&input)
+	encoder.SetEscapeHTML(false)
+	value := strings.Repeat("<", logging.MaxContextValueBytes)
+	groups := map[string]map[string]string{}
+	for g := range 12 {
+		members := map[string]string{}
+		for m := range logging.MaxContextGroupItems {
+			members[fmt.Sprintf("m%02d", m)] = value
+		}
+		groups[fmt.Sprintf("g%02d", g)] = members
+	}
+	if err := encoder.Encode(groups); err != nil {
+		t.Fatal(err)
+	}
+	var restored logging.ContextFields
+	if err := json.Unmarshal(input.Bytes(), &restored); !errors.Is(err, fault.Invalid) {
+		t.Fatal("expected an invalid canonical snapshot", err)
 	}
 }
 

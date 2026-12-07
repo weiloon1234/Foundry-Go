@@ -164,6 +164,62 @@ func TestAsyncSinkDropsNewestWhenFullAndDrainsOnClose(t *testing.T) {
 	}
 }
 
+// docs/guides/logging.md "Asynchronous sinks": the queue counts pending records,
+// and "Pre-barrier cancellation makes no change". A canceled file control must
+// not leave its barrier occupying the only queue slot.
+func TestCanceledFileControlDoesNotConsumeQueueCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		target := &blockingDestination{entered: make(chan struct{}), release: make(chan struct{})}
+		sink, err := PrepareSink(SinkConfig{Driver: File, Path: filepath.Join(t.TempDir(), "app.jsonl"), Async: AsyncConfig{Enabled: true, Queue: 1}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fallback bytes.Buffer
+		notices := newCapturedNotices()
+		state := sink.state
+		state.mu.Lock()
+		if err := state.open(); err != nil {
+			state.mu.Unlock()
+			t.Fatal(err)
+		}
+		state.target, state.fallback, state.events.notices = target, &fallback, notices
+		state.events.startNotices()
+		state.startAsync()
+		state.mu.Unlock()
+		released := false
+		release := func() {
+			if !released {
+				released = true
+				close(target.release)
+			}
+		}
+		t.Cleanup(func() { release(); _ = sink.Close() })
+
+		if _, err := sink.Write([]byte("one")); err != nil {
+			t.Fatal(err)
+		}
+		<-target.entered
+		ctx, cancel := context.WithCancel(t.Context())
+		controlled := make(chan error, 1)
+		go func() { _, err := sink.Files(ctx); controlled <- err }()
+		synctest.Wait() // Files is waiting for the blocked writer.
+		cancel()
+		if err := <-controlled; !errors.Is(err, context.Canceled) {
+			t.Fatal("canceled file control did not report cancellation", err)
+		}
+		if _, err := sink.Write([]byte("two")); err != nil {
+			t.Fatal("a canceled file control consumed the queue slot of a real record", err)
+		}
+		release()
+		if err := sink.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if stats := sink.Stats(); stats.Dropped != 0 || strings.Join(target.records, ",") != "one,two" {
+			t.Fatal("record was dropped or lost", stats, target.records)
+		}
+	})
+}
+
 func TestAsyncConfigValidation(t *testing.T) {
 	for _, config := range []AsyncConfig{{Queue: 4}, {Enabled: true, Queue: -1}, {Enabled: true, Queue: 65537}, {Enabled: true, MaxBytes: 10}} {
 		if err := config.Validate(); err == nil {

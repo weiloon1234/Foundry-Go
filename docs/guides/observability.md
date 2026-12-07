@@ -128,8 +128,10 @@ if err != nil {
 ```
 
 Names follow Prometheus syntax; counters end in `_total` with non-negative values;
-values are finite. Collectors cannot reuse built-in families or change an
-existing family's type/help, and one metric/label set appears once. At most 32
+values are finite. Built-in histogram sample names ending in `_bucket`, `_sum`
+or `_count` are reserved for both registration and emission. Collectors cannot
+reuse built-in families or change an existing family's type/help, and one
+metric/label set appears once. At most 32
 collectors with 1,024 samples, 16 labels and 256-byte label values each are
 accepted. Invalid samples, panics and `Goexit` drop the offending output and
 increment `foundry_collector_failures_total` (also `Snapshot.CollectorFailures`).
@@ -245,8 +247,9 @@ each call. Spans carry the operation kind/name, outcome, HTTP status, request ID
 trace/span/parent IDs and timing, with OTLP span kinds server (HTTP/socket),
 client (outbound HTTP), consumer (job) or internal, and error status for failed,
 panicked or timed-out operations. There are no payloads, error text or vendor
-tracestate. Each batch is attempted once; a non-2xx response or transport error
-counts as an export failure without retry.
+tracestate. Each batch is attempted once. A non-2xx response or transport error,
+including a body read error within the 64 KiB read cap, counts as an export
+failure without retry. Longer bodies are allowed and only read up to the cap.
 
 ## Propagation boundaries
 

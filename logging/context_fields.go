@@ -140,7 +140,7 @@ func FieldsFromContext(ctx context.Context) ContextFields {
 		return ContextFields{}
 	}
 	var output strings.Builder
-	if err := writeFieldObject(&output, attrs); err != nil || output.Len() > maxContextJSONBytes {
+	if err := writeFieldObject(&output, attrs); err != nil {
 		return ContextFields{}
 	}
 	return ContextFields{encoded: output.String()}
@@ -243,6 +243,9 @@ func writeFieldObject(output *strings.Builder, attrs []slog.Attr) error {
 		output.Write(encoded)
 	}
 	output.WriteByte('}')
+	if output.Len() > maxContextJSONBytes {
+		return safeerror.NewFault(fault.Invalid, "canonical context log fields exceed their byte bound")
+	}
 	return nil
 }
 

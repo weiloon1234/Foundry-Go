@@ -78,9 +78,9 @@ expensive loaders.
 `MaxFills` and `MaxFillWaiters` retain the local registry bounds. The shared lease
 manager also limits active acquisitions, remote waiters and owned callback scopes;
 a full manager queues briefly and then returns `fault.Overloaded`. Contention with
-zero wait returns `fault.Conflict`. A waiter whose loader callback starts before
+zero wait returns `fault.Conflict`. A waiter whose loader starts before
 its wait expires becomes the loader with its own load timeout. A waiter whose
-callback has not started when the wait expires returns `fault.Timeout`, which
+loader has not started when the wait expires returns `fault.Timeout`, which
 wraps `context.DeadlineExceeded`. Errors never cause implicit loader fallback.
 
 A canceled local caller, owner or follower, releases only its wait; the detached

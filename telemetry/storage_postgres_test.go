@@ -15,6 +15,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 	pgtest "github.com/weiloon1234/Foundry-Go/testkit/postgres"
+	"github.com/weiloon1234/Foundry-Go/value"
 )
 
 func postgresStorage(t *testing.T, collectorConfig CollectorConfig, config Config) (*storage, *database.DB, string, *testClock) {
@@ -563,5 +564,41 @@ func TestPostgresTelemetryDrainDropsOversizedRuntimeHead(t *testing.T) {
 	}
 	if counts := countTelemetry(t, db, schema); counts.receipts != 2 || counts.metrics != 2 || counts.events != 1 || counts.issues != 1 {
 		t.Fatalf("only the two valid batches should persist: %+v", counts)
+	}
+}
+
+// A runtime payload within the compact encoder bound must persist: PostgreSQL's JSONB
+// text rendering adds separator spaces, and the stored row must still hydrate. A batch
+// the encoder accepts must neither stall the FIFO head nor be retried until expiry.
+func TestPostgresTelemetryDrainPersistsARuntimePayloadNearTheBound(t *testing.T) {
+	s, db, schema, _ := postgresStorage(t, collectorConfig(), engineConfig())
+	c := s.collector
+	if err := c.Report(t.Context(), backendReport()); err != nil {
+		t.Fatal(err)
+	}
+	near, text := captureNearBoundRuntime(t, c, 4)
+	storageTransaction(t, db, schema, func(tx *database.Tx) error {
+		var rendered int
+		if err := database.ScanOne(t.Context(), tx, `SELECT octet_length($1::jsonb::text)`, []any{text}, &rendered); err != nil {
+			return err
+		}
+		if rendered <= len(text)+4 || rendered <= value.JSONMaxBytes {
+			t.Fatal("fixture precondition failed: JSONB rendering did not exceed the bound", len(text), rendered)
+		}
+		return nil
+	})
+	if err := c.Report(t.Context(), backendReport()); err != nil {
+		t.Fatal(err)
+	}
+	ordinary := capture(t, c)
+	engine := Engine{collector: c, storage: s}
+	if err := engine.drain(t.Context()); err != nil {
+		t.Fatal("a payload within the encoder bound stalled the drain", err)
+	}
+	if len(c.pending) != 0 || s.applied != ordinary.id || c.failures != 0 {
+		t.Fatal("drain did not persist the near-bound head and advance to the ordinary batch", len(c.pending), s.applied == ordinary.id, c.failures, near.id)
+	}
+	if counts := countTelemetry(t, db, schema); counts.receipts != 2 {
+		t.Fatalf("both batches should persist: %+v", counts)
 	}
 }

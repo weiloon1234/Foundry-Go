@@ -174,8 +174,9 @@ therefore leave a source with no available share.
 Admission and capture are in memory. Process exit can lose admitted observations,
 queued batches, and counters. A successful `RecordBrowser` or reporter call is
 not a persistence receipt. Overload, expired pending batches, and an incomplete
-shutdown drain count as loss. Late reports after sealing also count as loss,
-although those final counters may never be persisted.
+shutdown drain count as loss, including the runtime samples they discard. Late
+reports after sealing also count as loss, although those final counters may
+never be persisted.
 
 Capture timestamps never move backwards within a collector. A backwards wall-clock
 step is clamped to the previous effective capture time, so evicted minute or hour

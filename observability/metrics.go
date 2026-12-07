@@ -24,15 +24,28 @@ const PrometheusContentType = "text/plain; version=0.0.4; charset=utf-8"
 // Collector bounds. A collector exceeding them has its remaining samples
 // dropped and counted in foundry_collector_failures_total.
 const (
-	MaxCollectors          = 32
-	MaxCollectorSamples    = 1024
-	MaxMetricLabels        = 16
-	MaxMetricNameBytes     = 128
-	MaxMetricHelpBytes     = 256
-	MaxMetricLabelBytes    = 256
-	maxExpositionFamilies  = 512
-	collectorFailureMetric = "foundry_collector_failures_total"
+	MaxCollectors           = 32
+	MaxCollectorSamples     = 1024
+	MaxMetricLabels         = 16
+	MaxMetricNameBytes      = 128
+	MaxMetricHelpBytes      = 256
+	MaxMetricLabelBytes     = 256
+	maxExpositionFamilies   = 512
+	collectorFailureMetric  = "foundry_collector_failures_total"
+	operationDuration       = "foundry_operation_duration_seconds"
+	operationDurationBucket = operationDuration + "_bucket"
+	operationDurationSum    = operationDuration + "_sum"
+	operationDurationCount  = operationDuration + "_count"
 )
+
+func builtInHistogramSample(name string) bool {
+	switch name {
+	case operationDurationBucket, operationDurationSum, operationDurationCount:
+		return true
+	default:
+		return false
+	}
+}
 
 // processStarted is captured once when the package initializes; it is never
 // modified afterwards.
@@ -58,13 +71,17 @@ type namedCollector struct {
 
 // RegisterCollector adds a named collector to later expositions. Names are
 // declared semantic identifiers and unique per recorder; at most MaxCollectors
-// may be registered and registration closes when the recorder closes.
+// may be registered and registration closes when the recorder closes. Built-in
+// histogram sample names are reserved.
 func (r *Recorder) RegisterCollector(name Name, collector Collector) error {
 	if r == nil || r.done == nil {
 		return safeerror.NewFault(fault.Invalid, "metric collection requires an initialized recorder")
 	}
 	if collector == nil || len(name) > 128 || !identifier.Semantic(string(name)) {
 		return safeerror.NewFault(fault.Invalid, "metric collector requires a declared name and callback")
+	}
+	if builtInHistogramSample(string(name)) {
+		return safeerror.NewFault(fault.Invalid, "metric collector name is reserved for a built-in histogram sample")
 	}
 	r.collectorsMu.Lock()
 	defer r.collectorsMu.Unlock()
@@ -163,7 +180,7 @@ func (w *MetricWriter) emit(kind, name, help string, value float64, labels []Lab
 	if !w.open {
 		return
 	}
-	if w.samples >= MaxCollectorSamples || math.IsNaN(value) || math.IsInf(value, 0) || !validMetricName(name) || len(help) > MaxMetricHelpBytes || !utf8.ValidString(help) || len(labels) > MaxMetricLabels {
+	if w.samples >= MaxCollectorSamples || math.IsNaN(value) || math.IsInf(value, 0) || !validMetricName(name) || builtInHistogramSample(name) || len(help) > MaxMetricHelpBytes || !utf8.ValidString(help) || len(labels) > MaxMetricLabels {
 		w.failed = true
 		return
 	}
@@ -259,19 +276,18 @@ func (r *Recorder) WritePrometheus(writer io.Writer) error {
 	}
 	for _, metric := range snapshot.Metrics {
 		labels := metricLabels(metric)
-		name := "foundry_operation_duration_seconds"
-		family, _ := output.family(name, "Observed operation duration in seconds.", "histogram", true)
+		family, _ := output.family(operationDuration, "Observed operation duration in seconds.", "histogram", true)
 		for i, bound := range durationBounds {
-			family.samples = append(family.samples, fmt.Sprintf("%s_bucket{%s,le=\"%s\"} %d", name, labels, formatFloat(bound.Seconds()), metric.Buckets[i]))
+			family.samples = append(family.samples, fmt.Sprintf("%s{%s,le=\"%s\"} %d", operationDurationBucket, labels, formatFloat(bound.Seconds()), metric.Buckets[i]))
 		}
 		family.samples = append(family.samples,
-			fmt.Sprintf("%s_bucket{%s,le=\"+Inf\"} %d", name, labels, metric.Count),
-			fmt.Sprintf("%s_sum{%s} %s", name, labels, formatFloat(metric.Seconds)),
-			fmt.Sprintf("%s_count{%s} %d", name, labels, metric.Count))
+			fmt.Sprintf("%s{%s,le=\"+Inf\"} %d", operationDurationBucket, labels, metric.Count),
+			fmt.Sprintf("%s{%s} %s", operationDurationSum, labels, formatFloat(metric.Seconds)),
+			fmt.Sprintf("%s{%s} %d", operationDurationCount, labels, metric.Count))
 	}
 	if len(snapshot.Metrics) == 0 {
 		output.family("foundry_operations_total", "Completed observed operations.", "counter", true)
-		output.family("foundry_operation_duration_seconds", "Observed operation duration in seconds.", "histogram", true)
+		output.family(operationDuration, "Observed operation duration in seconds.", "histogram", true)
 	}
 	for _, metric := range []struct {
 		name, help string

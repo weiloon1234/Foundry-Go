@@ -98,7 +98,7 @@ func (c *Collector) captureRuntime(recorder *observability.Recorder, health Heal
 		for _, metric := range snapshot.Series {
 			c.dropLocked(metric.Count)
 		}
-		c.dropLocked(uint64(len(c.issues)))
+		c.dropCapturedLocked(c.issues, samples)
 		c.issues = nil
 		clear(c.issueCounts)
 		return nil

@@ -251,7 +251,7 @@ func (c Cache[K, V]) recheck(ctx context.Context, access entryAccess) ([]byte, b
 // load runs one loader attempt: recheck, load, encode and publish. owner is the
 // electing caller's context (nil for a direct load); outcome records a failure
 // caused only by that ended context and a publication that did not store.
-func (c Cache[K, V]) load(ctx, owner context.Context, access entryAccess, ttl TTL, loader func(context.Context) (V, error), settings rememberSettings, outcome *fillOutcome, publish func(context.Context, []byte, TTL) error) ([]byte, error) {
+func (c Cache[K, V]) load(ctx, owner context.Context, access entryAccess, ttl TTL, loader func(context.Context) (V, error), settings rememberSettings, outcome *fillOutcome, waitDeadline time.Time, publish func(context.Context, []byte, TTL) error) ([]byte, error) {
 	data, found, err := c.current(ctx, access, settings)
 	if err != nil || found {
 		return data, err
@@ -259,7 +259,12 @@ func (c Cache[K, V]) load(ctx, owner context.Context, access entryAccess, ttl TT
 	loadCtx, cancel := context.WithTimeout(ctx, settings.loadTimeout)
 	defer cancel()
 	var loaded V
+	started := false
 	err = callback.Isolated("cache loader", func() error {
+		if !waitDeadline.IsZero() && !time.Now().Before(waitDeadline) {
+			return fillWaitTimeout()
+		}
+		started = true
 		c.store.counters.loads.Add(1)
 		var err error
 		loaded, err = loader(loadCtx)
@@ -270,7 +275,7 @@ func (c Cache[K, V]) load(ctx, owner context.Context, access entryAccess, ttl TT
 		return err
 	})
 	if err != nil {
-		if owner != nil && loadCtx.Err() == nil && owner.Err() != nil {
+		if started && owner != nil && loadCtx.Err() == nil && owner.Err() != nil {
 			_ = callback.Invoke("classify cache loader failure", func() error {
 				outcome.retry = errorgraph.Is(err, owner.Err())
 				return nil
