@@ -107,6 +107,8 @@ func (p *Postgres) Status(ctx context.Context) (Report, error) {
 }
 
 // RunResult preserves migrations known to have committed before a later failure.
+// Batch is the batch for fresh migrations, or the earliest resumed batch if
+// every pending migration has a checkpoint. Applied records each actual batch.
 // Interrupted names the attempted migration lacking a successful confirmation;
 // it may have committed when the returned database outcome is Unknown.
 type RunResult struct {
@@ -134,10 +136,17 @@ func (p *Postgres) Up(ctx context.Context) (result RunResult, err error) {
 		if err := report.Check(); err != nil {
 			return err
 		}
-		var pending []migration
+		var pending []Status
+		var resumedBatch int64
+		fresh := false
 		for _, status := range report.Statuses {
 			if (status.State == Pending || status.State == Incomplete) && status.Definition.Availability == Available {
-				pending = append(pending, p.registry.ordered[p.registry.byKey[status.Key]])
+				pending = append(pending, status)
+				if status.Progress == nil {
+					fresh = true
+				} else if resumedBatch == 0 || status.Progress.Batch < resumedBatch {
+					resumedBatch = status.Progress.Batch
+				}
 			}
 		}
 		if len(pending) == 0 {
@@ -146,7 +155,7 @@ func (p *Postgres) Up(ctx context.Context) (result RunResult, err error) {
 		if len(pending) > p.config.MaxHistory-len(history) {
 			return safeerror.NewFault(fault.Invalid, "pending migrations would exceed configured history limit")
 		}
-		if report.LastBatch == math.MaxInt64 {
+		if fresh && report.LastBatch == math.MaxInt64 {
 			return safeerror.NewFault(fault.Invalid, "migration batch number is exhausted")
 		}
 		if err := p.ensureHistory(ctx, session); err != nil {
@@ -155,19 +164,21 @@ func (p *Postgres) Up(ctx context.Context) (result RunResult, err error) {
 		if err := p.ensureProgress(ctx, session); err != nil {
 			return err
 		}
-		result.Batch = report.LastBatch + 1
-		for _, status := range report.Statuses {
-			if status.Progress != nil && status.Definition.Availability == Available {
-				result.Batch = min(result.Batch, status.Progress.Batch)
-			}
+		result.Batch = resumedBatch
+		if fresh {
+			result.Batch = report.LastBatch + 1
 		}
-		for _, item := range pending {
+		for _, status := range pending {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			key := item.entry.Key
+			key := status.Key
 			result.Interrupted = &key
-			applied, err := p.apply(ctx, session, item, result.Batch)
+			batch := result.Batch
+			if status.Progress != nil {
+				batch = status.Progress.Batch
+			}
+			applied, err := p.apply(ctx, session, p.registry.ordered[p.registry.byKey[key]], batch)
 			if err != nil {
 				return p.failure(key, err)
 			}

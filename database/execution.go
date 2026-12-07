@@ -232,6 +232,9 @@ func (r *Rows) scan(destinations []any) error {
 		return failure("scan", Closed)
 	}
 	if err := r.raw.Scan(r.scanBuffer.Prepare(destinations)...); err != nil {
+		if r.autocommit {
+			return r.closeWithDecoderError(err)
+		}
 		r.err = safeerror.Join("operation failed", r.err, r.wrap("scan", err))
 		_ = r.close()
 		return r.err
@@ -267,7 +270,9 @@ func (r *Rows) Close() error {
 	return r.close()
 }
 
-func (r *Rows) close() error {
+func (r *Rows) close() error { return r.closeWithDecoderError(nil) }
+
+func (r *Rows) closeWithDecoderError(decodeErr error) (err error) {
 	if r.closed {
 		return r.err
 	}
@@ -276,18 +281,54 @@ func (r *Rows) close() error {
 	if r.stop != nil {
 		r.stop()
 	}
-	closeErr := r.wrap("close rows", r.raw.Close())
-	iterateErr := r.wrap("iterate", r.raw.Err())
-	released := r.release()
-	if r.autocommit {
-		released = statementOutcome(released)
+	closeErr := r.raw.Close()
+	iterateErr := r.raw.Err()
+	if decodeErr != nil {
+		r.err = r.autocommitDecodeOutcome(decodeErr, closeErr, iterateErr)
+	} else {
+		r.err = safeerror.Join("operation failed", r.err, r.wrap("close rows", closeErr), r.wrap("iterate", iterateErr))
 	}
-	r.err = safeerror.Join("operation failed", r.err, closeErr, iterateErr, released)
+	defer func() {
+		released := r.release()
+		if r.autocommit && decodeErr == nil {
+			released = statementOutcome(released)
+		}
+		r.err = safeerror.Join("operation failed", r.err, released)
+		err = r.err
+	}()
 	if r.afterClose != nil {
 		r.afterClose()
 	}
 	r.probe.finish(r.ctx, "query", r.statement, r.started, r.returned, r.err)
 	return r.err
+}
+
+// A decoder cannot attest to statement rejection. Classify only the driver's
+// completion errors and publish one outcome with the original failures as causes.
+// If cancellation closes the stream before Foundry reads the server's verdict, the outcome is Unknown.
+func (r *Rows) autocommitDecodeOutcome(decodeErr, closeErr, iterateErr error) error {
+	causes := []error{safeerror.Reveal("database scan failed", decodeErr)}
+	var rejection *Error
+	for _, completion := range []struct {
+		operation string
+		err       error
+	}{{"close rows", closeErr}, {"iterate", iterateErr}} {
+		failure := r.classify.wrap(completion.operation, completion.err)
+		if classified, ok := safeerror.UnwrapOwned(failure).(*Error); ok && classified != nil {
+			causes = append(causes, classified.cause)
+			if rejection == nil && classified.detail.StatementRejected && !classified.notSent {
+				rejection = classified
+			}
+		} else {
+			causes = append(causes, failure)
+		}
+	}
+	cause := safeerror.Join("operation failed", causes...)
+	if rejection != nil {
+		rejection.cause = cause
+		return statementOutcome(rejection)
+	}
+	return sqlcallback.Retain(decodeErr, FoundryStatementUnknown(sqlowner.Outcomes(), "scan", cause))
 }
 
 // sinceStart measures from an instrumentation sample; zero when disabled.

@@ -2,12 +2,16 @@ package postgres_test
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/database"
+	"github.com/weiloon1234/Foundry-Go/database/codec"
+	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/database/postgres"
+	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlowner"
 	pgtest "github.com/weiloon1234/Foundry-Go/testkit/postgres"
 )
@@ -72,5 +76,44 @@ func TestPostgresAutocommitStatementsReportServerRejection(t *testing.T) {
 	}
 	if countRows(t, db, "autocommit_records") != 1 || db.Stats().Owners != 0 {
 		t.Fatal("autocommit statements changed unexpected rows or leaked ownership")
+	}
+}
+
+func TestPostgresAutocommitDeferredRejectionWinsOverDecoderFailure(t *testing.T) {
+	db := pgtest.Isolate(t).Open(t)
+	execute(t, db, `CREATE TABLE deferred_autocommit (
+		id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+		name text NOT NULL CONSTRAINT deferred_autocommit_name UNIQUE DEFERRABLE INITIALLY DEFERRED
+	)`)
+	execute(t, db, "INSERT INTO deferred_autocommit (name) VALUES ('duplicate')")
+
+	type record struct {
+		ID   int64 `foundry:"default=database"`
+		Name string
+	}
+	type fields struct {
+		orm.Table[record, int64]
+		Name orm.Text[record, string]
+	}
+	decoder := errors.New("decode returned name")
+	nameCodec := codec.New(
+		func(name string) (driver.Value, error) { return name, nil },
+		func(any) (string, error) { return "", decoder },
+	).WithParameterType(codec.TypeText)
+	table := orm.Define("deferred_autocommit", func(b orm.Builder[record], r *record) fields {
+		return fields{orm.TableOf(b, &r.ID), orm.TextOf(b, &r.Name, orm.Codec(nameCodec))}
+	})
+	result, err := orm.Insert(t.Context(), db, table.Table, orm.Set(table.Name, "duplicate"))
+	var outcome *database.Error
+	if result != (record{}) || !errors.Is(err, decoder) || !errors.Is(err, database.UniqueViolation) ||
+		errors.Is(err, database.CommitUnknown) || !errors.As(err, &outcome) || outcome.Outcome() != database.RolledBack {
+		t.Fatalf("decoder failure masked the deferred server rejection: %v", err)
+	}
+	bounded, found, complete := errorgraph.As[*database.Error](err)
+	if !complete || !found || bounded != outcome {
+		t.Fatalf("bounded outcome inspection disagreed with errors.As: %v", err)
+	}
+	if countRows(t, db, "deferred_autocommit") != 1 || db.Stats().Owners != 0 {
+		t.Fatal("rejected insert persisted a row or retained pool ownership")
 	}
 }

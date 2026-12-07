@@ -3,7 +3,7 @@ package database
 import (
 	"context"
 	"net/http"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -28,8 +28,20 @@ func WithStickyReads(window time.Duration) Option {
 
 type stickyKey struct{}
 
-// stickyScope records the last write issued in one request scope.
-type stickyScope struct{ lastWrite atomic.Int64 }
+// stickyScope records the last write through each database in a request.
+type stickyScope struct {
+	mu        sync.Mutex
+	lastWrite map[*DB]time.Time
+}
+
+// prune removes expired writes while the caller holds mu.
+func (s *stickyScope) prune(now time.Time) {
+	for db, last := range s.lastWrite {
+		if now.Sub(last) >= db.stickyWindow {
+			delete(s.lastWrite, db)
+		}
+	}
+}
 
 // StickyReads returns a context that tracks writes for read-your-writes
 // routing. Use one per request (see StickyReadsHandler); a context that
@@ -52,11 +64,18 @@ func StickyReadsHandler(next http.Handler) http.Handler {
 
 // markWrite notes a write in the request scope when stickiness is enabled.
 func (db *DB) markWrite(ctx context.Context) {
-	if db == nil || db.stickyWindow <= 0 || ctx == nil {
+	if db == nil || db.stickyWindow <= 0 || db.read == nil || ctx == nil {
 		return
 	}
 	if scope, ok := ctx.Value(stickyKey{}).(*stickyScope); ok {
-		scope.lastWrite.Store(time.Now().UnixNano())
+		scope.mu.Lock()
+		defer scope.mu.Unlock()
+		now := time.Now()
+		scope.prune(now)
+		if scope.lastWrite == nil {
+			scope.lastWrite = make(map[*DB]time.Time)
+		}
+		scope.lastWrite[db] = now
 	}
 }
 
@@ -64,7 +83,7 @@ func (db *DB) markWrite(ctx context.Context) {
 // primary stream closes.
 func (db *DB) markOnClose(ctx context.Context) func(*Rows, error) (*Rows, error) {
 	return func(rows *Rows, err error) (*Rows, error) {
-		if err != nil || rows == nil || db == nil || db.stickyWindow <= 0 {
+		if err != nil || rows == nil || db == nil || db.stickyWindow <= 0 || db.read == nil {
 			return rows, err
 		}
 		rows.mu.Lock()
@@ -83,6 +102,9 @@ func (db *DB) readsStickToPrimary(ctx context.Context) bool {
 	if !ok {
 		return false
 	}
-	last := scope.lastWrite.Load()
-	return last != 0 && time.Since(time.Unix(0, last)) < db.stickyWindow
+	scope.mu.Lock()
+	defer scope.mu.Unlock()
+	scope.prune(time.Now())
+	_, written := scope.lastWrite[db]
+	return written
 }

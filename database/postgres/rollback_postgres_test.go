@@ -105,3 +105,45 @@ func scanCount(t *testing.T, db database.Executor, statement string, into *int64
 	t.Helper()
 	return database.ScanOne(t.Context(), db, statement, nil, into)
 }
+
+func TestPostgresRollbackRespectsDependenciesInLegacyBatches(t *testing.T) {
+	db := pgtest.Open(t)
+	schema := pgtest.Namespace(t, db)
+	config := migrate.DefaultPostgresConfig()
+	config.Schema, config.SearchPath = schema, schema
+	checkpoint := migrate.Key{Origin: "foundry.test", ID: "001"}
+	prerequisite := migrate.Key{Origin: "app", ID: "100"}
+	dependent := migrate.Key{Origin: "app", ID: "200"}
+	registry, err := migrate.New(
+		migrate.Definition{Key: checkpoint, Version: "v1", Mode: migrate.NonTransactional, SQL: []string{"CREATE TABLE checkpoint_data (id bigint)"}},
+		migrate.Definition{Key: prerequisite, Version: "v1", SQL: []string{"CREATE TABLE records (id bigint)"}, Down: []string{"DROP TABLE records"}},
+		migrate.Definition{Key: dependent, Version: "v1", Requires: []migrate.Key{prerequisite}, SQL: []string{"ALTER TABLE records ADD COLUMN label text"}, Down: []string{"ALTER TABLE records DROP COLUMN label"}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := migrate.NewPostgres(db, registry, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.Up(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// Reproduce the old runner's history in this test's isolated schema.
+	history := `"` + schema + `"."` + config.Table + `"`
+	result, err := db.Exec(t.Context(), "UPDATE "+history+" SET batch = 2 WHERE origin = $1 AND id = $2", string(prerequisite.Origin), string(prerequisite.ID))
+	if err != nil || result.RowsAffected != 1 {
+		t.Fatalf("prepare legacy history: %+v, %v", result, err)
+	}
+	if _, err := runner.Rollback(t.Context(), 1); !errors.Is(err, fault.Conflict) {
+		t.Fatalf("rollback selected a prerequisite alone: %v", err)
+	}
+	reversed, err := runner.Rollback(t.Context(), 2)
+	if err != nil || len(reversed.RolledBack) != 2 || reversed.RolledBack[0].Key != dependent || reversed.RolledBack[1].Key != prerequisite {
+		t.Fatalf("legacy rollback: %+v, %v", reversed, err)
+	}
+	var count int64
+	if err := scanCount(t, db, "SELECT count(*) FROM "+history+" WHERE batch = 1 AND id = '001'", &count); err != nil || count != 1 {
+		t.Fatalf("checkpoint history changed: %d, %v", count, err)
+	}
+}

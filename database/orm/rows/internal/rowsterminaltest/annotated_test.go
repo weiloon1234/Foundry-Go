@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
@@ -159,6 +160,31 @@ func TestAnnotatedEagerLoadsAfterRetrieval(t *testing.T) {
 		})
 	}
 }
+
+// model-pagination.md: the hidden extra row does not trigger relation queries.
+func TestAnnotatedSimplePageEagerLoadsOnlyReturnedRows(t *testing.T) {
+	state := &streamState{}
+	table := annotatedModels()
+	state.beforeQuery = func(sql string) {
+		if strings.Contains(sql, "foundry_value") {
+			state.columns = []string{"id", "parent_id", "name", "foundry_value"}
+			state.values = [][]driver.Value{{int64(1), int64(0), "shown", int64(1)}, {int64(2), int64(0), "lookahead", int64(1)}}
+		} else {
+			state.columns = []string{"id", "parent_id", "name"}
+			state.values = [][]driver.Value{{int64(3), int64(1), "child"}}
+		}
+	}
+	rel := orm.HasManyOf(table.Children, table.Key(), table.ParentID)
+	q := rows.WithValue(table.Query().With(rel).OrderBy(orm.Asc(table.Key())), expr.RelatedValue(rel, expr.Count[annotatedModel]()))
+	page, err := rows.ReadRecord(q).SimplePaginate(t.Context(), openStreamDB(t, state), orm.Page(1, 1))
+	if err != nil || !page.HasMore || len(page.Items) != 1 || state.queries != 2 {
+		t.Fatal(page, err, state.queries)
+	}
+	if len(state.args) == 0 || fmt.Sprint(state.args[0].Value) != "{1}" {
+		t.Fatalf("eager lookup included the hidden row: %v", state.args)
+	}
+}
+
 func TestAnnotatedRejectsDifferentDeclarationAndFailedRelation(t *testing.T) {
 	a, b := annotatedModels(), annotatedModels()
 	good := orm.HasManyOf(a.Children, a.Key(), a.ParentID)

@@ -10,6 +10,12 @@
 - Outbound capture could record excluded calls whose URLs used a trailing host dot, dot segments, or duplicate slashes. Exclusions now match either the decoded path or its normalized wire segments.
 - `Request.QueryPair` could reorder and re-encode existing query parameters, changing signed or order-sensitive URLs. It now preserves the existing bytes, reuses a trailing separator, and validates the resulting URL.
 - Idempotent endpoint validation could report a missing response codec for a multi-status JSON response. It now reports the single-status requirement.
+- Document that `rows.DistinctSource` applies the source window to distinct match keys and mapped values for updates and deletes, and to the insert projection for inserts.
+- An autocommit decoder could return an error that resembled a server rejection or mask a real rejection received at statement completion.
+- Resuming a migration checkpoint could backdate new migrations. Rollback now reverses selected dependents before prerequisites even on older history.
+- Pool shutdown could finish while a query observer was still running.
+- An annotated simple page could load relations for its hidden lookahead row and exhaust the page's related-row budget.
+- A write through one database could send another database's reads to its primary in the same request. Sticky scopes now also remove expired entries on their next read or write.
 
 ## v0.67.0 — 2026-12-07
 

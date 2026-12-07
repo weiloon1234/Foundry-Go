@@ -132,3 +132,66 @@ func TestAutocommitDecoderAndCloseFailuresPreserveOutcomeAndCandidate(t *testing
 		})
 	}
 }
+
+func TestAutocommitDecoderFailureClassifiedAsRejectionStaysUnknown(t *testing.T) {
+	rejection := errors.New("decoder borrowed a rejection-shaped error")
+	state := &driverState{}
+	state.query = func(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+		return &resultRows{state: state, columns: []string{"id", "name"}, values: [][]driver.Value{{int64(42), "stored"}}}, nil
+	}
+	classify := func(err error) database.Detail {
+		return database.Detail{Code: database.CheckViolation, StatementRejected: errors.Is(err, rejection)}
+	}
+	config := database.DefaultPoolConfig()
+	oneObserverConnection(&config)
+	db, err := database.Open(t.Context(), database.Adapter{Connector: connector{state}, Classify: classify}, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(context.Background())
+	model := autocommitDecoderModel(func(row database.Row) (mutationRecord, error) {
+		var partial mutationRecord
+		if err := row.Scan(&partial.ID, &partial.Name); err != nil {
+			return mutationRecord{}, err
+		}
+		return partial, rejection
+	})
+	_, err = orm.Insert(t.Context(), db, model.Table, orm.Set(model.Name, "record"))
+	var outcome *database.Error
+	if !errors.Is(err, rejection) || !errors.As(err, &outcome) {
+		t.Fatal("decoder failure lost its cause or database error", err)
+	}
+	if outcome.Outcome() != database.Unknown || !errors.Is(err, database.CommitUnknown) {
+		t.Fatalf("the row was returned by the server, so the commit is unknown; outcome = %q", outcome.Outcome())
+	}
+}
+
+func TestAutocommitDecoderFailurePreservesServerRejection(t *testing.T) {
+	decoder := errors.New("decode failed")
+	rejection := errors.New("server rejected statement while closing rows")
+	state := &driverState{}
+	state.query = func(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+		return &resultRows{state: state, columns: []string{"id", "name"}, values: [][]driver.Value{{int64(42), "stored"}}, closeError: rejection}, nil
+	}
+	classify := func(err error) database.Detail {
+		return database.Detail{Code: database.UniqueViolation, StatementRejected: errors.Is(err, rejection)}
+	}
+	config := database.DefaultPoolConfig()
+	oneObserverConnection(&config)
+	db, err := database.Open(t.Context(), database.Adapter{Connector: connector{state}, Classify: classify}, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(context.Background())
+	table := autocommitDecoderModel(func(database.Row) (mutationRecord, error) { return mutationRecord{}, decoder })
+	_, err = orm.Insert(t.Context(), db, table.Table, orm.Set(table.Name, "record"))
+	var outcome *database.Error
+	if !errors.As(err, &outcome) || outcome.Outcome() != database.RolledBack ||
+		!errors.Is(err, database.UniqueViolation) || errors.Is(err, database.CommitUnknown) ||
+		!errors.Is(err, rejection) || !errors.Is(err, decoder) {
+		t.Fatalf("late rejection or its causes were lost: %v", err)
+	}
+	if state.rowsClosed.Load() != 1 || db.Stats().Owners != 0 {
+		t.Fatal("failed autocommit insert retained rows or pool ownership")
+	}
+}

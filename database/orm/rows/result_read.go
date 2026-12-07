@@ -265,6 +265,7 @@ func (q Result[S, R]) SimplePaginate(ctx context.Context, ex database.Executor, 
 	if err != nil {
 		return orm.SimplePage[R]{}, err
 	}
+	window.RelationLimit = request.Size
 	items, err := readRecord[R](ctx, ex, window, false)
 	if err != nil {
 		return orm.SimplePage[R]{}, err

@@ -698,3 +698,71 @@ func TestDisabledCheckpointDoesNotReuseBatchForUnrelatedMigrations(t *testing.T)
 		t.Fatal("rollback picked the older migration", plan, err)
 	}
 }
+
+// Rollback undoes the newest applied migration first. A checkpoint resumed in
+// the same Up as a brand-new migration must not backdate that migration below
+// the prerequisite it requires.
+func TestResumedCheckpointDoesNotBackdateNewDependentMigration(t *testing.T) {
+	server := newMigrationServer()
+	server.loseStatement = "CONCURRENT_INDEX"
+	feature := migrate.Definition{Key: migrate.Key{Origin: "foundry.test", ID: "001"}, Version: "v1", Mode: migrate.NonTransactional, SQL: []string{"CONCURRENT_INDEX", "NEXT"}}
+	runner, _ := migrationRunner(t, server, 1, []migrate.Definition{feature}, nil)
+	if _, err := runner.Up(t.Context()); !errors.Is(err, migrate.ErrReconciliationRequired) {
+		t.Fatal(err)
+	}
+	report, err := runner.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.Reconcile(t.Context(), *report.Statuses[0].Progress, migrate.StatementApplied); err != nil {
+		t.Fatal(err)
+	}
+	feature.Availability = migrate.FeatureDisabled
+	prerequisite := migrate.Definition{Key: migrate.Key{Origin: "app", ID: "100"}, Version: "v1", SQL: []string{"PREREQUISITE"}, Down: []string{"UNDO_PREREQUISITE"}}
+	runner, _ = migrationRunner(t, server, 2, []migrate.Definition{feature, prerequisite}, nil)
+	earlier, err := runner.Up(t.Context())
+	if err != nil || len(earlier.Applied) != 1 || earlier.Batch <= report.Statuses[0].Progress.Batch {
+		t.Fatal("disabled checkpoint chose the batch", earlier, err)
+	}
+	feature.Availability = migrate.Available
+	dependent := migrate.Definition{Key: migrate.Key{Origin: "app", ID: "200"}, Version: "v1", SQL: []string{"DEPENDENT"}, Down: []string{"UNDO_DEPENDENT"}, Requires: []migrate.Key{prerequisite.Key}}
+	runner, _ = migrationRunner(t, server, 3, []migrate.Definition{feature, prerequisite, dependent}, nil)
+	resumed, err := runner.Up(t.Context())
+	if err != nil || len(resumed.Applied) != 2 {
+		t.Fatal("re-enabled Up did not apply the checkpoint and the new migration", resumed, err)
+	}
+	if resumed.Batch <= earlier.Batch {
+		t.Fatalf("new dependent migration was backdated to batch %d, not after its prerequisite's batch %d", resumed.Batch, earlier.Batch)
+	}
+	plan, err := runner.RollbackPlan(t.Context(), 1)
+	if err != nil || len(plan) != 1 || plan[0].Key != dependent.Key {
+		t.Fatal("one-step rollback did not select the newest migration", plan, err)
+	}
+}
+
+func TestRollbackPlanRespectsDependenciesInLegacyBatches(t *testing.T) {
+	checkpoint := migrate.Key{Origin: "foundry.test", ID: "001"}
+	prerequisite := migrate.Key{Origin: "app", ID: "100"}
+	dependent := migrate.Key{Origin: "app", ID: "200"}
+	server := newMigrationServer()
+	runner, _ := migrationRunner(t, server, 1, []migrate.Definition{
+		{Key: checkpoint, Version: "v1", Mode: migrate.NonTransactional, SQL: []string{"CHECKPOINT"}},
+		{Key: prerequisite, Version: "v1", SQL: []string{"PREREQUISITE"}, Down: []string{"UNDO_PREREQUISITE"}},
+		{Key: dependent, Version: "v1", Requires: []migrate.Key{prerequisite}, SQL: []string{"DEPENDENT"}, Down: []string{"UNDO_DEPENDENT"}},
+	}, nil)
+	server.table = true
+	for _, entry := range runner.Registry().Entries() {
+		batch := int64(1)
+		if entry.Key == prerequisite {
+			batch = 2
+		}
+		server.history = append(server.history, migrate.Applied{Key: entry.Key, Version: entry.Version, Checksum: entry.Checksum, Batch: batch, AppliedAt: time.Now().UTC()})
+	}
+	if _, err := runner.RollbackPlan(t.Context(), 1); !errors.Is(err, fault.Conflict) {
+		t.Fatalf("rollback selected a prerequisite alone: %v", err)
+	}
+	plan, err := runner.RollbackPlan(t.Context(), 2)
+	if err != nil || len(plan) != 2 || plan[0].Key != dependent || plan[0].Batch != 1 || plan[1].Key != prerequisite || plan[1].Batch != 2 {
+		t.Fatalf("legacy rollback plan: %+v, %v", plan, err)
+	}
+}
