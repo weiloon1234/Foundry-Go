@@ -13,20 +13,8 @@ import (
 )
 
 func TestCalendarCatchUpIgnoresPastZoneBoundary(t *testing.T) {
-	zones, err := zip.OpenReader(filepath.Join(runtime.GOROOT(), "lib", "time", "zoneinfo.zip"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer zones.Close()
 	const name = "America/New_York"
-	data, err := fs.ReadFile(zones, name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	zone, err := time.LoadLocationFromTZData(name, data)
-	if err != nil {
-		t.Fatal(err)
-	}
+	zone := bundledZone(t, name)
 	d, err := EveryMinute("filtered.year.end", zone, func(context.Context, Invocation) error { return nil })
 	if err != nil {
 		t.Fatal(err)
@@ -65,4 +53,24 @@ func TestCalendarCatchUpIgnoresPastZoneBoundary(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("catch-up did not finish after reaching a past zone boundary")
 	}
+}
+
+// bundledZone prefers the toolchain's own zone file, whose bounds past its last
+// recorded transition are what the search must survive; a build without a
+// toolchain root (trimmed paths) uses the system's zone data instead.
+func bundledZone(t *testing.T, name string) *time.Location {
+	t.Helper()
+	if zones, err := zip.OpenReader(filepath.Join(runtime.GOROOT(), "lib", "time", "zoneinfo.zip")); err == nil {
+		defer zones.Close()
+		if data, err := fs.ReadFile(zones, name); err == nil {
+			if zone, err := time.LoadLocationFromTZData(name, data); err == nil {
+				return zone
+			}
+		}
+	}
+	zone, err := time.LoadLocation(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return zone
 }
