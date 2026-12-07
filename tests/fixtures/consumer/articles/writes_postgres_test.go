@@ -38,6 +38,45 @@ type nopCloser struct{ *bytes.Reader }
 
 func (nopCloser) Close() error { return nil }
 
+func TestSlotSyncInRefusesRepeatableRead(t *testing.T) {
+	f := startApplication(t)
+	runtime, err := f.services.ModelExtensions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := articles.ArticleSlots.From(runtime)
+	article := f.createArticle(t, "snapshot")
+	if err := x.Title.Save(t.Context(), article, map[i18n.LocaleID]string{"en": "Hello"}); err != nil {
+		t.Fatal(err)
+	}
+	syncErr := f.store.Database().Transaction(t.Context(), func(tx *database.Tx) error {
+		// Establish the repeatable-read snapshot before the concurrent commit.
+		var snapshot int
+		if err := database.ScanOne(t.Context(), tx, `SELECT 1`, nil, &snapshot); err != nil {
+			return err
+		}
+		if err := x.Title.Save(t.Context(), article, map[i18n.LocaleID]string{"ms": "Helo"}); err != nil {
+			t.Fatal("concurrent commit failed", err)
+		}
+		return x.Title.SyncIn(t.Context(), tx, article, map[i18n.LocaleID]string{"en": "Only"})
+	}, database.TxOptions{Isolation: database.RepeatableRead})
+	if !errors.Is(syncErr, fault.Invalid) || !strings.Contains(syncErr.Error(), "READ COMMITTED") {
+		t.Fatalf("SyncIn did not direct the caller to READ COMMITTED: %v", syncErr)
+	}
+	var loaded articles.Article
+	if err := f.store.Read(t.Context(), func(ctx context.Context, tx *database.Tx) error {
+		var err error
+		loaded, err = orm.Require(ctx, tx, articles.Articles.Query().With(x.Title.Relation(articles.Articles.Title)).Where(orm.Eq(articles.Articles.Key(), article.ID)))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	values, _ := loaded.Title.Values()
+	if got := values.Entries(); len(got) != 2 || got["en"] != "Hello" || got["ms"] != "Helo" {
+		t.Fatalf("refused SyncIn changed the translations: %v", got)
+	}
+}
+
 // Slot writes take the model value, join the caller's transaction and keep
 // the translation, metadata and attachment semantics of their stores.
 func TestSlotWrites(t *testing.T) {

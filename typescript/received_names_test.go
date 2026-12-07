@@ -41,11 +41,12 @@ func TestReceivedNamesFollowRecursiveAndSharedSchemaEdges(t *testing.T) {
 		names[typ.ID] = string(typ.ID)
 	}
 	names["Taken"] = "RootReceived"
-	received, enums := receivedNames(document, names, map[string]bool{"RootReceived_": true})
+	received, enums, serverSchemas := receivedNames(document, names, map[string]bool{"RootReceived_": true})
 	want := map[contract.TypeID]string{
 		"Root": "RootReceived__", "Record": "RecordReceived", "Array": "ArrayReceived",
 		"Map": "MapReceived", "Alias": "AliasReceived", "Quoted": "QuotedReceived",
 		"Enum": "EnumReceived", "Locales": "LocalesReceived", "CycleA": "CycleAReceived", "CycleB": "CycleBReceived",
+		"Unreachable": "UnreachableReceived",
 	}
 	if !reflect.DeepEqual(received, want) {
 		t.Fatal("received variants", received)
@@ -53,6 +54,9 @@ func TestReceivedNamesFollowRecursiveAndSharedSchemaEdges(t *testing.T) {
 	wantEnums := map[contract.TypeID]bool{"Root": true, "Record": true, "Array": true, "Map": true, "Alias": true, "Quoted": true, "Enum": true, "CycleA": true, "CycleB": true, "Unreachable": true}
 	if !reflect.DeepEqual(enums, wantEnums) {
 		t.Fatal("enum-containing schemas", enums)
+	}
+	if serverSchemas["Unreachable"] {
+		t.Fatal("a standalone-only alias should stay private")
 	}
 }
 

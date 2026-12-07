@@ -2,6 +2,7 @@ package value
 
 import (
 	"encoding/json/jsontext"
+	"reflect"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/jsoncodec"
@@ -14,6 +15,8 @@ import (
 // null checks. It is an ordinary slice otherwise (len, range, append, index).
 // Use a plain slice when null is a meaningful value.
 type List[T any] []T
+
+func (l List[T]) jsonInput() reflect.Value { return reflect.ValueOf([]T(l)) }
 
 // MarshalJSON encodes a nil List as an empty array.
 func (l List[T]) MarshalJSON() ([]byte, error) {

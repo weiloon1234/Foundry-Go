@@ -175,17 +175,25 @@ func TestStrictBearerFailuresUseFinalSourceChallenge(t *testing.T) {
 		return foundryhttp.NoContent{}, nil
 	}))
 	for _, tc := range []struct {
+		method    string
 		token     string
 		status    int
 		challenge string
-	}{{"missing", 401, "Bearer"}, {"pending", 403, ""}, {"valid", 204, ""}} {
-		w := authServe(router, []string{"Bearer " + tc.token})
+	}{
+		{"GET", "missing", 401, "Bearer"},
+		{"HEAD", "missing", 401, "Bearer"},
+		{"GET", "pending", 403, ""},
+		{"GET", "valid", 204, ""},
+	} {
+		request := httptest.NewRequest(tc.method, "/profile", nil)
+		request.Header.Set("Authorization", "Bearer "+tc.token)
+		w := serveBrowser(router, request)
 		body := ""
-		if tc.status >= 400 {
+		if tc.status >= 400 && tc.method != "HEAD" {
 			body = `{"code":"bad_request"}`
 		}
 		if w.Code != tc.status || w.Body.String() != body || w.Result().Header.Get("WWW-Authenticate") != tc.challenge {
-			t.Fatalf("guard %s: status %d with challenge %q", tc.token, w.Code, w.Result().Header.Get("WWW-Authenticate"))
+			t.Fatalf("%s guard %s: status %d with challenge %q", tc.method, tc.token, w.Code, w.Result().Header.Get("WWW-Authenticate"))
 		}
 	}
 }

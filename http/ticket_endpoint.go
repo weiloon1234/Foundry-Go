@@ -169,5 +169,5 @@ func pinTicketHeaders(w stdhttp.ResponseWriter) {
 	headers := w.Header()
 	headers.Set("Cache-Control", "no-store")
 	headers.Set("Referrer-Policy", "no-referrer")
-	headers.Del("WWW-Authenticate")
+	headers.Del(wwwAuthenticateHeader)
 }

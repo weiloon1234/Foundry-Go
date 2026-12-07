@@ -83,6 +83,11 @@ explicit names. Methods apply to preflight decisions; ordinary HTTP method
 routing remains owned by the router. Every permitted method, including HEAD,
 must be declared or covered by `AnyMethod`.
 
+Foundry's CORS middleware always exposes `WWW-Authenticate` to allowed origins.
+`ExposeHeaders` adds application headers to that list. If a proxy or custom
+middleware supplies CORS headers, include `WWW-Authenticate` in
+`Access-Control-Expose-Headers` so browser clients can renew a rejected bearer token.
+
 Accepted preflights return 204 without invoking the endpoint. The Origin header
 is browser-owned metadata: an unlisted, unknown-scheme, repeated or malformed
 Origin is simply not allowed. Ordinary requests with such an origin still
@@ -97,7 +102,8 @@ Existing `Vary` values are preserved and duplicates avoided. Responses vary on
 Origin, including requests without it. OPTIONS responses additionally vary on the requested
 method and headers, including ordinary OPTIONS. `MaxAge` is an integer number of
 seconds from zero through 24 hours; zero sends an explicit zero cache duration.
-Preflight output and ordinary response headers are kept separate.
+The allowed methods, allowed request headers, and max age appear only on
+preflight responses.
 
 Declaration lists are bounded to 256 items and path policies to 64. An origin is limited to 2,048 bytes;
 header names to 256 bytes; requested header lists to 8,192 bytes and 256 entries

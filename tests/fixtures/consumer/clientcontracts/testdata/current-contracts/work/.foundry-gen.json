@@ -6,7 +6,7 @@
     "contracts_manifest_foundry.gen.json": "9ed80b99edc431a6e8db4b048efbdde4ba44e78fcba25a163dc4ded209f2e6ce",
     "contracts_openapi_foundry.gen.json": "9e3852fe2efb617ec7865e244efaa669732efc65a7880bce737e94529314f3da",
     "contracts_queue_foundry.gen.ts": "d6099c3d710c7d35cfa7f31c087969608b27b98d9a1997a6c6575df57eda10df",
-    "contracts_runtime_foundry.gen.ts": "a34c7dfcb0c071db4fd86567ab19de70cbb9da4e8326c3567a793afa92c1b994",
+    "contracts_runtime_foundry.gen.ts": "add4551d60044456702967542b36d7e60fbfb80661008ad5b83840e7d7c0ebea",
     "contracts_runtime_realtime_foundry.gen.ts": "ee229ad011dda0828aad44ba21dd7418ef0e6afe07c810164ae67c16a496b1d1",
     "contracts_service_foundry.gen.ts": "c5256967fc08150158374e80bddb2ecb10fbae28a870345927dd23c484106421"
   }

@@ -46,7 +46,8 @@ func declaredKey(table string) tableKey {
 
 // tableState is what the migrations so far say about one table.
 type tableState struct {
-	checks []*checkConstraint
+	checks  []*checkConstraint
+	columns map[string]bool
 	// dynamic maps a column to where a statement the rule cannot read may have
 	// written its constraints. A later constraint that compares the column with
 	// literals clears it.
@@ -85,6 +86,13 @@ func (h *history) table(key tableKey) *tableState {
 		h.tables[key] = &tableState{}
 	}
 	return h.tables[key]
+}
+
+func (s *tableState) addColumn(name string) {
+	if s.columns == nil {
+		s.columns = make(map[string]bool)
+	}
+	s.columns[name] = true
 }
 
 // begin starts one migration: it looks for a search_path change anywhere in its
@@ -230,6 +238,7 @@ func (h *history) create(src *sqlSource, tokens []sqlToken) {
 		case first.word("like"):
 			h.opaqueTable(key, "a CREATE TABLE at "+where+" that copies columns and constraints with LIKE")
 		case first.name() && !(first.kind == sqlWord && elementKeywords[first.text]):
+			state.addColumn(first.text)
 			h.noteColumnType(src, key, first.text, element[1:])
 		}
 	}
@@ -467,6 +476,7 @@ func (h *history) alter(src *sqlSource, tokens []sqlToken) {
 		return
 	}
 	i := skipWords(tokens, 2, "if", "exists")
+	ifExists := i != 2
 	i = skipWords(tokens, i, "only")
 	schema, name, i, ok := qualifiedName(tokens, i)
 	if !ok || i >= len(tokens) {
@@ -474,6 +484,9 @@ func (h *history) alter(src *sqlSource, tokens []sqlToken) {
 	}
 	key, ok := h.resolve(schema, name)
 	if !ok {
+		return
+	}
+	if state := h.tables[key]; ifExists && (state == nil || !state.exists) {
 		return
 	}
 	rest := tokens[i:]
@@ -527,12 +540,18 @@ func (h *history) add(src *sqlSource, key tableKey, action []sqlToken) {
 	if hasColumn {
 		j++
 	}
-	element := action[skipWords(action, j, "if", "not", "exists"):]
+	start := skipWords(action, j, "if", "not", "exists")
+	element := action[start:]
 	if len(element) == 0 {
 		return
 	}
-	h.table(key).exists = true
+	state := h.table(key)
+	state.exists = true
 	if first := element[0]; first.name() && (hasColumn || !(first.kind == sqlWord && elementKeywords[first.text])) {
+		if start != j && state.columns[first.text] {
+			return
+		}
+		state.addColumn(first.text)
 		h.noteColumnType(src, key, first.text, element[1:])
 	}
 	h.element(src, key, element)
@@ -605,6 +624,7 @@ func (h *history) dropAction(key tableKey, action []sqlToken) {
 		return
 	}
 	column := action[j].text
+	delete(state.columns, column)
 	kept := state.checks[:0]
 	for _, c := range state.checks {
 		if !c.idents[column] {
@@ -627,6 +647,12 @@ func (h *history) rename(src *sqlSource, key tableKey, rest []sqlToken) {
 			}
 		}
 		return
+	}
+	if i := skipWords(rest, 1, "column"); i+2 < len(rest) && rest[i].name() && rest[i+1].word("to") && rest[i+2].name() && !rest[1].word("constraint") {
+		if state := h.tables[key]; state != nil && state.columns[rest[i].text] {
+			delete(state.columns, rest[i].text)
+			state.columns[rest[i+2].text] = true
+		}
 	}
 	h.touch(key, "a RENAME at "+src.where(rest[0].start))
 }

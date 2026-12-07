@@ -42,6 +42,24 @@
 - **Input rejection.** A JSON null in a named table's built-in string or secret field could become the literal text `null`.
 - `Canvas` could paint its background over transparent source pixels.
 - GIF dithering could change colors even when the animation fit one 256-entry palette.
+- Browser clients could miss bearer challenges across origins and stop renewing tokens. Foundry's CORS middleware now exposes `WWW-Authenticate` automatically on allowed origins.
+- The TypeScript authenticated transport could replay a mutation after its handler returned a declared 401. Renewal and replay require the guard's bare `Bearer` challenge in `WWW-Authenticate`, even when the header carries other challenges.
+- **Input rejection.** Translation `SyncIn` could leave omitted locales after a concurrent commit. Use READ COMMITTED for synchronization.
+- XLSX export could write a tiny nonzero decimal as a number that reimported as zero. Decimals that cannot round-trip through a spreadsheet number now stay text.
+- `value.NewJSON` could silently replace invalid UTF-8 in a `value.List`. It now rejects that input.
+- A translation slot fetch could switch supported locales after splitting a large batch. The fetch now uses one locale snapshot.
+- **Input rejection.** XLSX import could accept more than 4096 ZIP directory entries when the declared count wrapped.
+- **Input rejection.** Frontend export could accept a misspelled plural form and produce a catalog the browser rejected. Export now reports the locale, file, and key.
+- `decodeReceived` could return an unknown enum value missing from its declared type for request-only schemas.
+- **Input rejection.** Go generation could emit unconditional output for a Foundry declaration under an active build constraint. It now refuses the declaration at its source.
+- **Input rejection.** A public setting whose name needed TypeScript quoting could produce uncompilable output. Manifest export now rejects the setting by name and accepts valid Unicode identifiers.
+- `models check` could record a constraint for an existing column or remember a phantom column from `ALTER TABLE IF EXISTS` on a missing table.
+- `docs render` could double the carriage returns when a CRLF source excerpt went into a CRLF document.
+- A generated union's `Match` could shadow a concrete payload type with its result type parameter.
+- A TypeScript HEAD event-stream call could return an open stream despite its `Promise<void>` signature. The client now releases the response and returns `undefined`.
+- The TypeScript SSE client could reject data at the declared byte ceiling by charging a trailing line separator.
+- `EncodeJSON` could fail when an `omitzero` interface held a typed nil pointer. It now omits the field as the native encoder does.
+- `ExistsAll` could report truncation when its final issue filled the cap. The flag now indicates that the cap prevented another check.
 - Routing guide: reuse another route's logic through a shared service, not by dispatching the route from a handler.
 - **Input rejection.** Batch relation writes could commit a pivot whose hook changed its target to another visible row. They now verify each stored pivot against its requested target and roll back a mismatch.
 - **Input rejection.** `Count` and numbered pagination could count input rows when an order expression, including raw SQL, formed one implicit group. The count pass now retains expression orders and can reject invalid expressions it previously discarded.

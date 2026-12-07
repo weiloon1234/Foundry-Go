@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/weiloon1234/Foundry-Go/datatable/importer"
+	"github.com/weiloon1234/Foundry-Go/decimal"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 )
@@ -552,5 +553,49 @@ func TestXLSXSixteenDigitIntegersRoundTripThroughTheImporter(t *testing.T) {
 		if strconv.FormatInt(got[i].ID, 10) != id || got[i].Label != id {
 			t.Fatal("identifier changed in the round trip", id, got[i])
 		}
+	}
+}
+
+// Audit 4 claim 3. datatable.md:917: ScalarCell columns "become typed cells
+// when exactly representable". A decimal of 10^-400 has one significant digit
+// but is not representable as a double: it must stay text and import unchanged.
+func TestXLSXTinyDecimalRoundTripsExactlyThroughTheImporter(t *testing.T) {
+	text := "0." + strings.Repeat("0", 399) + "1"
+	original, err := decimal.Parse(text)
+	if err != nil {
+		t.Fatal("test decimal is not a valid decimal", err)
+	}
+	var output bytes.Buffer
+	writer, err := newReportWriter(&output, xlsxLayout(), []string{"Amount"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.abort()
+	if err := writer.writeRow([]exportCell{{text: text, kind: decimalCell}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.finish(); err != nil {
+		t.Fatal(err)
+	}
+	_, sheet := readWorkbook(t, output.Bytes())
+	if got := sheet.Rows[1].Cells[0].Type; got != "inlineStr" {
+		t.Errorf("a decimal a double cannot hold was written as cell type %q, want inline text", got)
+	}
+	type row struct{ Amount decimal.Decimal }
+	definition := importer.Define(importer.Spec[row]{Columns: []importer.Column[row]{
+		importer.Field("Amount", foundryhttp.TextQuery[decimal.Decimal, *decimal.Decimal](), func(r *row, v decimal.Decimal) { r.Amount = v }),
+	}})
+	var got []decimal.Decimal
+	report, err := definition.Run(t.Context(), importer.XLSXSource(bytes.NewReader(output.Bytes()), int64(output.Len())), func(_ context.Context, rows []importer.Row[row]) error {
+		for _, r := range rows {
+			got = append(got, r.Value.Amount)
+		}
+		return nil
+	})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("import did not deliver the row: %v %+v (report %+v)", err, got, report)
+	}
+	if got[0].String() != original.String() {
+		t.Errorf("round trip changed the decimal: exported %q, imported %q", original.String(), got[0].String())
 	}
 }

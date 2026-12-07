@@ -82,6 +82,34 @@ func TestRenderKeepsDocumentLayoutAndIsIdempotent(t *testing.T) {
 	}
 }
 
+// Audit 4 claim 15. document.go:521: "Body lines keep the document's own line
+// ending." A CRLF Go excerpt rendered into a CRLF document must yield exactly
+// CRLF lines that the next read accepts.
+func TestRenderKeepsCRLFOfACRLFExcerptInACRLFDocument(t *testing.T) {
+	const marker = "<!-- compiled-source: a.go#r -->"
+	src, err := parseSource("// doc-example:begin r\r\nfirst\r\n\r\nsecond\r\n// doc-example:end r\r\n", "go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(string) (source, error) { return src, nil }
+	original := "# G\r\n\r\n" + marker + "\r\n```go\r\nold\r\n```\r\n"
+	want := "# G\r\n\r\n" + marker + "\r\n```go\r\nfirst\r\n\r\nsecond\r\n```\r\n"
+	first, err := parseDocument(FrameworkPolicy(), nil, "guide.md", []byte(original), read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(first.Rendered) != want {
+		t.Fatalf("rendered %q, want %q", first.Rendered, want)
+	}
+	second, err := parseDocument(FrameworkPolicy(), nil, "guide.md", first.Rendered, read)
+	if err != nil {
+		t.Fatalf("the document this tool rendered cannot be read again: %v", err)
+	}
+	if string(second.Rendered) != string(first.Rendered) || len(second.StaleLines) != 0 {
+		t.Fatalf("second render changed the document: %q (stale %v)", second.Rendered, second.StaleLines)
+	}
+}
+
 func TestCommentDoesNotHideWhatFollowsIt(t *testing.T) {
 	for name, text := range map[string]string{
 		"element after comment":           "<!-- c --><pre>x</pre>\n",

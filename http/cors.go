@@ -54,9 +54,6 @@ func (p corsPolicy) serve(w stdhttp.ResponseWriter, r *stdhttp.Request, next std
 	}
 	if allowed {
 		p.share(w.Header(), raw)
-		if p.expose != "" {
-			w.Header().Set("Access-Control-Expose-Headers", p.expose)
-		}
 	}
 	next.ServeHTTP(w, r)
 }
@@ -129,6 +126,7 @@ func (p corsPolicy) share(header stdhttp.Header, origin string) {
 		origin = "*"
 	}
 	header.Set("Access-Control-Allow-Origin", origin)
+	header.Set("Access-Control-Expose-Headers", p.expose)
 	if p.credentials {
 		header.Set("Access-Control-Allow-Credentials", "true")
 	}

@@ -534,10 +534,12 @@ func parseDocument(policy Policy, cache *markdown.Cache, name string, data []byt
 		var body strings.Builder
 		for _, line := range strings.SplitAfter(selected.text, "\n") {
 			if line != "" {
+				if text, found := strings.CutSuffix(line, "\n"); found {
+					line = strings.TrimSuffix(text, "\r")
+				}
 				if body.Len()+len(block.Prefix)+len(line)+len(newline) > limit {
 					return fail(diagnostic.DocLimit, fmt.Sprintf("rendered document exceeds maximum %d bytes; split the source excerpt.", limit))
 				}
-				line = strings.TrimSuffix(line, "\n")
 				if line == "" {
 					body.WriteString(strings.TrimRight(block.Prefix, " \t"))
 				} else {

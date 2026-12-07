@@ -84,6 +84,21 @@ func TestExistsAllReportsElementPathsWithOneObservationWhenValid(t *testing.T) {
 	}
 }
 
+// Audit 4 claim 21. Errors (rule.go:76): "Truncated reports that the issue cap
+// stopped further validation". With one element and nothing left to check,
+// reaching the cap stopped nothing.
+func TestExistsAllDoesNotReportTruncationWhenNothingWasLeftToCheck(t *testing.T) {
+	t.Parallel()
+	lookup := &catalogLookup{stored: map[string]bool{"stored": true}}
+	rule := validation.ExistsAll[[]string](lookup)
+	limits := validation.DefaultLimits()
+	limits.Issues = 1
+	failed := rejection(t, validation.Check(rule, t.Context(), productCodes(1, 0), limits))
+	if len(failed.Issues()) != 1 || failed.Truncated() {
+		t.Fatalf("issues=%d truncated=%v for a singleton with nothing left to validate", len(failed.Issues()), failed.Truncated())
+	}
+}
+
 // racingLookup stores a value right after answering its first batch, as a
 // concurrent writer between two separate statements would.
 type racingLookup struct {

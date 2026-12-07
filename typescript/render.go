@@ -62,11 +62,11 @@ type renderer struct {
 // a schema keeps its name in each surface.
 type naming struct {
 	names map[contract.TypeID]string
-	// received names tolerant variants of server-output schemas whose values can
-	// contain enum cases or locale keys; other schemas are received unchanged.
+	// received names tolerant variants for enum cases and server-output locale keys.
 	received map[contract.TypeID]string
 	// receivedEnums marks received variants that admit unknown enum values.
 	receivedEnums map[contract.TypeID]bool
+	serverSchemas map[contract.TypeID]bool
 }
 
 // ref records a runtime name the generated code refers to.
@@ -157,8 +157,8 @@ func newNaming(document manifest.Document) (naming, error) {
 	if localeKey() == "" {
 		return naming{}, safeerror.NewFault(fault.Internal, "TypeScript locale key declaration is unavailable")
 	}
-	received, receivedEnums := receivedNames(document, names, reserved)
-	return naming{names: names, received: received, receivedEnums: receivedEnums}, nil
+	received, receivedEnums, serverSchemas := receivedNames(document, names, reserved)
+	return naming{names: names, received: received, receivedEnums: receivedEnums, serverSchemas: serverSchemas}, nil
 }
 
 // preamble declares the Go-owned runtime constants and shared brands. A runtime
@@ -556,9 +556,9 @@ func (r *renderer) receivedName(id contract.TypeID) string {
 // presence, table rows, notification payloads and explicit schemas whose values
 // can contain enum cases or locale-keyed maps. Their tolerant variants admit
 // UnknownEnumValue and open locale keys, so a deployed client can receive
-// additive values and locales. The second result marks the variants that
-// contain enum cases.
-func receivedNames(document manifest.Document, names map[contract.TypeID]string, reserved map[string]bool) (map[contract.TypeID]string, map[contract.TypeID]bool) {
+// additive values and locales. Standalone decoding also needs private
+// variants for enum-containing schemas outside that server output graph.
+func receivedNames(document manifest.Document, names map[contract.TypeID]string, reserved map[string]bool) (map[contract.TypeID]string, map[contract.TypeID]bool, map[contract.TypeID]bool) {
 	children := make(map[contract.TypeID][]contract.TypeID, len(document.Types))
 	parents := make(map[contract.TypeID][]contract.TypeID, len(document.Types))
 	for _, typ := range document.Types {
@@ -660,7 +660,7 @@ func receivedNames(document manifest.Document, names map[contract.TypeID]string,
 	}
 	result := make(map[contract.TypeID]string)
 	for _, typ := range document.Types {
-		if !reachable[typ.ID] || !enums[typ.ID] && !locales[typ.ID] {
+		if !enums[typ.ID] && !(reachable[typ.ID] && locales[typ.ID]) {
 			continue
 		}
 		name := names[typ.ID] + "Received"
@@ -670,7 +670,7 @@ func receivedNames(document manifest.Document, names map[contract.TypeID]string,
 		taken[name] = true
 		result[typ.ID] = name
 	}
-	return result, enums
+	return result, enums, reachable
 }
 
 func (r *renderer) expression(typ contract.Type) string { return r.renderExpression(typ, false) }
@@ -815,7 +815,10 @@ func (r *renderer) types() error {
 			if r.receivedEnums[typ.ID] {
 				note = "unknown enum values decode as UnknownEnumValue"
 			}
-			fmt.Fprintf(&r.out, "/** Server output of %s; %s. */\nexport type %s = %s;\n", r.typeName(typ.ID), note, name, r.renderExpression(typ, true))
+			if r.serverSchemas[typ.ID] {
+				fmt.Fprintf(&r.out, "/** Server output of %s; %s. */\nexport ", r.typeName(typ.ID), note)
+			}
+			fmt.Fprintf(&r.out, "type %s = %s;\n", name, r.renderExpression(typ, true))
 		}
 	}
 	r.out.WriteString("\nexport interface ContractTypes {\n")
@@ -841,7 +844,7 @@ func (r *renderer) types() error {
 	r.out.WriteString("/** Named schema identity mapping for decodeContract, decodeReceived, encodeContract and schema(). */\nexport const schemas = /* @__PURE__ */ Object.freeze({\n")
 	for _, entry := range schemaList {
 		keyProp := entry.name
-		if !isJSIdentifier(entry.name) {
+		if !identifier.JavaScript(entry.name) {
 			keyProp = quote(entry.name)
 		}
 		fmt.Fprintf(&r.out, "  %s: %s,\n", keyProp, quote(entry.id))
@@ -900,7 +903,7 @@ func (r *renderer) renderEnumConst(typeName string, typ contract.Type, def enum.
 			keyProp := entry.key
 			if typ.Kind == contract.IntegerKind && typ.Bits > 32 {
 				keyProp = quote(entry.key)
-			} else if !isJSIdentifier(entry.key) {
+			} else if !identifier.JavaScript(entry.key) {
 				keyProp = quote(entry.key)
 			}
 			fmt.Fprintf(&r.out, "    %s: %s,\n", keyProp, quote(entry.labelKey))
@@ -925,24 +928,6 @@ var topLevelValueNames = map[string]bool{
 	"publicEnvSchema": true, "isPublicEnvKey": true, "findPublicEnvProblems": true,
 	"isValidPublicValue": true, "decodePublicEnv": true,
 	"isLocale": true, "isCurrency": true, "isTimeZone": true,
-}
-
-func isJSIdentifier(name string) bool {
-	if name == "" {
-		return false
-	}
-	for i, r := range name {
-		if i == 0 {
-			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '_' || r == '$') {
-				return false
-			}
-		} else {
-			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '$') {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func errorCodeKey(code string) string {

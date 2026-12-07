@@ -334,7 +334,7 @@ func (a *Authentication) writeCredentialFailure(w stdhttp.ResponseWriter, r *std
 	failure, _ := errorResponse(r.Context(), mapped)
 	if challenge && failure.Code == Unauthenticated {
 		if hint := a.sourceChallenge(source); hint != "" {
-			w.Header().Set("WWW-Authenticate", hint)
+			w.Header().Set(wwwAuthenticateHeader, hint)
 		}
 	}
 	_ = writeError(w, r, mapped, "", nil)

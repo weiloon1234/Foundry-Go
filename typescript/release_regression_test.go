@@ -363,3 +363,96 @@ func TestPublicConfigFormatLocaleFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestManifestRefusesPublicConfigNameNeedingQuotes(t *testing.T) {
+	_, err := manifest.Build(t.Context(), manifest.Sources{PublicConfig: []manifest.PublicSetting{
+		{Name: "display-name", Env: "VITE_DISPLAY_NAME", Fallback: "Foundry", Kind: "string"},
+	}})
+	if !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "display-name") {
+		t.Fatalf("manifest did not reject the public setting by name: %v", err)
+	}
+}
+
+func TestPublicConfigAcceptsUnicodeSDKIdentifier(t *testing.T) {
+	source, err := manifest.Build(t.Context(), manifest.Sources{PublicConfig: []manifest.PublicSetting{
+		{Name: "displayCafé", Env: "VITE_DISPLAY_CAFE", Fallback: "Foundry", Kind: "string"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := Render(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runReleaseTypeScript(t, output, `assert.equal(sdk.decodePublicEnv({}).displayCafé, "Foundry");`)
+}
+
+type RequestOnlyBody struct {
+	State RegistryErrorState `json:"state"`
+}
+
+// Audit 4 claim 10. client-contracts.md:472: "`decodeReceived(type, input)`
+// applies tolerant decoding to a standalone value". Its declared result type
+// must therefore admit UnknownEnumValue wherever the runtime can return one,
+// including for a schema only a request body uses.
+func TestDecodeReceivedTypeAdmitsUnknownEnumForRequestOnlySchema(t *testing.T) {
+	mode := contract.DefineJSON[RequestOnlyBody](contract.Schema{Root: "github.com/weiloon1234/Foundry-Go/typescript.RequestOnlyBody", Types: []contract.Type{
+		{ID: "github.com/weiloon1234/Foundry-Go/typescript.RequestOnlyBody", Kind: contract.ObjectKind, Properties: []contract.Property{{Name: "state", Type: "req.State", Required: true}}},
+		{ID: "req.State", Kind: contract.StringKind, Cases: []json.RawMessage{json.RawMessage(`"active"`)}},
+	}})
+	endpoint := foundryhttp.DefineEndpoint(
+		foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "modes.set", Method: foundryhttp.POST, Access: foundryhttp.Public}, foundryhttp.StaticPath("/modes")),
+		foundryhttp.EmptyQuery(), foundryhttp.JSONBody(mode), foundryhttp.JSONResponse(200, contract.StringJSON[string]()),
+	)
+	router, err := foundryhttp.NewRouter(endpoint.Handle(func(context.Context, foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, RequestOnlyBody]) (string, error) {
+		return "", nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := Render(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output = append(output, []byte(`
+const standalone = decodeReceived("req.State", '"future"');
+type StandaloneAdmitsUnknown = UnknownEnumValue extends typeof standalone ? true : false;
+export const standaloneAdmitsUnknown: StandaloneAdmitsUnknown = true;
+`)...)
+	runReleaseTypeScript(t, output, `assert.ok(sdk.decodeReceived("req.State", '"future"') instanceof sdk.UnknownEnumValue);`)
+}
+
+// Audit 4 claim 17. The generated signature of a HEAD event stream is
+// Promise<void> (render.go:1053): the caller never receives a response to
+// close, so the SDK must release the response itself and return undefined.
+func TestHeadEventStreamReleasesItsResponseAndReturnsVoid(t *testing.T) {
+	endpoint := foundryhttp.DefineEndpoint(
+		foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "items.probe", Method: foundryhttp.HEAD, Access: foundryhttp.Public}, foundryhttp.StaticPath("/events")),
+		foundryhttp.EmptyQuery(), foundryhttp.EmptyBody(), foundryhttp.EventStreamResponse(contract.StringJSON[string]()),
+	)
+	router, err := foundryhttp.NewRouter(endpoint.Handle(func(context.Context, foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody]) (foundryhttp.Events[string], error) {
+		return foundryhttp.EventsFrom(func(context.Context, *foundryhttp.EventSink[string]) error { return nil }), nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := Render(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runReleaseTypeScript(t, output, `
+let closes = 0;
+const client = sdk.createClient(async () => ({ status: 200, headers: { "content-type": "text/event-stream" }, body: "", close: () => { closes++; } }));
+const result = await client.itemsProbe({});
+assert.equal(result, undefined, "a Promise<void> operation returned a value the caller cannot close");
+assert.equal(closes, 1, "the response was not released: closes=" + closes);
+`)
+}

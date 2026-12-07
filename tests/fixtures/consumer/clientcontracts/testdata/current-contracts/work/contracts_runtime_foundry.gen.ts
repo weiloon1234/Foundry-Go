@@ -1339,7 +1339,7 @@ async function* serverEvents(body: ResponseBody, decode: (data: string) => unkno
     if (value.startsWith(":")) return undefined;
     const colon = value.indexOf(":"), field = colon < 0 ? value : value.slice(0, colon);
     let content = colon < 0 ? "" : value.slice(colon + 1); if (content.startsWith(" ")) content = content.slice(1);
-    if (field === "data") { size += textBytes(content) + 1; if (size > max) reject("", "limit"); data.push(content); }
+    if (field === "data") { size += textBytes(content) + (data.length ? 1 : 0); if (size > max) reject("", "limit"); data.push(content); }
     else if (field === "event") name = content;
     else if (field === "id") { if (!content.includes("\0")) id = content; }
     else if (field === "retry") { if (/^[0-9]{1,9}$/.test(content)) retry = Number(content); }
@@ -1487,12 +1487,13 @@ function createHTTPInvoker(document: RuntimeDocument, transport: HTTPTransport, 
       }
       if (operation.response?.media_type === "text/event-stream") {
         if (response.status !== operation.status) reject("", "status");
-        if (operation.route.method !== "HEAD" && mediaType(headers["content-type"]) !== "text/event-stream") reject("", "content_type");
+        if (operation.route.method === "HEAD") { await collectBody(response.body, 0, call.signal); return undefined; }
+        if (mediaType(headers["content-type"]) !== "text/event-stream") reject("", "content_type");
         const type = operation.response.type!;
         let consumed = false;
         const events = async function* (): AsyncIterable<ServerEvent<unknown>> {
           if (consumed || closed) reject("", "response_consumed"); consumed = true; let failed = false;
-          try { if (operation.route.method !== "HEAD") yield* serverEvents(response.body, data => codec.decode(type, data, operation.limits.Response, tolerant), operation.limits.Response.Bytes, call.signal); }
+          try { yield* serverEvents(response.body, data => codec.decode(type, data, operation.limits.Response, tolerant), operation.limits.Response.Bytes, call.signal); }
           catch (error) { failed = true; throw responseFailure(response.status, error); }
           finally { await finish(failed); }
         };

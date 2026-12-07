@@ -41,6 +41,15 @@ func requireOtherForm(forms map[PluralForm]string) templateProblem {
 	return ""
 }
 
+func checkPluralForm(form PluralForm) templateProblem {
+	switch form {
+	case Other, Zero, One, Two, Few, Many:
+		return ""
+	default:
+		return templateProblem("unsupported plural form " + boundedQuote(string(form)))
+	}
+}
+
 func compileTemplate(t Template, d MessageDefinition) (compiledTemplate, int, templateProblem) {
 	forms := t.Forms
 	if d.Plural == "" {
@@ -63,10 +72,8 @@ func compileTemplate(t Template, d MessageDefinition) (compiledTemplate, int, te
 	result := make(compiledTemplate, len(forms))
 	size := 0
 	for form, text := range forms {
-		switch form {
-		case Other, Zero, One, Two, Few, Many:
-		default:
-			return nil, 0, templateProblem("unsupported plural form " + boundedQuote(string(form)))
+		if problem := checkPluralForm(form); problem != "" {
+			return nil, 0, problem
 		}
 		parts, problem := parseTemplate(text, parameters)
 		if problem != "" {

@@ -221,6 +221,9 @@ func jsonInputIsZero(v reflect.Value) (bool, error) {
 	}
 	zeroType := reflect.TypeFor[interface{ IsZero() bool }]()
 	if v.CanInterface() && v.Type().Implements(zeroType) {
+		if v.Kind() == reflect.Interface && v.Elem().Kind() == reflect.Pointer && v.Elem().IsNil() {
+			return true, nil
+		}
 		return callJSONIsZero(v.Interface().(interface{ IsZero() bool }))
 	}
 	if reflect.PointerTo(v.Type()).Implements(zeroType) && v.CanInterface() {

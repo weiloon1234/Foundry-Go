@@ -18,15 +18,19 @@ function request(overrides = {}) {
   };
 }
 
+const unauthenticated = JSON.stringify({ status: 401, error_code: "unauthenticated", message: "Authentication required." });
+const challenge = { "content-type": "application/json", "WWW-Authenticate": "Bearer" };
+
 function backend(...statuses) {
   const sent = [];
   const closed = [];
   const transport = async (sentRequest) => {
     const index = sent.push(sentRequest) - 1;
+    const status = statuses[index] ?? 200;
     return {
-      status: statuses[index] ?? 200,
-      headers: {},
-      body: "",
+      status,
+      headers: status === 401 ? challenge : {},
+      body: status === 401 ? unauthenticated : "",
       close: () => {
         closed.push(index);
       },
@@ -66,7 +70,7 @@ describe("authenticatedTransport", () => {
     let calls = 0;
     const fetchCall = t.mock.method(globalThis, "fetch", async (_url, { signal }) => {
       calls++;
-      if (afterRenewal && calls === 1) return new Response(null, { status: 401 });
+      if (afterRenewal && calls === 1) return new Response(unauthenticated, { status: 401, headers: challenge });
       return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
     });
     await assert.rejects(authenticatedTransport(fetchTransport, tokens.value)(request({ requestTimeoutMs: 10 })), error => {
@@ -162,7 +166,7 @@ describe("authenticatedTransport", () => {
     tokens.value.version = () => version;
     const base = mock.fn(async () => {
       version++;
-      return { status: 401, headers: {}, body: "", close: () => undefined };
+      return { status: 401, headers: challenge, body: unauthenticated, close: () => undefined };
     });
     const response = await authenticatedTransport(
       base,
@@ -183,7 +187,7 @@ describe("authenticatedTransport", () => {
     assert.deepEqual(api.sent.map(authorization), ["Bearer a1"]);
   });
 
-  it("renews once after a 401 and resends the request once", async () => {
+  it("renews once after a Foundry unauthenticated response and resends the request once", async () => {
     const api = backend(401, 200);
     const tokens = session("a1", "a2");
     const response = await authenticatedTransport(
@@ -195,6 +199,42 @@ describe("authenticatedTransport", () => {
     assert.deepEqual(tokens.rejected, ["a1"]);
     assert.deepEqual(api.closed, [0]);
   });
+
+  for (const [field, renew] of [
+    ["Bearer, Basic realm=reports", true],
+    ['Basic realm="reports, archive", bEaReR', true],
+    ['Bearer realm="other", Bearer', true],
+    ['Bearer realm="other", Basic realm=reports', false],
+    ["Bearer , realm=reports", false],
+    ['Basic realm="reports, Bearer, archive"', false],
+    ['Basic realm="reports\\" archived, Bearer, private"', false],
+  ]) {
+    it(`selects only a bare Bearer challenge in ${field}`, async () => {
+      const tokens = session("old", "new");
+      const refusal = { status: 401, headers: { "wWw-AuThEnTiCaTe": field }, body: unauthenticated, close: mock.fn() };
+      const accepted = { status: 200, headers: {}, body: "", close: mock.fn() };
+      const transport = mock.fn(async sent => authorization(sent) === "Bearer old" ? refusal : accepted);
+      const response = await authenticatedTransport(transport, tokens.value)(request());
+      assert.equal(response, renew ? accepted : refusal);
+      assert.equal(transport.mock.callCount(), renew ? 2 : 1);
+      assert.deepEqual(tokens.rejected, renew ? ["old"] : []);
+      assert.equal(refusal.close.mock.callCount(), renew ? 1 : 0);
+    });
+  }
+
+  for (const [method, body] of [["POST", '{"code":"bad_request"}'], ["HEAD", ""]]) {
+    it(`renews a Bearer challenge on ${method} without the canonical error body`, async () => {
+      const tokens = session("old", "new");
+      const api = backend(200);
+      const refused = { status: 401, headers: challenge, body, close: mock.fn() };
+      const transport = mock.fn(async sent => authorization(sent) === "Bearer old" ? refused : api.transport(sent));
+      const outgoing = method === "HEAD" ? request({ method, body: undefined }) : request();
+      assert.equal((await authenticatedTransport(transport, tokens.value)(outgoing)).status, 200);
+      assert.equal(transport.mock.callCount(), 2);
+      assert.deepEqual(tokens.rejected, ["old"]);
+      assert.equal(refused.close.mock.callCount(), 1);
+    });
+  }
 
   it("returns a second 401 instead of retrying again", async () => {
     const api = backend(401, 401);

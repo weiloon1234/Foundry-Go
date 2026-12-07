@@ -334,3 +334,65 @@ func TestSlotSyncUsesOneLocaleSnapshotPerOperation(t *testing.T) {
 		}
 	}
 }
+
+// Audit 4 claim 6. Guide (docs/guides/model-extensions.md:234): "The injected
+// `LocaleCatalog` supplies one immutable supported/default snapshot per
+// operation." A slot fetch that exceeds the 4 MiB batch bound and splits into
+// two loads must still use the one snapshot it started with.
+func TestSlotFetchUsesOneLocaleSnapshotWhenItSplitsABatch(t *testing.T) {
+	fixture := extensiontest.Open(t, Migrations())
+	owner := extensiontest.Members
+	identity := extensionidentity.ORMIdentity(owner)
+	options := Options{MaxBytes: 64 << 10}
+	const owners = 65
+	if err := fixture.Store.Write(t.Context(), func(ctx context.Context, tx *database.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO extension_members (id) SELECT generate_series(21,$1::bigint)`, int64(owners))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	headline := Define(owner, "headline", options)
+	writer, err := New(fixture.Store, testLocales(t), headline.Registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Repeat("x", 64<<10)
+	parents := make([]extensiontest.Member, owners)
+	for i := range parents {
+		parents[i] = extensiontest.Member{ID: int64(i + 1)}
+		assignments := []Assignment[extensiontest.Member, int64]{headline.SetValue("en", text)}
+		if i == 0 {
+			assignments = append(assignments, headline.SetValue("ms", "Helo"))
+		}
+		if err := Set(t.Context(), writer, identity.Reference(parents[i].ID), assignments...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	title := defineText(owner, "headline", options, extensionidentity.SlotBinding[extensiontest.Member, int64, Text]{
+		Field: "Title",
+		Reference: func(m extensiontest.Member) model.Reference[extensiontest.Member, int64] {
+			return identity.Reference(m.ID)
+		},
+		Get: func(extensiontest.Member) Text { return Text{} },
+		Set: func(m extensiontest.Member, _ Text) extensiontest.Member { return m },
+	})
+	first, err := i18n.NewLocaleSet("en", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := &shiftingCatalog{first: first, later: testLocales(t)}
+	reader, err := New(fixture.Store, catalog, title.registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := title.from(reader).fetch(t.Context(), nil, parents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls := catalog.calls.Load(); calls != 1 {
+		t.Errorf("one slot fetch took %d locale snapshots, want 1", calls)
+	}
+	if _, leaked := loaded[0].values.Entries()["ms"]; leaked {
+		t.Error("a locale outside the fetch's first snapshot became visible after the batch split")
+	}
+}

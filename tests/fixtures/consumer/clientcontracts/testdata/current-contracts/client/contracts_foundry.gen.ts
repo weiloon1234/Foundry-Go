@@ -1116,10 +1116,21 @@ export type NumericLevelRowReceived = { readonly "id": Reporting_MemberID; reado
 export type StateReceived = "active" | "disabled" | UnknownEnumValue;
 /** Server output of WideLevel; unknown enum values decode as UnknownEnumValue. */
 export type WideLevelReceived = "9007199254740993" | "9007199254740994" | UnknownEnumValue;
+type DirectionReceived = "asc" | "desc" | UnknownEnumValue;
+type FilterReceived = { readonly "children"?: List_FilterReceived; readonly "column"?: GoString; readonly "op": OperatorReceived; readonly "values"?: List_String };
+type OperatorReceived = "and" | "between" | "contains" | "eq" | "gt" | "gte" | "icontains" | "in" | "is_not_null" | "is_null" | "like" | "lt" | "lte" | "ne" | "not" | "not_in" | "or" | UnknownEnumValue;
+type Datatable_RequestReceived = { readonly "filters"?: List_FilterReceived; readonly "page"?: Int; readonly "search"?: GoString; readonly "size"?: Int; readonly "sort"?: List_SortReceived };
+type SortReceived = { readonly "column": GoString; readonly "direction": DirectionReceived };
+type NumberedResponse_MemberRowReceived = { readonly "data": Pagination_Items_MemberRowReceived; readonly "links": Links; readonly "meta": NumberedMeta };
+type NumberedResponse_NumericLevelRowReceived = { readonly "data": Pagination_Items_NumericLevelRowReceived; readonly "links": Links; readonly "meta": NumberedMeta };
 /** Server output of Optional_Map_LocaleID_String; its locale keys stay open strings. */
 export type Optional_Map_LocaleID_StringReceived = Exclude<LocaleMap_StringReceived, null>;
+type List_FilterReceived = (ReadonlyArray<FilterReceived>) | null;
 /** Server output of LocaleMap_String; its locale keys stay open strings. */
 export type LocaleMap_StringReceived = (Readonly<Partial<Record<string, GoString>>>) | null;
+type List_SortReceived = (ReadonlyArray<SortReceived>) | null;
+type Pagination_Items_MemberRowReceived = ReadonlyArray<MemberRowReceived>;
+type Pagination_Items_NumericLevelRowReceived = ReadonlyArray<NumericLevelRowReceived>;
 
 export interface ContractTypes {
   readonly "[]contract.Issue": List_Issue;
@@ -1274,11 +1285,11 @@ export interface ReceivedContractTypes {
   readonly "github.com/weiloon1234/Foundry-Go/contract.Issue": Contract_Issue;
   readonly "github.com/weiloon1234/Foundry-Go/contract.IssueCode": IssueCode;
   readonly "github.com/weiloon1234/Foundry-Go/database/orm.Cursor[foundry.test/consumer/mutatorqueries.Member]": Cursor_Member;
-  readonly "github.com/weiloon1234/Foundry-Go/datatable.Direction": Direction;
-  readonly "github.com/weiloon1234/Foundry-Go/datatable.Filter": Filter;
-  readonly "github.com/weiloon1234/Foundry-Go/datatable.Operator": Operator;
-  readonly "github.com/weiloon1234/Foundry-Go/datatable.Request": Datatable_Request;
-  readonly "github.com/weiloon1234/Foundry-Go/datatable.Sort": Sort;
+  readonly "github.com/weiloon1234/Foundry-Go/datatable.Direction": DirectionReceived;
+  readonly "github.com/weiloon1234/Foundry-Go/datatable.Filter": FilterReceived;
+  readonly "github.com/weiloon1234/Foundry-Go/datatable.Operator": OperatorReceived;
+  readonly "github.com/weiloon1234/Foundry-Go/datatable.Request": Datatable_RequestReceived;
+  readonly "github.com/weiloon1234/Foundry-Go/datatable.Sort": SortReceived;
   readonly "github.com/weiloon1234/Foundry-Go/decimal.Decimal": Decimal;
   readonly "github.com/weiloon1234/Foundry-Go/http.ErrorCode": Http_ErrorCode;
   readonly "github.com/weiloon1234/Foundry-Go/http.ErrorResponse": Http_ErrorResponse;
@@ -1287,8 +1298,8 @@ export interface ReceivedContractTypes {
   readonly "github.com/weiloon1234/Foundry-Go/http/pagination.Links": Links;
   readonly "github.com/weiloon1234/Foundry-Go/http/pagination.NumberedMeta": NumberedMeta;
   readonly "github.com/weiloon1234/Foundry-Go/http/pagination.NumberedResponse[foundry.test/consumer/httppagination.MemberResponse]": NumberedResponse_MemberResponse;
-  readonly "github.com/weiloon1234/Foundry-Go/http/pagination.NumberedResponse[foundry.test/consumer/reporting.MemberRow]": NumberedResponse_MemberRow;
-  readonly "github.com/weiloon1234/Foundry-Go/http/pagination.NumberedResponse[foundry.test/consumer/reporting.NumericLevelRow]": NumberedResponse_NumericLevelRow;
+  readonly "github.com/weiloon1234/Foundry-Go/http/pagination.NumberedResponse[foundry.test/consumer/reporting.MemberRow]": NumberedResponse_MemberRowReceived;
+  readonly "github.com/weiloon1234/Foundry-Go/http/pagination.NumberedResponse[foundry.test/consumer/reporting.NumericLevelRow]": NumberedResponse_NumericLevelRowReceived;
   readonly "github.com/weiloon1234/Foundry-Go/http/pagination.PageLink": PageLink;
   readonly "github.com/weiloon1234/Foundry-Go/http/pagination.SimpleMeta": SimpleMeta;
   readonly "github.com/weiloon1234/Foundry-Go/http/pagination.SimpleResponse[foundry.test/consumer/httppagination.MemberResponse]": SimpleResponse_MemberResponse;
@@ -1312,10 +1323,10 @@ export interface ReceivedContractTypes {
   readonly "github.com/weiloon1234/Foundry-Go/value.Optional[github.com/weiloon1234/Foundry-Go/value.Nullable[foundry.test/consumer/unions.PaymentMethod]]": Optional_Nullable_PaymentMethod;
   readonly "github.com/weiloon1234/Foundry-Go/value.Optional[github.com/weiloon1234/Foundry-Go/value.Nullable[string]]": Optional_Nullable_String;
   readonly "github.com/weiloon1234/Foundry-Go/value.Optional[map[github.com/weiloon1234/Foundry-Go/i18n.LocaleID]string]": Optional_Map_LocaleID_StringReceived;
-  readonly "go:16e835e6349558afbd479c09a2594198a865b078bc0752db56616a0a9e011e4b": List_Filter;
+  readonly "go:16e835e6349558afbd479c09a2594198a865b078bc0752db56616a0a9e011e4b": List_FilterReceived;
   readonly "go:3b116365e8100fa0774841a4f3971426d59a3d3b2a85917e7c2c2cd61ae68f67": LocaleMap_StringReceived;
   readonly "go:4af101177fe720bf0766557228231c42b38635920ef7206f518a04030b3dcdf0": List_String;
-  readonly "go:582b06c611e8fd832b8bbf5c28362494a8661c3a365aeebe7f074f815d8a5528": List_Sort;
+  readonly "go:582b06c611e8fd832b8bbf5c28362494a8661c3a365aeebe7f074f815d8a5528": List_SortReceived;
   readonly "go:67bd049929fdb4b45b9011d3b853b9e4b1dd507dca9f4b209e49ab32623beaa1": List_PaymentMethod;
   readonly "go:874612457cdc8d7319303305c10492405e8dd6f1b85c024df63dbfb73046fa1e": Go_874612457cdc8d7319303305c10492405e8dd_30613f76773b1d69;
   readonly "go:a9692c220e277ecb765aa695f859c9f23f5d572f3ae8f07df381f9dd703504bb": Array_2_String;
@@ -1325,8 +1336,8 @@ export interface ReceivedContractTypes {
   readonly "int": Int;
   readonly "int64": Int64;
   readonly "pagination:items:foundry.test/consumer/httppagination.MemberResponse": Pagination_Items_MemberResponse;
-  readonly "pagination:items:foundry.test/consumer/reporting.MemberRow": Pagination_Items_MemberRow;
-  readonly "pagination:items:foundry.test/consumer/reporting.NumericLevelRow": Pagination_Items_NumericLevelRow;
+  readonly "pagination:items:foundry.test/consumer/reporting.MemberRow": Pagination_Items_MemberRowReceived;
+  readonly "pagination:items:foundry.test/consumer/reporting.NumericLevelRow": Pagination_Items_NumericLevelRowReceived;
   readonly "quoted:float32": Quoted_Float32;
   readonly "quoted:float64": Quoted_Float64;
   readonly "quoted:int64": Quoted_Int64;

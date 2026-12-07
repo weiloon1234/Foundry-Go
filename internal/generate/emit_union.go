@@ -49,20 +49,21 @@ func emitUnion(p *packageInput, d unionDeclaration) ([]byte, error) {
 	}
 	e.line("}")
 	e.line("if err!=nil{return err};*v=%s{value:stored};return nil}", d.name)
+	result := e.localName("R")
 	var arguments, checks []string
 	for _, variant := range d.variants {
 		name := "on" + variant.name
-		arguments = append(arguments, name+" func("+e.typeName(variant.typ)+")(R,error)")
+		arguments = append(arguments, fmt.Sprintf("%s func(%s)(%s,error)", name, e.typeName(variant.typ), result))
 		checks = append(checks, name+"==nil")
 	}
 	e.line("// Match%s requires one typed callback per variant; adding a variant changes this signature.", d.name)
-	e.line("func Match%s[R any](input %s,%s)(R,error){", d.name, d.name, strings.Join(arguments, ","))
-	e.line("if %s{return *new(R),%s.New(%s.Invalid,\"union match requires every variant callback\")}", strings.Join(checks, "||"), fault, fault)
+	e.line("func Match%s[%s any](input %s,%s)(%s,error){", d.name, result, d.name, strings.Join(arguments, ","), result)
+	e.line("if %s{return *new(%s),%s.New(%s.Invalid,\"union match requires every variant callback\")}", strings.Join(checks, "||"), result, fault, fault)
 	e.line("switch input.Kind(){")
 	for _, variant := range d.variants {
-		e.line("case %s%sKind:payload,err:=%s.UnionVariant[%s,%s](input.value,%q);if err!=nil{return *new(R),err};return on%s(payload)", d.name, variant.name, contract, d.name, e.typeName(variant.typ), variant.tag, variant.name)
+		e.line("case %s%sKind:payload,err:=%s.UnionVariant[%s,%s](input.value,%q);if err!=nil{return *new(%s),err};return on%s(payload)", d.name, variant.name, contract, d.name, e.typeName(variant.typ), variant.tag, result, variant.name)
 	}
 	e.line("}")
-	e.line("return *new(R),%s.New(%s.Invalid,\"invalid union value\")}", fault, fault)
+	e.line("return *new(%s),%s.New(%s.Invalid,\"invalid union value\")}", result, fault, fault)
 	return e.finish(d.position.Filename)
 }

@@ -123,8 +123,11 @@ func (f Field[M, K]) Load(ctx context.Context, m *Manager, owners []model.Refere
 	}
 	var result Batch[M, K]
 	err := m.store.Read(ctx, func(ctx context.Context, tx *database.Tx) error {
-		var err error
-		result, err = f.loadIn(ctx, tx, m, owners)
+		locales, err := i18n.SnapshotLocales(ctx, m.catalog)
+		if err != nil {
+			return err
+		}
+		result, err = f.loadIn(ctx, tx, m, owners, locales)
 		return err
 	})
 	if err != nil {
@@ -139,11 +142,7 @@ var errBatchLimit = safeerror.NewFault(fault.Conflict, "translation batch exceed
 
 // loadIn reads one owner batch inside tx, which is either the store's own
 // read-only snapshot or a savepoint joined to the caller's transaction.
-func (f Field[M, K]) loadIn(ctx context.Context, tx *database.Tx, m *Manager, owners []model.Reference[M, K]) (Batch[M, K], error) {
-	locales, err := i18n.SnapshotLocales(ctx, m.catalog)
-	if err != nil {
-		return Batch[M, K]{}, err
-	}
+func (f Field[M, K]) loadIn(ctx context.Context, tx *database.Tx, m *Manager, owners []model.Reference[M, K], locales i18n.LocaleSet) (Batch[M, K], error) {
 	active, subjects, err := f.definition.owner.ActiveSubjects(ctx, tx, m.store.Registry(), owners)
 	if err != nil {
 		return Batch[M, K]{}, err

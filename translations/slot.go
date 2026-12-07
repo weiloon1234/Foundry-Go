@@ -182,6 +182,7 @@ func (s textSlot[M, K]) fetch(ctx context.Context, executor database.Executor, p
 	if err := s.field.check(m); err != nil {
 		return nil, err
 	}
+	var locales i18n.LocaleSet
 	return extensions.LoadInParts(ctx, parents, len(parents), errBatchLimit, func(ctx context.Context, part []M) ([]Text, error) {
 		references := make([]model.Reference[M, K], len(part))
 		for i, parent := range part {
@@ -190,7 +191,14 @@ func (s textSlot[M, K]) fetch(ctx context.Context, executor database.Executor, p
 		var batch Batch[M, K]
 		if err := m.store.ReadFor(ctx, executor, func(ctx context.Context, tx *database.Tx) error {
 			var err error
-			batch, err = s.field.loadIn(ctx, tx, m, references)
+			// Capture under the store's read admission and reuse on split retries.
+			if locales.Default() == "" {
+				locales, err = i18n.SnapshotLocales(ctx, m.catalog)
+				if err != nil {
+					return err
+				}
+			}
+			batch, err = s.field.loadIn(ctx, tx, m, references, locales)
 			return err
 		}); err != nil {
 			return nil, err
@@ -228,9 +236,8 @@ func (s textSlot[M, K]) save(ctx context.Context, owner M, input map[i18n.Locale
 
 // syncIn makes the supported locales of this field exactly input inside tx:
 // supplied locales are upserted and every other supported locale is removed.
-// Options.Require is enforced: required locales need non-blank text, as Rule
-// checks. Locales
-// removed from the catalog keep their retained rows.
+// Run SyncIn at READ COMMITTED. Options.Require requires nonblank text for
+// required locales. Locales removed from the catalog keep their retained rows.
 func (s textSlot[M, K]) syncIn(ctx context.Context, tx *database.Tx, owner M, input map[i18n.LocaleID]string) error {
 	if tx == nil {
 		return invalid()
@@ -366,6 +373,11 @@ func (s textSlot[M, K]) syncWithTx(ctx context.Context, outer *database.Tx, owne
 	}
 	reference := s.binding.Reference(owner)
 	return m.write(ctx, outer, func(ctx context.Context, tx *database.Tx) error {
+		if outer != nil {
+			if err := store.RequireReadCommitted(ctx, tx, "synchronize translations in a READ COMMITTED transaction"); err != nil {
+				return err
+			}
+		}
 		locales, err := i18n.SnapshotLocales(ctx, m.catalog)
 		if err != nil {
 			return err

@@ -125,3 +125,24 @@ func TestGraphRejectsDeclarationsInFilesSelectedByTheHostFileNameSuffix(t *testi
 		t.Fatal("rejected graph published output")
 	}
 }
+
+// Audit 4 claim 11. selectPackage's comment (graph.go:311): "generated output
+// must build on every platform". A declaration in a portably named file under a
+// build expression that the host satisfies is as platform specific as one in an
+// excluded file, and must be rejected with its source path.
+func TestGraphRejectsDeclarationsUnderAnActiveHostBuildConstraint(t *testing.T) {
+	dir := graphFixture(t)
+	native := filepath.Join(dir, "native")
+	if err := os.Mkdir(native, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, native, "doc.go", "package native\n")
+	write(t, native, "native.go", "//go:build "+runtime.GOOS+"\n\npackage native\n\n//foundry:enum\ntype Mode string\n\nconst Fast Mode = \"fast\"\n")
+	_, err := Generate(t.Context(), Options{Dir: dir, Recursive: true})
+	if err == nil || !strings.Contains(err.Error(), "native/native.go:") {
+		t.Fatalf("host-constrained declaration was not rejected with its location: %v", err)
+	}
+	if len(graphSnapshot(t, dir)) != 0 {
+		t.Fatal("rejected graph published output")
+	}
+}

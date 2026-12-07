@@ -190,7 +190,8 @@ func (s TextHandle[M, K]) Sync(ctx context.Context, owner M, input map[i18n.Loca
 	return s.core.sync(ctx, unsafe.Pointer(&owner), input)
 }
 
-// SyncIn replaces supported locales and enforces required input inside the caller transaction.
+// SyncIn replaces supported locales and enforces required input inside the
+// caller's READ COMMITTED transaction.
 // Example: slot.SyncIn(ctx,tx,article,input).
 func (s TextHandle[M, K]) SyncIn(ctx context.Context, tx *database.Tx, owner M, input map[i18n.LocaleID]string) error {
 	if s.core == nil {

@@ -29,7 +29,8 @@ type CORSConfig struct {
 	// Headers lists the request headers a preflight may ask for; each must be an explicit valid field name, not "*", and a preflight naming another header is refused with Forbidden unless AnyHeaders is set.
 	Headers    []HeaderName
 	AnyHeaders bool
-	// ExposeHeaders lists the response headers sent in Access-Control-Expose-Headers; each must be an explicit valid field name.
+	// ExposeHeaders lists additional response headers exposed to allowed origins.
+	// Each must be an explicit valid field name. WWW-Authenticate is always exposed.
 	ExposeHeaders []HeaderName
 	Credentials   bool
 	// MaxAge is a whole number of seconds from zero through 24 hours.
@@ -165,9 +166,12 @@ func compileCORSPolicy(c CORSConfig) (corsPolicy, error) {
 	if err != nil {
 		return corsPolicy{}, err
 	}
-	_, exposed, err := corsHeaderDeclarations(c.ExposeHeaders)
+	names, exposed, err := corsHeaderDeclarations(c.ExposeHeaders)
 	if err != nil {
 		return corsPolicy{}, err
+	}
+	if !names[strings.ToLower(wwwAuthenticateHeader)] {
+		exposed = append(exposed, wwwAuthenticateHeader)
 	}
 	policy.expose = strings.Join(exposed, ", ")
 	return policy, nil

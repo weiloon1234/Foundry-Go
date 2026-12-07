@@ -143,14 +143,7 @@ func elementsRule[S ~[]E, E, V any](spec Spec, field *Field[E, V], pick func(E) 
 				s.issue(spec, message)
 			}
 			s.leave()
-			if s.err != nil {
-				return false
-			}
-			if len(s.issues) >= s.limits.Issues {
-				s.truncated = true
-				return false
-			}
-			return true
+			return s.err == nil
 		})
 	}
 	return rule
@@ -179,7 +172,8 @@ func locate[V any](s *execution, values []V, observe func(context.Context, []V) 
 }
 
 // bisect narrows a batch that failed its own observation. It returns false
-// when reporting stopped at the issue cap or an execution failure.
+// when reporting stopped after an execution failure. The next check marks
+// truncation if the issue cap prevents it.
 func bisect[V any](check func([]V) (bool, error), report func(int) bool, values []V, offset int) (bool, error) {
 	if len(values) == 1 {
 		return report(offset), nil

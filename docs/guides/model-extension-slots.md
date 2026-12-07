@@ -336,8 +336,9 @@ The `In` forms join the caller's transaction through savepoints. Other forms use
 the manager's transaction. Parent rollback rolls back text and metadata writes.
 Unknown commit outcomes require reconciliation, never an automatic retry.
 
-`TextHandle.Save` merges locales; `Sync` makes supported locales match complete
-input and enforces required locales. `Forget` removes one locale, and `Clear`
+`TextHandle.Save` merges locales. `Sync` makes supported locales match complete
+input and enforces required locales. Run `SyncIn` at READ COMMITTED. It returns
+`fault.Invalid` at REPEATABLE READ or SERIALIZABLE. `Forget` removes one locale, and `Clear`
 removes the field. `ValueHandle.Save` writes the declared metadata version and
 contract; `Forget` removes it. Both have transaction-bound `In` forms.
 

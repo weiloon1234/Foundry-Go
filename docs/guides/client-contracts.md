@@ -1473,8 +1473,17 @@ Once refresh starts, an abort still records uncertainty and signs out. See
 [portal renewal waits](browser-sessions.md#generated-portal-renewal-waits) for
 custom lock obligations and granted-work ownership.
 
-The authenticated transport renews after a 401 and retries once for replayable
-bodies. Streams are never retried. Explicit Authorization headers pass through.
+The authenticated transport renews and retries a replayable request once when
+the guard returns a 401 whose `WWW-Authenticate` header includes a bare `Bearer`
+challenge. This also covers HEAD and strict error policies. The caller receives
+declared application 401s directly.
+Handlers must never return the framework's `unauthenticated` error after
+committing an effect. Reserve the bearer challenge for credential rejection
+before handler work, because the client resends the challenged request after
+renewing. Foundry's CORS middleware exposes `WWW-Authenticate` automatically for
+allowed origins. If a proxy or custom middleware supplies CORS headers, include
+`WWW-Authenticate` in `Access-Control-Expose-Headers`. Streams are never
+retried. Explicit Authorization headers pass through.
 Credential versions prevent a request from replaying under a later login;
 a superseded sign-in or restoration profile throws `SessionChangedError` from the
 auth runtime without assigning an HTTP status or UI message. Subscribers are
@@ -1519,7 +1528,8 @@ for the compiled Go tags and generated metadata owner.
 Pass the generated `SettingsPublicConfig()` to `manifest.Sources.PublicConfig`.
 This exports declaration metadata and public fallbacks, without reading runtime
 settings. Secret fields cannot be public. Treat descriptions and fallbacks as
-browser-visible data.
+browser-visible data. Setting names must be valid unquoted TypeScript identifiers.
+Unicode identifiers such as `displayCafé` are valid.
 
 The generated entry exports `PublicEnv`, `publicEnvSchema`, `decodePublicEnv`,
 and `findPublicEnvProblems`. Boolean and numeric settings decode to their
@@ -1658,10 +1668,13 @@ root containing a `frontend` directory is also accepted. Applications can embed
 ```
 
 `i18n.DiscoverDefinitions` discovers keys and placeholder arguments through the
-existing catalog reader. Every configured locale must have a catalog directory.
+existing catalog reader. Every configured frontend locale must have a catalog
+directory.
 The manifest stores definitions in `Locales.FrontendMessages`; translation text
 stays in application catalogs. Plural messages use the existing `$plural` form
-map. Across all plural forms and locales for a key, discovery requires exactly
+map. The map requires `other` and accepts `zero`, `one`, `two`, `few`, and
+`many`. Export reports unknown forms with the locale, file, and key.
+Across all plural forms and locales for a key, discovery requires exactly
 one distinct placeholder and types that argument as numeric. Forms can omit or
 repeat that placeholder. Multiple placeholders are ambiguous, including when one
 is named `count`, and cause export to fail with a diagnostic naming the key.
