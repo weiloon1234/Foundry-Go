@@ -181,7 +181,7 @@ func Render(root string, documents []Document) error {
 			return err
 		}
 		info, statErr := file.Stat()
-		if err := errors.Join(statErr, file.Close()); err != nil {
+		if err := safeerror.Join("document cannot be prepared for rendering", statErr, file.Close()); err != nil {
 			return diagnostic.DocFile.At(document.Path, 0, 0).Say("document", "cannot be prepared for rendering").Caused(err)
 		}
 		targets = append(targets, target{document, info.Mode().Perm()})
@@ -225,7 +225,7 @@ func replaceDocument(tree *os.Root, document Document, mode fs.FileMode) (err er
 	}
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, dir.Remove(temp))
+			err = safeerror.Join("document cannot be replaced", err, dir.Remove(temp))
 		}
 	}()
 	if _, err = file.Write(document.Rendered); err == nil {
@@ -234,7 +234,7 @@ func replaceDocument(tree *os.Root, document Document, mode fs.FileMode) (err er
 	if err == nil {
 		err = file.Sync()
 	}
-	if err = errors.Join(err, file.Close()); err != nil {
+	if err = safeerror.Join("document cannot be replaced", err, file.Close()); err != nil {
 		return err
 	}
 	current, whole, err := markdown.ReadPrefix(tree.Name(), document.Path, int64(len(document.Original)))
