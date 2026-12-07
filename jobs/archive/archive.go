@@ -33,6 +33,8 @@ const (
 	Introduced      migrate.Version = "v0.1.0"
 )
 
+const scopeFailuresToQueue migrate.ID = "000003_scope_failed_jobs_to_queue"
+
 // Migrations are explicit ordinary migrations; use the same schema as New.
 // 000002 stores each envelope's original bytes as text: jsonb re-renders the
 // document (spacing, number expansion), so its text length neither matched the
@@ -60,6 +62,35 @@ UNIQUE (execution, retries)
 		`ALTER TABLE foundry_failed_jobs DROP CONSTRAINT IF EXISTS foundry_failed_jobs_envelope_check`,
 		`ALTER TABLE foundry_failed_jobs ALTER COLUMN envelope TYPE text USING envelope::text`,
 		`ALTER TABLE foundry_failed_jobs ADD CONSTRAINT foundry_failed_jobs_envelope_bytes CHECK (octet_length(envelope) <= 1310720)`,
+	}}, {Key: migrate.Key{Origin: MigrationOrigin, ID: scopeFailuresToQueue}, Version: Introduced, SQL: []string{
+		`DO $$
+DECLARE
+    archive_table regclass := 'foundry_failed_jobs'::regclass;
+    legacy_columns smallint[];
+    legacy record;
+BEGIN
+    LOCK TABLE foundry_failed_jobs IN ACCESS EXCLUSIVE MODE;
+    legacy_columns := ARRAY(SELECT attnum FROM pg_catalog.pg_attribute
+                            WHERE attrelid = archive_table AND attname IN ('execution', 'retries'));
+    FOR legacy IN
+        SELECT idx.indexrelid::regclass AS index_name, constraint_owner.conname AS constraint_name
+        FROM pg_catalog.pg_index AS idx
+        LEFT JOIN pg_catalog.pg_constraint AS constraint_owner
+            ON constraint_owner.conindid = idx.indexrelid AND constraint_owner.contype IN ('p', 'u', 'x')
+        WHERE idx.indrelid = archive_table AND idx.indisunique AND idx.indnkeyatts = 2
+          AND ARRAY(SELECT attnum FROM unnest(idx.indkey::smallint[]) WITH ORDINALITY AS key_column(attnum, ordinal)
+                    WHERE ordinal <= idx.indnkeyatts) @> legacy_columns
+          AND (constraint_owner.oid IS NULL OR constraint_owner.contype = 'u')
+    LOOP
+        IF legacy.constraint_name IS NULL THEN
+            EXECUTE pg_catalog.format('DROP INDEX %s', legacy.index_name);
+        ELSE
+            EXECUTE pg_catalog.format('ALTER TABLE %s DROP CONSTRAINT %I', archive_table, legacy.constraint_name);
+        END IF;
+    END LOOP;
+    ALTER TABLE foundry_failed_jobs ADD UNIQUE (queue, execution, retries);
+END;
+$$`,
 	}}}
 }
 
@@ -99,7 +130,7 @@ func (s *Store) within(ctx context.Context, fn func(*database.Tx) error, options
 }
 
 // RecordFailure archives one confirmed failure. A repeated record of the same
-// execution and manual retry cycle is ignored.
+// queue, execution and manual retry cycle is ignored.
 func (s *Store) RecordFailure(ctx context.Context, failed jobs.FailedJob) error {
 	if s == nil || ctx == nil {
 		return safeerror.NewFault(fault.Invalid, "job archive is not initialized")
@@ -140,7 +171,7 @@ func (s *Store) RecordFailure(ctx context.Context, failed jobs.FailedJob) error 
 	}
 	fields := jobarchive.Failures
 	return s.within(ctx, func(tx *database.Tx) error {
-		_, err := orm.Upsert(ctx, tx, jobarchive.Failures.Query(), orm.OnConflict(orm.ConflictKey(fields.Execution), orm.ConflictKey(fields.Retries)).DoNothing(), draft...)
+		_, err := orm.Upsert(ctx, tx, jobarchive.Failures.Query(), orm.OnConflict(orm.ConflictKey(fields.Queue), orm.ConflictKey(fields.Execution), orm.ConflictKey(fields.Retries)).DoNothing(), draft...)
 		return err
 	})
 }

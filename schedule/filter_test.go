@@ -8,9 +8,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/keyspace"
+	"github.com/weiloon1234/Foundry-Go/lease"
+	"github.com/weiloon1234/Foundry-Go/lease/memory"
 	"github.com/weiloon1234/Foundry-Go/schedule"
 	schedulecommand "github.com/weiloon1234/Foundry-Go/schedule/command"
 	"github.com/weiloon1234/Foundry-Go/temporal"
@@ -120,4 +124,115 @@ func TestScheduleTestCommandRunsOneScheduleNow(t *testing.T) {
 	if _, err := schedulecommand.Parse([]string{"schedule", "test"}, io.Discard); err == nil {
 		t.Fatal("missing --id accepted")
 	}
+}
+
+// Guide (docs/guides/scheduler.md:123,172-176): overlap protection applies to
+// RunNow and the overlap lease "continue[s] renewing until actual callback exit,
+// including after timeout/cancellation". Cancelling a manual run's caller must
+// not admit an overlapping invocation while its handler is still active.
+func TestRunNowOverlapProtectionHoldsAfterCallerCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		manager, _ := newCursorTestManager(t)
+		entered := make(chan struct{}, 4)
+		release := make(chan struct{})
+		var calls atomic.Int32
+		options := schedule.DefaultOptions()
+		options.WithoutOverlap = true
+		declaration := every(t, "manual.overlap", func(context.Context, schedule.Invocation) error {
+			calls.Add(1)
+			entered <- struct{}{}
+			<-release // deliberately ignores cancellation: the handler stays active
+			return nil
+		}, options)
+		registry, err := schedule.NewRegistry(declaration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scheduler, err := schedule.New(manager, registry, schedule.DefaultConfig("default"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		first := make(chan schedule.Record, 1)
+		go func() { record, _ := scheduler.RunNow(ctx, "manual.overlap"); first <- record }()
+		synctest.Wait()
+		select {
+		case <-entered:
+		default:
+			t.Fatal("first manual run did not enter its handler")
+		}
+		cancel()
+		synctest.Wait() // let cancellation and guard cleanup settle; the handler is still running
+		second := make(chan schedule.Record, 1)
+		go func() { record, _ := scheduler.RunNow(context.Background(), "manual.overlap"); second <- record }()
+		synctest.Wait()
+		overlapped := calls.Load() != 1
+		close(release) // unblocks any handler so the bubble can exit either way
+		synctest.Wait()
+		record := <-second
+		if overlapped || record.State != schedule.Skipped || record.Reason != schedule.OverlapBusy {
+			t.Fatalf("second manual run overlapped the active handler: state=%s reason=%s", record.State, record.Reason)
+		}
+		<-first
+	})
+}
+
+type delayedOverlapReply struct {
+	*memory.Backend
+	acquiring chan context.Context
+	reply     chan struct{}
+	requests  atomic.Int32
+}
+
+func (b *delayedOverlapReply) LeaseAcquire(ctx context.Context, key lease.Key, owner lease.Owner, ttl time.Duration) (bool, error) {
+	acquired, err := b.Backend.LeaseAcquire(ctx, key, owner, ttl)
+	if b.requests.Add(1) == 1 {
+		b.acquiring <- ctx
+		<-b.reply
+	}
+	return acquired, err
+}
+
+func TestRunNowCancelsOverlapAcquisitionBeforeInvokingHooks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store, err := memory.New(8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { store.Close() })
+		backend := &delayedOverlapReply{Backend: store, acquiring: make(chan context.Context, 1), reply: make(chan struct{})}
+		manager, err := lease.NewManager(backend, lease.DefaultConfig(keyspace.Namespace{Application: "schedule", Environment: "test"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = manager.Close(context.Background()) })
+		var calls atomic.Int32
+		handler := func(context.Context, schedule.Invocation) error { calls.Add(1); return nil }
+		options := schedule.DefaultOptions()
+		options.WithoutOverlap, options.Before = true, handler
+		options.Failed = func(context.Context, schedule.Invocation, error) error { calls.Add(1); return nil }
+		registry, err := schedule.NewRegistry(every(t, "cancel.acquire", handler, options))
+		if err != nil {
+			t.Fatal(err)
+		}
+		scheduler, err := schedule.New(manager, registry, schedule.DefaultConfig("default"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { _, err := scheduler.RunNow(ctx, "cancel.acquire"); done <- err }()
+		probe := <-backend.acquiring
+		cancel()
+		synctest.Wait()
+		cancelled := probe.Err()
+		close(backend.reply)
+		if err := <-done; !errors.Is(cancelled, context.Canceled) || !errors.Is(err, context.Canceled) || calls.Load() != 0 {
+			t.Fatalf("cancelled acquisition reached a hook or lost cancellation: probe=%v run=%v calls=%d", cancelled, err, calls.Load())
+		}
+		if record, err := scheduler.RunNow(t.Context(), "cancel.acquire"); err != nil || record.State != schedule.Succeeded || calls.Load() != 2 {
+			t.Fatalf("the cancelled acquisition still owns the overlap lease: record=%+v err=%v calls=%d", record, err, calls.Load())
+		}
+	})
 }

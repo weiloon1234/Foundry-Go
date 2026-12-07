@@ -181,35 +181,27 @@ func (c Command) Run(ctx context.Context, p *publisher.Publisher, output io.Writ
 			}
 		}
 		return nil
-	case "requeue", "prune":
-		// Bound requeue by the failures present at start, so rows that fail
-		// again during this command are not requeued repeatedly.
-		budget := -1
-		if c.operation == "requeue" {
-			stats, err := p.Stats(ctx)
-			if err != nil {
-				return err
-			}
-			budget = int(min(stats.Failed, int64(^uint(0)>>1)))
+	case "requeue":
+		requeue := p.Requeue
+		if c.selection.ID.IsZero() {
+			requeue = p.RequeueAll
 		}
+		count, err := requeue(ctx, c.selection)
+		if err != nil {
+			_ = c.report(output, count)
+			return err
+		}
+		return c.report(output, count)
+	case "prune":
 		total := 0
 		for {
-			if budget >= 0 && total >= budget {
-				return c.report(output, total)
-			}
-			var count int
-			var err error
-			if c.operation == "requeue" {
-				count, err = p.Requeue(ctx, c.selection)
-			} else {
-				count, err = p.Prune(ctx, time.Now().Add(-c.olderThan), c.selection.Limit)
-			}
+			count, err := p.Prune(ctx, time.Now().Add(-c.olderThan), c.selection.Limit)
 			total += count
 			if err != nil {
 				_ = c.report(output, total)
 				return err
 			}
-			if count < c.selection.Limit || !c.selection.ID.IsZero() {
+			if count < c.selection.Limit {
 				return c.report(output, total)
 			}
 		}

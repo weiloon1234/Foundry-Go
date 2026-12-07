@@ -252,3 +252,31 @@ func TestCurrentEnvelopeVersionSupportsExecutionPolicies(t *testing.T) {
 		t.Fatal("until-processing uniqueness did not select format 3", err)
 	}
 }
+
+// Policy guarantee (jobs/policy.go:31): "RetryUntil is an absolute deadline: once
+// it passes the job is not started again". A retry whose admission was entered
+// before the deadline but finished after it must not start its handler.
+func TestRetryUntilPassingDuringAdmissionDoesNotStartTheAttempt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		policy := jobs.DefaultPolicy("default")
+		policy.Attempts, policy.Backoff, policy.Jitter = 3, []time.Duration{time.Millisecond}, 0
+		var handlerCalls, admissions atomic.Int32
+		deadline := time.Now().Add(time.Second)
+		f := newWorkerFixture(t, policy, func(context.Context, payload) error { handlerCalls.Add(1); return errors.New("fail") },
+			jobs.HandlerOptions[payload]{Admission: func(context.Context, payload) (time.Duration, error) {
+				if admissions.Add(1) == 2 {
+					time.Sleep(2 * time.Second) // admission entered before the deadline returns after it
+				}
+				return 0, nil
+			}})
+		receipt, err := f.definition.Dispatch(t.Context(), f.dispatcher, payload{Labels: map[string]string{}}, jobs.Options[payload]{RetryUntil: deadline})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runWorker(t, f)
+		record := waitRecord(t, f, receipt.ID, jobs.Failed)
+		if handlerCalls.Load() != 1 || record.Attempts != 1 || record.History[len(record.History)-1].Reason != jobs.RetryExpired {
+			t.Fatalf("retry started after RetryUntil: handler calls=%d attempts=%d last=%s", handlerCalls.Load(), record.Attempts, record.History[len(record.History)-1].Reason)
+		}
+	})
+}

@@ -84,14 +84,14 @@ type Semaphore[K any] struct {
 func (s Semaphore[K]) Slots() int { return s.slots }
 
 // Acquire takes any free slot, waiting up to wait while all slots are held.
-// The first attempt tries every slot once in random order (a zero wait stops
-// there); each later poll tries at most 8 random slots. Like Leases.Acquire, the guard does not renew
-// automatically; contention returns (nil, false, nil) and backend errors stop
-// immediately without being treated as contention.
+// The first attempt tries slots in random order up to the deadline (a zero
+// wait allows one full pass). Each later poll tries at most 8 random slots.
+// Like Leases.Acquire, the guard does not renew automatically. Exhausting a
+// zero wait returns (nil, false, nil); a positive wait returns DeadlineExceeded.
 func (s Semaphore[K]) Acquire(ctx context.Context, key K, ttl, wait time.Duration) (*Guard, bool, error) {
 	var guard *Guard
-	ok, err := s.poll(ctx, wait, func(slot int) (bool, error) {
-		g, ok, err := s.leases.TryAcquire(ctx, semaphoreSlot[K]{key, slot}, ttl)
+	ok, err := s.poll(ctx, wait, func(probe context.Context, slot int) (bool, error) {
+		g, ok, err := s.leases.acquireGuard(probe, ctx, semaphoreSlot[K]{key, slot}, ttl, 0)
 		guard = g
 		return ok, err
 	})
@@ -107,15 +107,15 @@ func (s Semaphore[K]) With(ctx context.Context, key K, ttl, wait time.Duration, 
 	if fn == nil {
 		return false, safeerror.NewFault(fault.Invalid, "semaphore callback is required")
 	}
-	return s.poll(ctx, wait, func(slot int) (bool, error) {
-		return s.leases.With(ctx, semaphoreSlot[K]{key, slot}, ttl, 0, fn)
+	return s.poll(ctx, wait, func(probe context.Context, slot int) (bool, error) {
+		return s.leases.withLifetime(probe, ctx, semaphoreSlot[K]{key, slot}, ttl, 0, fn)
 	})
 }
 
 // poll tries every slot once in a random order, then after each jittered poll
 // interval a bounded random subset, until one attempt succeeds, fails, or the
 // wait expires.
-func (s Semaphore[K]) poll(ctx context.Context, wait time.Duration, attempt func(int) (bool, error)) (bool, error) {
+func (s Semaphore[K]) poll(ctx context.Context, wait time.Duration, attempt func(context.Context, int) (bool, error)) (bool, error) {
 	if s.leases.definition == nil {
 		return false, safeerror.NewFault(fault.Invalid, "semaphore handle is not initialized")
 	}
@@ -126,11 +126,22 @@ func (s Semaphore[K]) poll(ctx context.Context, wait time.Duration, attempt func
 		return false, safeerror.NewFault(fault.Invalid, "lease wait exceeds its bound")
 	}
 	deadline := time.Now().Add(wait)
+	if wait > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
 	order := rand.Perm(s.slots)
 	probes := len(order)
 	for {
 		for _, slot := range order[:probes] {
-			ok, err := attempt(slot)
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			if wait > 0 && !time.Now().Before(deadline) {
+				return false, context.DeadlineExceeded
+			}
+			ok, err := attempt(ctx, slot)
 			if err != nil || ok {
 				return ok, err
 			}

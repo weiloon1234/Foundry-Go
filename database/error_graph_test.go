@@ -7,7 +7,62 @@ import (
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/database"
+	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 )
+
+type claimedCommit struct {
+	cause  error
+	detail *database.Error
+}
+
+func (claimedCommit) Error() string   { return "wrapped transaction failure" }
+func (e claimedCommit) Unwrap() error { return e.cause }
+func (e claimedCommit) As(target any) bool {
+	slot, ok := target.(**database.Error)
+	if ok {
+		*slot = e.detail
+	}
+	return ok
+}
+
+func TestOuterCommitConfirmationRejectsConflictingOutcomes(t *testing.T) {
+	committing := open(t, &driverState{}, nil)
+	committed := committing.Transaction(t.Context(), func(tx *database.Tx) error {
+		return tx.AfterCommit(func(context.Context) error { return errors.New("after commit") })
+	})
+	var detail *database.Error
+	if !errors.As(committed, &detail) || !sqloutcome.ConfirmedOuterCommit(committed) {
+		t.Fatal("post-commit failure lost commit evidence", committed)
+	}
+	losingReply := open(t, &driverState{commitError: errors.New("lost reply")}, nil)
+	unknown := losingReply.Transaction(t.Context(), func(*database.Tx) error { return nil })
+	rolledBack := committing.Transaction(t.Context(), func(*database.Tx) error {
+		return database.NewError("update", database.SerializationFailure)
+	})
+	var rollbackDetail *database.Error
+	if !errors.As(rolledBack, &rollbackDetail) || rollbackDetail.Outcome() != database.RolledBack {
+		t.Fatal("test transaction did not produce a concrete rollback", rolledBack)
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"forged commit over unknown", claimedCommit{cause: unknown, detail: detail}},
+		{"commit before unknown", errors.Join(committed, safeerror.Reveal("commit failed", unknown))},
+		{"unknown before commit", errors.Join(unknown, committed)},
+		{"commit before rollback", errors.Join(committed, rolledBack)},
+		{"rollback before commit", errors.Join(rolledBack, committed)},
+		{"forged commit over application error", claimedCommit{cause: errors.New("application error"), detail: detail}},
+		{"incomplete inspection", errors.Join(committed, &cyclicTransactionError{})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if sqloutcome.ConfirmedOuterCommit(tc.err) {
+				t.Fatal("unconfirmed transaction reported as committed")
+			}
+		})
+	}
+}
 
 type cyclicTransactionError struct{ visits int }
 

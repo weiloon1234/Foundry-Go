@@ -21,13 +21,14 @@ func WithWorkerLogger(logger *slog.Logger) WorkerOption {
 		if logger == nil {
 			return safeerror.NewFault(fault.Invalid, "job worker requires a non-nil logger")
 		}
-		worker.logger = logger
+		worker.logger.Store(logger)
 		return nil
 	}
 }
 
 func (w *Worker) logAttempt(ctx context.Context, envelope Envelope, attempt, retries uint32, result Result, committed bool, diagnostic fault.Diagnostic) {
-	if w.logger == nil || !w.config.FailureLog {
+	logger := w.logger.Load()
+	if logger == nil || !w.config.FailureLog {
 		return
 	}
 	if committed && (result.State == Succeeded || result.Reason == RateLimited || result.Reason == CancelRequested || result.Reason == WorkerStopped && result.State != Failed) {
@@ -55,7 +56,7 @@ func (w *Worker) logAttempt(ctx context.Context, envelope Envelope, attempt, ret
 		if !diagnostic.IsZero() {
 			attrs = append(attrs, slog.Any("diagnostic", diagnostic))
 		}
-		w.logger.LogAttrs(ctx, level, message, attrs...)
+		logger.LogAttrs(ctx, level, message, attrs...)
 		return nil
 	})
 }
@@ -63,12 +64,13 @@ func (w *Worker) logAttempt(ctx context.Context, envelope Envelope, attempt, ret
 // logBackendFailure records a queue-authority failure that the worker survives:
 // it backs off and keeps running. The diagnostic never contains error text.
 func (w *Worker) logBackendFailure(ctx context.Context, operation string, key Key, err error) {
-	if w.logger == nil || !w.config.FailureLog {
+	logger := w.logger.Load()
+	if logger == nil || !w.config.FailureLog {
 		return
 	}
 	diagnostic := errordiag.Describe(err)
 	_ = callback.Isolated("log worker failure", func() error {
-		w.logger.LogAttrs(ctx, slog.LevelError, "job backend operation failed",
+		logger.LogAttrs(ctx, slog.LevelError, "job backend operation failed",
 			slog.String("operation", operation), slog.String("queue", string(key.Queue())),
 			slog.Any("diagnostic", diagnostic))
 		return nil
@@ -76,21 +78,23 @@ func (w *Worker) logBackendFailure(ctx context.Context, operation string, key Ke
 }
 
 func (w *Worker) logReservationsHeld(ctx context.Context) {
-	if w.logger == nil {
+	logger := w.logger.Load()
+	if logger == nil {
 		return
 	}
 	_ = callback.Isolated("log job reservations held", func() error {
-		w.logger.LogAttrs(ctx, slog.LevelWarn, "job reservations held by maintenance", slog.Int("queues", len(w.queues)))
+		logger.LogAttrs(ctx, slog.LevelWarn, "job reservations held by maintenance", slog.Int("queues", len(w.queues)))
 		return nil
 	})
 }
 
 func (w *Worker) logReservationsResumed(ctx context.Context) {
-	if w.logger == nil {
+	logger := w.logger.Load()
+	if logger == nil {
 		return
 	}
 	_ = callback.Isolated("log job reservations resumed", func() error {
-		w.logger.LogAttrs(ctx, slog.LevelInfo, "job reservations resumed after maintenance", slog.Int("queues", len(w.queues)))
+		logger.LogAttrs(ctx, slog.LevelInfo, "job reservations resumed after maintenance", slog.Int("queues", len(w.queues)))
 		return nil
 	})
 }

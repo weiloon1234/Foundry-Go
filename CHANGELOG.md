@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Redis expiry maintenance could refuse enqueue, reserve, or finish. Those operations now proceed when expiry cleanup is deferred. Redis defers removing expired independent records while more than 128 workflow groups remain in the queue's catalog, regardless of their age or state, or while proving independence would exceed 1 MiB of workflow group data. Those records still count toward retention and deduplicate envelope replays. The memory backend clears expired independent records regardless of workflow count.
+- `jobs flush-failed` could erase a successful retry and its deduplication identity after reading an older failed record.
+- **Application change.** An envelope captured under the ordinary job name `foundry.workflow` version 1 is interpreted as a workflow marker and can fail publication permanently. Rename any ordinary declaration using that pair and let its queued jobs drain before upgrading.
+- **Migration required for archive users.** Failures with the same execution and retry cycle on different queues could be dropped. Drain old archive-writing workers, apply `000003_scope_failed_jobs_to_queue`, and restart workers on this version immediately. An old worker finalizing a failure on the migrated schema, or a new worker finalizing one on the old schema, logs the archive error and leaves the failure unarchived.
+- Scheduler catch-up could skip every occurrence after a dense burst exceeded its forward scan limit.
+- Cancelling `RunNow` could release its overlap lease while the handler was still running and admit a second invocation.
+- A job could start an attempt after its `RetryUntil` deadline passed during admission.
+- `outbox requeue --all` could requeue the same row twice after it failed again and leave another failed row untouched.
+- An outbox transaction could commit successfully, then return a cleanup error that hid committed progress from observers and zeroed row counts.
+- A draining scheduler could start fresh work after a catch-up cursor read returned.
+- A semaphore could start one more probe at the wait deadline and acquire a newly freed slot.
+- The sync job driver could reserve and execute jobs while maintenance was paused.
+
 ## v0.67.0 — 2026-12-07
 
 - **Security fix.** Impersonation resume could restore actor access after the actor rotated their credential. Competing resumes could also invalidate a credential already returned to the actor. Resume now requires the credential generation verified at Start, and only the request that removes the impersonation can issue a replacement. Apply the PostgreSQL session migration `000005_bind_session_impersonator` (adds the digest column and a check constraint, then validates it) before upgrading. Custom session adapters must persist and return the actor digest and implement the new `Backend.ConsumeID(ctx, address, identity, id, digest)`, which removes the identified session only while it still carries the presented digest and is live, and reports whether this call removed it. Ending an impersonation (`Resume` and `Stop`) uses it, so a request admitted before the impersonation credential rotated or expired no longer ends it or issues an actor credential.

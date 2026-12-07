@@ -3,6 +3,7 @@ package publisher_test
 import (
 	"context"
 	"errors"
+	"io"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/outboxtest"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/outbox"
+	outboxcommand "github.com/weiloon1234/Foundry-Go/outbox/command"
 	"github.com/weiloon1234/Foundry-Go/outbox/publisher"
 	"github.com/weiloon1234/Foundry-Go/testkit"
 )
@@ -227,4 +229,175 @@ func TestPostgresPublisherSlowRouteDoesNotRollBackItsBatch(t *testing.T) {
 	if fastCalls.Load() != 2 || slowCalls.Load() != 2 {
 		t.Fatal("successful rows were republished", fastCalls.Load(), slowCalls.Load())
 	}
+}
+
+// afterFirstWriteWriter runs hook once, after the first read-write transaction
+// of the wrapped writer commits (the CLI's first requeue batch).
+type afterFirstWriteWriter struct {
+	outboxtest.Writer
+	hook func()
+	done atomic.Bool
+}
+
+func (w *afterFirstWriteWriter) Transaction(ctx context.Context, fn func(*database.Tx) error, options ...database.TxOptions) error {
+	err := w.Writer.Transaction(ctx, fn, options...)
+	if err == nil && len(options) == 0 && w.done.CompareAndSwap(false, true) {
+		w.hook()
+	}
+	return err
+}
+
+// Guide (docs/guides/outbox.md:196): "rows that fail again are not requeued
+// repeatedly". When the oldest failed row fails again between requeue batches,
+// the command must still reach the other row that was failed when it started.
+func TestOutboxRequeueCommandDoesNotRequeueARowThatFailsAgainInsteadOfAnotherFailedRow(t *testing.T) {
+	raw := outboxtest.Open(t)
+	address := outboxstore.Address{Kind: "job", Destination: "default", Name: "notice", Version: 1}
+	older := appendPublication(t, raw, address)
+	newer := appendPublication(t, raw, address)
+	source := testkit.NewClock(time.Now().Add(time.Second))
+	config := publisher.DefaultConfig()
+	config.Clock, config.MaxAttempts = source, 1
+	var publications atomic.Int32
+	route := publisher.Route{Kind: address.Kind, Destination: address.Destination, Publish: func(context.Context, publisher.Message) error {
+		publications.Add(1)
+		return errors.New("broker unavailable")
+	}}
+	direct, err := publisher.New(raw, config, route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if results, err := direct.PublishBatch(t.Context()); err != nil || len(results) != 2 {
+		t.Fatal("rows did not fail", len(results), err)
+	}
+	wrapped := &afterFirstWriteWriter{Writer: raw}
+	var failedAgain publisher.MessageID
+	wrapped.hook = func() {
+		// Re-publication fails whichever identity the first batch requeued.
+		result, err := direct.PublishOne(t.Context())
+		if err != nil || result.State != outbox.PublicationFailed {
+			t.Error("first row did not fail again", result, err)
+		}
+		failedAgain = result.ID
+	}
+	operated, err := publisher.New(wrapped, config, route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := outboxcommand.Parse([]string{"outbox", "requeue", "--all", "--limit", "1"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Run(t.Context(), operated, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if failedAgain.IsZero() {
+		t.Fatal("no row was republished between requeue batches")
+	}
+	for _, initial := range []outboxstore.Message{older, newer} {
+		want := outbox.Pending
+		if initial.ID.Bytes() == failedAgain.Bytes() {
+			want = outbox.PublicationFailed
+		}
+		if row := readPublication(t, raw, address, initial.ID); row.PublishState != want {
+			t.Fatalf("row %s has state %s after bulk requeue, want %s", initial.ID, row.PublishState, want)
+		}
+	}
+}
+
+// afterCommitFailingWriter registers a failing after-commit callback on every
+// read-write transaction while armed, so the database reports a typed
+// Committed outcome after a successful COMMIT.
+type afterCommitFailingWriter struct {
+	outboxtest.Writer
+	armed atomic.Bool
+}
+
+func (w *afterCommitFailingWriter) Transaction(ctx context.Context, fn func(*database.Tx) error, options ...database.TxOptions) error {
+	return w.Writer.Transaction(ctx, func(tx *database.Tx) error {
+		if err := fn(tx); err != nil {
+			return err
+		}
+		if w.armed.Load() && len(options) == 0 {
+			return tx.AfterCommit(func(context.Context) error { return errors.New("after-commit callback failed") })
+		}
+		return nil
+	}, options...)
+}
+
+func requireCommittedOutcome(t *testing.T, err error) {
+	t.Helper()
+	var failure *database.Error
+	if !errors.As(err, &failure) || failure.Outcome() != database.Committed {
+		t.Fatalf("expected a typed Committed database error, got %v", err)
+	}
+}
+
+// Guide (docs/guides/jobs.md:471): Result.Committed "distinguishes committed
+// progress from a transaction error/unknown outcome". A confirmed commit whose
+// after-commit callback failed must still report Committed, observe the result and
+// count the confirmed rows, alongside the typed error.
+func TestPostgresPublisherReportsConfirmedCommitWhenAfterCommitFails(t *testing.T) {
+	address := outboxstore.Address{Kind: "job", Destination: "default", Name: "notice", Version: 1}
+	setup := func(t *testing.T, publish func(context.Context, publisher.Message) error, observe func(context.Context, publisher.Result) error) (*afterCommitFailingWriter, *publisher.Publisher, outboxstore.Message, *testkit.Clock) {
+		t.Helper()
+		writer := &afterCommitFailingWriter{Writer: outboxtest.Open(t)}
+		row := appendPublication(t, writer.Writer, address)
+		source := testkit.NewClock(time.Now().Add(time.Second))
+		config := publisher.DefaultConfig()
+		config.Clock, config.MaxAttempts, config.Observe = source, 1, observe
+		p, err := publisher.New(writer, config, publisher.Route{Kind: address.Kind, Destination: address.Destination, Publish: publish})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return writer, p, row, source
+	}
+	t.Run("publish", func(t *testing.T) {
+		var observed atomic.Int32
+		writer, p, row, _ := setup(t, func(context.Context, publisher.Message) error { return nil },
+			func(context.Context, publisher.Result) error { observed.Add(1); return nil })
+		writer.armed.Store(true)
+		result, err := p.PublishOne(t.Context())
+		requireCommittedOutcome(t, err)
+		writer.armed.Store(false)
+		if stored := readPublication(t, writer.Writer, address, row.ID); stored.PublishState != outbox.Published {
+			t.Fatal("the publication did not persist", stored.PublishState)
+		}
+		if !result.Committed || result.State != outbox.Published || observed.Load() != 1 {
+			t.Fatalf("confirmed commit reported as unconfirmed: committed=%v state=%s observations=%d", result.Committed, result.State, observed.Load())
+		}
+	})
+	t.Run("requeue", func(t *testing.T) {
+		writer, p, row, _ := setup(t, func(context.Context, publisher.Message) error { return errors.New("broker unavailable") }, nil)
+		if _, err := p.PublishOne(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		writer.armed.Store(true)
+		changed, err := p.Requeue(t.Context(), publisher.Selection{Kind: "job"})
+		requireCommittedOutcome(t, err)
+		writer.armed.Store(false)
+		if stored := readPublication(t, writer.Writer, address, row.ID); stored.PublishState != outbox.Pending {
+			t.Fatal("the requeue did not persist", stored.PublishState)
+		}
+		if changed != 1 {
+			t.Fatalf("confirmed requeue reported %d changed rows with its error, want 1", changed)
+		}
+	})
+	t.Run("prune", func(t *testing.T) {
+		writer, p, row, source := setup(t, func(context.Context, publisher.Message) error { return nil }, nil)
+		if _, err := p.PublishOne(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		writer.armed.Store(true)
+		deleted, err := p.Prune(t.Context(), source.Now().Add(time.Hour), 10)
+		requireCommittedOutcome(t, err)
+		writer.armed.Store(false)
+		if stats, statsErr := p.Stats(t.Context()); statsErr != nil || stats.Published != 0 {
+			t.Fatal("the prune did not persist", stats, statsErr)
+		}
+		_ = row
+		if deleted != 1 {
+			t.Fatalf("confirmed prune reported %d deleted rows with its error, want 1", deleted)
+		}
+	})
 }

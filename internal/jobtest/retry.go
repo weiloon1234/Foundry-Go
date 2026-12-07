@@ -19,6 +19,10 @@ func manualRetry(t *testing.T, makeFixture func(*testing.T) Fixture) {
 	if !ok {
 		t.Fatal("built-in authority lacks retries")
 	}
+	forget, ok := f.Backend.(jobs.FailedForgetBackend)
+	if !ok {
+		t.Fatal("built-in authority lacks conditional failure cleanup")
+	}
 	d := jobs.Define[Payload]("retry.work", 1, jobs.DefaultPolicy(f.Key.Queue()))
 	pending, err := d.Capture(t.Context(), Payload{Exact: ^uint64(0), Text: "private-retry-payload"}, jobs.Options[Payload]{})
 	if err != nil {
@@ -111,6 +115,9 @@ func manualRetry(t *testing.T, makeFixture func(*testing.T) Fixture) {
 		t.Fatal("outbox identity deduplication changed", inserted, err)
 	}
 	finish(jobs.Failed)
+	if changed, err := forget.JobForgetFailed(t.Context(), f.Key, before); err != nil || changed {
+		t.Fatal("stale failure was allowed to delete a later failed cycle", changed, err)
+	}
 	if changed, err := backend.JobRetry(t.Context(), f.Key, request); err != nil || changed || read().State != jobs.Failed {
 		t.Fatal("ambiguous retry reopened a later failure", changed, err)
 	}
@@ -119,6 +126,7 @@ func manualRetry(t *testing.T, makeFixture func(*testing.T) Fixture) {
 		t.Fatal("failed generation did not change", err)
 	}
 	newRequest := jobs.RetryRequest{Target: request.Target, Token: newToken}
+	refailed := read()
 	if changed, err := backend.JobRetry(t.Context(), f.Key, newRequest); err != nil || !changed {
 		t.Fatal(changed, err)
 	}
@@ -126,6 +134,9 @@ func manualRetry(t *testing.T, makeFixture func(*testing.T) Fixture) {
 		t.Fatal("stale token accepted", err)
 	}
 	finish(jobs.Succeeded)
+	if changed, err := forget.JobForgetFailed(t.Context(), f.Key, refailed); err != nil || changed {
+		t.Fatal("stale failure was allowed to delete a successful retry", changed, err)
+	}
 	if _, err := read().RetryToken(); !errors.Is(err, jobs.ErrNotRetryable) {
 		t.Fatal("successful job retryable", err)
 	}
@@ -141,6 +152,15 @@ func manualRetry(t *testing.T, makeFixture func(*testing.T) Fixture) {
 	if changed, err := backend.JobRetry(t.Context(), f.Key, newRequest); !errors.Is(err, jobs.ErrNotRetryable) || changed {
 		t.Fatal("expired retry resurrected work", err)
 	}
+	unchanged := enqueueOne(t, f, d)
+	finish(jobs.Failed)
+	if changed, err := forget.JobForgetFailed(t.Context(), f.Key, inspectOne(t, f, unchanged.ID())); err != nil || !changed {
+		t.Fatal("unchanged failure was not forgotten", changed, err)
+	}
+	if inserted, err := f.Backend.JobEnqueue(t.Context(), f.Key, unchanged); err != nil || !inserted {
+		t.Fatal("forgotten failure still deduplicates", inserted, err)
+	}
+	finish(jobs.Succeeded)
 
 	// Workflows have already changed their dependants; retry cannot reopen one
 	// failed member while leaving chain/batch completion permanently inconsistent.

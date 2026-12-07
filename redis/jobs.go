@@ -75,6 +75,7 @@ var _ jobs.Backend = (*JobBackend)(nil)
 var _ jobs.WakeBackend = (*JobBackend)(nil)
 var _ jobs.StatsBackend = (*JobBackend)(nil)
 var _ jobs.ForgetBackend = (*JobBackend)(nil)
+var _ jobs.FailedForgetBackend = (*JobBackend)(nil)
 var _ jobs.QuarantineBackend = (*JobBackend)(nil)
 
 // JobWakeup wakes idle workers of this process subscribed to key after this
@@ -106,6 +107,7 @@ func (b *JobBackend) signal(key jobs.Key) {
 }
 
 type jobRequest struct {
+	ExpectedFailure  bool              `json:"expected_failure,omitempty"`
 	RetryToken       jobs.RetryToken   `json:"retry_token,omitempty"`
 	ExpectedCreated  int64             `json:"expected_created"`
 	ExpectedFinished int64             `json:"expected_finished"`
@@ -629,5 +631,19 @@ func (b *JobBackend) JobForget(ctx context.Context, key jobs.Key, target jobs.Ta
 		return false, err
 	}
 	reply, err := b.command(ctx, key, jobRequest{Op: "forget", ID: target.ID.String(), Name: target.Name, Version: target.Version})
+	return reply.Changed, err
+}
+
+// JobForgetFailed removes only the unchanged independent failed record.
+func (b *JobBackend) JobForgetFailed(ctx context.Context, key jobs.Key, observed jobs.Record) (bool, error) {
+	if observed.State != jobs.Failed || !observed.Workflow.IsZero() {
+		return false, nil
+	}
+	request, err := observedFailureRequest("forget", observed)
+	if err != nil {
+		return false, err
+	}
+	request.ExpectedFailure = true
+	reply, err := b.command(ctx, key, request)
 	return reply.Changed, err
 }

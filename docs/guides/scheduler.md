@@ -123,7 +123,11 @@ text). Invocation observations end with the same diagnostic.
 `Scheduler.RunNow(ctx, id)` invokes one registered schedule immediately, outside
 leadership and timing, and returns its classified record: the `When` predicate,
 hooks, timeout and overlap protection apply, calendar filters and catch-up
-cursors do not. Register `schedule/command.Declaration` with a constructor
+cursors do not. Cancelling the caller during overlap acquisition returns the
+caller error before any handler or hook runs. After acquisition, cancellation
+reaches the invocation context while the overlap lease keeps renewing until
+the callback returns. Register
+`schedule/command.Declaration` with a constructor
 returning `services.Scheduler()` to expose it as
 `./service schedule test --id reports.daily [--format json]`; the command
 prints only the classification and fails unless the invocation succeeded (or its
@@ -142,7 +146,8 @@ older occurrences are skipped with history. Match polling/grace to required prec
 
 Opt into `Options.CatchUp` with both `Window` and `Max`: at most seven days and
 1,000 considered occurrences per schedule per tick. When the backlog exceeds
-`Max`, the most recent occurrences run and the older ones are recorded as one
+`Max`, the most recent occurrences run even after a dense burst followed by
+a quiet period. The older ones are recorded as one
 `backlog_limited` skip. Catch-up resumes after a per-schedule cursor of the last
 completed or deliberately skipped occurrence. When the lease backend implements
 `schedule.CursorBackend` (the Redis coordination client does), the cursor is

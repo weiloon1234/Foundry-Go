@@ -193,8 +193,12 @@ constructor returning `services.OutboxPublisher()`:
 Configured applications can prune published rows automatically with the
 [housekeeping schedule](production-operations.md#housekeeping-schedule) (`features.maintenance.outbox.retention`, default 30 days).
 
-`requeue` and `prune` repeat bounded batches; requeue is bounded by the failures
-present when it starts, so rows that fail again are not requeued repeatedly.
+`requeue` and `prune` repeat bounded batches. Bulk requeue visits IDs up to the
+highest matching failed ID present at the start and requeues rows that are
+failed when their batch runs. Each row is requeued at most once per run. A row
+in that range that first fails before its batch runs is requeued once. A typed
+committed error stops the operation and the reported count includes the batch
+that committed.
 Delivery remains at least once: the stable destination identity still
 deduplicates a row that was accepted before it failed.
 

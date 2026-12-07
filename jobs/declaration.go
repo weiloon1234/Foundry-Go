@@ -31,6 +31,7 @@ type Definition[P any] struct {
 // most 128 bytes; the version is the payload schema version and must be nonzero.
 // A job is identified by its name and version together; registering the same pair
 // twice is refused by NewRegistry (and by the module build) with a duplicate fault.
+// The workflow transport reserves foundry.workflow version 1.
 func Define[P any](name Name, version Version, policy Policy) Definition[P] {
 	return Definition[P]{name: name, version: version, policy: policy.snapshot()}
 }
@@ -46,8 +47,8 @@ func (d Definition[P]) Policy() Policy { return d.policy.snapshot() }
 
 // Validate checks the name, positive version, concrete payload type, and execution policy.
 func (d Definition[P]) Validate() error {
-	if !identifier.Semantic(string(d.name)) || d.version == 0 {
-		return safeerror.NewFault(fault.Invalid, "job requires a semantic name and nonzero payload version")
+	if err := (jobKey{d.name, d.version}).validate(); err != nil {
+		return err
 	}
 	if err := validatePayloadType(reflect.TypeFor[P]()); err != nil {
 		return err
@@ -70,6 +71,16 @@ type jobKey struct {
 	version Version
 }
 
+func (k jobKey) validate() error {
+	if !identifier.Semantic(string(k.name)) || k.version == 0 {
+		return safeerror.NewFault(fault.Invalid, "job requires a semantic name and nonzero payload version")
+	}
+	if k.name == workflowMessageName && k.version == workflowMessageVersion {
+		return safeerror.NewFault(fault.Invalid, fmt.Sprintf("job name %s version %d is reserved for workflows", workflowMessageName, workflowMessageVersion))
+	}
+	return nil
+}
+
 // Declaration is the heterogeneous registry boundary built by Definition[P].
 // Its fields are private so callers cannot attach a differently typed handler.
 type Declaration struct {
@@ -89,8 +100,11 @@ type Registry struct{ entries map[jobKey]Declaration }
 func NewRegistry(declarations ...Declaration) (*Registry, error) {
 	entries := make(map[jobKey]Declaration, len(declarations))
 	for _, item := range declarations {
-		if item.typ == nil || !identifier.Semantic(string(item.key.name)) || item.key.version == 0 {
+		if item.typ == nil {
 			return nil, safeerror.NewFault(fault.Invalid, "invalid job declaration")
+		}
+		if err := item.key.validate(); err != nil {
+			return nil, err
 		}
 		if err := item.policy.Validate(); err != nil {
 			return nil, err

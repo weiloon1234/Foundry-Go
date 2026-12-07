@@ -67,7 +67,7 @@ func (w *Worker) process(run workerRun, key Key, reservation Reservation, reserv
 		// Describe only when a reporter or failure log can receive it; error
 		// inspection runs extension methods, so skip it when nothing listens.
 		var diagnostic fault.Diagnostic
-		if state.failure != nil && (span != nil || logAttempt && w.logger != nil && w.config.FailureLog) {
+		if state.failure != nil && (span != nil || logAttempt && w.logger.Load() != nil && w.config.FailureLog) {
 			diagnostic = errordiag.Describe(state.failure)
 		}
 		span.EndWithDiagnostic(observability.Result{Outcome: outcome}, diagnostic)
@@ -108,7 +108,8 @@ func (w *Worker) process(run workerRun, key Key, reservation Reservation, reserv
 		outcome = observability.Cancelled
 		return finish(Result{State: Waiting, Reason: WorkerStopped}, nil)
 	}
-	if deadline := envelope.Policy().RetryUntil; !deadline.IsZero() && !time.Now().Before(deadline) {
+	deadline := envelope.Policy().RetryUntil
+	if retryExpired(deadline) {
 		// Past its retry deadline the job is not started again.
 		return finish(Result{State: Failed, Reason: RetryExpired}, nil)
 	}
@@ -155,6 +156,9 @@ func (w *Worker) process(run workerRun, key Key, reservation Reservation, reserv
 		}()
 	}
 	invoke, delay := prepared.invoke, prepared.delay
+	if retryExpired(deadline) {
+		return complete(Result{State: Failed, Reason: RetryExpired}, nil)
+	}
 	if invalidPayload {
 		return complete(Result{State: Failed, Reason: PayloadInvalid}, prepareErr)
 	}
@@ -166,14 +170,21 @@ func (w *Worker) process(run workerRun, key Key, reservation Reservation, reserv
 	}
 	operation, stopOperation := context.WithTimeout(work, w.config.OperationTimeout)
 	var attempt uint32
-	var cancelRequested bool
+	var cancelRequested, expired bool
 	startErr := callback.Isolated("start job", func() error {
+		expired = retryExpired(deadline)
+		if expired {
+			return nil
+		}
 		var err error
 		attempt, err = w.backend.JobStart(operation, key, reservation.Ownership)
 		cancelRequested = errorgraph.Is(err, ErrCancelled)
 		return err
 	})
 	stopOperation()
+	if expired {
+		return complete(Result{State: Failed, Reason: RetryExpired}, nil)
+	}
 	if startErr != nil {
 		if cancelRequested || parent.Err() != nil {
 			// The start may have applied before its reply was lost: refund it.
@@ -203,8 +214,18 @@ func (w *Worker) process(run workerRun, key Key, reservation Reservation, reserv
 		if invoke == nil {
 			handlerErr = safeerror.NewFault(fault.Internal, "job preparation returned no handler")
 		} else {
-			handlerErr = callback.Isolated("execute job", func() error { return invoke(handlerContext) })
+			handlerErr = callback.Isolated("execute job", func() error {
+				expired = retryExpired(deadline)
+				if expired {
+					return nil
+				}
+				return invoke(handlerContext)
+			})
 		}
+	}
+	if expired {
+		frame.active.Store(false)
+		return complete(Result{State: Failed, Reason: RetryExpired}, nil)
 	}
 	cause := context.Cause(invocation)
 	result := safeExecutionResult(envelope.Policy(), attempt, reservation.Exceptions, handlerErr, cause, parent.Err() != nil)
@@ -213,6 +234,10 @@ func (w *Worker) process(run workerRun, key Key, reservation Reservation, reserv
 	}
 	frame.active.Store(false)
 	return complete(result, handlerErr)
+}
+
+func retryExpired(deadline time.Time) bool {
+	return !deadline.IsZero() && !time.Now().Before(deadline)
 }
 
 // unregistered handles a name/version this process does not declare. During a
@@ -225,12 +250,21 @@ func (w *Worker) unregistered(key Key, reservation Reservation, envelope Envelop
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), w.config.OperationTimeout)
 	var attempt uint32
+	deadline := envelope.Policy().RetryUntil
+	var expired bool
 	err := callback.Isolated("start job", func() error {
+		expired = retryExpired(deadline)
+		if expired {
+			return nil
+		}
 		var err error
 		attempt, err = w.backend.JobStart(ctx, key, reservation.Ownership)
 		return err
 	})
 	cancel()
+	if expired {
+		return finish(Result{State: Failed, Reason: RetryExpired}, nil)
+	}
 	if err != nil {
 		return finish(Result{State: Waiting, Reason: Unregistered, Refund: true}, safeerror.Join("operation failed", missing, err))
 	}

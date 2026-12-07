@@ -27,24 +27,25 @@ import (
 // when every owned handler has actually returned, including context-ignoring
 // ones. Close borrowed infrastructure only after Done. A Worker must not be copied.
 type Worker struct {
-	backend          Backend
-	registry         *Registry
-	config           WorkerConfig
-	logger           *slog.Logger
-	schedule         []Key
-	queues           []Key
-	cursor           atomic.Uint64
-	active           atomic.Int64
-	reservationsHeld atomic.Bool
-	mu               sync.Mutex
-	running          bool
-	draining         bool
-	stopped          bool
-	cancel           context.CancelFunc
-	stopReserving    context.CancelFunc
-	drainTimer       *time.Timer
-	done             chan struct{}
-	sinks            []FailureSink
+	backend             Backend
+	registry            *Registry
+	config              WorkerConfig
+	logger              atomic.Pointer[slog.Logger]
+	schedule            []Key
+	queues              []Key
+	cursor              atomic.Uint64
+	active              atomic.Int64
+	mu                  sync.Mutex
+	reservationWaiters  int
+	reservationsResumed bool
+	running             bool
+	draining            bool
+	stopped             bool
+	cancel              context.CancelFunc
+	stopReserving       context.CancelFunc
+	drainTimer          *time.Timer
+	done                chan struct{}
+	sinks               []FailureSink
 }
 
 // workerRun separates the two shutdown phases. Reservations use reserve, which
@@ -185,44 +186,63 @@ func (w *Worker) reserveNext(run workerRun) (Key, Reservation, time.Time, bool, 
 		}
 	}
 	for _, key := range order {
-		held := false
-		if err := maintenance.FromContext(run.reserve).WaitHeld(run.reserve, func() {
-			held = true
-			if w.reservationsHeld.CompareAndSwap(false, true) {
-				w.logReservationsHeld(run.work)
-			}
-		}); err != nil {
-			return key, Reservation{}, time.Time{}, false, err
-		}
-		if held && w.reservationsHeld.CompareAndSwap(true, false) {
-			w.logReservationsResumed(run.work)
-		}
-		if err := run.reserve.Err(); err != nil {
-			return key, Reservation{}, time.Time{}, false, err
-		}
-		owner, err := lease.NewOwner()
-		if err != nil {
-			return key, Reservation{}, time.Time{}, false, err
-		}
-		// The reservation itself is not interrupted by a drain: a reply that
-		// arrives after draining began is released rather than abandoned.
-		operation, cancel := context.WithTimeout(run.work, w.config.OperationTimeout)
-		reservedAt := time.Now()
-		var found value.Optional[Reservation]
-		err = callback.Isolated("reserve job", func() error {
-			var err error
-			found, err = w.backend.JobReserve(operation, key, owner, w.config.LeaseDuration)
-			return err
-		})
-		cancel()
-		if err != nil {
-			return key, Reservation{}, time.Time{}, false, err
-		}
-		if reservation, ok := found.Get(); ok {
-			return key, reservation, reservedAt, true, nil
+		reservation, reservedAt, found, err := w.reserveOne(run, key)
+		if found || err != nil {
+			return key, reservation, reservedAt, found, err
 		}
 	}
 	return Key{}, Reservation{}, time.Time{}, false, nil
+}
+
+// reserveOne shares maintenance admission and reservation ownership with inline runs.
+func (w *Worker) reserveOne(run workerRun, key Key) (Reservation, time.Time, bool, error) {
+	held := false
+	err := maintenance.FromContext(run.reserve).WaitHeld(run.reserve, func() {
+		held = true
+		w.mu.Lock()
+		w.reservationWaiters++
+		first := w.reservationWaiters == 1
+		w.mu.Unlock()
+		if first {
+			w.logReservationsHeld(run.work)
+		}
+	})
+	if held {
+		admitted := err == nil && run.reserve.Err() == nil
+		w.mu.Lock()
+		w.reservationWaiters--
+		resumed := admitted && !w.reservationsResumed
+		w.reservationsResumed = w.reservationWaiters > 0 && (w.reservationsResumed || resumed)
+		w.mu.Unlock()
+		if resumed {
+			w.logReservationsResumed(run.work)
+		}
+	}
+	if err != nil {
+		return Reservation{}, time.Time{}, false, err
+	}
+	if err := run.reserve.Err(); err != nil {
+		return Reservation{}, time.Time{}, false, err
+	}
+	owner, err := lease.NewOwner()
+	if err != nil {
+		return Reservation{}, time.Time{}, false, err
+	}
+	// A drain releases reservations returned after admission closes.
+	operation, cancel := context.WithTimeout(run.work, w.config.OperationTimeout)
+	defer cancel()
+	reservedAt := time.Now()
+	var found value.Optional[Reservation]
+	err = callback.Isolated("reserve job", func() error {
+		var err error
+		found, err = w.backend.JobReserve(operation, key, owner, w.config.LeaseDuration)
+		return err
+	})
+	if err != nil {
+		return Reservation{}, time.Time{}, false, err
+	}
+	reservation, ok := found.Get()
+	return reservation, reservedAt, ok, nil
 }
 
 // admissionGate prefers the application's carried maintenance gate and falls

@@ -1,17 +1,23 @@
 package inline_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/jobs"
 	"github.com/weiloon1234/Foundry-Go/jobs/inline"
 	"github.com/weiloon1234/Foundry-Go/jobs/memory"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
+	"github.com/weiloon1234/Foundry-Go/maintenance"
 	"github.com/weiloon1234/Foundry-Go/testkit"
 )
 
@@ -130,4 +136,101 @@ func TestRunPendingRequiresAnInlineBackend(t *testing.T) {
 	if _, err := dispatcher.RunPending(t.Context(), "default"); !errors.Is(err, fault.Invalid) {
 		t.Fatal("queued backend executed inline", err)
 	}
+}
+
+// Guide (docs/guides/jobs.md:129,242): the sync driver uses the "same admission"
+// path as a worker, and "while maintenance is paused, reservations are held".
+// An inline dispatch under a paused gate must not run its handler until resume.
+func TestSyncDriverHoldsReservationsWhileMaintenanceIsPaused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend, err := inline.New(memory.DefaultConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = backend.Close() })
+		welcome := jobs.Define[Welcome]("welcome", 1, jobs.DefaultPolicy("default"))
+		var calls atomic.Int32
+		declaration, err := welcome.Declare(func(context.Context, Welcome) error { calls.Add(1); return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		var logs bytes.Buffer
+		key := foundation.NewKey[*jobs.Dispatcher]("inline.dispatcher")
+		config := jobs.DefaultDispatchConfig(keyspace.Namespace{Application: "inline", Environment: "test"})
+		module := jobs.ConnectionModule("inline", key, config, nil, func(foundation.Resolver) (jobs.Backend, []jobs.Declaration, error) {
+			return backend, []jobs.Declaration{declaration}, nil
+		})
+		app, err := foundation.NewBuilder(foundation.WithLogger(slog.New(slog.NewTextHandler(&logs, nil)))).Register(module).Build(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+		dispatcher, err := foundation.Resolve(app.Services(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A service can already have an inline worker when its provider boots.
+		if _, err := dispatcher.RunPending(t.Context(), "default"); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		gate := app.Maintenance()
+		if err := gate.Set(true); err != nil {
+			t.Fatal(err)
+		}
+		type outcome struct {
+			receipt jobs.Receipt[Welcome]
+			err     error
+		}
+		dispatch := func(ctx context.Context, user string) <-chan outcome {
+			done := make(chan outcome, 1)
+			go func() {
+				receipt, err := welcome.Dispatch(maintenance.WithContext(ctx, gate), dispatcher, Welcome{User: user}, jobs.Options[Welcome]{})
+				done <- outcome{receipt, err}
+			}()
+			return done
+		}
+		checkLogs := func(held, resumed int) {
+			t.Helper()
+			if output := logs.String(); strings.Count(output, `level=WARN msg="job reservations held by maintenance"`) != held ||
+				strings.Count(output, `level=INFO msg="job reservations resumed after maintenance"`) != resumed {
+				t.Fatalf("want %d hold and %d resume records: %s", held, resumed, output)
+			}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		cancelled := dispatch(ctx, "ada")
+		synctest.Wait()
+		checkLogs(1, 0)
+		cancel()
+		if result := <-cancelled; result.err != nil || !result.receipt.Inserted {
+			t.Fatalf("cancelled waiter lost its accepted job: %+v", result)
+		}
+		if err := gate.Set(false); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		checkLogs(1, 0)
+		if err := gate.Set(true); err != nil {
+			t.Fatal(err)
+		}
+		dispatched := dispatch(t.Context(), "grace")
+		synctest.Wait()
+		checkLogs(2, 0)
+		ranWhilePaused := calls.Load()
+		if err := gate.Set(false); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		result := <-dispatched
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		if ranWhilePaused != 0 || calls.Load() != 2 {
+			t.Fatalf("inline handler ran %d time(s) before resume; %d total (want 0 and 2)", ranWhilePaused, calls.Load())
+		}
+		checkLogs(2, 1)
+	})
 }

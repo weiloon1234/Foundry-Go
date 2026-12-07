@@ -258,3 +258,123 @@ func TestSemaphorePollsBoundedSubsets(t *testing.T) {
 		}
 	})
 }
+
+// Guide (docs/guides/leases.md:157): a waiting semaphore call polls "until the
+// wait expires (context.DeadlineExceeded)". A slot that frees after the first
+// probe but before the wait expires must not turn an expired wait into a
+// successful acquisition or callback run.
+func TestSemaphoreWaitExpiryReturnsDeadlineExceededEvenIfSlotFreedBeforeNextPoll(t *testing.T) {
+	for _, variant := range []string{"acquire", "with"} {
+		t.Run(variant, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				raw, _ := memory.New(16)
+				t.Cleanup(func() { raw.Close() })
+				m, _ := manager(t, raw, nil)
+				semaphore, err := lease.DefineSemaphore("expiry", keyspace.StringKeys[string](), 1).Bind(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				holder, ok, err := semaphore.Acquire(t.Context(), "resource", time.Hour, 0)
+				if err != nil || !ok {
+					t.Fatal(ok, err)
+				}
+				wait := lease.DefaultConfig(keyspace.Namespace{}).PollInterval / 4 // shorter than half a poll interval
+				go func() {
+					time.Sleep(wait / 2) // after the first probe, before the wait expires
+					_ = holder.Release(context.Background())
+				}()
+				var got bool
+				var guard *lease.Guard
+				var callbacks int
+				if variant == "acquire" {
+					guard, got, err = semaphore.Acquire(t.Context(), "resource", time.Hour, wait)
+				} else {
+					got, err = semaphore.With(t.Context(), "resource", time.Hour, wait, func(context.Context) error { callbacks++; return nil })
+				}
+				if got || guard != nil || callbacks != 0 || !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("expired wait succeeded: acquired=%v guard=%v callbacks=%d err=%v", got, guard != nil, callbacks, err)
+				}
+			})
+		})
+	}
+}
+
+func TestSemaphoreWaitDeadlineBoundsProbesAndPreservesAcquiredLease(t *testing.T) {
+	for _, slow := range []bool{true, false} {
+		for _, variant := range []string{"acquire", "with"} {
+			t.Run(fmt.Sprintf("%s/slow=%t", variant, slow), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					raw, err := memory.New(16)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { raw.Close() })
+					backend := &countingAcquires{Backend: raw}
+					m, _ := manager(t, backend, nil)
+					wait := 10 * time.Millisecond
+					codec := keyspace.NewCodec(func(key string) (string, error) {
+						if slow {
+							time.Sleep(2 * wait)
+						}
+						return key, nil
+					})
+					sem, err := lease.DefineSemaphore("codec", codec, 1).Bind(m)
+					if err != nil {
+						t.Fatal(err)
+					}
+					assertHeldPastWait := func(ctx context.Context) error {
+						time.Sleep(2 * wait)
+						if err := ctx.Err(); err != nil {
+							return err
+						}
+						other, acquired, err := sem.Acquire(t.Context(), "task", time.Second, 0)
+						if other != nil {
+							_ = other.Release(context.Background())
+						}
+						if acquired || other != nil || err != nil {
+							return fmt.Errorf("slot no longer held after the wait deadline: acquired=%t err=%v", acquired, err)
+						}
+						return nil
+					}
+					var ran, invoked bool
+					var guard *lease.Guard
+					if variant == "with" {
+						ran, err = sem.With(t.Context(), "task", time.Second, wait, func(ctx context.Context) error {
+							invoked = true
+							return assertHeldPastWait(ctx)
+						})
+					} else {
+						guard, ran, err = sem.Acquire(t.Context(), "task", time.Second, wait)
+						if guard != nil {
+							t.Cleanup(func() { _ = guard.Release(context.Background()) })
+						}
+					}
+					if slow {
+						if ran || invoked || guard != nil || !errors.Is(err, context.DeadlineExceeded) || backend.calls.Load() != 0 {
+							t.Fatalf("expired probe reached the authority: ran=%v err=%v calls=%d", ran, err, backend.calls.Load())
+						}
+						return
+					}
+					if !ran || err != nil {
+						t.Fatalf("slot acquisition failed: ran=%v err=%v", ran, err)
+					}
+					if variant == "with" {
+						if !invoked {
+							t.Fatal("With returned without invoking its callback")
+						}
+					} else {
+						if guard == nil {
+							t.Fatal("Acquire returned without a guard")
+						}
+						if err := assertHeldPastWait(guard.Context()); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if calls := backend.calls.Load(); calls != 2 {
+						t.Fatalf("want an acquisition and a contention probe, got %d calls", calls)
+					}
+				})
+			})
+		}
+	}
+}

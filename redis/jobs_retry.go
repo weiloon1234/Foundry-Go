@@ -26,20 +26,26 @@ func (b *JobBackend) JobRetry(ctx context.Context, key jobs.Key, request jobs.Re
 	if err != nil || already {
 		return false, err
 	}
-	encoded, err := record.Envelope.MarshalJSON()
+	requestData, err := observedFailureRequest("retry", record)
 	if err != nil {
 		return false, err
 	}
 	// Read only to calculate the shared fingerprint. The script compares every
 	// fingerprint input under the queue authority before changing any state.
-	reply, err := b.command(ctx, key, jobRequest{
-		Op: "retry", ID: request.Target.ID.String(), Name: request.Target.Name, Version: request.Target.Version,
-		RetryToken: request.Token, Envelope: string(encoded), ExpectedCreated: record.CreatedAt.UnixMilli(),
-		ExpectedFinished: record.FinishedAt.UnixMilli(), ExpectedAttempts: record.Attempts,
-		ExpectedRetries: record.Retries, MaxRetries: jobs.MaxManualRetries,
-	})
+	requestData.RetryToken, requestData.MaxRetries = request.Token, jobs.MaxManualRetries
+	reply, err := b.command(ctx, key, requestData)
 	if err == nil && reply.Changed {
 		b.signal(key)
 	}
 	return reply.Changed, err
+}
+
+func observedFailureRequest(operation string, record jobs.Record) (jobRequest, error) {
+	target := record.Envelope.Target()
+	encoded, err := record.Envelope.MarshalJSON()
+	return jobRequest{
+		Op: operation, ID: target.ID.String(), Name: target.Name, Version: target.Version,
+		Envelope: string(encoded), ExpectedCreated: record.CreatedAt.UnixMilli(), ExpectedFinished: record.FinishedAt.UnixMilli(),
+		ExpectedAttempts: record.Attempts, ExpectedRetries: record.Retries,
+	}, err
 }
