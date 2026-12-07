@@ -12,6 +12,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
 	"github.com/weiloon1234/Foundry-Go/internal/outboxstore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/outbox"
 	"github.com/weiloon1234/Foundry-Go/temporal"
@@ -56,6 +57,32 @@ func (s Selection) predicates() []orm.Predicate[outboxstore.Message] {
 // destination identity still deduplicates a row that was accepted before it
 // failed. It returns the number of rows changed in this committed batch.
 func (p *Publisher) Requeue(ctx context.Context, selection Selection) (int, error) {
+	return p.requeue(ctx, selection, nil)
+}
+
+// RequeueAll requeues rows that are failed when their batch runs, up to the
+// highest matching failed ID at the start. Each row is requeued at most once
+// per run, including a row in that range that first fails before its batch.
+// It returns the total confirmed changes alongside any error.
+func (p *Publisher) RequeueAll(ctx context.Context, selection Selection) (int, error) {
+	selection, err := selection.validate()
+	if err != nil {
+		return 0, err
+	}
+	cursor := requeueCursor{}
+	total := 0
+	for {
+		count, err := p.requeue(ctx, selection, &cursor)
+		total += count
+		if err != nil || count < selection.Limit || cursor.after == cursor.through {
+			return total, err
+		}
+	}
+}
+
+type requeueCursor struct{ after, through model.ID[outboxstore.Message] }
+
+func (p *Publisher) requeue(ctx context.Context, selection Selection, cursor *requeueCursor) (int, error) {
 	selection, err := selection.validate()
 	if err != nil {
 		return 0, err
@@ -71,7 +98,25 @@ func (p *Publisher) Requeue(ctx context.Context, selection Selection) (int, erro
 	changed := 0
 	err = p.writer.Transaction(ctx, func(tx *database.Tx) error {
 		changed = 0
-		rows, err := orm.AllLocked(ctx, tx, orm.Lock(outboxstore.Messages.Query().Where(selection.predicates()...).OrderBy(orm.Asc(fields.CreatedAt), orm.Asc(fields.ID))).SkipLocked().Limit(selection.Limit))
+		query := fields.Query().Where(selection.predicates()...)
+		locked := orm.Lock(query.OrderBy(orm.Asc(fields.CreatedAt), orm.Asc(fields.ID))).SkipLocked()
+		if cursor != nil {
+			if cursor.through.IsZero() {
+				last, err := orm.First(ctx, tx, query.OrderBy(orm.Desc(fields.ID)))
+				if err != nil || !last.IsSet() {
+					return err
+				}
+				row, _ := last.Get()
+				cursor.through = row.ID
+			}
+			id := expr.Value(fields.ID)
+			query = expr.Where(query, expr.UUIDLessOrEqual(id, cursor.through))
+			if !cursor.after.IsZero() {
+				query = expr.Where(query, expr.UUIDGreater(id, cursor.after))
+			}
+			locked = orm.Lock(query.OrderBy(orm.Asc(fields.ID)))
+		}
+		rows, err := orm.AllLocked(ctx, tx, locked.Limit(selection.Limit))
 		if err != nil {
 			return err
 		}
@@ -81,13 +126,16 @@ func (p *Publisher) Requeue(ctx context.Context, selection Selection) (int, erro
 				return err
 			}
 			changed++
+			if cursor != nil {
+				cursor.after = row.ID
+			}
 		}
 		return nil
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return changed, nil
+	return changed, err
 }
 
 // Prune deletes up to limit published rows whose publication completed before
@@ -115,10 +163,10 @@ func (p *Publisher) Prune(ctx context.Context, cutoff time.Time, limit int) (int
 		deleted = int(removed)
 		return err
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return deleted, nil
+	return deleted, err
 }
 
 // Failure is safe operator metadata for one failed row: no payload, origin or

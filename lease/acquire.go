@@ -24,6 +24,10 @@ func (l Leases[K]) TryAcquire(ctx context.Context, key K, ttl time.Duration) (*G
 // Wait expiration returns context.DeadlineExceeded; backend uncertainty is never retried.
 // The guard's context retains the original caller lifetime, not the acquisition timeout.
 func (l Leases[K]) Acquire(ctx context.Context, key K, ttl, wait time.Duration) (*Guard, bool, error) {
+	return l.acquireGuard(ctx, nil, key, ttl, wait)
+}
+
+func (l Leases[K]) acquireGuard(ctx, lifetime context.Context, key K, ttl, wait time.Duration) (*Guard, bool, error) {
 	if err := l.begin(ctx, ttl, wait); err != nil {
 		return nil, false, err
 	}
@@ -35,7 +39,7 @@ func (l Leases[K]) Acquire(ctx context.Context, key K, ttl, wait time.Duration) 
 			l.manager.end()
 		}
 	}()
-	g, ok, err := l.acquire(ctx, key, ttl, wait, false, l.manager.end)
+	g, ok, err := l.acquire(ctx, lifetime, key, ttl, wait, false, l.manager.end)
 	handedOff = ok
 	return g, ok, err
 }
@@ -45,12 +49,26 @@ func (l Leases[K]) Acquire(ctx context.Context, key K, ttl, wait time.Duration) 
 // uncertainty cancels the supplied context; return promptly when it is canceled.
 // With always waits for the callback's actual exit before releasing its slot.
 func (l Leases[K]) With(ctx context.Context, key K, ttl, wait time.Duration, fn func(context.Context) error) (bool, error) {
+	return l.withLifetime(ctx, nil, key, ttl, wait, fn)
+}
+
+// WithLifetime is With with separate contexts for acquisition and ownership.
+// Acquisition follows ctx. After handoff, the renewing lease follows lifetime
+// and is released when fn returns. fn receives the owned lease context.
+func (l Leases[K]) WithLifetime(ctx, lifetime context.Context, key K, ttl, wait time.Duration, fn func(context.Context) error) (bool, error) {
+	if lifetime == nil {
+		return false, safeerror.NewFault(fault.Invalid, "lease lifetime context is required")
+	}
+	return l.withLifetime(ctx, lifetime, key, ttl, wait, fn)
+}
+
+func (l Leases[K]) withLifetime(ctx, lifetime context.Context, key K, ttl, wait time.Duration, fn func(context.Context) error) (bool, error) {
 	if fn == nil {
 		return false, safeerror.NewFault(fault.Invalid, "lease callback is required")
 	}
-	return l.with(ctx, key, ttl, wait, func(ctx context.Context, _ Proof) error { return fn(ctx) })
+	return l.with(ctx, lifetime, key, ttl, wait, func(ctx context.Context, _ Proof) error { return fn(ctx) })
 }
-func (l Leases[K]) with(ctx context.Context, key K, ttl, wait time.Duration, fn func(context.Context, Proof) error) (bool, error) {
+func (l Leases[K]) with(ctx, lifetime context.Context, key K, ttl, wait time.Duration, fn func(context.Context, Proof) error) (bool, error) {
 	if fn == nil {
 		return false, safeerror.NewFault(fault.Invalid, "lease callback is required")
 	}
@@ -58,7 +76,7 @@ func (l Leases[K]) with(ctx context.Context, key K, ttl, wait time.Duration, fn 
 		return false, err
 	}
 	defer l.manager.end()
-	g, ok, err := l.acquire(ctx, key, ttl, wait, true, nil)
+	g, ok, err := l.acquire(ctx, lifetime, key, ttl, wait, true, nil)
 	if !ok {
 		return false, err
 	}
@@ -90,7 +108,7 @@ func (l Leases[K]) begin(ctx context.Context, ttl, wait time.Duration) error {
 	}
 	return l.manager.begin(ctx)
 }
-func (l Leases[K]) acquire(ctx context.Context, key K, ttl, wait time.Duration, heartbeat bool, finish func()) (*Guard, bool, error) {
+func (l Leases[K]) acquire(ctx, lifetime context.Context, key K, ttl, wait time.Duration, heartbeat bool, finish func()) (*Guard, bool, error) {
 	parent, unlink := contextlink.Link(ctx, l.manager.ctx)
 	handedOff := false
 	defer func() {
@@ -122,8 +140,8 @@ func (l Leases[K]) acquire(ctx context.Context, key K, ttl, wait time.Duration, 
 			return l.manager.backend.LeaseAcquire(ctx, address, owner, ttl)
 		})
 		stop()
-		if err == nil && ok && (parent.Err() != nil || !time.Now().Before(until)) {
-			err = safeerror.Join("operation failed", ErrLost, parent.Err())
+		if err == nil && ok && (attempt.Err() != nil || !time.Now().Before(until)) {
+			err = safeerror.Join("operation failed", ErrLost, attempt.Err())
 		}
 		if err != nil {
 			// The authority may have applied a command whose response was lost. Make one
@@ -131,6 +149,10 @@ func (l Leases[K]) acquire(ctx context.Context, key K, ttl, wait time.Duration, 
 			return nil, false, safeerror.Join("operation failed", err, l.manager.releaseOwner(address, owner))
 		}
 		if ok {
+			if lifetime != nil {
+				unlink()
+				parent, unlink = contextlink.Link(lifetime, l.manager.ctx)
+			}
 			g := newGuard(l.manager, parent, unlink, address, owner, ttl, until, heartbeat, finish)
 			handedOff = true
 			return g, true, nil
@@ -178,7 +200,14 @@ func (m *Manager) command(ctx context.Context, fn func(context.Context) (bool, e
 	}
 	var ok bool
 	// Framework adapters run in place; application adapters stay isolated.
-	err := frameworkadapter.Call(m.backend, "lease backend", func() error { var err error; ok, err = fn(command); return err })
+	err := frameworkadapter.Call(m.backend, "lease backend", func() error {
+		if err := command.Err(); err != nil {
+			return err
+		}
+		var err error
+		ok, err = fn(command)
+		return err
+	})
 	if err == nil {
 		err = command.Err()
 	}

@@ -230,12 +230,13 @@ local function load_member(group, id)
     return record
 end
 -- A negative membership result is usable only after a complete bounded
--- examination. Groups staged for deletion still contribute their references.
-local proof, proof_members, proof_count, proof_bytes = nil, {}, 0, 0
+-- examination. A staged removal already preflighted every member of that group,
+-- so it contributes its references without spending the catalog scan budget.
+local proof, proof_members, proof_count, proof_bytes, proof_limited = nil, {}, 0, 0, false
 local function add_proof_group(group, size)
     proof_count = proof_count + 1; proof_bytes = proof_bytes + size
     if proof_count > limits.proof_groups or size > max_group_bytes or proof_bytes > limits.proof_bytes then
-        proof = false; return
+        proof = false; proof_limited = true; return
     end
     for _, id in ipairs(group_ids(group)) do proof_members[id] = true end
 end
@@ -244,17 +245,23 @@ local function prove_independent(id, workflow)
     if proof == nil then
         proof = true
         local count = redis.call('HLEN', KEYS[7])
-        if count > limits.proof_groups then proof = false; return false end
+        local staged = 0
+        for _, group in pairs(removed_groups) do
+            staged = staged + 1
+            for _, member in ipairs(group_ids(group)) do proof_members[member] = true end
+        end
+        if count - staged > limits.proof_groups then proof = false; proof_limited = true; return false end
         local ids = redis.call('HKEYS', KEYS[7])
         if #ids ~= count then proof = false; return false end
         for _, group_id in ipairs(ids) do
-            local size = redis.call('HSTRLEN', KEYS[7], group_id)
-            if not identifier(group_id) or size == 0 or size > max_group_bytes or proof_bytes + size > limits.proof_bytes then
-                proof = false; return false
+            if not removed_groups[group_id] then
+                local size = redis.call('HSTRLEN', KEYS[7], group_id)
+                if not identifier(group_id) or size == 0 or size > max_group_bytes then proof = false; return false end
+                if proof_bytes + size > limits.proof_bytes then proof = false; proof_limited = true; return false end
+                local group = read_group(group_id, true)
+                if not group then proof = false; return false end
+                add_proof_group(group, size)
             end
-            local group = read_group(group_id, true)
-            if not group then proof = false; return false end
-            add_proof_group(group, size)
         end
         for _, group in pairs(new_groups) do
             add_proof_group(group, #cjson.encode(group))
@@ -336,9 +343,13 @@ local function remove(r)
     end
     removed[r.id] = true
 end
-local function remove_independent(r)
-    if not prove_independent(r.id, r.workflow ~= nil) then corrupt = true; return end
+local function remove_independent(r, maintenance)
+    if not prove_independent(r.id, r.workflow ~= nil) then
+        if not maintenance or not proof_limited or proof_members[r.id] then corrupt = true end
+        return false
+    end
     remove(r)
+    return true
 end
 local function expire(r)
     if r and (r.state == 'reserved' or r.state == 'running') and r.expiry <= now then
@@ -356,7 +367,7 @@ local function expire(r)
         local group = load_group(r.workflow)
         if not group or not load_member(group, r.id) then corrupt = true end
     elseif r and terminal(r.state) and r.finished > 0 and r.finished + limits.retention <= now then
-        remove_independent(r); return nil
+        if remove_independent(r, true) then return nil end
     end
     return r
 end
@@ -365,6 +376,8 @@ local function visible(r)
         local group = load_group(r.workflow)
         if not group then corrupt = true; return nil end
         if group.finished > 0 and group.finished + limits.retention <= now then return nil end
+    elseif r and terminal(r.state) and r.finished + limits.retention <= now then
+        return nil
     end
     return r
 end
@@ -475,6 +488,11 @@ local exception_reasons = {handler_failed=true, handler_panicked=true, timed_out
 local result = {}
 local status = 1
 local op = request.op
+local function same_failure(r)
+    return r.state == 'failed' and not r.workflow and envelope_of(r) == request.envelope
+        and r.created == request.expected_created and r.finished == request.expected_finished
+        and r.attempts == request.expected_attempts and (r.retries or 0) == request.expected_retries
+end
 local r = nil
 if request.id and op ~= 'workflow' and op ~= 'cancel_workflow' and op ~= 'workflow_status' then r = expire(load(request.id)) end
 if corrupt then return {-2} end
@@ -626,17 +644,15 @@ elseif op == 'stats' then
     result.stats = true
 elseif op == 'forget' then
     result.changed = false
-    if r and terminal(r.state) and r.name == request.name and r.version == request.version then
+    if r and terminal(r.state) and r.name == request.name and r.version == request.version
+        and (not request.expected_failure or same_failure(r)) then
         remove_independent(r); result.changed = true
     end
 elseif op == 'retry' then
     if not r or r.name ~= request.name or r.version ~= request.version then return {-7} end
     if r.last_retry == request.retry_token then result.changed = false
     else
-        if r.state ~= 'failed' or r.workflow or r.cancelled or (r.retries or 0) >= request.max_retries
-            or envelope_of(r) ~= request.envelope or r.created ~= request.expected_created
-            or r.finished ~= request.expected_finished or r.attempts ~= request.expected_attempts
-            or (r.retries or 0) ~= request.expected_retries then return {-7} end
+        if not same_failure(r) or r.cancelled or (r.retries or 0) >= request.max_retries then return {-7} end
         if not fits_live(1, r.bytes) then return {-8} end
         r.retries = (r.retries or 0) + 1; r.last_retry = request.retry_token
         r.attempts = 0; r.finished = 0; r.available = now; r.abandoned = nil; r.exceptions = nil
@@ -700,7 +716,7 @@ while over() and scanned < 512 and not corrupt do
         if not over() then break end
         if not removed[id] then
             local item = load_indexed(id, 4)
-            if item and terminal(item.state) then remove_independent(item) end
+            if item and terminal(item.state) then remove_independent(item, true) end
         end
     end
     scanned = scanned + 64

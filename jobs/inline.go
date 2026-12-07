@@ -3,15 +3,11 @@ package jobs
 import (
 	"context"
 	"sync"
-	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
-	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
-	"github.com/weiloon1234/Foundry-Go/lease"
 	"github.com/weiloon1234/Foundry-Go/maintenance"
 	"github.com/weiloon1234/Foundry-Go/observability"
-	"github.com/weiloon1234/Foundry-Go/value"
 )
 
 // InlineBackend is optional. An inline authority (the sync driver, jobs/inline)
@@ -147,26 +143,4 @@ func (d *Dispatcher) drainInline(ctx context.Context, keys []Key) (int, error) {
 		processed++
 	}
 	return processed, nil
-}
-
-// reserveOne attempts one reservation from key with the worker's bounds.
-func (w *Worker) reserveOne(run workerRun, key Key) (Reservation, time.Time, bool, error) {
-	owner, err := lease.NewOwner()
-	if err != nil {
-		return Reservation{}, time.Time{}, false, err
-	}
-	operation, cancel := context.WithTimeout(run.work, w.config.OperationTimeout)
-	defer cancel()
-	reservedAt := time.Now()
-	var found value.Optional[Reservation]
-	err = callback.Isolated("reserve job", func() error {
-		var err error
-		found, err = w.backend.JobReserve(operation, key, owner, w.config.LeaseDuration)
-		return err
-	})
-	if err != nil {
-		return Reservation{}, time.Time{}, false, err
-	}
-	reservation, ok := found.Get()
-	return reservation, reservedAt, ok, nil
 }

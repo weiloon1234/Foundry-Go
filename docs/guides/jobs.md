@@ -239,7 +239,8 @@ can take up to `FailureBackoff` to retry; delays are randomised over their upper
 half. With several subscribed queues, a cycle stops at the first failing queue and
 backs off, so a healthy queue's new job can also wait up to `FailureBackoff`.
 
-While maintenance is paused, reservations are held. A worker with a logger emits
+While maintenance is paused, workers and the sync driver hold reservations at
+the same gate. A worker with a logger emits
 one WARN `job reservations held by maintenance` and, on resume, one INFO
 `job reservations resumed after maintenance`, with the subscribed queue count in
 `queues`. These messages are independent of `FailureLog`. Drain or cancellation
@@ -284,8 +285,9 @@ recorded with reason `rate_limited`.
 attempts ended with a handler error, panic or timeout, even while attempts
 remain; the memory and Redis backends count exceptions per record
 (`Record.Exceptions`, reset by a manual retry). `Options.RetryUntil` (or
-`Policy.RetryUntil`) is an absolute deadline: a job reserved after it fails with
-reason `retry_expired` without starting, and a failed attempt whose retry would
+`Policy.RetryUntil`) is an absolute deadline. A job that reaches it before its
+attempt starts releases its reservation and fails with reason `retry_expired`.
+A failed attempt whose retry would
 become available after it is final. `Unique[P].UntilProcessing` releases the
 uniqueness window when the job's first attempt starts, so another job with the
 same key can be queued while it runs; the window still bounds a job that never
@@ -312,6 +314,9 @@ Conflicting admission returns `ErrNotUnique`; it is not an accepted receipt.
 Uniqueness does not prevent crash redelivery of an already accepted job.
 
 ## Chains, batches and operational history
+
+The workflow transport reserves the ordinary job declaration pair
+`foundry.workflow` version 1.
 
 Convert captured values with `pending.Step()`, then call `NewChain(steps...)` or
 `NewBatch(steps...)`. Optional `batch.WithCompletion(step)` adds a success-only
@@ -469,8 +474,9 @@ publication/recovery window. A job whose name/version is not yet registered in
 the publishing process stays pending and retries with backoff, as during a
 rolling deploy.
 The publisher retains failed rows and bounded reason classifications; optional
-`Observe` receives private delivery errors in process after commit. `Result.Committed`
-distinguishes committed progress from a transaction error/unknown outcome.
+`Observe` receives private delivery errors in process after a confirmed commit.
+`Result.Committed` is true even when transaction cleanup returns a typed
+committed error. Unknown outcomes remain unconfirmed.
 `publisher.Module` owns its polling task through foundation shutdown.
 
 For configured applications, declare `application.EventOutbox(key, destination)`

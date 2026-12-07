@@ -34,6 +34,18 @@
 - CSV imports could reject a quoted first heading after a UTF-8 byte-order mark. The importer now strips the mark before CSV parsing.
 - **Breaking input rejection.** `Money` could emit JSON that exceeded `decimal.MaxDigits` after minor-unit padding. Construction and validation now refuse such amounts. Already-stored amounts, including those in JSON snapshots, no longer load if they have more whole digits than `decimal.MaxDigits` minus the currency's minor digits.
 - `collection.Chunk` could panic for a positive size such as `math.MaxInt`. It now accepts every positive size.
+- Redis expiry maintenance could refuse enqueue, reserve, or finish. Those operations now proceed when expiry cleanup is deferred. Redis defers removing expired independent records while more than 128 workflow groups remain in the queue's catalog, regardless of their age or state, or while proving independence would exceed 1 MiB of workflow group data. Those records still count toward retention and deduplicate envelope replays. The memory backend clears expired independent records regardless of workflow count.
+- `jobs flush-failed` could erase a successful retry and its deduplication identity after reading an older failed record.
+- **Application change.** An envelope captured under the ordinary job name `foundry.workflow` version 1 is interpreted as a workflow marker and can fail publication permanently. Rename any ordinary declaration using that pair and let its queued jobs drain before upgrading.
+- **Migration required for archive users.** Failures with the same execution and retry cycle on different queues could be dropped. Drain old archive-writing workers, apply `000003_scope_failed_jobs_to_queue`, and restart workers on this version immediately. An old worker finalizing a failure on the migrated schema, or a new worker finalizing one on the old schema, logs the archive error and leaves the failure unarchived.
+- Scheduler catch-up could skip every occurrence after a dense burst exceeded its forward scan limit.
+- Cancelling `RunNow` could release its overlap lease while the handler was still running and admit a second invocation.
+- A job could start an attempt after its `RetryUntil` deadline passed during admission.
+- `outbox requeue --all` could requeue the same row twice after it failed again and leave another failed row untouched.
+- An outbox transaction could commit successfully, then return a cleanup error that hid committed progress from observers and zeroed row counts.
+- A draining scheduler could start fresh work after a catch-up cursor read returned.
+- A semaphore could start one more probe at the wait deadline and acquire a newly freed slot.
+- The sync job driver could reserve and execute jobs while maintenance was paused.
 
 ## v0.67.0 — 2026-12-07
 

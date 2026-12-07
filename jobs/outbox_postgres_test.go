@@ -3,6 +3,7 @@ package jobs_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -134,6 +135,20 @@ func TestJobOutboxRollbackAndAmbiguousPublication(t *testing.T) {
 		t.Fatal("published row selected again", err)
 	}
 }
+
+func TestOrdinaryJobCannotUseReservedWorkflowMarker(t *testing.T) {
+	definition := jobs.Define[payload]("foundry.workflow", 1, jobs.DefaultPolicy("default"))
+	if _, err := definition.Declare(nil); !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "foundry.workflow version 1") {
+		t.Fatalf("declaration must identify the reserved workflow pair: %v", err)
+	}
+	if _, err := definition.Capture(t.Context(), payload{}, jobs.Options[payload]{}); !errors.Is(err, fault.Invalid) {
+		t.Fatalf("capture accepted the reserved workflow pair: %v", err)
+	}
+	if _, err := jobs.Define[payload]("foundry.workflow", 2, jobs.DefaultPolicy("default")).Declare(nil); err != nil {
+		t.Fatal("only version 1 is reserved", err)
+	}
+}
+
 func TestMemoryOutboxPublicationIsRejected(t *testing.T) {
 	f := newWorkerFixture(t, jobs.DefaultPolicy("default"), nil)
 	producer, err := jobs.PrepareOutbox("jobs", f.dispatcher)

@@ -28,9 +28,9 @@ const MaxPayloadBytes = MaxEnvelopeBytes - (64 << 10)
 // error, panic or timeout, even while Attempts remain; zero disables it. The
 // built-in backends count exceptions per record; a custom backend that does not
 // report Reservation.Exceptions makes only MaxExceptions 1 effective.
-// RetryUntil is an absolute deadline: once it passes the job is not started
-// again and a failed attempt is final. Declared policies normally leave it zero
-// and dispatches set it with Options.RetryUntil.
+// RetryUntil is an absolute deadline for invoking the handler. An attempt
+// admitted before the deadline may still be counted. Declared policies
+// normally leave it zero and dispatches set it with Options.RetryUntil.
 type Policy struct {
 	// Queue is the default queue of the job; it must be a semantic name, and Options.Queue overrides it per dispatch.
 	Queue Queue `json:"queue"`

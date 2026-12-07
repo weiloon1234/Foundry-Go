@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"context"
 	"slices"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -37,6 +38,17 @@ func ConnectionModule(name foundation.ProviderID, key foundation.Key[*Dispatcher
 			return err
 		}
 		return bindContributions(r, key)
+	}, OnBoot: func(_ context.Context, runtime *foundation.Runtime) error {
+		dispatcher, err := foundation.Resolve(runtime.Services(), key)
+		if err != nil || !dispatcher.inline() {
+			return err
+		}
+		worker, err := dispatcher.inlineWorker()
+		if err != nil {
+			return err
+		}
+		worker.logger.Store(runtime.Logger())
+		return nil
 	}}
 }
 

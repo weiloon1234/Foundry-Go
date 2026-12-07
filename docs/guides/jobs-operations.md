@@ -24,11 +24,21 @@ engine and the application's configured logger, connections and CLI lifecycle.
 these defaults. Retry delays beyond the backoff slice reuse its last delay.
 Queue capacity defaults to 4,096 live (unfinished) jobs and 64 MiB of accounted
 envelope storage; a full queue returns the retryable `jobs.ErrQueueFull`
-(`fault.Overloaded`). Terminal records are retained separately, up to 65,536
-(`MaxRetained`) with the oldest evicted first, so retained successes and failures
-never block new work while their records remain valid. Quarantined charges cannot
-be reclaimed and can exceed retained limits. Configure both for the workload.
+(`fault.Overloaded`). Terminal records are retained separately, with a default
+limit of 65,536 (`MaxRetained`) and oldest records evicted first. Quarantined
+charges and records awaiting Redis cleanup can exceed retained limits.
 Unfinished jobs are never evicted.
+
+Redis expiry maintenance removes up to 128 expired workflow groups and examines
+up to 128 expired independent records per pass. A group leaves only after Redis
+verifies all its retained members. Redis defers removing expired independent
+records while more than 128 workflow groups remain in the queue's catalog,
+regardless of their age or state. It also defers removal if proving independence
+would require reading more than 1 MiB of workflow group data. An expired
+independent record still counts toward retention and deduplicates replays of
+its envelope until Redis removes it. Enqueue, reserve, and finish proceed while
+cleanup is deferred. The memory backend removes expired independent records
+during cleanup regardless of workflow count.
 
 Each worker runs a bounded number of goroutine reservation loops. Active work has
 a heartbeat goroutine; channels coordinate its completion and cancellation.
@@ -207,14 +217,16 @@ narrow them to one job schema. `retry-failed` (`Dispatcher.RetryFailed`) retries
 each independent failed job with the token of the failure it observed, so a
 concurrent change is skipped, never overwritten; workflow members, jobs at their
 manual retry cap and names this binary does not register are skipped.
-`flush-failed` (`Dispatcher.FlushFailed`) and `forget` (`Dispatcher.Forget`,
-optional `jobs.ForgetBackend`) remove retained terminal independent records and
-their deduplication identity, so a later dispatch or outbox republication of that
-ID is accepted as new work. `clear` (`Dispatcher.Clear`) requests cancellation of
+`flush-failed` (`Dispatcher.FlushFailed`, optional `jobs.FailedForgetBackend`)
+removes independent failures only while each matches the failure that was listed.
+`forget` (`Dispatcher.Forget`, optional `jobs.ForgetBackend`) removes a retained
+terminal independent record by exact target. Both delete the deduplication
+identity, so a later dispatch or outbox republication of that ID is accepted as
+new work. `clear` (`Dispatcher.Clear`) requests cancellation of
 every unfinished job: waiting and blocked jobs end as cancelled immediately and
 running handlers receive cancellation; records stay retained and inspectable.
 Each page's changes are confirmed independently; an error leaves earlier pages
-applied. Built-in memory and Redis backends implement both optional interfaces.
+applied. Built-in memory and Redis backends implement these optional interfaces.
 
 Retry output reports `acceptance=confirmed` only when the backend confirms the
 operation, including a deduplicated retry. An output failure may follow successful
@@ -313,8 +325,13 @@ stores each envelope as its original transport bytes (bounded by
 `jobs.MaxEnvelopeBytes` before writing), so `Store.Retry` decodes exactly what
 the queue carried. After the queue confirms that it applied `jobs.Failed`,
 the worker records the complete envelope (payload included), queue,
-reason, attempts, exceptions and manual-retry cycle; one entry per execution and
-cycle. Recording is bounded by `OperationTimeout`, logged as a backend failure
+reason, attempts, exceptions and manual-retry cycle. Drain old archive-writing
+workers, apply `000003_scope_failed_jobs_to_queue`, and restart the workers on
+the new version immediately. The migration keeps existing rows and makes the
+archive unique per queue, execution and cycle. If an old worker finalizes a
+failed job after the migration, it logs the archive error and leaves the failure
+unarchived. A new worker on the old schema has the same failure.
+Recording is bounded by `OperationTimeout`, logged as a backend failure
 when it fails and never changes the job's outcome; a crash between finalization
 and recording can miss an entry.
 
@@ -381,3 +398,6 @@ maintenance, including lease expiry, retention, accounting or workflow advanceme
 There is no queue dashboard, autoscaling controller or automatic failed-workflow
 recovery. The framework owns queue execution and the reusable operator commands;
 the boilerplate supplies domain declarations, configuration and the CLI entry point.
+
+Removing the [Redis retention delay](#defaults-and-concurrency) is deferred to a
+separate layout upgrade that prevents older writers from using the new layout.

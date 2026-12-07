@@ -42,6 +42,13 @@ type ForgetBackend interface {
 	JobForget(context.Context, Key, Target) (bool, error)
 }
 
+// FailedForgetBackend supports conditional deletion for bulk failure cleanup.
+type FailedForgetBackend interface {
+	// JobForgetFailed removes an independent job only if it still matches the
+	// observed failed record's envelope, creation and finish times, attempts and retry cycle.
+	JobForgetFailed(context.Context, Key, Record) (bool, error)
+}
+
 // Stats reports queue depth through the optional StatsBackend.
 func (d *Dispatcher) Stats(ctx context.Context, queue Queue) (QueueStats, error) {
 	release, err := d.begin(ctx)
@@ -115,14 +122,27 @@ func (d *Dispatcher) RetryFailed(ctx context.Context, queue Queue, options ListO
 	})
 }
 
-// FlushFailed forgets each independent failed job in one bounded page.
+// FlushFailed forgets each unchanged independent failure in one bounded page.
 func (d *Dispatcher) FlushFailed(ctx context.Context, queue Queue, options ListOptions) (BulkResult, error) {
 	options.State = Failed
 	return d.bulk(ctx, queue, options, func(record Record) (bool, error) {
 		if !record.Workflow.IsZero() {
 			return false, nil
 		}
-		return d.Forget(ctx, queue, record.Envelope.Target())
+		release, err := d.begin(ctx)
+		if err != nil {
+			return false, err
+		}
+		defer release()
+		backend, ok := d.backend.(FailedForgetBackend)
+		if !ok {
+			return false, safeerror.NewFault(fault.Invalid, "job backend does not support conditional failure cleanup")
+		}
+		key, err := NewKey(d.config.Namespace, queue)
+		if err != nil {
+			return false, err
+		}
+		return backend.JobForgetFailed(ctx, key, record)
 	})
 }
 

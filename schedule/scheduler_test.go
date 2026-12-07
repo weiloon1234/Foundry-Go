@@ -284,3 +284,33 @@ func TestEnvironmentFiltersAndUncooperativeShutdown(t *testing.T) {
 		t.Fatal("timeout classification lost")
 	}
 }
+
+// Guide (docs/guides/scheduler.md:143): when the backlog exceeds Max, "the most
+// recent occurrences run". A dense burst beyond the scan limit must not discard
+// every recent occurrence.
+func TestCatchUpRunsMostRecentOccurrenceAfterDenseBurstBeyondScanLimit(t *testing.T) {
+	occurrences := make(chan schedule.Invocation, 4)
+	options := schedule.DefaultOptions()
+	options.CatchUp = schedule.CatchUp{Window: 36 * time.Hour, Max: 1}
+	declaration, err := schedule.Cron("dense.burst", "* * 12-15 * * SUN", time.UTC, func(_ context.Context, invocation schedule.Invocation) error {
+		occurrences <- invocation
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if declaration, err = declaration.With(options); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, declaration)
+	f.clock.Set(time.Date(2026, 1, 5, 20, 0, 0, 0, time.UTC)) // Monday; Sunday burst is 14,400 occurrences
+	f.start(t)
+	select {
+	case invocation := <-occurrences:
+		if want := time.Date(2026, 1, 4, 15, 59, 59, 0, time.UTC); !invocation.IntendedAt.Equal(want) {
+			t.Fatalf("catch-up ran %v, want most recent %v", invocation.IntendedAt, want)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("no recent occurrence ran after the dense burst; history=%+v", f.scheduler.Snapshot().History)
+	}
+}

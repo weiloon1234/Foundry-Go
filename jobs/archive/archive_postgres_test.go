@@ -148,6 +148,151 @@ func TestArchiveRecordsTerminalFailuresAndRedispatchesThem(t *testing.T) {
 	}
 }
 
+// Guide (docs/guides/jobs-operations.md:314): the archive keeps "one entry per
+// execution and cycle". Queue backends accept one explicit ID in two queues as two
+// separate jobs, so two distinct failed executions must both stay archived (and
+// replayable) rather than the second being dropped by the (execution, retries) key.
+func TestArchiveKeepsDistinctExecutionsThatReuseAnIDAcrossQueues(t *testing.T) {
+	store := openArchive(t)
+	definition := jobs.Define[Export]("reports.shared", 1, jobs.DefaultPolicy("reports"))
+	declaration, err := definition.Declare(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := jobs.NewRegistry(declaration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend, err := memory.New(memory.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = backend.Close() })
+	dispatcher, err := jobs.NewDispatcher(backend, registry, jobs.DefaultDispatchConfig(keyspace.Namespace{Application: "archive", Environment: "test"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := jobs.NewID[Export]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, queue := range []jobs.Queue{"queue-a", "queue-b"} {
+		// Precondition: the queue accepts the reused ID as a separate job.
+		receipt, err := definition.Dispatch(t.Context(), dispatcher, Export{Report: string(queue)}, jobs.Options[Export]{ID: shared, Queue: queue})
+		if err != nil || !receipt.Inserted {
+			t.Fatalf("queue %s did not accept the reused ID as its own job: %+v %v", queue, receipt, err)
+		}
+		pending, err := definition.Capture(t.Context(), Export{Report: string(queue)}, jobs.Options[Export]{ID: shared, Queue: queue})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.RecordFailure(t.Context(), jobs.FailedJob{Queue: queue, Envelope: pending.Envelope(), Reason: jobs.HandlerFailed, Attempts: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := store.List(t.Context(), archive.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Entries) != 2 {
+		t.Fatalf("archive kept %d entries for two failed executions that reused one ID in different queues, want 2", len(page.Entries))
+	}
+}
+
+func TestArchiveQueueUniquenessMigrationPreservesExistingRows(t *testing.T) {
+	const dropDefault = `ALTER TABLE foundry_failed_jobs DROP CONSTRAINT foundry_failed_jobs_execution_retries_key`
+	for _, tc := range []struct {
+		name   string
+		before string
+		legacy []string
+	}{
+		{"suffixed", `CREATE TABLE foundry_failed_jobs_execution_retries_key (occupied boolean)`, nil},
+		{"two_constraints", "", []string{`ALTER TABLE foundry_failed_jobs ADD CONSTRAINT reverse_legacy_key UNIQUE (retries, execution) INCLUDE (name)`}},
+		{"standalone_index", "", []string{dropDefault, `CREATE UNIQUE INDEX legacy_failure_key ON foundry_failed_jobs (retries, execution) INCLUDE (name)`}},
+		{"no_legacy_uniqueness", "", []string{dropDefault}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testArchiveQueueUniquenessMigration(t, tc.before, tc.legacy)
+		})
+	}
+}
+
+func testArchiveQueueUniquenessMigration(t *testing.T, before string, legacy []string) {
+	t.Helper()
+	db := pgtest.Open(t)
+	schema := pgtest.Namespace(t, db)
+	definition := jobs.Define[Export]("reports.migrated", 1, jobs.DefaultPolicy("reports"))
+	pending, err := definition.Capture(t.Context(), Export{Report: "weekly"}, jobs.Options[Export]{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope := pending.Envelope()
+	encoded, err := envelope.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const archivedID = "019bc000-0000-7000-8000-000000000001"
+	if err := db.Transaction(t.Context(), func(tx *database.Tx) error {
+		ctx := t.Context()
+		if _, err := tx.Exec(ctx, `SET LOCAL search_path TO "`+schema+`"`); err != nil {
+			return err
+		}
+		if before != "" {
+			if _, err := tx.Exec(ctx, before); err != nil {
+				return err
+			}
+		}
+		for _, migration := range archive.Migrations() {
+			for _, statement := range migration.SQL {
+				if _, err := tx.Exec(ctx, statement); err != nil {
+					return err
+				}
+			}
+			if migration.Key.ID == archive.StoreEnvelopes {
+				for _, statement := range legacy {
+					if _, err := tx.Exec(ctx, statement); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.Exec(ctx, `INSERT INTO foundry_failed_jobs
+(id, execution, queue, name, version, envelope, reason, attempts, exceptions, retries, failed_at)
+VALUES ($1, $2, 'reports', 'reports.migrated', 1, $3, 'handler_failed', 1, 0, 0, CURRENT_TIMESTAMP)`, archivedID, envelope.ID().String(), string(encoded)); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := archive.New(db, schema, clock.System{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := jobs.FailedJob{Queue: "reports", Envelope: envelope, Reason: jobs.HandlerFailed, Attempts: 1}
+	if err := store.RecordFailure(t.Context(), failure); err != nil {
+		t.Fatal(err)
+	}
+	page, err := store.List(t.Context(), archive.ListOptions{})
+	if err != nil || len(page.Entries) != 1 || page.Entries[0].ID.String() != archivedID {
+		t.Fatalf("migration did not preserve the old archive entry and its deduplication: %+v, %v", page.Entries, err)
+	}
+	other, err := definition.Capture(t.Context(), Export{Report: "same execution in another queue"}, jobs.Options[Export]{
+		ID: pending.ID(), Queue: "other",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure.Queue, failure.Envelope = "other", other.Envelope()
+	if err := store.RecordFailure(t.Context(), failure); err != nil {
+		t.Fatal("legacy uniqueness blocked another queue", err)
+	}
+	page, err = store.List(t.Context(), archive.ListOptions{})
+	if err != nil || len(page.Entries) != 2 {
+		t.Fatalf("archive did not retain both queues: %+v, %v", page.Entries, err)
+	}
+}
+
 func mustEnvelope(t *testing.T, definition jobs.Definition[Export]) jobs.Envelope {
 	t.Helper()
 	pending, err := definition.Capture(t.Context(), Export{Report: "weekly"}, jobs.Options[Export]{})

@@ -4,6 +4,7 @@
 package memory
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"slices"
@@ -94,6 +95,7 @@ var _ jobs.Backend = (*Backend)(nil)
 var _ jobs.WakeBackend = (*Backend)(nil)
 var _ jobs.StatsBackend = (*Backend)(nil)
 var _ jobs.ForgetBackend = (*Backend)(nil)
+var _ jobs.FailedForgetBackend = (*Backend)(nil)
 var _ jobs.WorkflowStatusBackend = (*Backend)(nil)
 
 // lock validates lifecycle and context without observing time or maintaining work.
@@ -582,6 +584,18 @@ func (b *Backend) JobStats(ctx context.Context, key jobs.Key) (jobs.QueueStats, 
 // JobForget removes one retained terminal independent record and its
 // deduplication identity. Live and workflow records are never removed.
 func (b *Backend) JobForget(ctx context.Context, key jobs.Key, target jobs.Target) (bool, error) {
+	return b.forget(ctx, key, target, nil)
+}
+
+// JobForgetFailed removes only the unchanged independent failed record.
+func (b *Backend) JobForgetFailed(ctx context.Context, key jobs.Key, observed jobs.Record) (bool, error) {
+	if observed.State != jobs.Failed || !observed.Workflow.IsZero() {
+		return false, nil
+	}
+	return b.forget(ctx, key, observed.Envelope.Target(), &observed)
+}
+
+func (b *Backend) forget(ctx context.Context, key jobs.Key, target jobs.Target, observed *jobs.Record) (bool, error) {
 	if err := target.Validate(); err != nil {
 		return false, err
 	}
@@ -594,6 +608,21 @@ func (b *Backend) JobForget(ctx context.Context, key jobs.Key, target jobs.Targe
 	item, ok := b.entries[at]
 	if !ok || !item.record.State.Terminal() || !item.record.Workflow.IsZero() || item.record.Envelope.Target() != target {
 		return false, nil
+	}
+	if observed != nil {
+		current := item.record
+		if current.State != jobs.Failed || current.Retries != observed.Retries || current.Attempts != observed.Attempts ||
+			!current.CreatedAt.Equal(observed.CreatedAt) || !current.FinishedAt.Equal(observed.FinishedAt) {
+			return false, nil
+		}
+		want, err := observed.Envelope.MarshalJSON()
+		if err != nil {
+			return false, err
+		}
+		got, err := current.Envelope.MarshalJSON()
+		if err != nil || !bytes.Equal(got, want) {
+			return false, err
+		}
 	}
 	b.remove(at, item)
 	return true, nil

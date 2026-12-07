@@ -214,6 +214,9 @@ func (s *Scheduler) epoch(ctx, admit context.Context, proof lease.Proof) error {
 	// Persisted cursors resume catch-up after the last handled occurrence, so a
 	// restart or leadership change does not replay completed work.
 	cursors := s.loadCursors(ctx)
+	if admit.Err() != nil {
+		return s.drainTasks(ctx)
+	}
 	now, err := s.readClock()
 	if err != nil {
 		return err
@@ -261,7 +264,7 @@ func (s *Scheduler) epoch(ctx, admit context.Context, proof lease.Proof) error {
 		if err := proof.Validate(); err != nil {
 			return err
 		}
-		skipped, handled, err := s.tick(ctx, proof, now)
+		skipped, handled, err := s.tick(ctx, admit, proof, now)
 		s.reportSkipped(ctx, skipped)
 		for _, item := range handled {
 			s.advanceCursor(item.index, item.at)
@@ -305,9 +308,12 @@ type cursorAdvance struct {
 	at    time.Time
 }
 
-func (s *Scheduler) tick(ctx context.Context, proof lease.Proof, now time.Time) ([]Record, []cursorAdvance, error) {
+func (s *Scheduler) tick(ctx, admit context.Context, proof lease.Proof, now time.Time) ([]Record, []cursorAdvance, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.draining || s.stopped || admit.Err() != nil {
+		return nil, nil, nil
+	}
 	var skipped []Record
 	var handled []cursorAdvance
 	budget := s.config.MaxPerTick
@@ -346,6 +352,9 @@ func (s *Scheduler) tick(ctx context.Context, proof lease.Proof, now time.Time) 
 		}
 	occurrences:
 		for index, intended := range due {
+			if admit.Err() != nil {
+				return skipped, handled, nil
+			}
 			if budget == 0 {
 				status.Next = intended
 				return skipped, handled, nil
@@ -436,8 +445,7 @@ func (s *Scheduler) tick(ctx context.Context, proof lease.Proof, now time.Time) 
 	return skipped, handled, nil
 }
 
-// recentScanLimit bounds one catch-up enumeration. A longer backlog narrows the
-// scanned span toward now, so only the most recent occurrences are considered.
+// recentScanLimit bounds forward enumeration before searching for the tail.
 const recentScanLimit = 10000
 
 // recentOccurrences returns at most limit of the most recent occurrences in
@@ -445,49 +453,52 @@ const recentScanLimit = 10000
 // selected (a lower bound when the span had to be narrowed); oldest is the
 // earliest of them.
 func recentOccurrences(spec Spec, first, now time.Time, limit int) ([]time.Time, time.Time, int, error) {
-	start := first
-	for {
-		var ring []time.Time
-		var oldest time.Time
-		dropped, scanned := 0, 0
-		complete := true
-		for at := start; !at.IsZero() && !at.After(now); {
-			if scanned == recentScanLimit {
-				complete = false
-				break
-			}
-			if len(ring) == limit {
-				if oldest.IsZero() {
-					oldest = ring[0]
+	var recent []time.Time
+	for at, scanned := first, 0; !at.IsZero() && !at.After(now); scanned++ {
+		if scanned == recentScanLimit {
+			// There are already more than limit occurrences. Fill the tail
+			// backwards with the last occurrence at or before each cutoff.
+			for i := len(recent) - 1; i >= 0; i-- {
+				latest, err := lastOccurrence(spec, first, now)
+				if err != nil {
+					return nil, time.Time{}, 0, err
 				}
-				dropped++
-				ring = ring[1:]
+				recent[i], now = latest, latest.Add(-time.Nanosecond)
 			}
-			ring = append(ring, at)
-			scanned++
-			next, err := spec.Next(at)
-			if err != nil && !callback.ErrorIs(err, fault.Missing) {
-				return nil, time.Time{}, 0, err
-			}
-			at = next
+			return recent, first, scanned - limit, nil
 		}
-		if complete {
-			if start.After(first) {
-				oldest = first
-				dropped = max(dropped, 1)
-			}
-			return ring, oldest, dropped, nil
+		if len(recent) == limit {
+			recent = recent[1:]
 		}
-		span := now.Sub(start) / 2
-		next, err := spec.Next(now.Add(-span).Add(-time.Nanosecond))
+		recent = append(recent, at)
+		next, err := spec.Next(at)
 		if err != nil && !callback.ErrorIs(err, fault.Missing) {
 			return nil, time.Time{}, 0, err
 		}
-		if next.IsZero() || !next.After(start) {
-			return ring, first, max(dropped, 1), nil
+		if next.IsZero() || next.After(now) {
+			return recent, first, scanned + 1 - len(recent), nil
 		}
-		start = next
+		at = next
 	}
+	return nil, time.Time{}, 0, nil
+}
+
+// Next(mid) is due exactly when mid precedes the last occurrence by cutoff.
+// Move the lower bound to a known occurrence so a sparse tail cannot be lost.
+func lastOccurrence(spec Spec, latest, cutoff time.Time) (time.Time, error) {
+	for upper := cutoff; latest.Before(upper); {
+		middle := latest.Add(upper.Sub(latest) / 2)
+		next, err := spec.Next(middle)
+		if err != nil && !callback.ErrorIs(err, fault.Missing) {
+			return time.Time{}, err
+		}
+		if next.IsZero() || next.After(cutoff) {
+			upper = middle
+		} else {
+			latest = next
+		}
+	}
+	return latest, nil
 }
 
 // drain stops admission and gives running tasks DrainTimeout to finish while

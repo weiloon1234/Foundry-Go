@@ -15,6 +15,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/jobs"
 	jobcommand "github.com/weiloon1234/Foundry-Go/jobs/command"
+	"github.com/weiloon1234/Foundry-Go/jobs/memory"
 	"github.com/weiloon1234/Foundry-Go/lease"
 	jobtest "github.com/weiloon1234/Foundry-Go/testkit/jobs"
 )
@@ -257,5 +258,105 @@ func TestQuarantineCommandMemoryPage(t *testing.T) {
 	}
 	if output.String() != "{\"records\":[]}\n" {
 		t.Fatal(output.String())
+	}
+}
+
+// pausedForgetBackend holds JobForgetFailed until released, standing in for the gap
+// between FlushFailed's page read and its per-record Forget.
+type pausedForgetBackend struct {
+	*memory.Backend
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *pausedForgetBackend) JobForgetFailed(ctx context.Context, key jobs.Key, observed jobs.Record) (bool, error) {
+	b.entered <- struct{}{}
+	<-b.release
+	return b.Backend.JobForgetFailed(ctx, key, observed)
+}
+
+// Guide (jobs/operations.go:118, docs/guides/jobs-operations.md:210): flush-failed
+// forgets "each independent failed job". A job another operator retried, and a
+// worker then completed successfully, between the page read and the forget is no
+// longer a failed job: it must stay inspectable and keep deduplicating.
+func TestFlushFailedDoesNotForgetAJobRetriedAndSucceededMeanwhile(t *testing.T) {
+	d := jobs.Define[payload]("commands.flush.race", 1, jobs.DefaultPolicy("work"))
+	declaration, err := d.Declare(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := jobtest.New(t, clock.System{}, declaration)
+	paused := &pausedForgetBackend{Backend: h.Backend, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	dispatcher, err := jobs.NewDispatcher(paused, h.Registry, jobs.DefaultDispatchConfig(h.Namespace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := jobs.NewKey(h.Namespace, "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := d.Dispatch(t.Context(), dispatcher, payload{Secret: "x"}, jobs.Options[payload]{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserve := func() jobs.Ownership {
+		t.Helper()
+		owner, err := lease.NewOwner()
+		if err != nil {
+			t.Fatal(err)
+		}
+		found, err := h.Backend.JobReserve(t.Context(), key, owner, time.Minute)
+		claim, ok := found.Get()
+		if err != nil || !ok {
+			t.Fatal("job not reserved", err)
+		}
+		if _, err := h.Backend.JobStart(t.Context(), key, claim.Ownership); err != nil {
+			t.Fatal(err)
+		}
+		return claim.Ownership
+	}
+	finish := func(ownership jobs.Ownership, result jobs.Result) {
+		t.Helper()
+		if _, _, err := h.Backend.JobFinish(t.Context(), key, ownership, result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finish(reserve(), jobs.Result{State: jobs.Failed, Reason: jobs.HandlerFailed})
+	page, err := dispatcher.List(t.Context(), "work", jobs.ListOptions{State: jobs.Failed, Limit: 10})
+	if err != nil || len(page.Records) != 1 {
+		t.Fatal("failed job not listed", err)
+	}
+	token, err := page.Records[0].RetryToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	flushed := make(chan struct {
+		result jobs.BulkResult
+		err    error
+	}, 1)
+	go func() {
+		result, err := dispatcher.FlushFailed(t.Context(), "work", jobs.ListOptions{Limit: 10})
+		flushed <- struct {
+			result jobs.BulkResult
+			err    error
+		}{result, err}
+	}()
+	<-paused.entered // FlushFailed has read its page and is about to forget
+	if changed, err := dispatcher.Retry(t.Context(), "work", jobs.RetryRequest{Target: page.Records[0].Envelope.Target(), Token: token}); err != nil || !changed {
+		t.Fatal("concurrent retry did not apply", changed, err)
+	}
+	finish(reserve(), jobs.Result{State: jobs.Succeeded})
+	close(paused.release)
+	outcome := <-flushed
+	if outcome.err != nil {
+		t.Fatal(outcome.err)
+	}
+	found, err := d.Inspect(t.Context(), dispatcher, receipt.ID, "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, ok := found.Get()
+	if outcome.result.Changed != 0 || !ok || record.State != jobs.Succeeded {
+		t.Fatalf("flush-failed forgot a job that had been retried and succeeded: changed=%d retained=%v", outcome.result.Changed, ok)
 	}
 }

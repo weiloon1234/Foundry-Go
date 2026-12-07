@@ -55,5 +55,5 @@ func (p Proof) Format(s fmt.State, verb rune) { safeformat.Label(s, verb, p.Stri
 // proof that its backend must check atomically with any protected write. It shares
 // With's heartbeat, cancellation, callback isolation, limits and cleanup semantics.
 func (l Leases[K]) WithProof(ctx context.Context, key K, ttl, wait time.Duration, fn func(context.Context, Proof) error) (bool, error) {
-	return l.with(ctx, key, ttl, wait, fn)
+	return l.with(ctx, nil, key, ttl, wait, fn)
 }

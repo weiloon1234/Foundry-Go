@@ -154,12 +154,15 @@ implement it.
 `lease.DefineSemaphore(name, codec, slots)` bounds concurrent holders of each
 typed resource key across every process sharing the authority. Each holder owns one
 ordinary lease (`name` plus a slot number), so expiry, renewal, loss and cleanup
-follow the lease contract. `Acquire` and `With` first try every slot once in
-random order; a zero wait stops there and contention returns `false`. A waiting
+follow the lease contract. `Acquire` and `With` start with a pass in random
+slot order. A zero wait allows one full pass and contention returns `false`. A waiting
 call then polls with jitter, trying at most eight random slots per poll (so a busy
 semaphore costs a few authority commands per interval), until the wait expires
-(`context.DeadlineExceeded`). Blocking acquisition of a single
-lease remains `Acquire(ctx, id, ttl, wait)`.
+(`context.DeadlineExceeded`). The wait deadline bounds calls to the authority.
+Key encoding runs until the codec returns, and the semaphore returns any codec
+error as it is. An acquired slot follows the original caller context and its
+lease lifetime.
+For a blocking acquisition of a single lease, use `Acquire(ctx, id, ttl, wait)`.
 
 ## Conditional feature writes
 

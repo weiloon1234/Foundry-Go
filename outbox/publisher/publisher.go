@@ -28,6 +28,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
 	"github.com/weiloon1234/Foundry-Go/internal/outboxstore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/outbox"
 	"github.com/weiloon1234/Foundry-Go/temporal"
@@ -315,7 +316,7 @@ func (p *Publisher) publish(ctx context.Context, limit int, logger *slog.Logger)
 		}
 		return nil
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return results, err
 	}
 	for i := range results {
@@ -328,7 +329,7 @@ func (p *Publisher) publish(ctx context.Context, limit int, logger *slog.Logger)
 			}
 		}
 	}
-	return results, nil
+	return results, err
 }
 
 // bookkeeping is the time the batch transaction keeps after the publication

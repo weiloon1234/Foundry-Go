@@ -2,6 +2,7 @@ package schedule_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -21,9 +22,19 @@ type cursorBackend struct {
 	*memory.Backend
 	mu      sync.Mutex
 	cursors map[lease.Key]time.Time
+	// readEntered/readGate, when set, hold every cursor read until readGate closes.
+	readEntered chan struct{}
+	readGate    chan struct{}
 }
 
 func (b *cursorBackend) ScheduleCursor(_ context.Context, key lease.Key) (time.Time, bool, error) {
+	if b.readGate != nil {
+		select {
+		case b.readEntered <- struct{}{}:
+		default:
+		}
+		<-b.readGate
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	at, ok := b.cursors[key]
@@ -226,4 +237,56 @@ func testCatchUpAfterLaterHandledOccurrence(t *testing.T, state schedule.State, 
 	if len(snapshot.History) != 0 || !snapshot.Schedules[0].Next.Equal(later.Add(time.Minute)) {
 		t.Fatalf("restart did not resume strictly after %s: next = %s, history = %+v", later, snapshot.Schedules[0].Next, snapshot.History)
 	}
+}
+
+// Guide (docs/guides/scheduler.md:107): "admission stops while running tasks keep
+// leadership". A drain requested while a new leader is still reading its catch-up
+// cursor must not let that epoch admit a due occurrence afterwards.
+func TestDrainDuringCatchUpCursorReadAdmitsNoWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		manager, backend := newCursorTestManager(t)
+		backend.readEntered, backend.readGate = make(chan struct{}, 1), make(chan struct{})
+		clock := testkit.NewClock(time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC))
+		config := schedule.DefaultConfig("default")
+		config.Clock, config.Wake = clock, make(chan struct{})
+		var calls atomic.Int32
+		options := schedule.DefaultOptions()
+		options.CatchUp = schedule.CatchUp{Window: 90 * time.Second, Max: 2}
+		declaration := every(t, "drain.cursor", func(context.Context, schedule.Invocation) error { calls.Add(1); return nil }, options)
+		registry, err := schedule.NewRegistry(declaration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scheduler, err := schedule.New(manager, registry, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- scheduler.Run(t.Context()) }()
+		synctest.Wait()
+		select {
+		case <-backend.readEntered:
+		default:
+			t.Fatal("epoch never reached the cursor read")
+		}
+		cancelled, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := scheduler.Drain(cancelled); !errors.Is(err, context.Canceled) {
+			t.Fatalf("drain with a cancelled wait context returned %v", err)
+		}
+		close(backend.readGate)
+		synctest.Wait()
+		select {
+		case <-scheduler.Done():
+		default:
+			t.Fatal("scheduler did not finish draining")
+		}
+		<-done
+		if n := calls.Load(); n != 0 {
+			t.Fatalf("handler ran %d time(s) after drain began", n)
+		}
+		if history := scheduler.Snapshot().History; len(history) != 0 {
+			t.Fatalf("drained scheduler admitted work: %+v", history)
+		}
+	})
 }

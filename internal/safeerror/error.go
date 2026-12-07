@@ -90,9 +90,7 @@ func Diagnostic(message string, cause error) error {
 
 // IsDiagnostic identifies the framework-owned boundary without calling error methods.
 func IsDiagnostic(err error) bool {
-	if view, ok := err.(*revealed); ok && view != nil {
-		err = view.node
-	}
+	err = Concrete(err)
 	if marker, ok := err.(*owned); ok && marker != nil {
 		err = marker.cause
 	}
@@ -156,6 +154,15 @@ func Reveal(message string, foreign error) error {
 }
 
 type revealed struct{ node error }
+
+// Concrete exposes the current error behind a trusted Reveal view without
+// calling application matching methods. Keep traversal on the original view.
+func Concrete(err error) error {
+	if view, ok := err.(*revealed); ok && view != nil {
+		return view.node
+	}
+	return err
+}
 
 // Reuse views so shallow matching never recursively forwards through views.
 func revealNode(node error) error {

@@ -281,6 +281,40 @@ func TestRedisQuarantineExpiredWorkflowDeletionBelongsToGroup(t *testing.T) {
 	}
 }
 
+// Guide (docs/guides/jobs-operations.md:25): "retained successes and failures
+// never block new work while their records remain valid". An expired independent
+// record next to more than 128 expired one-member workflows must not make the
+// maintenance that enqueue, reserve and finish run refuse (fault.Invalid).
+func TestRedisExpiredIndependentRecordAmongManyExpiredWorkflowsDoesNotBlockNewWork(t *testing.T) {
+	for _, count := range []int{129, 257} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			f := newQuarantineFixture(t)
+			expired := f.enqueue(t)
+			f.finish(t, f.reserve(t), jobs.Succeeded)
+			for range count {
+				g := f.workflow(t, false, 1, false)
+				if _, err := f.backend.JobCancelWorkflow(t.Context(), f.key, g.ID()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.advance(t, f.backend.config.Retention+time.Second)
+			fresh := f.pending(t).Envelope()
+			if inserted, err := f.backend.JobEnqueue(t.Context(), f.key, fresh); err != nil || !inserted {
+				t.Fatalf("fresh work refused after valid retained records expired: inserted=%v err=%v", inserted, err)
+			}
+			found, err := f.backend.JobReserve(t.Context(), f.key, f.owner, time.Minute)
+			reservation, ok := found.Get()
+			if err != nil || !ok || reservation.Envelope.ID() != fresh.ID() {
+				t.Fatalf("fresh work could not be reserved: ok=%v err=%v", ok, err)
+			}
+			f.finish(t, reservation, jobs.Succeeded)
+			if f.client.raw.HLen(t.Context(), f.keys[6]).Val() != 0 || f.client.raw.HExists(t.Context(), f.keys[0], expired.ID().String()).Val() {
+				t.Fatal("maintenance did not finish removing expired records")
+			}
+		})
+	}
+}
+
 // Completed completion/callback facts are never replaced by quarantine.
 func TestRedisQuarantineCompletedSpecialMembersFailClosed(t *testing.T) {
 	for _, role := range []string{"completion", "catch", "finally", "missing-completion"} {
