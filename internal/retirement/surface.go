@@ -513,11 +513,19 @@ var liveTopLevelNames = sync.OnceValues(func() (map[string]bool, error) {
 	return names, nil
 })
 
-// RemovedWithoutEntry names every identifier recorded in the previous release
-// that the current inventory no longer has and the ledger does not retire. A
-// removed package is one entry; a removed type covers its members; a member of
-// a type that still exists needs its own entry.
-func RemovedWithoutEntry(previous, current []byte, ledger map[string][]retiredDeclaration) ([]diagnostic.Diagnostic, error) {
+// removal is one identifier recorded in the previous release that the current
+// inventory lost: removed outright (changedTo empty), changed kind class, or
+// part of a removed package (pkgGone, one per package).
+type removal struct {
+	pkg, name, kind, changedTo string
+	pkgGone                    bool
+}
+
+// removalsSince walks the previous release's inventory against the current one.
+// A removed package is one entry; a removed type covers its members; a member of
+// a type that still exists is its own entry. covered, when not nil, names the
+// identifiers (or PackageEntry) the caller does not want reported.
+func removalsSince(previous, current []byte, covered func(pkg, name string) bool) ([]removal, error) {
 	before, err := parseSurface(previous, ReleaseSurfaceFile)
 	if err != nil {
 		return nil, err
@@ -532,34 +540,216 @@ func RemovedWithoutEntry(previous, current []byte, ledger map[string][]retiredDe
 		have[entry.pkg+"\t"+entry.name] = entry.kind
 		packages[entry.pkg] = true
 	}
-	retired := ledgerNames(ledger)
-	var missing []diagnostic.Diagnostic
+	skip := func(pkg, name string) bool { return covered != nil && covered(pkg, name) }
+	var removed []removal
 	reportedPackage := make(map[string]bool)
 	for _, entry := range before {
 		if kind, ok := have[entry.pkg+"\t"+entry.name]; ok {
-			if kindClass(kind) != kindClass(entry.kind) && !retired[entry.pkg][entry.name] {
-				missing = append(missing, diagnostic.RemovalUnledgered.At(LedgerFile, 0, 0).Text("", fmt.Sprintf("%s.%s changed from %s to %s since the previous release, so code using it no longer compiles; add it to %s under %q with its replacement (or \"noReplacement\": true)", entry.pkg, entry.name, entry.kind, kind, LedgerFile, entry.pkg)))
+			if kindClass(kind) != kindClass(entry.kind) && !skip(entry.pkg, entry.name) {
+				removed = append(removed, removal{pkg: entry.pkg, name: entry.name, kind: entry.kind, changedTo: kind})
 			}
 			continue
 		}
 		if !packages[entry.pkg] {
-			if !retired[entry.pkg][PackageEntry] && !reportedPackage[entry.pkg] {
+			if !skip(entry.pkg, PackageEntry) && !reportedPackage[entry.pkg] {
 				reportedPackage[entry.pkg] = true
-				missing = append(missing, diagnostic.RemovalUnledgered.At(LedgerFile, 0, 0).Text("", fmt.Sprintf("package %s was removed since the previous release; add {\"name\": %q} with its replacement (or \"noReplacement\": true) under %q in %s", entry.pkg, PackageEntry, entry.pkg, LedgerFile)))
+				removed = append(removed, removal{pkg: entry.pkg, pkgGone: true})
 			}
 			continue
 		}
-		if retired[entry.pkg][entry.name] {
+		if skip(entry.pkg, entry.name) {
 			continue
 		}
 		if owner, _, member := strings.Cut(entry.name, "."); member && have[entry.pkg+"\t"+owner] == "" {
 			// A removed owner is covered by its own entry, or reported itself.
 			continue
 		}
-		missing = append(missing, diagnostic.RemovalUnledgered.At(LedgerFile, 0, 0).Text("", fmt.Sprintf("%s.%s (%s) was removed since the previous release; add it to %s under %q with its replacement (or \"noReplacement\": true)", entry.pkg, entry.name, entry.kind, LedgerFile, entry.pkg)))
+		removed = append(removed, removal{pkg: entry.pkg, name: entry.name, kind: entry.kind})
+	}
+	return removed, nil
+}
+
+// RemovedWithoutEntry names every identifier recorded in the previous release
+// that the current inventory no longer has and the ledger does not retire. A
+// removed package is one entry; a removed type covers its members; a member of
+// a type that still exists needs its own entry.
+func RemovedWithoutEntry(previous, current []byte, ledger map[string][]retiredDeclaration) ([]diagnostic.Diagnostic, error) {
+	retired := ledgerNames(ledger)
+	removed, err := removalsSince(previous, current, func(pkg, name string) bool { return retired[pkg][name] })
+	if err != nil {
+		return nil, err
+	}
+	var missing []diagnostic.Diagnostic
+	for _, r := range removed {
+		var text string
+		switch {
+		case r.pkgGone:
+			text = fmt.Sprintf("package %s was removed since the previous release; add {\"name\": %q} with its replacement (or \"noReplacement\": true) under %q in %s", r.pkg, PackageEntry, r.pkg, LedgerFile)
+		case r.changedTo != "":
+			text = fmt.Sprintf("%s.%s changed from %s to %s since the previous release, so code using it no longer compiles; add it to %s under %q with its replacement (or \"noReplacement\": true)", r.pkg, r.name, r.kind, r.changedTo, LedgerFile, r.pkg)
+		default:
+			text = fmt.Sprintf("%s.%s (%s) was removed since the previous release; add it to %s under %q with its replacement (or \"noReplacement\": true)", r.pkg, r.name, r.kind, LedgerFile, r.pkg)
+		}
+		missing = append(missing, diagnostic.RemovalUnledgered.At(LedgerFile, 0, 0).Text("", text))
 	}
 	sortFindings(missing)
 	return missing, nil
+}
+
+// RemovedOnStableLine names every identifier recorded in release (the version
+// of the previous release's inventory) that the current inventory no longer has
+// or whose kind class changed, ledgered or not: a stable line keeps every
+// exported declaration. A removed package is one entry; a removed type covers
+// its members.
+func RemovedOnStableLine(previous, current []byte, release string) ([]diagnostic.Diagnostic, error) {
+	removed, err := removalsSince(previous, current, nil)
+	if err != nil {
+		return nil, err
+	}
+	const advice = "; %s is a stable line and keeps every exported declaration: restore it, or make the change on the next major line (docs/compatibility.md, \"Release lines\")"
+	major := release
+	if m, _, _, ok := parseReleaseTag(release); ok {
+		major = "v" + strconv.Itoa(m)
+	}
+	var findings []diagnostic.Diagnostic
+	for _, r := range removed {
+		var text string
+		switch {
+		case r.pkgGone:
+			text = fmt.Sprintf("package %s was removed since %s"+advice, r.pkg, release, major)
+		case r.changedTo != "":
+			text = fmt.Sprintf("%s.%s changed from %s to %s since %s"+advice, r.pkg, r.name, r.kind, r.changedTo, release, major)
+		default:
+			text = fmt.Sprintf("%s.%s (%s) was removed since %s"+advice, r.pkg, r.name, r.kind, release, major)
+		}
+		findings = append(findings, diagnostic.RemovalOnStableLine.At(SurfaceFile, 0, 0).Text("", text))
+	}
+	sortFindings(findings)
+	return findings, nil
+}
+
+// ModulePath reads the module path of a go.mod file.
+func ModulePath(gomod []byte) (string, bool) {
+	for _, line := range strings.Split(string(gomod), "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module")
+		if !ok || (rest != "" && rest[0] != ' ' && rest[0] != '\t') {
+			continue
+		}
+		rest, _, _ = strings.Cut(rest, "//")
+		rest = strings.TrimSpace(rest)
+		if len(rest) >= 2 && (rest[0] == '"' || rest[0] == '`') && rest[len(rest)-1] == rest[0] {
+			rest = rest[1 : len(rest)-1]
+		}
+		return rest, rest != "" && !strings.ContainsAny(rest, " \t(")
+	}
+	return "", false
+}
+
+var majorSuffix = regexp.MustCompile(`/v([2-9]|[1-9][0-9]+)$`)
+
+// moduleMajor is the major version a module path serves: the /vN suffix for N
+// of 2 or more, otherwise unsuffixed, which serves v0 and v1.
+func moduleMajor(path string) (major int, suffixed bool) {
+	if match := majorSuffix.FindStringSubmatch(path); match != nil {
+		major, _ = strconv.Atoi(match[1])
+		return major, true
+	}
+	return 1, false
+}
+
+func moduleServes(path string, major int) bool {
+	served, suffixed := moduleMajor(path)
+	if suffixed {
+		return served == major
+	}
+	return major <= 1
+}
+
+func parseReleaseTag(tag string) (major, minor, patch int, ok bool) {
+	match := releaseTag.FindStringSubmatch(tag)
+	if match == nil {
+		return 0, 0, 0, false
+	}
+	major, _ = strconv.Atoi(match[1])
+	minor, _ = strconv.Atoi(match[2])
+	patch, _ = strconv.Atoi(match[3])
+	return major, minor, patch, true
+}
+
+// StableLine reports whether the tree at root is on a frozen line: its recorded
+// release baseline is v1 or later and the module path in root's go.mod serves
+// that same major. It is an error for go.mod or the baseline's release line to
+// be missing or unreadable. release is the baseline's version.
+func StableLine(root string, previous []byte) (frozen bool, release string, err error) {
+	release, ok := ReleaseVersion(previous)
+	major, _, _, valid := parseReleaseTag(release)
+	if !ok || !valid {
+		return false, "", safeerror.New(ReleaseSurfaceFile + " must start with the line \"# Recorded at release vX.Y.Z.\"")
+	}
+	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return false, "", err
+	}
+	path, ok := ModulePath(gomod)
+	if !ok {
+		return false, "", safeerror.New("go.mod has no readable module line")
+	}
+	return major >= 1 && moduleServes(path, major), release, nil
+}
+
+// ReleaseTagProblem explains why tag cannot be recorded as the next release of
+// the tree at root, or returns "" when it can: the module path must serve the
+// tag's major (unsuffixed serves v0 and v1, a /vN path only vN) and the tag may
+// not be lower than the recorded release.
+func ReleaseTagProblem(root, tag string) (string, error) {
+	major, minor, patch, ok := parseReleaseTag(tag)
+	if !ok {
+		return "", safeerror.New("want a tag of the form vMAJOR.MINOR.PATCH")
+	}
+	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return "", err
+	}
+	path, ok := ModulePath(gomod)
+	if !ok {
+		return "", safeerror.New("go.mod has no readable module line")
+	}
+	if !moduleServes(path, major) {
+		_, suffixed := moduleMajor(path)
+		base := majorSuffix.ReplaceAllString(path, "")
+		needs := base
+		if major >= 2 {
+			needs = base + "/v" + strconv.Itoa(major)
+		}
+		serves := "serves v0 and v1"
+		if suffixed {
+			served, _ := moduleMajor(path)
+			serves = "serves only v" + strconv.Itoa(served)
+		}
+		return fmt.Sprintf("the module path %s %s; a v%d release needs the module path %s", path, serves, major, needs), nil
+	}
+	baseline, err := os.ReadFile(filepath.Join(root, ReleaseSurfaceFile))
+	if err != nil {
+		return "", err
+	}
+	recorded, ok := ReleaseVersion(baseline)
+	rMajor, rMinor, rPatch, valid := parseReleaseTag(recorded)
+	if !ok || !valid {
+		return "", safeerror.New(ReleaseSurfaceFile + " must start with the line \"# Recorded at release vX.Y.Z.\"")
+	}
+	if [3]int{major, minor, patch} != [3]int{rMajor, rMinor, rPatch} && !releaseAfter([3]int{major, minor, patch}, [3]int{rMajor, rMinor, rPatch}) {
+		return fmt.Sprintf("%s is lower than the recorded release %s", tag, recorded), nil
+	}
+	return "", nil
+}
+
+func releaseAfter(a, b [3]int) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] > b[i]
+		}
+	}
+	return false
 }
 
 // LedgerAt reads the retired-names ledger of the framework tree at root.
@@ -603,7 +793,16 @@ func CheckRemovalsOf(root string, current []byte) error {
 		return err
 	}
 	var failures []error
-	missing, err := RemovedWithoutEntry(previous, current, ledger)
+	frozen, release, err := StableLine(root, previous)
+	if err != nil {
+		return err
+	}
+	var missing []diagnostic.Diagnostic
+	if frozen {
+		missing, err = RemovedOnStableLine(previous, current, release)
+	} else {
+		missing, err = RemovedWithoutEntry(previous, current, ledger)
+	}
 	if err != nil {
 		return err
 	}

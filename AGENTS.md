@@ -66,6 +66,11 @@ are acceptance examples, not starter applications.
 - Root [go.mod](go.mod) owns the Go requirement. Keep fixtures and tools aligned;
   do not hard-code a second SDK version in scripts. Review the
   [compatibility policy](docs/compatibility.md) for public/generated/persisted changes.
+- v1 is the stable line ([release lines](docs/compatibility.md#release-lines)). On it,
+  do not remove, rename or change the signature of an exported declaration, a wire or
+  persisted contract, a configuration key or a command. A correction may refuse input
+  that was accepted with a wrong result. A breaking change waits for the next major
+  line, which only the owner opens.
 - Dependencies needed for requested Foundry-Go work are preauthorized by the user
   (2026-09-16). Inspect and reuse existing dependencies first; this does not authorize
   unrelated tools, duplicate implementations or arbitrary upgrades.

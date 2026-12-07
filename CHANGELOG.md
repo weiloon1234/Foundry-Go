@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Stable line.** v1 is the stable line. v1.0.0 has the runtime source of v0.69.0: no API, behaviour, migration or deploy tools change, so moving to it is a pin change. From v1.0.0 a patch release carries corrections only, a minor release adds compatible additions, and breaking changes are collected into the next major release with a migration guide. A correction may still refuse input that an earlier release accepted with a wrong result; its entry starts with `Input rejection.`, `Behaviour change.`, `Security fix.` or `Data-loss fix.`. See [release lines](docs/compatibility.md#release-lines) and the supported versions in [SECURITY.md](SECURITY.md).
+- The retired-names check refuses a removed or renamed exported name on a stable line, whether or not the ledger names it, and `exportsurface --release` refuses a tag that the module path does not serve or that is lower than the recorded release.
+
 ## v0.69.0 — 2026-12-07
 
 - **Behaviour change.** The TypeScript authenticated transport could replay a mutation after its handler returned a declared 401. Renewal and replay require the guard's bare `Bearer` challenge in `WWW-Authenticate`, even when the header carries other challenges. A handler must not return the framework's unauthenticated error after committing an effect; an application that serves CORS headers itself (a proxy or custom middleware) must expose `WWW-Authenticate`.

@@ -44,6 +44,15 @@ func run(root, out string, check bool, release string) error {
 	if release != "" && !retirement.ValidReleaseTag(release) {
 		return safeerror.New("--release " + release + ": want a tag of the form vMAJOR.MINOR.PATCH, for example v0.53.0")
 	}
+	if release != "" {
+		problem, err := retirement.ReleaseTagProblem(root, release)
+		if err != nil {
+			return err
+		}
+		if problem != "" {
+			return safeerror.New("--release " + release + ": " + problem)
+		}
+	}
 	current, err := retirement.Surface(root)
 	if err != nil {
 		return err
