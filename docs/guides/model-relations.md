@@ -79,7 +79,7 @@ var newest = orm.HasOneOf(Offices.Newest, Offices.ID, Employees.OfficeID).Latest
 var earliest = orm.HasOneOf(Offices.Earliest, Offices.ID, Employees.OfficeID).OfMany(orm.Asc(Employees.HiredAt))
 ```
 
-Each parent loads the first target in that order (the target primary key breaks ties; `OldestOfMany` uses the lowest key), in one `DISTINCT ON` query per key batch. The relationship's filters and scopes take part in the choice: `TopEarner.Where(orm.Lt(e.Salary, 25))` loads the best-paid employee under 25. `orm.Has` therefore matches when any filtered target exists. Relation aggregates over a one-of-many relationship are rejected; aggregate its `HasMany` form. The [office consumer](../../tests/fixtures/consumer/officequeries/office_postgres_test.go) exercises these relationships.
+Each parent loads the first target in the relation's order, in one `DISTINCT ON` query per key batch. Earlier explicit relation orders take precedence. `LatestOfMany` breaks ties with the highest target primary key, and `OldestOfMany` breaks ties with the lowest. The relationship's filters and scopes take part in the choice: `TopEarner.Where(orm.Lt(e.Salary, 25))` loads the best-paid employee under 25. `orm.Has` therefore matches when any filtered target exists. Relation aggregates over a one-of-many relationship are rejected; aggregate its `HasMany` form. The [office consumer](../../tests/fixtures/consumer/officequeries/office_postgres_test.go) exercises these relationships.
 
 ## Through an intermediate model
 

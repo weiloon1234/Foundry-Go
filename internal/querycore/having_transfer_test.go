@@ -121,3 +121,25 @@ func TestHavingAndAggregateOrderingShareSelectCompiler(t *testing.T) {
 		t.Fatal("derived HAVING changed input", again, e)
 	}
 }
+
+// Audit 4 claim 2: a page total counts the result rows of the full query
+// (docs/guides/model-pagination.md: "grouping/HAVING"). An aggregate ORDER BY makes
+// a constant selection one implicit group, so the count pass must keep that group.
+func TestCountNodeKeepsImplicitAggregateGroup(t *testing.T) {
+	node := havingTransferNode()
+	node.GroupBy = nil
+	node.Selections = []SelectItem{{Expression: ParameterNode{Kind: codec.TypeInteger, Value: RetainLiteral(int64(7))}, Alias: "seven"}}
+	for name, order := range map[string]ValueExpression{"typed": AggregateNode{Kind: CountAll}, "raw": NewRawFragment("COUNT(*)", nil)} {
+		t.Run(name, func(t *testing.T) {
+			node.Orders = []OrderNode{{Expression: order}}
+			full, err := (&Compiler{}).SelectSQL(node)
+			if err != nil || !strings.Contains(full, "COUNT(*)") {
+				t.Fatal("page read lost its aggregate order", full, err)
+			}
+			counted, err := (&Compiler{}).SelectSQL(CountNode(node))
+			if err != nil || !strings.Contains(counted, "COUNT(*)") {
+				t.Fatal("count pass dropped the implicit group", counted, err)
+			}
+		})
+	}
+}

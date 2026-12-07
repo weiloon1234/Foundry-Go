@@ -83,7 +83,7 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 			c.dropPendingLocked(key)
 			c.hub.mu.Unlock()
 			if joined {
-				_ = c.leave(subscription)
+				c.leave(subscription)
 			}
 		}
 	}()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 )
 
@@ -74,9 +75,9 @@ func isMembershipConflict(err error) bool {
 	})
 	return found
 }
-func (c *connectionState) leaveCluster(ctx context.Context, subscription *subscriptionState) error {
+func (c *connectionState) leaveCluster(ctx context.Context, subscription *subscriptionState) (bool, error) {
 	if !subscription.clusterJoined {
-		return nil
+		return false, nil
 	}
 	h := c.hub
 	state := h.cluster
@@ -87,20 +88,32 @@ func (c *connectionState) leaveCluster(ctx context.Context, subscription *subscr
 			return err
 		}
 		left = true
-		if subscription.member != "" {
-			return h.publishEnvelope(ctx, clusterEnvelope{Kind: clusterPresenceChanged, Scope: &scope})
-		}
 		return nil
 	})
-	if !left {
-		if subscription.member != "" {
-			c.failedLeavePresence = &scope
-		}
-		h.mu.Lock()
-		c.startRetryDrainLocked()
-		h.mu.Unlock()
+	if left {
+		return true, nil
 	}
-	return err
+	if subscription.member != "" {
+		c.failedLeavePresence = &scope
+	}
+	h.mu.Lock()
+	c.startRetryDrainLocked()
+	h.mu.Unlock()
+	return false, err
+}
+
+func (h *Hub) notifyPresenceLeave(ctx context.Context, scope Scope) {
+	ctx, cancel := context.WithTimeout(ctx, h.cluster.config.OperationTimeout)
+	defer cancel()
+	err := callback.Isolated("WebSocket presence notification", func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return h.publishEnvelope(ctx, clusterEnvelope{Kind: clusterPresenceChanged, Scope: &scope})
+	})
+	if err != nil {
+		h.clusterDegraded(err)
+	}
 }
 
 // touchCluster renews this connection's lease. A transient authority failure is

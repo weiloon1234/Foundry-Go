@@ -17,8 +17,9 @@ import (
 // application's login/reset paths. It owns no database, models or goroutines
 // between operations; constructing it performs no hashing or other I/O.
 type Hasher struct {
-	config Config
-	gate   *credential.Gate
+	config   Config
+	gate     *credential.Gate
+	argon2id func(password, salt []byte, time, memory uint32, threads uint8, keyLen uint32) []byte
 }
 
 // New validates config and creates a hasher with bounded operation admission.
@@ -26,7 +27,7 @@ func New(config Config) (*Hasher, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
-	return &Hasher{config: config, gate: credential.NewGate(config.MaxConcurrent, config.Timeout)}, nil
+	return &Hasher{config: config, gate: credential.NewGate(config.MaxConcurrent, config.Timeout), argon2id: argon2.IDKey}, nil
 }
 
 // Validate checks that the hasher is configured and its policy is valid.
@@ -37,8 +38,9 @@ func (h *Hasher) Validate() error {
 	return h.config.Validate()
 }
 
-// Hash uses a fresh random salt and the configured issuance policy. Error or
-// cancellation returns zero Hash, including when the KDF finishes after timeout.
+// Hash uses a fresh random salt and the configured issuance policy. Timeout bounds
+// admission. Once the KDF starts, it completes and Hash returns the result even
+// if the deadline passed. An error returns a zero Hash.
 func (h *Hasher) Hash(ctx context.Context, plain Plaintext) (Hash, error) {
 	if err := h.Validate(); err != nil {
 		return Hash{}, err
@@ -58,7 +60,7 @@ func (h *Hasher) Hash(ctx context.Context, plain Plaintext) (Hash, error) {
 		p := h.config.Parameters
 		input := []byte(plain.value.Reveal())
 		defer clear(input)
-		key := argon2.IDKey(input, salt, p.Iterations, p.MemoryKiB, p.Parallelism, KeyBytes)
+		key := h.argon2id(input, salt, p.Iterations, p.MemoryKiB, p.Parallelism, KeyBytes)
 		defer clear(key)
 		result = encodedHash(p, salt, key)
 		return nil
@@ -73,6 +75,8 @@ func (h *Hasher) Hash(ctx context.Context, plain Plaintext) (Hash, error) {
 // error; malformed/unsupported hashes and resource-ceiling violations are errors.
 // Login adapters must expose one unauthenticated response without disclosing
 // which condition occurred. Bounds are checked before allocating Argon2 memory.
+// Once verification starts, Check returns the completed result even if the
+// admission deadline passed while it ran.
 func (h *Hasher) Check(ctx context.Context, plain Plaintext, hash Hash) (bool, error) {
 	if err := h.Validate(); err != nil {
 		return false, err
@@ -110,7 +114,7 @@ func (h *Hasher) Check(ctx context.Context, plain Plaintext, hash Hash) (bool, e
 			return nil
 		}
 		p := parsed.parameters
-		derive := argon2.IDKey
+		derive := h.argon2id
 		if parsed.algorithm == argon2i {
 			derive = argon2.Key
 		}

@@ -96,14 +96,22 @@ func NewPostgres(db *database.DB, registry *Registry, config PostgresConfig) (*P
 // Registry returns the immutable registry this runner applies.
 func (p *Postgres) Registry() *Registry { return p.registry }
 
-// Status reads committed history and reports definition drift. A missing table
-// produces pending definitions without creating schemas, tables, or locks.
+// Status reads committed history and progress in one read-only snapshot and
+// reports definition drift. Missing tables require no schema changes or advisory lock.
 func (p *Postgres) Status(ctx context.Context) (Report, error) {
-	history, err := p.history(ctx, p.db)
+	var report Report
+	err := p.db.Transaction(ctx, func(tx *database.Tx) error {
+		history, err := p.history(ctx, tx)
+		if err != nil {
+			return err
+		}
+		report, err = p.inspectProgress(ctx, tx, history)
+		return err
+	}, database.TxOptions{ReadOnly: true, Isolation: database.RepeatableRead})
 	if err != nil {
 		return Report{}, err
 	}
-	return p.inspectProgress(ctx, p.db, history)
+	return report, nil
 }
 
 // RunResult preserves migrations known to have committed before a later failure.

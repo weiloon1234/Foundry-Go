@@ -3,6 +3,15 @@
 ## Unreleased
 
 - Routing guide: reuse another route's logic through a shared service, not by dispatching the route from a handler.
+- **Input rejection.** Batch relation writes could commit a pivot whose hook changed its target to another visible row. They now verify each stored pivot against its requested target and roll back a mismatch.
+- **Input rejection.** `Count` and numbered pagination could count input rows when an order expression, including raw SQL, formed one implicit group. The count pass now retains expression orders and can reject invalid expressions it previously discarded.
+- A write stream closed by cancellation before its completion hook was installed could lose its sticky-read window.
+- `LatestOfMany` and `OldestOfMany` could reject a relation already ordered by primary key. Earlier explicit orders take precedence, and the helpers add a primary-key tie-breaker only when needed.
+- `EachRead` with retrieval hooks could reject `DISTINCT ON` queries that `All` accepted. Batching retains explicit orders and fills in missing distinct keys before the primary-key tie-breaker.
+- Migration `Status` could miss a definition when finalization committed between the history and progress reads. Both reads now share a snapshot.
+- The hook guide could lead a `Creating` hook to expect a generated UUID. A UUID the framework generates is assigned after `Creating`, and `Created` can read it.
+- A confirmed distributed presence leave could return `unavailable` or `operation_timed_out` when only the notification publish failed. The client now receives `unsubscribed`, and other hubs reconcile periodically.
+- Password hasher documentation could imply that a deadline discarded a completed hash or match. The timeout bounds admission, and a started computation returns its result.
 
 ## v0.68.0 — 2026-12-07
 

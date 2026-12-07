@@ -309,25 +309,32 @@ func (c *connectionState) cleanup() {
 	}
 	c.credentials = auth.Credentials{}
 }
-func (c *connectionState) leave(subscription *subscriptionState) error {
+func (c *connectionState) leave(subscription *subscriptionState) (confirmed bool, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), c.hub.config.OperationTimeout)
 	defer cancel()
-	ctx, err := attribution.WithContext(ctx, subscription.origin)
+	ctx, err = attribution.WithContext(ctx, subscription.origin)
 	if err != nil {
-		return err
+		return false, err
 	}
 	ctx, finish := ownedContext(ctx, c.hub)
 	defer finish()
 	err = callback.Isolated("WebSocket leave hook", func() error {
-		remote := c.leaveCluster(ctx, subscription)
+		var remote error
+		confirmed, remote = c.leaveCluster(ctx, subscription)
+		if confirmed && subscription.member != "" {
+			defer c.hub.notifyPresenceLeave(ctx, subscription.key.scope())
+		}
 		local := subscription.channel.leave(ctx, c.hub, c.id, subscription.key.roomPointer(), subscription.subject)
+		if !confirmed && local == nil && remote == nil {
+			local = ctx.Err()
+		}
 		return safeerror.Join("operation failed", remote, local)
 	})
-	if err != nil || ctx.Err() != nil {
+	if err != nil {
 		c.hub.counters.failures.Add(1)
-		if err == nil {
-			return ctx.Err()
-		}
 	}
-	return err
+	if confirmed {
+		return true, nil
+	}
+	return false, err
 }

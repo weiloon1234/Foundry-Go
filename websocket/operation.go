@@ -49,13 +49,20 @@ func (c *connectionState) process(request Request) {
 	}
 	var response Response
 	var code Code
+	var confirmedLeave bool
 	failed := callback.Isolated("WebSocket operation", func() error {
-		if request.Action != Unsubscribe && maintenance.FromContext(ctx).Admit() != nil {
+		var err error
+		if request.Action == Unsubscribe {
+			confirmedLeave, err = c.unsubscribe(request)
+			if !confirmedLeave && err == nil {
+				response.Type = Unsubscribed
+			}
+		} else if maintenance.FromContext(ctx).Admit() != nil {
 			code = Stopping
 			return nil
+		} else {
+			response, err = c.dispatch(ctx, request)
 		}
-		var err error
-		response, err = c.dispatch(ctx, request)
 		code = operationCode(err)
 		return nil
 	})
@@ -66,12 +73,15 @@ func (c *connectionState) process(request Request) {
 	if failed != nil {
 		outcome = observability.Panicked
 	}
-	if code == "" && response.Type == "" {
+	if confirmedLeave {
+		response = Response{Type: Unsubscribed}
+		code = ""
+		outcome = observability.Succeeded
+	} else if code == "" && response.Type == "" {
 		return
-	} // Subscribe queued its result at admission.
-	if ctx.Err() != nil {
+	} else if err := ctx.Err(); err != nil {
 		code = OperationTimedOut
-		outcome = observability.OutcomeFor(ctx.Err())
+		outcome = observability.OutcomeFor(err)
 	}
 	if code != "" {
 		c.hub.counters.failures.Add(1)
@@ -140,27 +150,29 @@ func operationCode(err error) Code {
 	}
 	return candidates[best].code
 }
+func (c *connectionState) unsubscribe(request Request) (bool, error) {
+	if c.hub.registry.channels[request.Channel] == nil {
+		return false, codeFailure(UnknownChannel)
+	}
+	key := requestKey(request)
+	c.hub.mu.Lock()
+	subscription := c.subscriptions[key]
+	if subscription != nil {
+		c.removeLocked(subscription)
+	}
+	c.hub.mu.Unlock()
+	if subscription == nil {
+		return false, codeFailure(NotSubscribed)
+	}
+	return c.leave(subscription)
+}
+
 func (c *connectionState) dispatch(ctx context.Context, request Request) (Response, error) {
 	channel := c.hub.registry.channels[request.Channel]
 	if channel == nil {
 		return Response{}, codeFailure(UnknownChannel)
 	}
 	key := requestKey(request)
-	if request.Action == Unsubscribe {
-		c.hub.mu.Lock()
-		subscription := c.subscriptions[key]
-		if subscription != nil {
-			c.removeLocked(subscription)
-		}
-		c.hub.mu.Unlock()
-		if subscription == nil {
-			return Response{}, codeFailure(NotSubscribed)
-		}
-		if err := c.leave(subscription); err != nil {
-			return Response{}, err
-		}
-		return Response{Type: Unsubscribed}, nil
-	}
 	if request.Action == Subscribe {
 		// Admission always authorizes with freshly resolved credentials.
 		var reply Response

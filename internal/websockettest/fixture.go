@@ -109,9 +109,9 @@ func serve(t *testing.T, r *ws.Registry, a *foundryhttp.Authentication, b ws.Clu
 }
 
 // serveLocal is serve with the hub's own bounds chosen by the case.
-func serveLocal(t *testing.T, r *ws.Registry, a *foundryhttp.Authentication, b ws.ClusterBackend, cluster ws.ClusterConfig, local ws.Config) *server {
+func serveLocal(t *testing.T, r *ws.Registry, a *foundryhttp.Authentication, b ws.ClusterBackend, cluster ws.ClusterConfig, local ws.Config, options ...ws.Option) *server {
 	t.Helper()
-	hub, err := ws.NewDistributed(r, a, local, b, cluster)
+	hub, err := ws.NewDistributed(r, a, local, b, cluster, options...)
 	must(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()

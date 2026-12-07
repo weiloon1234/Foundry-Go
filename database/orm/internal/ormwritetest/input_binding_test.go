@@ -3,8 +3,10 @@ package ormwritetest
 import "github.com/weiloon1234/Foundry-Go/database/orm"
 
 import (
+	"context"
 	"database/sql/driver"
 	"errors"
+	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"reflect"
 	"testing"
@@ -112,5 +114,42 @@ func TestSameTypePrimaryMutatorRetainsUUIDPreparation(t *testing.T) {
 	got, err := orm.Insert(t.Context(), db, fields)
 	if err != nil || got.ID.IsZero() {
 		t.Fatal("same-type key lost UUID preparation", err)
+	}
+}
+
+func TestCreatingSeesOmittedUUIDAndCreatedSeesGeneratedUUID(t *testing.T) {
+	var fields orm.Table[sameInputUUID, model.ID[sameInputUUID]]
+	var creating, assigned bool
+	var created model.ID[sameInputUUID]
+	fields = orm.Define("same_input_uuid", func(b orm.Builder[sameInputUUID], m *sameInputUUID) orm.Table[sameInputUUID, model.ID[sameInputUUID]] {
+		table := orm.TableOf(b, &m.ID)
+		orm.InputKeyOf[sameInputUUID, model.ID[sameInputUUID]](b, table.Key(), nil)
+		return table
+	}, orm.WithHooks(func() orm.Hooks[sameInputUUID] {
+		return orm.Hooks[sameInputUUID]{
+			Creating: func(_ context.Context, _ *database.Tx, w *orm.Write[sameInputUUID]) error {
+				creating = true
+				assigned = orm.WriteIsSet(w, func(v model.ID[sameInputUUID]) orm.Assignment[sameInputUUID] { return orm.Set(fields.Key(), v) })
+				return nil
+			},
+			Created: func(_ context.Context, _ *database.Tx, changes orm.Changes[sameInputUUID]) error {
+				stored, _ := changes.After().Get()
+				created = stored.ID
+				return nil
+			},
+		}
+	}))
+	if err := orm.Check(fields); err != nil {
+		t.Fatal(err)
+	}
+	db := testDB(t, testConnector{respondBound: func(_ string, args []driver.NamedValue) ([]string, [][]driver.Value, error) {
+		return []string{"id"}, [][]driver.Value{{args[0].Value}}, nil
+	}})
+	got, err := orm.Insert(t.Context(), db, fields)
+	if err != nil || got.ID.IsZero() || !creating {
+		t.Fatal(got, err, creating)
+	}
+	if assigned || created != got.ID {
+		t.Fatalf("Creating saw assignment=%t, Created saw %v, stored UUID %v", assigned, created, got.ID)
 	}
 }

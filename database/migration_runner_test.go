@@ -2,10 +2,13 @@ package database_test
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +32,7 @@ type migrationServer struct {
 	locks                 map[int64]int
 	history               []migrate.Applied
 	inTransaction         map[int]bool
+	readSnapshots         map[int]migrationSnapshot
 	pending               map[int][]migrate.Applied
 	statements            map[int][]string
 	committedSQL          []string
@@ -48,8 +52,13 @@ type migrationServer struct {
 	limits [][]any
 }
 
+type migrationSnapshot struct {
+	history  []migrate.Applied
+	progress map[migrate.Key]migrate.Progress
+}
+
 func newMigrationServer() *migrationServer {
-	return &migrationServer{progress: make(map[migrate.Key]migrate.Progress), pendingProgressDelete: make(map[int]migrate.Key), locks: make(map[int64]int), inTransaction: make(map[int]bool), pending: make(map[int][]migrate.Applied), statements: make(map[int][]string)}
+	return &migrationServer{progress: make(map[migrate.Key]migrate.Progress), pendingProgressDelete: make(map[int]migrate.Key), locks: make(map[int64]int), inTransaction: make(map[int]bool), readSnapshots: make(map[int]migrationSnapshot), pending: make(map[int][]migrate.Applied), statements: make(map[int][]string)}
 }
 
 func (s *migrationServer) state(owner int) *driverState {
@@ -63,11 +72,12 @@ func (s *migrationServer) state(owner int) *driverState {
 			}
 		}
 		delete(s.inTransaction, owner)
+		delete(s.readSnapshots, owner)
 		delete(s.pending, owner)
 		delete(s.statements, owner)
 		return nil
 	}
-	state.begin = func(ctx context.Context, _ driver.TxOptions) (driver.Tx, error) {
+	state.begin = func(ctx context.Context, options driver.TxOptions) (driver.Tx, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if err := ctx.Err(); err != nil {
@@ -77,6 +87,9 @@ func (s *migrationServer) state(owner int) *driverState {
 			return nil, errors.New("nested physical transaction")
 		}
 		s.inTransaction[owner] = true
+		if options.ReadOnly && options.Isolation == driver.IsolationLevel(sql.LevelRepeatableRead) {
+			s.readSnapshots[owner] = migrationSnapshot{slices.Clone(s.history), maps.Clone(s.progress)}
+		}
 		return migrationTransaction{s, owner, state}, nil
 	}
 	state.exec = func(ctx context.Context, statement string, args []driver.NamedValue) (driver.Result, error) {
@@ -152,6 +165,10 @@ func (s *migrationServer) state(owner int) *driverState {
 			return nil, err
 		}
 		rows := &resultRows{state: state}
+		history, progress := s.history, s.progress
+		if snapshot, ok := s.readSnapshots[owner]; ok {
+			history, progress = snapshot.history, snapshot.progress
+		}
 		switch {
 		case strings.Contains(statement, "pg_try_advisory_lock"):
 			key := args[0].Value.(int64)
@@ -182,7 +199,7 @@ func (s *migrationServer) state(owner int) *driverState {
 			}
 		case strings.HasPrefix(statement, "SELECT origin,id,version"):
 			rows.columns = []string{"origin", "id", "version", "checksum", "batch", "confirmed", "state", "revision", "updated_at"}
-			for _, item := range s.progress {
+			for _, item := range progress {
 				rows.values = append(rows.values, []driver.Value{string(item.Key.Origin), string(item.Key.ID), string(item.Version), item.Checksum.String(), item.Batch, int64(item.Confirmed), string(item.State), item.Revision, item.UpdatedAt})
 			}
 		case strings.HasPrefix(statement, "INSERT INTO") && strings.Contains(statement, "_progress_"):
@@ -207,7 +224,7 @@ func (s *migrationServer) state(owner int) *driverState {
 		case strings.HasPrefix(statement, "SELECT origin, id, version"):
 			rows.columns = []string{"origin", "id", "version", "checksum", "batch", "applied_at"}
 			limit := int(args[0].Value.(int64))
-			for _, entry := range s.history[:min(len(s.history), limit)] {
+			for _, entry := range history[:min(len(history), limit)] {
 				rows.values = append(rows.values, []driver.Value{string(entry.Key.Origin), string(entry.Key.ID), string(entry.Version), entry.Checksum.String(), entry.Batch, entry.AppliedAt})
 			}
 		case strings.HasPrefix(statement, "INSERT INTO"):
@@ -249,6 +266,7 @@ func (tx migrationTransaction) Commit() error {
 	delete(s.pending, tx.owner)
 	delete(s.statements, tx.owner)
 	delete(s.inTransaction, tx.owner)
+	delete(s.readSnapshots, tx.owner)
 	if s.loseCommit {
 		s.loseCommit = false
 		return errors.New("commit response lost")
@@ -264,6 +282,7 @@ func (tx migrationTransaction) Rollback() error {
 	delete(s.pending, tx.owner)
 	delete(s.statements, tx.owner)
 	delete(s.inTransaction, tx.owner)
+	delete(s.readSnapshots, tx.owner)
 	return nil
 }
 
@@ -306,7 +325,7 @@ func TestMigrationStatusIsReadOnlyAndUpAppliesExactlyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Batch != 1 || len(result.Applied) != 2 || result.Interrupted != nil || state.committed.Load() != 2 || !reflect.DeepEqual(server.committedSQL, []string{"FIRST", "SECOND"}) || len(server.locks) != 0 {
+	if result.Batch != 1 || len(result.Applied) != 2 || result.Interrupted != nil || state.committed.Load() != 3 || !reflect.DeepEqual(server.committedSQL, []string{"FIRST", "SECOND"}) || len(server.locks) != 0 {
 		t.Fatalf("migration application: %+v", result)
 	}
 	report, err = runner.Status(t.Context())
@@ -314,7 +333,7 @@ func TestMigrationStatusIsReadOnlyAndUpAppliesExactlyOnce(t *testing.T) {
 		t.Fatal("committed status missing")
 	}
 	result, err = runner.Up(t.Context())
-	if err != nil || result.Batch != 0 || len(result.Applied) != 0 || state.committed.Load() != 2 {
+	if err != nil || result.Batch != 0 || len(result.Applied) != 0 || state.committed.Load() != 4 {
 		t.Fatal("applied migration repeated")
 	}
 }
@@ -764,5 +783,54 @@ func TestRollbackPlanRespectsDependenciesInLegacyBatches(t *testing.T) {
 	plan, err := runner.RollbackPlan(t.Context(), 2)
 	if err != nil || len(plan) != 2 || plan[0].Key != dependent || plan[0].Batch != 1 || plan[1].Key != prerequisite || plan[1].Batch != 2 {
 		t.Fatalf("legacy rollback plan: %+v, %v", plan, err)
+	}
+}
+
+// Audit 4 claim 6: Status reports a definition missing from its registry while the
+// migration is unfinished (progress) and after it finished (history). Finalization
+// committing between the two reads must not make the definition disappear.
+func TestStatusDetectsMissingDefinitionAcrossConcurrentFinalization(t *testing.T) {
+	server := newMigrationServer()
+	key := migrate.Key{Origin: "app", ID: "index"}
+	definition := migrate.Definition{Key: key, Version: "v1", Mode: migrate.NonTransactional, SQL: []string{"FIRST_ONLINE", "SECOND_ONLINE"}}
+	other := migrate.Definition{Key: migrate.Key{Origin: "app", ID: "other"}, Version: "v1", SQL: []string{"OTHER"}}
+	newer, _ := migrationRunner(t, server, 1, []migrate.Definition{definition}, nil)
+	server.failStatement = "SECOND_ONLINE"
+	if _, err := newer.Up(t.Context()); err == nil {
+		t.Fatal("injected failure did not interrupt the migration")
+	}
+	if len(server.progress) != 1 || len(server.history) != 0 {
+		t.Fatalf("no unfinished checkpoint: progress %v history %v", server.progress, server.history)
+	}
+	interrupted, err := newer.Status(t.Context())
+	if err != nil || len(interrupted.Statuses) != 1 || interrupted.Statuses[0].Progress == nil {
+		t.Fatal("checkpoint not reported", err)
+	}
+	if _, err := newer.Reconcile(t.Context(), *interrupted.Statuses[0].Progress, migrate.StatementNotApplied); err != nil {
+		t.Fatal(err)
+	}
+	older, state := migrationRunner(t, server, 2, []migrate.Definition{other}, nil)
+	if report, err := older.Status(t.Context()); err != nil || report.Check() == nil {
+		t.Fatal("older registry did not report the checkpointed definition as missing", err)
+	}
+	reads, finalized := 0, false
+	query := state.query
+	state.query = func(ctx context.Context, statement string, args []driver.NamedValue) (driver.Rows, error) {
+		if strings.HasPrefix(statement, "SELECT origin,id,version") {
+			if reads++; reads == 1 && !finalized {
+				finalized = true
+				if _, err := newer.Up(ctx); err != nil {
+					t.Error("finalization failed", err)
+				}
+			}
+		}
+		return query(ctx, statement, args)
+	}
+	report, err := older.Status(t.Context())
+	if err != nil || !finalized || len(server.history) != 1 || len(server.progress) != 0 {
+		t.Fatal("finalization did not run between the reads", err, finalized, server.history, server.progress)
+	}
+	if report.Check() == nil {
+		t.Fatalf("a definition missing from the registry vanished from Status while its migration finalized: %+v", report)
 	}
 }

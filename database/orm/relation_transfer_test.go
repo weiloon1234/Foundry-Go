@@ -317,3 +317,29 @@ func TestJoinedHydrationPublishesOnlyCompleteTuple(t *testing.T) {
 		}
 	}
 }
+
+func TestOneOfManyPrimaryKeyBreaksTiesAfterEarlierOrders(t *testing.T) {
+	d := people()
+	base := HasOneOf(d.Manager, d.ID, d.ManagerID).OrderBy(Asc(d.Name))
+	for _, tc := range []struct {
+		name, direction string
+		plan            *relationPlan
+	}{
+		{"latest", "DESC", base.LatestOfMany().plan},
+		{"oldest", "ASC", base.OldestOfMany().plan},
+		{"latest with explicit key", "ASC", base.OrderBy(Asc(d.ID)).LatestOfMany().plan},
+		{"oldest with explicit key", "DESC", base.OrderBy(Desc(d.ID)).OldestOfMany().plan},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, e := relationSelect(tc.plan, t.Context())
+			if e != nil {
+				t.Fatal(e)
+			}
+			s, e := querycore.CompileRead(n, t.Context(), false, nil, true)
+			want := `ORDER BY "people"."manager_id" ASC, "people"."name" ASC, "people"."id" ` + tc.direction
+			if e != nil || !strings.HasSuffix(s.SQLText, want) {
+				t.Fatalf("expected earlier order followed by a single primary-key order: %s, %v", s.SQLText, e)
+			}
+		})
+	}
+}

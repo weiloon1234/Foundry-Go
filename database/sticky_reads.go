@@ -87,8 +87,14 @@ func (db *DB) markOnClose(ctx context.Context) func(*Rows, error) (*Rows, error)
 			return rows, err
 		}
 		rows.mu.Lock()
-		rows.afterClose = func() { db.markWrite(ctx) }
+		closed := rows.closed
+		if !closed {
+			rows.afterClose = func() { db.markWrite(ctx) }
+		}
 		rows.mu.Unlock()
+		if closed {
+			db.markWrite(ctx)
+		}
 		return rows, nil
 	}
 }
