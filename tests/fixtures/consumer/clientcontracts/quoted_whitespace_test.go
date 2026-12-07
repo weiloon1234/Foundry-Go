@@ -94,3 +94,14 @@ func quotedNumberCases(t *testing.T, kind string) []quotedNumberCase {
 	}
 	return cases[kind]
 }
+
+// Audit 3 claim 11. Go validates a quoted float32 at its declared width and
+// stores the nearest float32; the TypeScript runtime check of the same input is
+// in testdata/runtime.mjs (claim 11).
+func TestQuotedNarrowFloatRoundsToItsDeclaredWidthInGo(t *testing.T) {
+	limits := contract.JSONLimits{Bytes: 4096, Depth: 4, Nodes: 16, Steps: 32, Issues: 8}
+	row, err := clientcontracts.QuotedFloatsJSON().Decode(t.Context(), []byte(`{"wide":"0","narrow":"1.00000001"}`), limits)
+	if err != nil || float64(row.Narrow) != 1 {
+		t.Fatal("Go did not decode the quoted float32 at its declared width", row.Narrow, err)
+	}
+}

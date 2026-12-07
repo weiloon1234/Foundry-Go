@@ -106,7 +106,14 @@ func (v LocalDateTime) In(zone *time.Location) (DateTime, error) {
 			break
 		}
 		if !next.After(cursor) {
-			return DateTime{}, safeerror.NewFault(fault.Invalid, "invalid timezone transition")
+			// Go's extrapolated final interval can end after 365 days of a
+			// leap year. Its last offset still applies until the next UTC year.
+			year := cursor.UTC().Year()
+			yearEnd := time.Date(year+1, time.January, 1, 0, 0, 0, 0, time.UTC)
+			if !next.Equal(yearEnd.Add(-24*time.Hour)) || cursor.UTC().YearDay() != 366 {
+				return DateTime{}, safeerror.NewFault(fault.Invalid, "invalid timezone transition")
+			}
+			next = yearEnd
 		}
 		cursor = next
 	}

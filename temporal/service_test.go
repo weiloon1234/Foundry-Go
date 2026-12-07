@@ -103,6 +103,25 @@ func TestServiceDaysRespectDSTAndRejectAmbiguousWallTimes(t *testing.T) {
 	}
 }
 
+func TestLocalDateTimeInExtrapolatedLeapYear(t *testing.T) {
+	dates, err := temporal.NewService(fixedHelperClock{}, "America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	instant, err := dates.Parse("2400-12-31T12:00:00")
+	if err != nil || instant.String() != "2400-12-31T17:00:00Z" {
+		t.Fatalf("unique wall time resolved to %v, err %v", instant, err)
+	}
+	for wall, want := range map[string]error{
+		"2400-03-12T02:30:00": fault.Invalid,
+		"2400-11-05T01:30:00": fault.Conflict,
+	} {
+		if _, err := dates.Parse(wall); !errors.Is(err, want) {
+			t.Fatalf("%s returned %v, want %v", wall, err, want)
+		}
+	}
+}
+
 func TestServiceRejectsInvalidClockZoneAndZeroValue(t *testing.T) {
 	var nilClock *fixedHelperClock
 	for _, source := range []clock.Clock{nil, nilClock} {

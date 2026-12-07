@@ -24,7 +24,7 @@ func DiscoverDefinitions(ctx context.Context, source fs.FS, locales LocaleCatalo
 	if err != nil {
 		return nil, err
 	}
-	templates, err := ReadTemplates(ctx, source, set)
+	templates, sources, err := readTemplateSources(ctx, source, set)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,10 @@ func DiscoverDefinitions(ctx context.Context, source fs.FS, locales LocaleCatalo
 				data = &keyData{parameters: make(map[string]bool), pluralParameters: make(map[string]bool)}
 				keys[key] = data
 			}
-			if len(tmpl.Forms) > 0 {
+			if tmpl.Forms != nil {
+				if problem := requireOtherForm(tmpl.Forms); problem != "" {
+					return nil, catalogError(locale, sources[locale][key], string(key), string(problem))
+				}
 				data.isPlural = true
 				for _, formText := range tmpl.Forms {
 					if err := ctx.Err(); err != nil {

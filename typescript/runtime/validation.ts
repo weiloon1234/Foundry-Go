@@ -17,10 +17,12 @@ function compareNumbers(left: unknown, right: unknown): number | undefined {
   const parts = (value: unknown): { sign: number; digits: string; power: bigint } | undefined => {
     const text = numericText(value); if (text === undefined) return undefined;
     const match = /^([+-]?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/.exec(text); if (!match) return undefined;
-    let digits = (match[2]! + (match[3] ?? "")).replace(/^0+/, "");
+    const digits = (match[2]! + (match[3] ?? "")).replace(/^0+/, "");
     if (!digits) return { sign: 0, digits: "", power: 0n };
     const power = BigInt(match[4] ?? "0") - BigInt(match[3]?.length ?? 0) + BigInt(digits.length);
-    digits = digits.replace(/0+$/, ""); return { sign: match[1] === "-" ? -1 : 1, digits, power };
+    let end = digits.length;
+    while (digits[end - 1] === "0") end--;
+    return { sign: match[1] === "-" ? -1 : 1, digits: digits.slice(0, end), power };
   };
   const a = parts(left), b = parts(right); if (!a || !b) return undefined;
   if (a.sign !== b.sign) return a.sign < b.sign ? -1 : 1;

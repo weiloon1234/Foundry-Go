@@ -2,6 +2,7 @@ package docsource
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/diagnostic"
 	"github.com/weiloon1234/Foundry-Go/internal/docsource/markdown"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
@@ -161,25 +163,15 @@ func Check(documents []Document) error {
 	return safeerror.Join("documentation check failed", failures...)
 }
 
-// Render rewrites each document whose bound blocks differ from their sources,
-// byte for byte outside the replaced block bodies, and writes nothing else. It
-// opens every target for writing before it writes any, so a target that cannot be
-// written leaves every document unchanged. A failure while writing names the
-// documents already written and the one that failed.
+// Render atomically replaces each stale document, preserving bytes outside its
+// replaced blocks. It checks that every target can be opened for writing before
+// replacing any. A failure names the failed target and any earlier replacements.
 func Render(root string, documents []Document) error {
 	type target struct {
-		path string
-		data []byte
-		file *os.File
+		document Document
+		mode     fs.FileMode
 	}
 	var targets []target
-	defer func() {
-		for _, t := range targets {
-			if t.file != nil {
-				t.file.Close()
-			}
-		}
-	}()
 	for _, document := range documents {
 		if bytes.Equal(document.Original, document.Rendered) {
 			continue
@@ -188,30 +180,71 @@ func Render(root string, documents []Document) error {
 		if err != nil {
 			return err
 		}
-		targets = append(targets, target{document.Path, document.Rendered, file})
+		info, statErr := file.Stat()
+		if err := errors.Join(statErr, file.Close()); err != nil {
+			return diagnostic.DocFile.At(document.Path, 0, 0).Say("document", "cannot be prepared for rendering").Caused(err)
+		}
+		targets = append(targets, target{document, info.Mode().Perm()})
 	}
+	if len(targets) == 0 {
+		return nil
+	}
+	tree, err := os.OpenRoot(root)
+	if err != nil {
+		return diagnostic.DocFile.At(root, 0, 0).Say("repository root", "cannot be opened").Caused(err)
+	}
+	defer tree.Close()
 	var written []string
-	for i := range targets {
-		t := &targets[i]
-		err := t.file.Truncate(0)
-		if err == nil {
-			_, err = t.file.Write(t.data)
-		}
-		closeErr := t.file.Close()
-		t.file = nil
-		if err == nil {
-			err = closeErr
-		}
-		if err != nil {
+	for _, t := range targets {
+		path := t.document.Path
+		if err := replaceDocument(tree, t.document, t.mode); err != nil {
 			already := "no other document was written"
 			if len(written) > 0 {
 				already = "already written: " + strings.Join(written, ", ")
 			}
-			return diagnostic.DocFile.At(t.path, 0, 0).Say("document", "could not be written").To("make it writable and run render again; " + already).Caused(err)
+			if errors.Is(err, fault.Conflict) {
+				return diagnostic.DocFile.At(path, 0, 0).Say("document", "changed after it was loaded").To("run render again. " + already).Caused(err)
+			}
+			return diagnostic.DocFile.At(path, 0, 0).Say("document", "could not be written").To("make it writable and run render again. " + already).Caused(err)
 		}
-		written = append(written, t.path)
+		written = append(written, path)
 	}
 	return nil
+}
+
+func replaceDocument(tree *os.Root, document Document, mode fs.FileMode) (err error) {
+	dir, err := tree.OpenRoot(filepath.Dir(document.Path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	temp := ".foundry-render-" + rand.Text()
+	file, err := dir.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, dir.Remove(temp))
+		}
+	}()
+	if _, err = file.Write(document.Rendered); err == nil {
+		err = file.Chmod(mode)
+	}
+	if err == nil {
+		err = file.Sync()
+	}
+	if err = errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	current, whole, err := markdown.ReadPrefix(tree.Name(), document.Path, int64(len(document.Original)))
+	if err != nil {
+		return err
+	}
+	if !whole || !bytes.Equal(current, document.Original) {
+		return safeerror.NewFault(fault.Conflict, "document changed after it was loaded")
+	}
+	return dir.Rename(temp, filepath.Base(document.Path))
 }
 
 // CheckBindings reports every executable block without a compiled owner.

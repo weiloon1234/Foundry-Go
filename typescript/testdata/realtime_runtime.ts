@@ -768,6 +768,23 @@ async function t_followerHonoursTheConnectSubscribeAndLoadTimeouts(): Promise<vo
   });
 }
 
+// Audit 3 claim 9. followRealtime "Settles when the signal aborts." A load that
+// aborts the caller's signal synchronously, before it returns a pending promise,
+// must still end the attempt and close its socket without waiting for that load.
+async function t_followerSettlesWhenALoadAbortsTheParentSignalSynchronously(): Promise<void> {
+  const timers = new t_Timers(), gate = t_gate();
+  timers.install();
+  try {
+    const net = new t_Net();
+    const run = t_start(net, { ...t_fast, load: async current => { current.stop.abort(); await gate.promise; } });
+    let finished = false;
+    run.done.then(() => { finished = true; }, () => { finished = true; });
+    await t_until(() => run.loads === 1, "the load started");
+    await t_until(() => finished, "the follower settles after its signal aborted inside load, while the load is still pending", 300);
+    t_check(net.allClosed(), "a socket was left open");
+  } finally { gate.release(); await t_flush(); timers.restore(); }
+}
+
 async function t_aHandlerThatThrowsOnEveryEventCostsAtMostMaxReloadsSpacedLoads(): Promise<void> {
   await t_following(async timers => {
     const net = new t_Net(), maxReloads = 2;
@@ -1504,6 +1521,7 @@ export const t_scenarios: Readonly<Record<string, () => Promise<void>>> = {
   t_followerReloadsAfterALiveResyncWithANewToken,
   t_followerAbandonsALoadThatNeverSettlesWhenTheSocketCloses,
   t_followerHonoursTheConnectSubscribeAndLoadTimeouts,
+  t_followerSettlesWhenALoadAbortsTheParentSignalSynchronously,
   t_aHandlerThatThrowsOnEveryEventCostsAtMostMaxReloadsSpacedLoads,
   t_theBackoffIsAbortable,
   t_theDelayIsKeptWhenTheServerClosesAtOnceAndResetAfterStableTime,

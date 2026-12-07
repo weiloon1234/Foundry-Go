@@ -17,10 +17,15 @@ func Chunk[S ~[]T, T any](input S, size int) []S {
 		return nil
 	}
 	owned := slices.Clone(input)
-	result := make([]S, 0, (len(owned)+size-1)/size)
-	for start := 0; start < len(owned); start += size {
-		end := min(start+size, len(owned))
+	count := len(owned) / size
+	if len(owned)%size != 0 {
+		count++
+	}
+	result := make([]S, 0, count)
+	for start := 0; start < len(owned); {
+		end := start + min(size, len(owned)-start)
 		result = append(result, owned[start:end:end])
+		start = end
 	}
 	return result
 }

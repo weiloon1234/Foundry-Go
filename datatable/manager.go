@@ -152,6 +152,8 @@ type Manager struct {
 	stop           context.Context
 	halt           context.CancelFunc
 	cleanupMu      sync.Mutex
+	exportDone     chan struct{}
+	exportDoneOnce sync.Once
 	closing        bool
 	open           map[*Artifact]struct{}
 	pendingCleanup map[*Artifact]struct{}
@@ -190,7 +192,7 @@ func New(dependencies Dependencies, config Config, registrations ...Registration
 		return nil, err
 	}
 	stop, halt := context.WithCancel(context.Background())
-	return &Manager{dependencies: dependencies, registry: registry, config: config, calls: calls, exports: exports, retained: admission.New(config.MaxArtifacts), stop: stop, halt: halt, open: make(map[*Artifact]struct{}), pendingCleanup: make(map[*Artifact]struct{})}, nil
+	return &Manager{dependencies: dependencies, registry: registry, config: config, calls: calls, exports: exports, retained: admission.New(config.MaxArtifacts), stop: stop, halt: halt, exportDone: make(chan struct{}), open: make(map[*Artifact]struct{}), pendingCleanup: make(map[*Artifact]struct{})}, nil
 }
 
 // Validate reports initialization, configuration, or registration errors.
@@ -233,6 +235,7 @@ func (m *Manager) Close(ctx context.Context) error {
 		return safeerror.NewFault(fault.Cycle, "export delivery cannot wait for its own manager")
 	}
 	m.cleanupMu.Lock()
+	firstClose := !m.closing
 	m.closing = true
 	open := make([]*Artifact, 0, len(m.open))
 	for artifact := range m.open {
@@ -248,7 +251,20 @@ func (m *Manager) Close(ctx context.Context) error {
 		// A failed removal stays owned in pendingCleanup and is reported below.
 		_ = artifact.Close()
 	}
-	return safeerror.Join("operation failed", m.calls.Close(ctx), m.exports.Close(ctx), m.retryCleanup())
+	exportErr := m.exports.Close(ctx)
+	cleanupErr := m.retryCleanup()
+	select {
+	case <-m.exports.Done():
+		m.checkExportDone()
+	default:
+		if firstClose {
+			go func() {
+				<-m.exports.Done()
+				m.checkExportDone()
+			}()
+		}
+	}
+	return safeerror.Join("operation failed", m.calls.Close(ctx), exportErr, cleanupErr)
 }
 
 // beginArtifact retries previously failed removals, then waits (bounded) for a
@@ -305,6 +321,24 @@ func (m *Manager) retainCleanup(artifact *Artifact, pending bool) {
 		m.pendingCleanup[artifact] = struct{}{}
 	} else {
 		delete(m.pendingCleanup, artifact)
+		m.signalExportDoneLocked()
+	}
+}
+
+func (m *Manager) checkExportDone() {
+	m.cleanupMu.Lock()
+	defer m.cleanupMu.Unlock()
+	m.signalExportDoneLocked()
+}
+
+func (m *Manager) signalExportDoneLocked() {
+	if len(m.open) != 0 || len(m.pendingCleanup) != 0 {
+		return
+	}
+	select {
+	case <-m.exports.Done():
+		m.exportDoneOnce.Do(func() { close(m.exportDone) })
+	default:
 	}
 }
 
@@ -322,8 +356,8 @@ func (m *Manager) retryCleanup() error {
 	return err
 }
 
-// DoneQueries and DoneExports expose actual resource exit separately, without
-// a joining background goroutine. Module shutdown waits for both.
+// DoneQueries exposes actual query exit. Module shutdown waits for both
+// queries and exports.
 func (m *Manager) DoneQueries() <-chan struct{} {
 	if m == nil {
 		var g *workscope.Group
@@ -332,13 +366,14 @@ func (m *Manager) DoneQueries() <-chan struct{} {
 	return m.calls.Done()
 }
 
-// DoneExports closes after admitted export generation and artifact cleanup have drained.
+// DoneExports closes after admitted export generation exits and all artifacts
+// are removed. Close retries pending removals.
 func (m *Manager) DoneExports() <-chan struct{} {
-	if m == nil {
+	if m == nil || m.exportDone == nil {
 		var g *workscope.Group
 		return g.Done()
 	}
-	return m.exports.Done()
+	return m.exportDone
 }
 func (t Table[S, R, A]) check(m *Manager) error {
 	if err := t.Validate(); err != nil {

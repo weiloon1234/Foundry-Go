@@ -93,3 +93,13 @@ func TestNumericAggregates(t *testing.T) {
 		t.Fatal(counts)
 	}
 }
+
+// Audit 3 claim 18. Chunk's doc comment (ordering.go:8): "chunks of at most size
+// items" and "A size below one panics". math.MaxInt is a valid size and must
+// return one chunk.
+func TestChunkAcceptsTheLargestSize(t *testing.T) {
+	chunks := collection.Chunk([]int{1, 2}, math.MaxInt)
+	if len(chunks) != 1 || !slices.Equal(chunks[0], []int{1, 2}) || cap(chunks[0]) != 2 {
+		t.Fatal("largest size did not return one owned chunk", chunks)
+	}
+}

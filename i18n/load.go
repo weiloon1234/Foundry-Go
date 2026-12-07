@@ -71,16 +71,22 @@ func ReadTemplates(ctx context.Context, source fs.FS, locales LocaleCatalog) (ma
 	if err != nil {
 		return nil, err
 	}
+	result, _, err := readTemplateSources(ctx, source, set)
+	return result, err
+}
+
+func readTemplateSources(ctx context.Context, source fs.FS, set LocaleSet) (map[LocaleID]map[MessageKey]Template, messageSources, error) {
 	var result map[LocaleID]map[MessageKey]Template
+	var sources messageSources
 	var failed error
-	err = callback.Isolated("localization catalog read", func() error {
-		result, _, failed = readTemplates(ctx, source, set)
+	err := callback.Isolated("localization catalog read", func() error {
+		result, sources, failed = readTemplates(ctx, source, set)
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return result, failed
+	return result, sources, failed
 }
 
 // readTemplates flattens every locale file and records which file supplied

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -100,5 +101,27 @@ func TestModuleScopeIgnorePatternsMatchGo(t *testing.T) {
 	}
 	if !excludedDirectory("/module", filepath.FromSlash("/module/web/node_modules/pkg")) || excludedDirectory("/module", filepath.FromSlash("/module/modules")) {
 		t.Fatal("node_modules exclusion is wrong")
+	}
+}
+
+// Audit 3 claim 6. selectPackage's comment (graph.go:311): "generated output must
+// build on every platform". A declaration in a file that only this platform
+// selects by its GOOS file name suffix is as platform specific as one behind a
+// build constraint, and must be rejected with its source path.
+func TestGraphRejectsDeclarationsInFilesSelectedByTheHostFileNameSuffix(t *testing.T) {
+	dir := graphFixture(t)
+	native := filepath.Join(dir, "native")
+	if err := os.Mkdir(native, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := "native_" + runtime.GOOS + ".go"
+	write(t, native, "doc.go", "package native\n")
+	write(t, native, file, "package native\n\n//foundry:enum\ntype Mode string\n\nconst Fast Mode = \"fast\"\n")
+	_, err := Generate(t.Context(), Options{Dir: dir, Recursive: true})
+	if err == nil || !strings.Contains(err.Error(), "native/"+file+":") {
+		t.Fatalf("platform-selected declaration was not rejected with its location: %v", err)
+	}
+	if len(graphSnapshot(t, dir)) != 0 {
+		t.Fatal("rejected graph published output")
 	}
 }

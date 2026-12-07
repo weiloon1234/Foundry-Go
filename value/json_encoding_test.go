@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"runtime"
+	"runtime/metrics"
 	"strconv"
 	"strings"
 	"sync"
@@ -250,5 +251,74 @@ func TestEncodeJSONPreservesNilWrapperPointers(t *testing.T) {
 		if err != nil || string(data) != "null" {
 			t.Fatalf("nil wrapper pointer changed: %s %v", data, err)
 		}
+	}
+}
+
+type EncodingGoexitZero struct{}
+
+func (EncodingGoexitZero) IsZero() bool { runtime.Goexit(); return false }
+
+type EncodingGoexitOptional struct{ value.Optional[string] }
+
+func (EncodingGoexitOptional) IsZero() bool { runtime.Goexit(); return false }
+
+// Audit 3 claim 7. EncodeJSON's doc comment (json_encoding.go:36): "Panic and
+// Goexit in codecs become internal faults." An omitzero IsZero that calls
+// runtime.Goexit must not end the caller's goroutine.
+func TestEncodeJSONContainsOmissionIsZeroGoexit(t *testing.T) {
+	type outcome struct {
+		returned bool
+		data     []byte
+		err      error
+	}
+	for _, input := range []any{
+		struct {
+			Hidden EncodingGoexitZero `json:"hidden,omitzero"`
+		}{},
+		struct {
+			Hidden EncodingGoexitOptional `json:"hidden,omitzero"`
+		}{},
+	} {
+		done := make(chan outcome, 1)
+		go func() {
+			var result outcome
+			defer func() { done <- result }()
+			result.data, result.err = value.EncodeJSON(context.Background(), input, encodingLimits())
+			result.returned = true
+		}()
+		result := <-done
+		if !result.returned {
+			t.Fatalf("the calling goroutine was ended by runtime.Goexit inside IsZero on %T", input)
+		}
+		if result.data != nil || !errors.Is(result.err, fault.Panicked) || !errors.Is(result.err, fault.Internal) {
+			t.Fatalf("IsZero Goexit was not contained on %T: %s %v", input, result.data, result.err)
+		}
+	}
+}
+
+func BenchmarkEncodeJSONOmittedOptionals(b *testing.B) {
+	type item struct {
+		Name value.Optional[string] `json:"name,omitzero"`
+	}
+	const count = 1000
+	input := make([]item, count)
+	limits := value.JSONEncodingLimits{Bytes: 4096, Depth: 16, Nodes: 2000, Steps: 4000}
+	want := "[" + strings.Repeat("{},", count-1) + "{}]"
+	samples := []metrics.Sample{{Name: "/sched/goroutines-created:goroutines"}}
+	metrics.Read(samples)
+	before := samples[0].Value.Uint64()
+	b.ReportAllocs()
+	var data []byte
+	var err error
+	for b.Loop() {
+		data, err = value.EncodeJSON(b.Context(), input, limits)
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+	metrics.Read(samples)
+	b.ReportMetric(float64(samples[0].Value.Uint64()-before)/float64(b.N), "goroutines/op")
+	if string(data) != want {
+		b.Fatal("encoding changed the omitted fields")
 	}
 }

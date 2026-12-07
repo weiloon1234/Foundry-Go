@@ -177,9 +177,10 @@ func escapeAt(text string, i int) (uint64, bool) {
 // Serial dates count days from 1899-12-30. The 1900 leap-year quirk makes this
 // epoch correct from 1900-03-01, the first supported day.
 var (
-	epoch    = time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
-	firstDay = time.Date(1900, 3, 1, 0, 0, 0, 0, time.UTC)
-	endDay   = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	epoch     = time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
+	firstDay  = time.Date(1900, 3, 1, 0, 0, 0, 0, time.UTC)
+	epoch1904 = time.Date(1904, 1, 1, 0, 0, 0, 0, time.UTC)
+	endDay    = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
 )
 
 const (
@@ -206,16 +207,27 @@ func Serial(wall time.Time) (string, bool) {
 }
 
 // Time converts a serial number to UTC wall-clock time, rounded to the
-// millisecond resolution spreadsheets store. ok is false outside the range
-// Serial produces.
+// millisecond resolution spreadsheets store in the 1900 date system.
 func Time(serial float64) (time.Time, bool) {
+	return serialTime(serial, epoch, firstDay)
+}
+
+// Time1904 converts a serial in the 1904 date system.
+func Time1904(serial float64) (time.Time, bool) {
+	return serialTime(serial, epoch1904, epoch1904)
+}
+
+func serialTime(serial float64, base, first time.Time) (time.Time, bool) {
 	if math.IsNaN(serial) || math.IsInf(serial, 0) {
 		return time.Time{}, false
 	}
 	days := math.Floor(serial)
+	if days < float64((first.Unix()-base.Unix())/secondsPerDay) || days >= float64((endDay.Unix()-base.Unix())/secondsPerDay) {
+		return time.Time{}, false
+	}
 	milliseconds := math.Round((serial - days) * millisecondsPerDay)
-	wall := epoch.AddDate(0, 0, int(days)).Add(time.Duration(milliseconds) * time.Millisecond)
-	if days < 61 || wall.Before(firstDay) || !wall.Before(endDay) {
+	wall := base.AddDate(0, 0, int(days)).Add(time.Duration(milliseconds) * time.Millisecond)
+	if !wall.Before(endDay) {
 		return time.Time{}, false
 	}
 	return wall, true

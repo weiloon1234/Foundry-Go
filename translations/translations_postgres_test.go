@@ -276,3 +276,61 @@ func TestPostgresTranslationConcurrentUpsertsAndOrphanPages(t *testing.T) {
 		t.Fatal("idempotent prune", n, err)
 	}
 }
+
+// shiftingCatalog supports only "en" on its first snapshot and "en", "ms" on
+// every later one, like a catalog that changes while an operation runs.
+type shiftingCatalog struct {
+	first, later i18n.LocaleSet
+	calls        atomic.Int64
+}
+
+func (c *shiftingCatalog) Snapshot(ctx context.Context) (i18n.LocaleSet, error) {
+	if c.calls.Add(1) == 1 {
+		return c.first.Snapshot(ctx)
+	}
+	return c.later.Snapshot(ctx)
+}
+
+// Audit 3 claim 5. Guide (docs/guides/model-extensions.md:237): "The injected
+// `LocaleCatalog` supplies one immutable supported/default snapshot per
+// operation." Sync must validate, upsert and delete against one snapshot, so a
+// locale outside the first snapshot is never written.
+func TestSlotSyncUsesOneLocaleSnapshotPerOperation(t *testing.T) {
+	fixture := extensiontest.Open(t, Migrations())
+	owner := extensiontest.Members
+	identity := extensionidentity.ORMIdentity(owner)
+	title := defineText(owner, "headline", Options{MaxBytes: 100, Require: i18n.DefaultLocale}, extensionidentity.SlotBinding[extensiontest.Member, int64, Text]{
+		Field: "Title",
+		Reference: func(m extensiontest.Member) model.Reference[extensiontest.Member, int64] {
+			return identity.Reference(m.ID)
+		},
+		Get: func(extensiontest.Member) Text { return Text{} },
+		Set: func(m extensiontest.Member, _ Text) extensiontest.Member { return m },
+	})
+	first, err := i18n.NewLocaleSet("en", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := &shiftingCatalog{first: first, later: testLocales(t)}
+	m, err := New(fixture.Store, catalog, title.registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := extensiontest.Member{ID: 7}
+	err = title.from(m).sync(t.Context(), member, map[i18n.LocaleID]string{"en": "Hello", "ms": "Helo"})
+	if calls := catalog.calls.Load(); calls != 1 {
+		t.Fatalf("Sync took %d locale snapshots, want 1", calls)
+	}
+	if !errors.Is(err, fault.Invalid) {
+		t.Fatalf("a locale outside the operation's snapshot was admitted: %v", err)
+	}
+	reader, err := New(fixture.Store, testLocales(t), title.registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, locale := range []i18n.LocaleID{"en", "ms"} {
+		if got, err := title.field.Get(t.Context(), reader, identity.Reference(member.ID), locale); err != nil || got.IsSet() {
+			t.Fatalf("locale %s was written by a rejected sync: %v", locale, err)
+		}
+	}
+}

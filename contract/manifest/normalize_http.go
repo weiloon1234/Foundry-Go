@@ -523,9 +523,13 @@ func extractFileConstraints(val *validation.Description, fieldName string, multi
 	var mimes []string
 	var exts []string
 
-	var walk func(node validation.Description)
-	walk = func(node validation.Description) {
-		if node.Spec != nil {
+	var walk func(node validation.Description, selected bool)
+	walk = func(node validation.Description, selected bool) {
+		if node.Kind == validation.WhenKind || node.Kind == validation.UnlessKind {
+			return
+		}
+		selected = selected || node.Kind == validation.FieldKind && node.Field == fieldName
+		if selected && node.Spec != nil {
 			switch node.Spec.ID {
 			case "foundry.file_content_types":
 				for _, p := range node.Spec.Parameters {
@@ -570,21 +574,10 @@ func extractFileConstraints(val *validation.Description, fieldName string, multi
 			}
 		}
 		for _, child := range node.Children {
-			walk(child)
+			walk(child, selected)
 		}
 	}
-
-	var findField func(node validation.Description)
-	findField = func(node validation.Description) {
-		if node.Kind == validation.FieldKind && node.Field == fieldName {
-			walk(node)
-			return
-		}
-		for _, child := range node.Children {
-			findField(child)
-		}
-	}
-	findField(*val)
+	walk(*val, false)
 
 	if fileMaxSize > 0 && (maxBytes == 0 || fileMaxSize < maxBytes) {
 		maxBytes = fileMaxSize

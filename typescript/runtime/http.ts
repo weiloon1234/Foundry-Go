@@ -377,16 +377,15 @@ function rawBody(payload: Payload, value: unknown, max: number): { body: Blob | 
     if (bytes.byteLength > max) reject("/body", "limit");
     return { body: new Blob([bytes.slice()]), media, stream: false };
   }
-  if (data instanceof ReadableStream) {
-    // The server bound is enforced again as the stream is sent.
-    let count = 0;
-    const bounded = data.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) {
-      if (!(chunk instanceof Uint8Array) || chunk.byteLength > max - count) { controller.error(new ContractError([{ path: "/body", code: "limit" }])); return; }
-      count += chunk.byteLength; controller.enqueue(chunk);
-    } }));
-    return { body: bounded, media, stream: true };
-  }
+  if (data instanceof ReadableStream) return { body: data, media, stream: true };
   reject("/body/data", "raw");
+}
+function boundedUpload(data: ReadableStream<Uint8Array>, max: number): ReadableStream<Uint8Array> {
+  let count = 0;
+  return data.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) {
+    if (!(chunk instanceof Uint8Array) || chunk.byteLength > max - count) { controller.error(new ContractError([{ path: "/body", code: "limit" }])); return; }
+    count += chunk.byteLength; controller.enqueue(chunk);
+  } }));
 }
 // Parses text/event-stream framing: CR, LF or CRLF line ends, comments, and the
 // data/event/id/retry fields. Each event's data text is bounded before decoding;
@@ -427,6 +426,10 @@ async function* serverEvents(body: ResponseBody, decode: (data: string) => unkno
     if (buffer.length > max + 64) reject("", "limit");
   }
   checkAbort(signal);
+  if (buffer.endsWith("\r")) {
+    const event = line(buffer.slice(0, -1));
+    if (event) yield event;
+  }
 }
 function redirectLocation(value: string | undefined): string {
   // Only relative targets on the same origin are accepted, as the server emits.
@@ -491,9 +494,11 @@ function createHTTPInvoker(document: RuntimeDocument, transport: HTTPTransport, 
   return {
     validate(name: string, request: unknown): ValidationReport { return prepare(name, request, {}).validation; },
     async invoke(name: string, request: unknown, call: CallOptions = {}): Promise<unknown> {
-      const prepared = prepare(name, request, call), { operation } = prepared;
+      const prepared = prepare(name, request, call), { operation, request: outgoing } = prepared;
       if (prepared.validation.issues.length) throw new ContractError(prepared.validation.issues);
-      const response = await transport(prepared.request);
+      const body = outgoing.body;
+      const response = await transport(outgoing.duplex === "half" && body instanceof ReadableStream
+        ? { ...outgoing, body: boundedUpload(body, outgoing.maxBodyBytes) } : outgoing);
       let transferred = false, closed = false, failed = false;
       const close = async (): Promise<void> => { if (!closed) { closed = true; await response.close(); } };
       const finish = async (failed: boolean): Promise<void> => {

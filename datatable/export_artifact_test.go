@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -224,8 +225,8 @@ func TestArtifactShutdownReportsPendingCleanupWithoutLosingIt(t *testing.T) {
 	}
 	select {
 	case <-manager.DoneExports():
+		t.Fatal("DoneExports closed with pending removal")
 	default:
-		t.Fatal("closed file retained an unreachable active lease")
 	}
 	if len(manager.pendingCleanup) != 1 || manager.retained.Active() != 0 {
 		t.Fatal("shutdown forgot failed removal or retained its slot")
@@ -235,6 +236,56 @@ func TestArtifactShutdownReportsPendingCleanupWithoutLosingIt(t *testing.T) {
 	}
 	if err := manager.Close(t.Context()); err != nil {
 		t.Fatal("shutdown retry did not remove repaired path", err)
+	}
+	select {
+	case <-manager.DoneExports():
+	default:
+		t.Fatal("DoneExports stayed open after successful removal")
+	}
+}
+
+func TestDoneExportsWaitsForLatePendingRemoval(t *testing.T) {
+	manager := artifactManager(t)
+	lease, err := manager.exports.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	path := t.TempDir()
+	blocker := filepath.Join(path, "pending")
+	if err := os.WriteFile(blocker, []byte("owned test file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(blocker) })
+	artifact := &Artifact{manager: manager, path: path}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := manager.Close(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("shutdown result with active export: %v", err)
+	}
+	if err := artifact.Close(); err == nil {
+		t.Fatal("late artifact removal should fail while the directory is nonempty")
+	}
+	lease.Release()
+	if err := manager.Close(t.Context()); err == nil {
+		t.Fatal("shutdown retry did not report the late cleanup failure")
+	}
+	select {
+	case <-manager.DoneExports():
+		t.Fatal("DoneExports closed with late removal pending")
+	default:
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if err := artifact.Close(); err != nil {
+		t.Fatal("artifact owner could not retry removal", err)
+	}
+	select {
+	case <-manager.DoneExports():
+	default:
+		t.Fatal("DoneExports stayed open after the final removal")
 	}
 }
 
@@ -307,5 +358,54 @@ func TestExportNamesAndMediaTypesRemainSafeAndFormatSpecific(t *testing.T) {
 	var absent *Artifact
 	if absent.Name() != "" || absent.Size() != 0 || absent.Rows() != 0 || absent.SHA256() != "" || !absent.Modified().IsZero() || absent.EntityTag() != "" || absent.Close() != nil {
 		t.Fatal("nil artifact access changed")
+	}
+}
+
+// Audit 3 claim 13. DoneExports's doc comment (manager.go:235): it "closes after
+// admitted export generation and artifact cleanup have drained." While shutdown
+// is still removing an open artifact, it must stay open.
+func TestDoneExportsStaysOpenWhileShutdownCleansAnArtifact(t *testing.T) {
+	manager := artifactManager(t)
+	artifact := openedArtifact(t, manager, t.Context())
+	artifact.mu.Lock()
+	unlocked := false
+	unlock := func() {
+		if !unlocked {
+			unlocked = true
+			artifact.mu.Unlock()
+		}
+	}
+	defer unlock()
+	closed := make(chan error, 1)
+	go func() { closed <- manager.Close(context.Background()) }()
+	// Wait, without sleeping, until shutdown is blocked inside the artifact's Close.
+	buffer := make([]byte, 1<<20)
+	for blocked := false; !blocked; {
+		runtime.Gosched()
+		for _, goroutine := range strings.Split(string(buffer[:runtime.Stack(buffer, true)]), "\n\n") {
+			if strings.Contains(goroutine, "(*Manager).Close") && strings.Contains(goroutine, "(*Artifact).Close") && strings.Contains(goroutine, "sync.(*Mutex).Lock") {
+				blocked = true
+			}
+		}
+	}
+	select {
+	case <-manager.DoneExports():
+		t.Fatal("DoneExports closed while shutdown was still cleaning an open artifact")
+	default:
+	}
+	if _, err := os.Stat(artifact.path); err != nil {
+		t.Fatal("artifact removed although its cleanup was blocked", err)
+	}
+	unlock()
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-manager.DoneExports():
+	default:
+		t.Fatal("DoneExports stayed open after shutdown finished")
+	}
+	if _, err := os.Stat(artifact.path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("shutdown left the artifact file", err)
 	}
 }

@@ -3,6 +3,7 @@ package money_test
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/decimal"
@@ -170,5 +171,26 @@ func TestMoneyJSONIsExactAndStrict(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(`null`), &code); err == nil {
 		t.Fatal("null currency accepted")
+	}
+}
+
+func TestMoneyJSONEnforcesTheFixedMinorUnitDigitLimit(t *testing.T) {
+	if _, err := money.New(amount(t, strings.Repeat("9", decimal.MaxDigits)), "USD"); !errors.Is(err, fault.Invalid) {
+		t.Fatalf("construction accepted an amount that exceeds the digit limit with minor-unit padding: %v", err)
+	}
+	whole := strings.Repeat("9", decimal.MaxDigits-2)
+	for _, text := range []string{whole, whole + ".99"} {
+		original := of(t, text, "USD")
+		data, err := json.Marshal(original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var restored money.Money
+		if err := json.Unmarshal(data, &restored); err != nil {
+			t.Fatalf("Money emitted JSON it cannot read back: %v", err)
+		}
+		if restored != original {
+			t.Fatal("round trip changed the amount")
+		}
 	}
 }

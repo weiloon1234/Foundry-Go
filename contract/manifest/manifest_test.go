@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -383,5 +384,26 @@ func TestManifestOptionalPublicConfig(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Audit 3 claim 12. Guide (docs/guides/client-contracts.md:1605): catalog leaves
+// are "string or `$plural` leaves with known forms including `other`", "under the
+// Go rules". A frontend plural without `other` must fail the export, not only
+// the browser's catalog loader.
+func TestManifestBuildRejectsFrontendPluralWithoutOther(t *testing.T) {
+	locales, err := i18n.NewLocaleSet("en", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := i18n.NewCatalog(t.Context(), locales, i18n.CatalogOptions{}, []i18n.MessageDefinition{{Key: "app.shared"}}, map[i18n.LocaleID]map[i18n.MessageKey]i18n.Template{"en": {"app.shared": {Text: "Shared"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frontend := fstest.MapFS{
+		"frontend/en/auth.json": {Data: []byte(`{"auth.locked": {"$plural": {"one": "{{count}} item"}}}`)},
+	}
+	if _, err := manifest.Build(t.Context(), manifest.Sources{Catalog: catalog, Frontend: frontend}); err == nil || !strings.Contains(err.Error(), "auth.locked") {
+		t.Fatalf("a plural without other was exported: %v", err)
 	}
 }
