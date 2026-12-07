@@ -34,6 +34,24 @@ export class JSONNumber {
   readonly text: string;
   constructor(text: string) { if (!numberPattern.test(text)) reject(); this.text = text; Object.freeze(this); }
 }
+function roundFloat32(value: number, wire: JSONNumber): number {
+  const rounded = Math.fround(value), magnitude = Math.abs(value);
+  if (magnitude === 0 || magnitude >= 2 ** 128) return rounded;
+  const exponent = Math.max(-149, Math.floor(Math.log2(magnitude)) - 23);
+  const step = 2 ** exponent, units = magnitude / step, lower = Math.floor(units);
+  if (units - lower !== 0.5) return rounded;
+
+  // The double landed on a midpoint. Express that dyadic value as exact
+  // decimal digits and compare it with the original wire number.
+  const coefficient = BigInt(2 * lower + 1), power = BigInt(exponent - 1);
+  const decimal = power < 0n
+    ? `${coefficient * 5n ** -power}e${power}`
+    : String(coefficient << power);
+  const direction = compareNumbers(wire, new JSONNumber(value < 0 ? "-" + decimal : decimal));
+  if (direction === undefined || direction === 0) return rounded;
+  const high = direction * Math.sign(value) > 0;
+  return Math.fround(Math.sign(value) * (lower + Number(high)) * step);
+}
 export type JSONValue = null | boolean | string | JSONNumber | readonly JSONValue[] | { readonly [name: string]: JSONValue };
 /** A server enum value this client does not know. Tolerant decoding surfaces it instead of failing; it cannot be sent back. */
 export class UnknownEnumValue {
@@ -295,15 +313,8 @@ class WireCodec {
         if (!(wire instanceof JSONNumber)) reject(path, "type");
         result = exact ? wire.text : Number(wire.text);
         if (typeof result === "number") {
+          if (type.bits === 32) result = roundFloat32(result, wire);
           if (!Number.isFinite(result)) reject(path, "value");
-          if (type.bits === 32 && !Number.isFinite(Math.fround(result))) {
-            // A decimal just below the float32 overflow midpoint can round to
-            // that midpoint as a JS double. Go rounds directly to float32.
-            const magnitude = new JSONNumber(wire.text.replace(/^-/, ""));
-            const midpoint = new JSONNumber("340282356779733661637539395458142568448");
-            if (compareNumbers(magnitude, midpoint)! >= 0) reject(path, "value");
-            result = Math.sign(result) * Math.fround(3.4028234663852886e38);
-          }
         }
         break;
       }
@@ -646,10 +657,12 @@ function compareNumbers(left: unknown, right: unknown): number | undefined {
   const parts = (value: unknown): { sign: number; digits: string; power: bigint } | undefined => {
     const text = numericText(value); if (text === undefined) return undefined;
     const match = /^([+-]?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/.exec(text); if (!match) return undefined;
-    let digits = (match[2]! + (match[3] ?? "")).replace(/^0+/, "");
+    const digits = (match[2]! + (match[3] ?? "")).replace(/^0+/, "");
     if (!digits) return { sign: 0, digits: "", power: 0n };
     const power = BigInt(match[4] ?? "0") - BigInt(match[3]?.length ?? 0) + BigInt(digits.length);
-    digits = digits.replace(/0+$/, ""); return { sign: match[1] === "-" ? -1 : 1, digits, power };
+    let end = digits.length;
+    while (digits[end - 1] === "0") end--;
+    return { sign: match[1] === "-" ? -1 : 1, digits: digits.slice(0, end), power };
   };
   const a = parts(left), b = parts(right); if (!a || !b) return undefined;
   if (a.sign !== b.sign) return a.sign < b.sign ? -1 : 1;
@@ -1218,16 +1231,15 @@ function rawBody(payload: Payload, value: unknown, max: number): { body: Blob | 
     if (bytes.byteLength > max) reject("/body", "limit");
     return { body: new Blob([bytes.slice()]), media, stream: false };
   }
-  if (data instanceof ReadableStream) {
-    // The server bound is enforced again as the stream is sent.
-    let count = 0;
-    const bounded = data.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) {
-      if (!(chunk instanceof Uint8Array) || chunk.byteLength > max - count) { controller.error(new ContractError([{ path: "/body", code: "limit" }])); return; }
-      count += chunk.byteLength; controller.enqueue(chunk);
-    } }));
-    return { body: bounded, media, stream: true };
-  }
+  if (data instanceof ReadableStream) return { body: data, media, stream: true };
   reject("/body/data", "raw");
+}
+function boundedUpload(data: ReadableStream<Uint8Array>, max: number): ReadableStream<Uint8Array> {
+  let count = 0;
+  return data.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) {
+    if (!(chunk instanceof Uint8Array) || chunk.byteLength > max - count) { controller.error(new ContractError([{ path: "/body", code: "limit" }])); return; }
+    count += chunk.byteLength; controller.enqueue(chunk);
+  } }));
 }
 // Parses text/event-stream framing: CR, LF or CRLF line ends, comments, and the
 // data/event/id/retry fields. Each event's data text is bounded before decoding;
@@ -1268,6 +1280,10 @@ async function* serverEvents(body: ResponseBody, decode: (data: string) => unkno
     if (buffer.length > max + 64) reject("", "limit");
   }
   checkAbort(signal);
+  if (buffer.endsWith("\r")) {
+    const event = line(buffer.slice(0, -1));
+    if (event) yield event;
+  }
 }
 function redirectLocation(value: string | undefined): string {
   // Only relative targets on the same origin are accepted, as the server emits.
@@ -1332,9 +1348,11 @@ function createHTTPInvoker(document: RuntimeDocument, transport: HTTPTransport, 
   return {
     validate(name: string, request: unknown): ValidationReport { return prepare(name, request, {}).validation; },
     async invoke(name: string, request: unknown, call: CallOptions = {}): Promise<unknown> {
-      const prepared = prepare(name, request, call), { operation } = prepared;
+      const prepared = prepare(name, request, call), { operation, request: outgoing } = prepared;
       if (prepared.validation.issues.length) throw new ContractError(prepared.validation.issues);
-      const response = await transport(prepared.request);
+      const body = outgoing.body;
+      const response = await transport(outgoing.duplex === "half" && body instanceof ReadableStream
+        ? { ...outgoing, body: boundedUpload(body, outgoing.maxBodyBytes) } : outgoing);
       let transferred = false, closed = false, failed = false;
       const close = async (): Promise<void> => { if (!closed) { closed = true; await response.close(); } };
       const finish = async (failed: boolean): Promise<void> => {

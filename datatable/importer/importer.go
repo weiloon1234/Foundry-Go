@@ -138,8 +138,8 @@ func define[R, V any](heading string, codec foundryhttp.QueryCodec[V], missing b
 }
 
 // Spec declares one import. Rules run on each completely parsed row. An empty
-// TimeZone means UTC; it converts spreadsheet date-time cells, which have no
-// zone, into instants. HeadingRow is 1-based; zero means the first row. Zero
+// TimeZone means UTC; it converts date-time cells without an offset into
+// instants. HeadingRow is 1-based; zero means the first row. Zero
 // Limits means DefaultLimits.
 type Spec[R any] struct {
 	Columns    []Column[R]
@@ -403,7 +403,7 @@ func (d *definition[R]) parse(ctx context.Context, mapping []int, cells []rawCel
 	for i, column := range d.columns {
 		var text string
 		if position := mapping[i]; position >= 0 && position < len(cells) {
-			if len(cells[position].text) > d.limits.MaxCellBytes {
+			if cells[position].kind == rawOversized || len(cells[position].text) > d.limits.MaxCellBytes {
 				issues = append(issues, columnIssue(column, contract.LengthIssue))
 				continue
 			}
@@ -437,11 +437,10 @@ func columnIssue[R any](column Column[R], code contract.IssueCode) contract.Issu
 	return contract.Issue{Path: jsonpointer.Append("", column.heading), Code: code, Label: column.heading}
 }
 
-// blank reports a row without content. An error cell or an invalid shared
-// string reference is content: its row is reported as a failure, not skipped.
+// blank reports a row without content. A cell that failed to load is content.
 func blank(cells []rawCell) bool {
 	for _, cell := range cells {
-		if cell.text != "" || cell.kind == rawInvalid {
+		if cell.text != "" || cell.kind == rawInvalid || cell.kind == rawOversized {
 			return false
 		}
 	}

@@ -34,6 +34,13 @@ type compiledTemplate map[PluralForm][]templatePart
 // argument values. Catalog construction adds locale, file and key coordinates.
 type templateProblem string
 
+func requireOtherForm(forms map[PluralForm]string) templateProblem {
+	if _, ok := forms[Other]; !ok {
+		return "a plural message requires the other form"
+	}
+	return ""
+}
+
 func compileTemplate(t Template, d MessageDefinition) (compiledTemplate, int, templateProblem) {
 	forms := t.Forms
 	if d.Plural == "" {
@@ -45,8 +52,8 @@ func compileTemplate(t Template, d MessageDefinition) (compiledTemplate, int, te
 		if t.Text != "" || len(forms) == 0 || len(forms) > 6 {
 			return nil, 0, "a plural message requires only $plural forms"
 		}
-		if _, ok := forms[Other]; !ok {
-			return nil, 0, "a plural message requires the other form"
+		if problem := requireOtherForm(forms); problem != "" {
+			return nil, 0, problem
 		}
 	}
 	parameters := make(map[string]bool, len(d.Parameters))

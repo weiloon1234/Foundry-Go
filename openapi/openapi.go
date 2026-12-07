@@ -212,7 +212,8 @@ func Render(source *manifest.Manifest, options Options) ([]byte, error) {
 		if signed := op.Route.SignedURL; signed != nil {
 			operation["x-foundry-signed-url"] = signed
 			for _, name := range []string{signed.ExpiresParameter, signed.SignatureParameter} {
-				parameters = append(parameters, object{"name": name, "in": "query", "required": true, "schema": object{"type": "string"}, "description": "Supplied by the server's signed URL"})
+				required := name == signed.SignatureParameter || !signed.Permanent
+				parameters = append(parameters, object{"name": name, "in": "query", "required": required, "schema": object{"type": "string"}, "description": "Supplied by the server's signed URL"})
 			}
 		}
 		if len(parameters) != 0 {

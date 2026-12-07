@@ -94,11 +94,15 @@ func prepareAssignments[M any, K comparable](m *Manager, input []Assignment[M, K
 // upsert locks the owner and writes prepared assignments with one set-based
 // INSERT ... ON CONFLICT, rejecting unsupported locales and duplicates.
 func upsert[M any, K comparable](ctx context.Context, tx *database.Tx, m *Manager, reference model.Reference[M, K], assignments []Assignment[M, K]) error {
-	owner := assignments[0].field.definition.owner
 	locales, err := i18n.SnapshotLocales(ctx, m.catalog)
 	if err != nil {
 		return err
 	}
+	return upsertWithLocales(ctx, tx, m, reference, assignments, locales)
+}
+
+func upsertWithLocales[M any, K comparable](ctx context.Context, tx *database.Tx, m *Manager, reference model.Reference[M, K], assignments []Assignment[M, K], locales i18n.LocaleSet) error {
+	owner := assignments[0].field.definition.owner
 	subject, err := owner.Subject(reference)
 	if err != nil {
 		return err

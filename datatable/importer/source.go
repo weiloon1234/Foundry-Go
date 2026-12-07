@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"bufio"
 	"context"
 	"encoding/csv"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
@@ -11,6 +12,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/datatable/internal/spreadsheet"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/temporal"
 )
 
 // Format selects the container of an uploaded table.
@@ -78,8 +80,9 @@ func (s Source) validate() error {
 
 // rawCell is one source cell before conversion to a declared column's text.
 type rawCell struct {
-	text string
-	kind rawKind
+	text     string
+	kind     rawKind
+	date1904 bool
 }
 type rawKind uint8
 
@@ -88,6 +91,7 @@ const (
 	rawNumber
 	rawBoolean
 	rawInvalid
+	rawOversized
 )
 
 // rowReader yields physical rows with their 1-based row numbers in increasing
@@ -106,13 +110,15 @@ func (s Source) open(ctx context.Context, limits Limits) (rowReader, error) {
 
 type csvReader struct {
 	reader  *csv.Reader
-	started bool
 	columns int
 }
 
+const csvBOM = "\xef\xbb\xbf"
+
 func openCSV(ctx context.Context, source Source, limits Limits) *csvReader {
-	guarded := &csvGuard{ctx: ctx, reader: source.reader, remaining: limits.MaxInputBytes, maxRecord: int64(limits.MaxRowBytes)}
-	reader := csv.NewReader(guarded)
+	input := &csvInput{ctx: ctx, reader: source.reader, remaining: limits.MaxInputBytes}
+	guard := &csvGuard{reader: bufio.NewReaderSize(input, len(csvBOM)), maxRecord: int64(limits.MaxRowBytes)}
+	reader := csv.NewReader(guard)
 	reader.Comma = source.comma
 	reader.FieldsPerRecord = -1
 	reader.ReuseRecord = true
@@ -145,37 +151,20 @@ func (r *csvReader) next() (int, []rawCell, error) {
 	number, _ := r.reader.FieldPos(0)
 	cells := make([]rawCell, len(record))
 	for i, text := range record {
-		if i == 0 && !r.started {
-			text = trimByteOrderMark(text)
-		}
 		cells[i] = rawCell{text: text}
 	}
-	r.started = true
 	return number, cells, nil
 }
 func (*csvReader) close() {}
 
-func trimByteOrderMark(text string) string {
-	const mark = "\xef\xbb\xbf"
-	if len(text) >= len(mark) && text[:len(mark)] == mark {
-		return text[len(mark):]
-	}
-	return text
-}
-
-// csvGuard bounds total input and one record's bytes. It tracks RFC 4180
-// quoting so a quoted line break does not end the record being measured.
-type csvGuard struct {
+// csvInput bounds the uploaded bytes, including a leading byte-order mark.
+type csvInput struct {
 	ctx       context.Context
 	reader    io.Reader
 	remaining int64
-	maxRecord int64
-	record    int64
-	quoted    bool
 }
 
-// Read reads CSV input while enforcing context cancellation, input size, and record size limits.
-func (g *csvGuard) Read(p []byte) (int, error) {
+func (g *csvInput) Read(p []byte) (int, error) {
 	if err := g.ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -197,6 +186,30 @@ func (g *csvGuard) Read(p []byte) (int, error) {
 		return 0, safeerror.NewFault(fault.Internal, "import reader returned an invalid count")
 	}
 	g.remaining -= int64(n)
+	return n, err
+}
+
+// csvGuard strips the initial mark before counting bytes in each CSV record.
+// It tracks RFC 4180 quoting so a quoted line break stays within the record.
+type csvGuard struct {
+	reader    *bufio.Reader
+	maxRecord int64
+	record    int64
+	started   bool
+	quoted    bool
+}
+
+func (g *csvGuard) Read(p []byte) (int, error) {
+	if !g.started {
+		g.started = true
+		prefix, err := g.reader.Peek(len(csvBOM))
+		if err == nil && string(prefix) == csvBOM {
+			_, _ = g.reader.Discard(len(csvBOM))
+		} else if err != nil && err != io.EOF {
+			return 0, err
+		}
+	}
+	n, err := g.reader.Read(p)
 	for _, b := range p[:n] {
 		switch {
 		case b == '"':
@@ -221,6 +234,11 @@ func (g *csvGuard) Read(p []byte) (int, error) {
 func convert(cell rawCell, kind spreadsheet.Kind, location *time.Location) (string, bool) {
 	switch cell.kind {
 	case rawText:
+		if kind == spreadsheet.DateTime {
+			if wall, err := temporal.ParseLocalDateTime(cell.text); err == nil {
+				return resolveWallTime(wall, location)
+			}
+		}
 		return cell.text, true
 	case rawBoolean:
 		switch cell.text {
@@ -243,7 +261,11 @@ func convert(cell rawCell, kind spreadsheet.Kind, location *time.Location) (stri
 		if err != nil {
 			return "", false
 		}
-		wall, ok := spreadsheet.Time(serial)
+		workbookTime := spreadsheet.Time
+		if cell.date1904 {
+			workbookTime = spreadsheet.Time1904
+		}
+		wall, ok := workbookTime(serial)
 		if !ok {
 			return "", false
 		}
@@ -254,8 +276,11 @@ func convert(cell rawCell, kind spreadsheet.Kind, location *time.Location) (stri
 			}
 			return wall.Format(time.DateOnly), true
 		case spreadsheet.DateTime:
-			local := time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), location)
-			return local.UTC().Format(time.RFC3339Nano), true
+			local, err := temporal.ParseLocalDateTime(wall.Format(spreadsheet.LocalDateTimeLayout))
+			if err != nil {
+				return "", false
+			}
+			return resolveWallTime(local, location)
 		}
 		return wall.Format(spreadsheet.LocalDateTimeLayout), true
 	case spreadsheet.Boolean:
@@ -271,4 +296,12 @@ func convert(cell rawCell, kind spreadsheet.Kind, location *time.Location) (stri
 		return spreadsheet.ExactNumber(cell.text)
 	}
 	return spreadsheet.DisplayNumber(cell.text)
+}
+
+func resolveWallTime(wall temporal.LocalDateTime, location *time.Location) (string, bool) {
+	instant, err := wall.In(location)
+	if err != nil {
+		return "", false
+	}
+	return instant.String(), true
 }

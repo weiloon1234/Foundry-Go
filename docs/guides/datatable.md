@@ -1136,8 +1136,10 @@ shows without rounding (at most 15 significant digits); a stored number that
 15 digits cannot represent, such as a 16-digit identifier or
 `0.30000000000000004`, is a `type` issue instead of a silently rounded value.
 Export such identifiers as text; datatable exports already do. In date,
-date-time and local date-time columns a number is a serial date; date-times are
-read as wall time in the spec's `TimeZone` (UTC by default). Error cells and
+date-time and local date-time columns, a number is a serial date in the workbook's
+1900 or 1904 date system. For XLSX and CSV, date-times without an offset are
+interpreted in the spec's `TimeZone` (UTC by default). A date-time that falls in
+a gap or overlap in that zone produces a `type` issue on the cell. Error cells and
 references to missing shared strings are `type` issues; a row containing only
 such cells is reported as a failure, not skipped as blank. External
 relationships are never opened.

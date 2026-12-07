@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/build"
 	"go/importer"
 	"go/parser"
 	"go/token"
@@ -321,12 +322,26 @@ func (g *packageGraph) selectPackage(pkg listedPackage) (bool, error) {
 			constrained = append(constrained, name)
 		}
 	}
+	// Match filenames with neither a target OS nor architecture. Go owns
+	// the suffix list, including historical ports and OS aliases.
+	portable := build.Context{OpenFile: func(string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("package portable\n")), nil
+	}}
+	for _, name := range pkg.GoFiles {
+		match, err := portable.MatchFile(pkg.Dir, name)
+		if err != nil {
+			return false, err
+		}
+		if !match {
+			constrained = append(constrained, name)
+		}
+	}
 	file, err := declarationFile(pkg.Dir, constrained)
 	if err != nil {
 		return false, err
 	}
 	if file != "" {
-		return false, fmt.Errorf("%s: Foundry declarations are excluded by this platform's build constraints; move them to a file without build constraints so their generated output is not treated as obsolete", g.scope.display(filepath.Join(pkg.Dir, file)))
+		return false, fmt.Errorf("%s: Foundry declarations cannot use platform build constraints; move them to an unconstrained file with a portable name", g.scope.display(filepath.Join(pkg.Dir, file)))
 	}
 	if pkg.Name == "" || len(pkg.GoFiles)+len(pkg.CgoFiles) == 0 {
 		if len(constrained) != 0 {

@@ -617,6 +617,7 @@ export async function followRealtime<R extends { close(): void; readonly closed:
           void running.then(() => { if (outstanding === running) outstanding = undefined; });
           outcome = await new Promise<Error | undefined>(resolve => {
             loadScope.signal.addEventListener("abort", () => resolve(undefined), { once: true });
+            if (loadScope.signal.aborted) resolve(undefined);
             work.then(() => resolve(undefined), error => resolve(error instanceof Error ? error : new RealtimeError("load_failed")));
           });
         } finally { clearTimeout(loadTimer); abandonLoad = undefined; }

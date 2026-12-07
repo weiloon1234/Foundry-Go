@@ -2,10 +2,13 @@ package docsource
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/weiloon1234/Foundry-Go/fault"
 )
 
 const (
@@ -206,5 +209,63 @@ func TestRenderWritesNothingWhenATargetCannotBeWritten(t *testing.T) {
 		if got, _ := os.ReadFile(filepath.Join(root, name)); !strings.Contains(string(got), "```go\nvar x = 1\n```") {
 			t.Fatalf("%s not rendered: %q", name, got)
 		}
+	}
+}
+
+// Audit 3 claim 4. Render's doc comment (document.go:164): "byte for byte
+// outside the replaced block bodies". A prose edit saved between load and render
+// must survive: Render may report a conflict, but must not truncate it away.
+func TestRenderKeepsAProseEditSavedAfterTheDocumentWasLoaded(t *testing.T) {
+	root := t.TempDir()
+	writeApplicationFile(t, root, "internal/pages/page.go", "package pages\n\n// doc-example:begin page\nfunc Page() int { return 1 }\n// doc-example:end page\n")
+	stale := "# Pages\n\nProse stays.\n\n<!-- compiled-source: internal/pages/page.go#page -->\n```go\nold\n```\n"
+	writeApplicationFile(t, root, "AGENTS.md", stale)
+	documents, err := LoadDocuments(ApplicationPolicy(), root, []string{"AGENTS.md"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(stale, "Prose stays.", "Prose edited by an editor meanwhile.", 1)
+	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Render(root, documents); !errors.Is(err, fault.Conflict) {
+		t.Fatalf("expected a render conflict, got %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "AGENTS.md"))
+	if err != nil || string(got) != edited {
+		t.Fatalf("edited document changed: %q %v", got, err)
+	}
+	temps, err := filepath.Glob(filepath.Join(root, ".foundry-render-*"))
+	if err != nil || len(temps) != 0 {
+		t.Fatalf("conflicted render left staging files: %v %v", temps, err)
+	}
+}
+
+func TestRenderReplacesDocumentWithoutRewritingOpenFile(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "AGENTS.md")
+	const old, rendered = "old contents", "rendered contents"
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if err := Render(root, []Document{{Path: "AGENTS.md", Original: []byte(old), Rendered: []byte(rendered)}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(reader); err != nil || string(got) != old {
+		t.Fatalf("the original inode was modified: %q %v", got, err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != rendered {
+		t.Fatalf("the new bytes were not published: %q %v", got, err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
+		t.Fatalf("render did not retain the file permissions: %v %v", info, err)
 	}
 }

@@ -15,7 +15,8 @@ import (
 const MaxAllocationParts = 1024
 
 // Money is an exact amount in one currency whose scale never exceeds that
-// currency's minor units. The zero value has no currency and is invalid. Values
+// currency's minor units and whose fixed text fits decimal.MaxDigits.
+// The zero value has no currency and is invalid. Values
 // are comparable: == means the same currency and numeric amount.
 type Money struct {
 	amount   decimal.Decimal
@@ -32,6 +33,16 @@ func New(amount decimal.Decimal, c Currency) (Money, error) {
 	if amount.Scale() > minor {
 		return Money{}, safeerror.NewFault(fault.Invalid, "money amount has more fractional digits than its currency")
 	}
+	digits := len(amount.String()) + minor - amount.Scale()
+	if amount.Sign() < 0 {
+		digits--
+	}
+	if amount.Scale() > 0 {
+		digits--
+	}
+	if digits > decimal.MaxDigits {
+		return Money{}, safeerror.NewFault(fault.Invalid, "money amount exceeds the fixed minor-unit digit limit")
+	}
 	return Money{amount: amount, currency: c}, nil
 }
 
@@ -45,7 +56,7 @@ func NewRounded(amount decimal.Decimal, c Currency, mode decimal.RoundingMode) (
 	if err != nil {
 		return Money{}, err
 	}
-	return Money{amount: rounded, currency: c}, nil
+	return New(rounded, c)
 }
 
 // FromMinor converts integer minor units exactly, for example 1234 USD cents
@@ -59,7 +70,7 @@ func FromMinor(units int64, c Currency) (Money, error) {
 	if err != nil {
 		return Money{}, err
 	}
-	return Money{amount: amount, currency: c}, nil
+	return New(amount, c)
 }
 
 // Zero returns a zero amount in currency c.
@@ -143,7 +154,7 @@ func (m Money) Add(other Money) (Money, error) {
 	if err != nil {
 		return Money{}, err
 	}
-	return Money{amount: sum, currency: m.currency}, nil
+	return New(sum, m.currency)
 }
 
 // Sub returns the exact difference of two amounts in the same currency.
@@ -155,7 +166,7 @@ func (m Money) Sub(other Money) (Money, error) {
 	if err != nil {
 		return Money{}, err
 	}
-	return Money{amount: difference, currency: m.currency}, nil
+	return New(difference, m.currency)
 }
 
 // Cmp compares two amounts in the same currency, returning -1, 0 or 1.

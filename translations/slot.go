@@ -376,7 +376,7 @@ func (s textSlot[M, K]) syncWithTx(ctx context.Context, outer *database.Tx, owne
 			}
 		}
 		if len(assignments) > 0 {
-			if err := upsert(ctx, tx, m, reference, assignments); err != nil {
+			if err := upsertWithLocales(ctx, tx, m, reference, assignments, locales); err != nil {
 				return err
 			}
 		} else if _, err := s.field.definition.owner.Lock(ctx, tx, m.store.Registry(), reference); err != nil {

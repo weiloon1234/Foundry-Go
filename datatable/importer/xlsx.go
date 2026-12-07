@@ -27,14 +27,15 @@ const (
 // xlsxReader streams one worksheet. Only the shared-string table is retained;
 // every decompressed byte counts against one MaxXMLBytes budget.
 type xlsxReader struct {
-	ctx     context.Context
-	files   map[string]*zip.File
-	budget  *xmlBudget
-	strings []string
-	sheet   io.ReadCloser
-	decoder *xml.Decoder
-	limits  Limits
-	row     int
+	ctx      context.Context
+	files    map[string]*zip.File
+	budget   *xmlBudget
+	strings  []rawCell
+	date1904 bool
+	sheet    io.ReadCloser
+	decoder  *xml.Decoder
+	limits   Limits
+	row      int
 }
 
 func openXLSX(ctx context.Context, source Source, limits Limits) (reader *xlsxReader, err error) {
@@ -380,6 +381,9 @@ type sheetEntry struct{ name, id string }
 
 func (r *xlsxReader) sheets(workbook string) ([]sheetEntry, error) {
 	var document struct {
+		Properties struct {
+			Attrs []xml.Attr `xml:",any,attr"`
+		} `xml:"workbookPr"`
 		Sheets []struct {
 			Name  string     `xml:"name,attr"`
 			Attrs []xml.Attr `xml:",any,attr"`
@@ -387,6 +391,15 @@ func (r *xlsxReader) sheets(workbook string) ([]sheetEntry, error) {
 	}
 	if err := r.readMetadata(workbook, &document); err != nil {
 		return nil, err
+	}
+	for _, attr := range document.Properties.Attrs {
+		if attr.Name == (xml.Name{Local: "date1904"}) {
+			date1904, err := strconv.ParseBool(strings.TrimSpace(attr.Value))
+			if err != nil {
+				return nil, invalid("import XLSX metadata is malformed")
+			}
+			r.date1904 = date1904
+		}
 	}
 	result := make([]sheetEntry, 0, len(document.Sheets))
 	for _, sheet := range document.Sheets {
@@ -402,18 +415,17 @@ func (r *xlsxReader) sheets(workbook string) ([]sheetEntry, error) {
 }
 
 // sharedStrings loads the string table: plain and rich-text runs, without
-// phonetic guides. Oversized entries keep one byte past the cell bound so the
-// affected cell reports a length issue instead of failing the import.
-func (r *xlsxReader) sharedStrings(name string) ([]string, error) {
+// phonetic guides. Clipped entries carry the cell's length issue to each use.
+func (r *xlsxReader) sharedStrings(name string) ([]rawCell, error) {
 	body, err := r.open(name)
 	if err != nil {
 		return nil, err
 	}
 	defer body.Close()
 	decoder := newDecoder(body)
-	var result []string
+	var result []rawCell
 	var total int64
-	var text strings.Builder
+	var text boundedCellText
 	inItem, inText, phonetic := false, false, 0
 	for {
 		token, err := decoder.Token()
@@ -428,7 +440,7 @@ func (r *xlsxReader) sharedStrings(name string) ([]string, error) {
 			switch t.Name.Local {
 			case "si":
 				inItem = true
-				text.Reset()
+				text = boundedCellText{}
 			case "rPh":
 				phonetic++
 			case "t":
@@ -444,7 +456,7 @@ func (r *xlsxReader) sharedStrings(name string) ([]string, error) {
 				if total += int64(text.Len()); total > r.limits.MaxSharedStringBytes {
 					return nil, invalid("import XLSX shared strings exceed their byte limit")
 				}
-				result = append(result, spreadsheet.DecodeText(text.String()))
+				result = append(result, text.decoded())
 			case "rPh":
 				phonetic--
 			case "t":
@@ -452,18 +464,28 @@ func (r *xlsxReader) sharedStrings(name string) ([]string, error) {
 			}
 		case xml.CharData:
 			if inText {
-				appendBounded(&text, t, r.limits.MaxCellBytes)
+				text.append(t, r.limits.MaxCellBytes)
 			}
 		}
 	}
 }
 
-// appendBounded keeps at most maximum+1 bytes: enough to detect an oversized
-// cell without retaining it.
-func appendBounded(builder *strings.Builder, data []byte, maximum int) {
-	if room := maximum + 1 - builder.Len(); room > 0 {
-		builder.Write(data[:min(len(data), room)])
+type boundedCellText struct {
+	strings.Builder
+	clipped bool
+}
+
+func (text *boundedCellText) append(data []byte, maximum int) {
+	keep := min(len(data), maximum+1-text.Len())
+	text.Write(data[:keep])
+	text.clipped = text.clipped || keep < len(data)
+}
+
+func (text *boundedCellText) decoded() rawCell {
+	if text.clipped {
+		return rawCell{kind: rawOversized}
 	}
+	return rawCell{text: spreadsheet.DecodeText(text.String())}
 }
 
 func xmlError(err error) error {
@@ -542,7 +564,8 @@ func (r *xlsxReader) readRow(start xml.StartElement) (int, []rawCell, error) {
 // readCell reads one <c> element: the stored <v> value and any inline string.
 func (r *xlsxReader) readCell(start xml.StartElement) (rawCell, error) {
 	kind := attribute(start, "t")
-	var stored, inline strings.Builder
+	var stored, inline boundedCellText
+	var index sharedStringIndex
 	depth, inValue, inText, phonetic := 0, false, false, 0
 	for {
 		token, err := r.decoder.Token()
@@ -562,7 +585,13 @@ func (r *xlsxReader) readCell(start xml.StartElement) (rawCell, error) {
 			}
 		case xml.EndElement:
 			if depth == 0 {
-				return r.cellValue(kind, stored.String(), inline.String()), nil
+				if kind == "s" {
+					if !index.hasDigit || index.invalid {
+						return rawCell{kind: rawInvalid}, nil
+					}
+					return r.strings[index.value], nil
+				}
+				return r.cellValue(kind, &stored, &inline), nil
 			}
 			depth--
 			switch t.Name.Local {
@@ -574,33 +603,63 @@ func (r *xlsxReader) readCell(start xml.StartElement) (rawCell, error) {
 				inText = false
 			}
 		case xml.CharData:
-			if inValue {
-				appendBounded(&stored, t, r.limits.MaxCellBytes)
+			if inValue && kind == "s" {
+				index.read(t, len(r.strings))
+			} else if inValue {
+				stored.append(t, r.limits.MaxCellBytes)
 			} else if inText {
-				appendBounded(&inline, t, r.limits.MaxCellBytes)
+				inline.append(t, r.limits.MaxCellBytes)
 			}
 		}
 	}
 }
 
-func (r *xlsxReader) cellValue(kind, stored, inline string) rawCell {
-	switch kind {
-	case "s":
-		index, err := strconv.Atoi(stored)
-		if err != nil || index < 0 || index >= len(r.strings) {
-			return rawCell{kind: rawInvalid}
+// sharedStringIndex parses across XML chunks without retaining leading zeros.
+type sharedStringIndex struct {
+	value    int
+	sign     byte
+	hasDigit bool
+	invalid  bool
+}
+
+func (i *sharedStringIndex) read(data []byte, count int) {
+	if i.invalid {
+		return
+	}
+	for _, b := range data {
+		if !i.hasDigit && i.sign == 0 && (b == '+' || b == '-') {
+			i.sign = b
+			continue
 		}
-		return rawCell{text: r.strings[index]}
+		if b < '0' || b > '9' || (i.sign == '-' && b != '0') {
+			i.invalid = true
+			return
+		}
+		// Each previous value is below the bounded shared string count.
+		i.value = i.value*10 + int(b-'0')
+		if i.value >= count {
+			i.invalid = true
+			return
+		}
+		i.hasDigit = true
+	}
+}
+
+func (r *xlsxReader) cellValue(kind string, stored, inline *boundedCellText) rawCell {
+	if stored.clipped || inline.clipped {
+		return rawCell{kind: rawOversized}
+	}
+	switch kind {
 	case "inlineStr":
-		return rawCell{text: spreadsheet.DecodeText(inline)}
+		return inline.decoded()
 	case "str", "d":
-		return rawCell{text: spreadsheet.DecodeText(stored)}
+		return stored.decoded()
 	case "b":
-		return rawCell{text: stored, kind: rawBoolean}
+		return rawCell{text: stored.String(), kind: rawBoolean}
 	case "e":
 		return rawCell{kind: rawInvalid}
 	case "", "n":
-		return rawCell{text: stored, kind: rawNumber}
+		return rawCell{text: stored.String(), kind: rawNumber, date1904: r.date1904}
 	}
 	return rawCell{kind: rawInvalid}
 }

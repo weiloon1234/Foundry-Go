@@ -19,6 +19,24 @@ export class JSONNumber {
   readonly text: string;
   constructor(text: string) { if (!numberPattern.test(text)) reject(); this.text = text; Object.freeze(this); }
 }
+function roundFloat32(value: number, wire: JSONNumber): number {
+  const rounded = Math.fround(value), magnitude = Math.abs(value);
+  if (magnitude === 0 || magnitude >= 2 ** 128) return rounded;
+  const exponent = Math.max(-149, Math.floor(Math.log2(magnitude)) - 23);
+  const step = 2 ** exponent, units = magnitude / step, lower = Math.floor(units);
+  if (units - lower !== 0.5) return rounded;
+
+  // The double landed on a midpoint. Express that dyadic value as exact
+  // decimal digits and compare it with the original wire number.
+  const coefficient = BigInt(2 * lower + 1), power = BigInt(exponent - 1);
+  const decimal = power < 0n
+    ? `${coefficient * 5n ** -power}e${power}`
+    : String(coefficient << power);
+  const direction = compareNumbers(wire, new JSONNumber(value < 0 ? "-" + decimal : decimal));
+  if (direction === undefined || direction === 0) return rounded;
+  const high = direction * Math.sign(value) > 0;
+  return Math.fround(Math.sign(value) * (lower + Number(high)) * step);
+}
 export type JSONValue = null | boolean | string | JSONNumber | readonly JSONValue[] | { readonly [name: string]: JSONValue };
 /** A server enum value this client does not know. Tolerant decoding surfaces it instead of failing; it cannot be sent back. */
 export class UnknownEnumValue {
@@ -280,15 +298,8 @@ class WireCodec {
         if (!(wire instanceof JSONNumber)) reject(path, "type");
         result = exact ? wire.text : Number(wire.text);
         if (typeof result === "number") {
+          if (type.bits === 32) result = roundFloat32(result, wire);
           if (!Number.isFinite(result)) reject(path, "value");
-          if (type.bits === 32 && !Number.isFinite(Math.fround(result))) {
-            // A decimal just below the float32 overflow midpoint can round to
-            // that midpoint as a JS double. Go rounds directly to float32.
-            const magnitude = new JSONNumber(wire.text.replace(/^-/, ""));
-            const midpoint = new JSONNumber("340282356779733661637539395458142568448");
-            if (compareNumbers(magnitude, midpoint)! >= 0) reject(path, "value");
-            result = Math.sign(result) * Math.fround(3.4028234663852886e38);
-          }
         }
         break;
       }

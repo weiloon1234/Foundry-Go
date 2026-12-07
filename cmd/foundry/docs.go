@@ -68,6 +68,8 @@ func runDocsCheck(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	return err
 }
 
+// runDocsRender cannot detect an edit between its final byte comparison and
+// atomic rename because the target is unlocked.
 func runDocsRender(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("docs render", flag.ContinueOnError)
 	flags.SetOutput(stderr)

@@ -16,6 +16,24 @@
 - Pool shutdown could finish while a query observer was still running.
 - An annotated simple page could load relations for its hidden lookahead row and exhaust the page's related-row budget.
 - A write through one database could send another database's reads to its primary in the same request. Sticky scopes now also remove expired entries on their next read or write.
+- XLSX imports could read dates from 1904-system workbooks 1,462 days early. The importer now uses the workbook's date system.
+- **Input rejection.** XLSX imports could deliver truncated text when escape decoding hid the clipping. A clipped cell now produces a `length` issue.
+- **Input rejection.** Spreadsheet date-times in a time zone gap or overlap could be silently shifted or assigned to one occurrence. XLSX and CSV imports now report these wall times as `type` issues.
+- `docs render` could overwrite an edit saved after it loaded the document. It now compares the current bytes before rewriting and reports a conflict on a changed file.
+- Translation `Sync` could admit a locale added after the operation began. Validation, upsert, and deletion now share one locale snapshot.
+- **Input rejection.** The Go generator could emit unconditional code for declarations in files with a platform suffix. It now refuses those declarations with a source-located build-constraint diagnostic.
+- A custom `IsZero` method could exit the goroutine calling `value.EncodeJSON`. Omission inspection now reports panic and Goexit as internal faults.
+- TypeScript `validateRequest` could lock a raw upload stream before submission. Stream wrapping now starts when the request is sent.
+- TypeScript `followRealtime` could leave a socket open when `load` synchronously aborted the signal. The follower now settles and closes the socket.
+- A conditional `FileMaxSize` could become an unconditional form limit in the manifest. The published control limit now excludes conditional rules.
+- TypeScript could return more precision than Go for a decoded `float32`. The decoder now rounds to the declared width.
+- **Input rejection.** A frontend plural entry missing `other` could pass export and fail during browser initialization. Export now rejects it with its locale, file, and key.
+- `DoneExports` could close while a completed artifact was still being removed. It now waits for export generation and shutdown cleanup to drain.
+- The TypeScript client could drop a final SSE event whose blank line ended with a bare CR. It now delivers that event at EOF.
+- OpenAPI could require `expires` for permanent signed links. It now describes expiry as optional on routes that allow them.
+- CSV imports could reject a quoted first heading after a UTF-8 byte-order mark. The importer now strips the mark before CSV parsing.
+- **Breaking input rejection.** `Money` could emit JSON that exceeded `decimal.MaxDigits` after minor-unit padding. Construction and validation now refuse such amounts. Already-stored amounts, including those in JSON snapshots, no longer load if they have more whole digits than `decimal.MaxDigits` minus the currency's minor digits.
+- `collection.Chunk` could panic for a positive size such as `math.MaxInt`. It now accepts every positive size.
 
 ## v0.67.0 — 2026-12-07
 

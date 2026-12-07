@@ -429,3 +429,56 @@ func bundles(t *testing.T, node, compiler, dir string) {
 		t.Fatal("catalogLocales pulled in the manifest or runtime", sizes["locales_only"])
 	}
 }
+
+// Audit 3 claim 15. SignedURLInfo (http/signed_route.go:14): "Permanent links
+// carry no expiry parameter". A route that accepts permanent links must not
+// advertise `expires` as a required query parameter in OpenAPI.
+func TestOpenAPIDoesNotRequireExpiresOnARoutePermittingPermanentSignedLinks(t *testing.T) {
+	source, err := fixture(t).Manifest(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := source.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var permanent bool
+	for _, op := range document.HTTP {
+		if op.Name == "membersSigned" && op.Route.SignedURL != nil {
+			permanent = op.Route.SignedURL.Permanent
+		}
+	}
+	if !permanent {
+		t.Fatal("fixture route no longer accepts permanent signed links")
+	}
+	rendered, err := openapi.Render(source, openapi.Options{Title: "Consumer", APIVersion: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exported struct {
+		Paths map[string]struct {
+			Get struct {
+				Parameters []struct {
+					Name     string `json:"name"`
+					In       string `json:"in"`
+					Required bool   `json:"required"`
+				} `json:"parameters"`
+			} `json:"get"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(rendered, &exported); err != nil {
+		t.Fatal(err)
+	}
+	required := map[string]bool{}
+	for _, p := range exported.Paths["/members/signed"].Get.Parameters {
+		if p.In == "query" {
+			required[p.Name] = p.Required
+		}
+	}
+	if !required["signature"] {
+		t.Fatalf("signature must stay required: %v", required)
+	}
+	if required["expires"] {
+		t.Fatalf("expires is required although permanent links carry none: %v", required)
+	}
+}

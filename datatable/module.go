@@ -38,7 +38,9 @@ func Module(name foundation.ProviderID, key foundation.Key[*Manager], requires [
 		if err := r.OnShutdown("datatables", func(ctx context.Context) error {
 			err := manager.Close(ctx)
 			<-manager.DoneQueries()
-			<-manager.DoneExports()
+			// A pending removal still needs the retry below. The export group
+			// tracks the callbacks that may still use borrowed providers.
+			<-manager.exports.Done()
 			return safeerror.Join("operation failed", err, manager.Close(context.Background()))
 		}); err != nil {
 			return safeerror.Join("operation failed", err, manager.Close(ctx))

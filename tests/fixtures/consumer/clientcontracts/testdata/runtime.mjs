@@ -48,6 +48,12 @@ for (const field of ["wide", "narrow"]) {
     }
   }
 }
+const roundedFloat32 = '{"wide":"0","narrow":"1.00000001"}';
+assert.equal(sdk.decodeContract(quotedFloatsType, roundedFloat32).narrow, 1, "decodeContract");
+assert.equal(sdk.decodeReceived(quotedFloatsType, roundedFloat32).narrow, 1, "decodeReceived");
+const longMidpoint = `{"wide":"0","narrow":"1.000000059604644775390625${"0".repeat(512)}1"}`;
+assert.equal(sdk.decodeContract(quotedFloatsType, longMidpoint).narrow, 1.0000001192092896);
+assert.equal(sdk.decodeReceived(quotedFloatsType, longMidpoint).narrow, 1.0000001192092896);
 assert.equal(Object.getPrototypeOf(payload), null);
 assert.equal(Object.hasOwn(payload, "optional"), false);
 assert.equal(sdk.contractValue(type, { ...source, optional: null }).optional, null);
@@ -336,6 +342,13 @@ const framed = sdk.createClient(async () => ({ status: 200, headers: { "content-
 const parsed = [];
 for await (const event of await framed.membersEvents({})) parsed.push(event);
 assert.equal(parsed.length, 1); assert.equal(parsed[0].id, "7"); assert.equal(parsed[0].data.display, "split"); assert.equal(Object.hasOwn(parsed[0].data, "added"), false);
+const bareCR = sdk.createClient(async () => ({ status: 200, headers: { "content-type": "text/event-stream" }, body: (async function* () {
+  yield new TextEncoder().encode('data: {"display":"finished"}\r\r');
+})(), close: () => {} }));
+const finalEvents = [];
+for await (const event of await bareCR.membersEvents({})) finalEvents.push(event);
+assert.equal(finalEvents.length, 1, "events delivered: " + finalEvents.length);
+assert.equal(finalEvents[0].data.display, "finished");
 const oversized = sdk.createClient(async () => ({ status: 200, headers: { "content-type": "text/event-stream" }, body: "data: " + "x".repeat(40 << 20) + "\n\n", close: () => {} }));
 await assert.rejects(async () => { for await (const ignored of await oversized.membersEvents({})) void ignored; }, sdk.ContractError);
 // Signed links: absolute, origin-relative (sent to the base URL), permanent and
@@ -355,8 +368,11 @@ await assert.rejects(api.membersSigned({ signedURL: tampered }), error => error 
 const rawText = await api.filesRaw({ body: { data: new Blob(["raw text"]), mediaType: "text/plain" } });
 assert.equal(rawText.bytes, "8"); assert.equal(rawText.detected_type, "text/plain");
 assert.equal((await api.filesRaw({ body: { data: new Uint8Array([1, 2, 3]), mediaType: "application/octet-stream" } })).bytes, "3");
-const chunks = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(1000)); controller.enqueue(new Uint8Array(24)); controller.close(); } });
-assert.equal((await api.filesRaw({ body: { data: chunks, mediaType: "application/octet-stream" } })).bytes, "1024");
+const stream = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(1000)); controller.enqueue(new Uint8Array(24)); controller.close(); } });
+const rawRequest = { body: { data: stream, mediaType: "application/octet-stream" } };
+sdk.validateRequest("filesRaw", rawRequest);
+assert.equal(stream.locked, false, "stream is locked after validateRequest");
+assert.equal((await api.filesRaw(rawRequest)).bytes, "1024");
 await assert.rejects(api.filesRaw({ body: { data: new Blob(["x"]), mediaType: "image/png" } }), sdk.ContractError);
 await assert.rejects(api.filesRaw({ body: { data: new Uint8Array(65 << 10), mediaType: "application/octet-stream" } }), sdk.ContractError);
 await assert.rejects(api.filesRaw({ body: { data: new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(65 << 10)); controller.close(); } }), mediaType: "application/octet-stream" } }));

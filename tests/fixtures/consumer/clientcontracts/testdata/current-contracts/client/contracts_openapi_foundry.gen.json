@@ -13535,7 +13535,7 @@
             "description": "Supplied by the server's signed URL",
             "in": "query",
             "name": "expires",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }

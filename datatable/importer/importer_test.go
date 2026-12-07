@@ -525,3 +525,204 @@ func TestXLSXImportBoundsTokensWhateverDelimitersTheyContain(t *testing.T) {
 		t.Fatal("decompressed XML default changed")
 	}
 }
+
+// Audit 3 regressions for the importer.
+
+func inlineCell(ref, text string) string {
+	return fmt.Sprintf(`<c r="%s" t="inlineStr"><is><t>%s</t></is></c>`, ref, text)
+}
+
+func memberHeadingRow() string {
+	var row strings.Builder
+	row.WriteString(`<row r="1">`)
+	for i, heading := range []string{"Name", "Age", "Balance", "Joined", "Seen", "Active"} {
+		row.WriteString(inlineCell(string(rune('A'+i))+"1", heading))
+	}
+	row.WriteString(`</row>`)
+	return row.String()
+}
+
+// memberDataRow builds a worksheet row; seen is a serial or empty.
+func memberDataRow(number int, joined, seen string) string {
+	ref := func(column string) string { return fmt.Sprintf("%s%d", column, number) }
+	row := fmt.Sprintf(`<row r="%d">`, number) + inlineCell(ref("A"), "Ada") +
+		fmt.Sprintf(`<c r="%s"><v>36</v></c><c r="%s"><v>1</v></c><c r="%s"><v>%s</v></c>`, ref("B"), ref("C"), ref("D"), joined)
+	if seen != "" {
+		row += fmt.Sprintf(`<c r="%s"><v>%s</v></c>`, ref("E"), seen)
+	}
+	return row + fmt.Sprintf(`<c r="%s" t="b"><v>1</v></c></row>`, ref("F"))
+}
+
+// Audit 3 claim 1. Guide (docs/guides/datatable.md:1138): "In date, date-time
+// and local date-time columns a number is a serial date". A workbook that
+// declares the 1904 date system must yield the same dates as the 1900 one.
+func TestXLSXImportHonoursTheWorkbook1904DateSystem(t *testing.T) {
+	read := func(properties, joined, seen string) memberImport {
+		parts := workbookParts(map[string]string{"Members": memberHeadingRow() + memberDataRow(2, joined, seen)}, "")
+		parts["xl/workbook.xml"] = strings.Replace(parts["xl/workbook.xml"], "<sheets>", properties+"<sheets>", 1)
+		data := workbook(t, parts)
+		var out collected
+		spec := memberSpec()
+		spec.TimeZone = "Asia/Kuala_Lumpur"
+		if _, err := Define(spec).Run(t.Context(), XLSXSource(bytes.NewReader(data), int64(len(data))), out.handle); err != nil {
+			t.Fatal(err)
+		}
+		rows := out.rows()
+		if len(rows) != 1 {
+			t.Fatal("row was not delivered", len(rows))
+		}
+		return rows[0].Value
+	}
+	base := read("", "46290", "46290.25")
+	baseSeen, _ := base.Seen.Get()
+	const extension = `xmlns:ext="urn:extension" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="ext"`
+	for _, tc := range []struct{ properties, joined, seen string }{
+		{`<workbookPr date1904="1"/>`, "44828", "44828.25"},
+		{`<workbookPr ` + extension + ` date1904="1" ext:date1904="0"/>`, "44828", "44828.25"},
+		{`<workbookPr ` + extension + ` ext:date1904="1"/>`, "46290", "46290.25"},
+	} {
+		got := read(tc.properties, tc.joined, tc.seen)
+		seen, _ := got.Seen.Get()
+		if got.Joined.String() != base.Joined.String() || seen != baseSeen {
+			t.Fatalf("wrong dates for %s: got %v and %v, want %v and %v", tc.properties, got.Joined, seen, base.Joined, baseSeen)
+		}
+	}
+}
+
+func TestXLSXImportAppliesCellLimitToSharedTextInsteadOfItsIndex(t *testing.T) {
+	spec := Spec[memberImport]{Columns: []Column[memberImport]{Field("N", foundryhttp.StringQuery[string](), func(row *memberImport, v string) { row.Name = v })}}
+	spec.Limits = DefaultLimits()
+	spec.Limits.MaxCellBytes = 2
+	sheet := `<row r="1">` + inlineCell("A1", "N") + `</row>` +
+		`<row r="2"><c r="A2" t="s"><v>1000</v></c></row>` +
+		`<row r="3">` + inlineCell("A3", "é") + `</row>` +
+		`<row r="4"><c r="A4" t="s"><v>` + strings.Repeat("0", 22) + `1</v></c></row>` +
+		`<row r="5"><c r="A5" t="s"><v>+<![CDATA[000]]>` + strings.Repeat("0", 22) + `1</v></c></row>`
+	shared := `<si><t>z</t></si>` + strings.Repeat(`<si><t>x</t></si>`, 999) + `<si><t>é</t></si>`
+	data := workbook(t, workbookParts(map[string]string{"Members": sheet}, shared))
+	var out collected
+	report, err := Define(spec).Run(t.Context(), XLSXSource(bytes.NewReader(data), int64(len(data))), out.handle)
+	rows := out.rows()
+	if err != nil || len(rows) != 4 || rows[0].Value.Name != "é" || rows[1].Value.Name != "é" || rows[2].Value.Name != "x" || rows[3].Value.Name != "x" {
+		t.Fatalf("shared or inline text at its byte limit was rejected: %v %v %v", rows, report, err)
+	}
+}
+
+// Audit 3 claim 2. Guide (docs/guides/datatable.md:1114): "an oversized cell a
+// `length` issue". The raw XML text is clipped before escapes are decoded, so
+// a cell whose decoded text exceeds MaxCellBytes must still be reported.
+func TestXLSXImportReportsOversizedCellsWithEscapes(t *testing.T) {
+	nameOnly := Spec[memberImport]{Columns: []Column[memberImport]{Field("Name", foundryhttp.StringQuery[string](), func(row *memberImport, v string) { row.Name = v })}}
+	nameOnly.Limits = DefaultLimits()
+	nameOnly.Limits.MaxCellBytes = 8
+	// Decodes to "A\rABCDEFGHI" (11 bytes), more than the 8 byte limit.
+	const oversized = "A_x000D_ABCDEFGHI"
+	sheet := `<row r="1">` + inlineCell("A1", "Name") + `</row>` +
+		`<row r="2">` + inlineCell("A2", oversized) + `</row>` +
+		`<row r="3"><c r="A3" t="s"><v>0</v></c></row>`
+	data := workbook(t, workbookParts(map[string]string{"Members": sheet}, `<si><t>`+oversized+`</t></si>`))
+	var out collected
+	report, err := Define(nameOnly).Run(t.Context(), XLSXSource(bytes.NewReader(data), int64(len(data))), func(ctx context.Context, rows []Row[memberImport]) error {
+		return out.handle(ctx, rows)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, failure := range report.Failures {
+		for _, issue := range failure.Issues {
+			paths = append(paths, fmt.Sprintf("%d%s:%s", failure.Row, issue.Path, issue.Code))
+		}
+	}
+	if !reflect.DeepEqual(paths, []string{"2/Name:length", "3/Name:length"}) || len(out.rows()) != 0 {
+		t.Fatalf("oversized escaped cells were accepted: issues %v, delivered %d", paths, len(out.rows()))
+	}
+}
+
+// Audit 3 claim 3. Guide (docs/guides/datatable.md:1139): date-times are "read
+// as wall time in the spec's `TimeZone`". A wall time that does not exist (spring
+// forward gap) or occurs twice (autumn overlap) has no single instant and must
+// be reported, as the temporal service does.
+func TestXLSXImportRejectsNonexistentAndAmbiguousWallTimes(t *testing.T) {
+	// 2026-03-08 02:30 and 2026-11-01 01:30 in America/New_York.
+	sheet := memberHeadingRow() +
+		memberDataRow(2, "46290", "46089.1041666667") +
+		memberDataRow(3, "46290", "46327.0625")
+	data := workbook(t, workbookParts(map[string]string{"Members": sheet}, ""))
+	spec := memberSpec()
+	spec.TimeZone = "America/New_York"
+	var out collected
+	report, err := Define(spec).Run(t.Context(), XLSXSource(bytes.NewReader(data), int64(len(data))), out.handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, failure := range report.Failures {
+		for _, issue := range failure.Issues {
+			paths = append(paths, fmt.Sprintf("%d%s:%s", failure.Row, issue.Path, issue.Code))
+		}
+	}
+	if len(out.rows()) != 0 || len(paths) != 2 || !strings.HasPrefix(paths[0], "2/Seen:") || !strings.HasPrefix(paths[1], "3/Seen:") {
+		t.Fatalf("gap and overlap wall times were accepted: issues %v, delivered %d", paths, len(out.rows()))
+	}
+}
+
+func TestCSVImportResolvesOnlyUniqueWallTimes(t *testing.T) {
+	spec := memberSpec()
+	spec.TimeZone = "America/New_York"
+	input := "Name,Age,Balance,Joined,Active,Seen\n" +
+		"Ada,36,1.25,2026-09-25,true,2026-03-08T02:30:00\n" +
+		"Ada,36,1.25,2026-09-25,true,2026-11-01T01:30:00\n" +
+		"Ada,36,1.25,2026-09-25,true,2026-11-01T03:30:00\n" +
+		"Ada,36,1.25,2026-09-25,true,2026-11-01T01:30:00-04:00\n"
+	var out collected
+	report, err := Define(spec).Run(t.Context(), CSVSource(strings.NewReader(input)), out.handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Failures) != 2 {
+		t.Fatalf("expected failures for the gap and overlap, got %v", report.Failures)
+	}
+	for i, failure := range report.Failures {
+		if failure.Row != i+2 || len(failure.Issues) != 1 || failure.Issues[0].Path != "/Seen" || failure.Issues[0].Code != "type" {
+			t.Fatalf("unexpected wall-time issue: %v", failure)
+		}
+	}
+	rows := out.rows()
+	if len(rows) != 2 {
+		t.Fatal("unique or explicit-offset date-time was rejected", report)
+	}
+	for i, want := range []string{"2026-11-01T08:30:00Z", "2026-11-01T05:30:00Z"} {
+		seen, _ := rows[i].Value.Seen.Get()
+		if seen.String() != want {
+			t.Fatalf("row %d resolved to %v, want %s", rows[i].Number, seen, want)
+		}
+	}
+}
+
+// Audit 3 claim 16. Doc comment (source.go:36): "A leading byte-order mark is
+// ignored." A quoted first heading after the mark is still the heading.
+func TestCSVImportIgnoresByteOrderMarkBeforeQuotedHeading(t *testing.T) {
+	input := "\ufeff\"Name\",Age,Balance,Joined,Active\nAda,36,1.25,2026-09-25,true\n"
+	var out collected
+	report, err := Define(memberSpec()).Run(t.Context(), CSVSource(strings.NewReader(input)), out.handle)
+	if err != nil {
+		t.Fatal("BOM before a quoted heading rejected: ", err)
+	}
+	if rows := out.rows(); report.Imported != 1 || len(rows) != 1 || rows[0].Value.Name != "Ada" {
+		t.Fatal("quoted heading after BOM lost its row", report)
+	}
+}
+
+func TestCSVImportExcludesBOMFromFirstRecordSize(t *testing.T) {
+	spec := Spec[memberImport]{Columns: []Column[memberImport]{Field("Name", foundryhttp.StringQuery[string](), func(row *memberImport, v string) { row.Name = v })}}
+	spec.Limits = DefaultLimits()
+	spec.Limits.MaxCellBytes, spec.Limits.MaxRowBytes = 4, 6
+	for _, prefix := range []string{"", "\ufeff"} {
+		var out collected
+		report, err := Define(spec).Run(t.Context(), CSVSource(strings.NewReader(prefix+"\"Name\"\nAda\n")), out.handle)
+		if rows := out.rows(); err != nil || len(rows) != 1 || rows[0].Value.Name != "Ada" {
+			t.Fatalf("CSV record at its byte limit was rejected with prefix %q: %v %v", prefix, report, err)
+		}
+	}
+}

@@ -39,7 +39,7 @@ func (l JSONEncodingLimits) Validate() error {
 // Optional/Nullable values share the same input inspection as typed snapshots.
 // It returns no bytes on failure. It does not infer a DTO schema; contract.JSON
 // adds the generated schema checks before a transport can publish these bytes.
-// Panic and Goexit in codecs become internal faults.
+// Panic and Goexit in codecs and omission methods become internal faults.
 // Cancellation never abandons a codec that is still running or retaining resources.
 func EncodeJSON[T any](ctx context.Context, input T, limits JSONEncodingLimits) ([]byte, error) {
 	return encodeJSON(ctx, input, limits)
@@ -56,7 +56,7 @@ func encodeJSON(ctx context.Context, input any, limits JSONEncodingLimits) ([]by
 		return nil, err
 	}
 	output := jsonOutput{ctx: ctx, limit: limits.Bytes}
-	// Framework hot path: Invoke contains codec panics without a goroutine.
+	// Native inspection runs inline. Application methods own their isolation.
 	err := callback.Invoke("encode JSON value", func() error {
 		budget := jsonInputBudget{ctx: ctx, limits: &limits, allowNUL: true}
 		if err := budget.check(reflect.ValueOf(input), 0); err != nil {
