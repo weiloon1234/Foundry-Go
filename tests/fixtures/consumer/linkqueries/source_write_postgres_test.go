@@ -2,7 +2,9 @@ package linkqueries_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,6 +153,66 @@ func TestPostgresSourceWriteWindowsNullsAndReturningBounds(t *testing.T) {
 		}
 		if n != 0 {
 			return errors.New("NULL outer-join keys matched models")
+		}
+		return nil
+	})
+}
+
+func TestPostgresSourceWriteDistinctWindowCountsSelectedKeysAndValues(t *testing.T) {
+	runORMLinks(t, func(tx *database.Tx, _ *testkit.Clock) error {
+		members, err := sourceMembers(t, tx)
+		if err != nil {
+			return err
+		}
+		slices.SortFunc(members, func(a, b linkqueries.Member) int { return strings.Compare(a.ID.String(), b.ID.String()) })
+		if err := sourceArchives(t, tx, members, true); err != nil {
+			return err
+		}
+		a := linkqueries.Archives
+		m := linkqueries.Members
+		source := sqlrows.From(a.Query().OrderBy(orm.Asc(a.MemberID)).Limit(2))
+		distinct := sqlrows.DistinctSource(source)
+		match := sqlrows.MatchSource(m.Key(), expr.Value(a.MemberID))
+		ctx := t.Context()
+		for _, test := range []struct {
+			source     sqlrows.Input[linkqueries.Archive]
+			name       string
+			wantSecond string
+			affected   int64
+		}{
+			{source: source, name: "plain", wantSecond: members[1].Name, affected: 1},
+			{source: distinct, name: "distinct", wantSecond: "distinct", affected: 2},
+		} {
+			n, err := sqlrows.UpdateFrom(m.Query(), test.source).Match(match).Values(orm.Set(m.Name, test.name)).Exec(ctx, tx)
+			if err != nil {
+				return err
+			}
+			stored, err := orm.All(ctx, tx, m.Query().OrderBy(orm.Asc(m.Key())))
+			if err != nil {
+				return err
+			}
+			if n != test.affected || len(stored) != 2 || stored[0].Name != test.name || stored[1].Name != test.wantSecond {
+				return fmt.Errorf("%s source window affected %d members, expected %d with the selected keys updated", test.name, n, test.affected)
+			}
+		}
+
+		// Both archives of the first member have the same tag and different names.
+		mapTag := sqlrows.MapUpdate(m.Name, expr.Value(a.Tag))
+		plain := sqlrows.UpdateFrom(m.Query(), source).Match(match).Select(mapTag)
+		if n, err := plain.Exec(ctx, tx); n != 0 || !errors.Is(err, database.TooManyRows) {
+			return fmt.Errorf("plain mapped update affected %d members, expected ambiguous matches: %v", n, err)
+		}
+		differentValues := sqlrows.UpdateFrom(m.Query(), distinct).Match(match).Select(sqlrows.MapUpdate(m.Name, expr.Value(a.Name)))
+		if n, err := differentValues.Exec(ctx, tx); n != 0 || !errors.Is(err, database.TooManyRows) {
+			return fmt.Errorf("distinct mapped update with different values affected %d members, expected ambiguous matches: %v", n, err)
+		}
+		mapped := sqlrows.UpdateFrom(m.Query(), distinct).Match(match).Select(mapTag)
+		updated, err := mapped.Returning(ctx, tx, 2)
+		if err != nil {
+			return err
+		}
+		if len(updated) != 2 || updated[0].Name != "batch" || updated[1].Name != "batch" {
+			return errors.New("distinct mapped update did not collapse identical key and value matches")
 		}
 		return nil
 	})

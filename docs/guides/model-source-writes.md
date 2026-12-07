@@ -30,7 +30,9 @@ Destination predicates, scopes and soft-delete visibility stay effective. Source
 
 `Values(assignments...)` replaces literal inputs applied once per attempt to every affected model. Mutators and managed conventions run inside the transaction. Fixed inputs and SQL mappings cannot overlap, repeat or patch the primary key. Use per-model batches for Go logic that must run once per selected model.
 
-An SQL-mapped update with multiple source matches for one affected destination fails with `database.TooManyRows` and rolls back. It never selects an arbitrary first source value. The complete source window is materialized and matches use the database's key comparison. Fixed-only updates can accept repeated matches because each destination receives the same inputs once. Deletes also affect each matching destination once.
+An SQL-mapped update with multiple source matches for one affected destination fails with `database.TooManyRows` and rolls back. It never selects an arbitrary first source value. Foundry materializes the write's source projection with its window before matching with the database's key comparison. Fixed-only updates can accept repeated matches because each destination receives the same inputs once. Deletes also affect each matching destination once.
+
+With `rows.DistinctSource`, `DISTINCT` applies to the columns the write selects, as it does for a read projection. Updates and deletes select the match key and any mapped values. An insert selects its insert projection, including mapped, fixed, and managed values. In each case PostgreSQL deduplicates the projection before applying the source's `ORDER BY`, `LIMIT`, and `OFFSET`. For a mapped update, this collapses duplicate matches with the same key and mapped values. See [insert models from a typed query](model-insert-from-query.md) for the insert projection.
 
 ## Delete using a source
 

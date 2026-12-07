@@ -44,6 +44,9 @@ func HavingSource[S any](source SelectionSource[S], predicates ...expr.HavingPre
 }
 
 // DistinctSource marks an unselected source DISTINCT.
+// An update or delete selects the match key and any mapped values. An insert
+// selects its insert projection, including mapped, fixed, and managed values.
+// DISTINCT applies to that selection before the source's ordering, limit, and offset.
 // Example: rows.DistinctSource(rows.From(Users.Query())).
 func DistinctSource[S any](source SelectionSource[S]) Input[S] {
 	return Input[S]{source: ormcore.Distinct(sourceOf(source), querycore.DistinctRows, nil)}

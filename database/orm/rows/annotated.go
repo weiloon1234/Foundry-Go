@@ -69,9 +69,9 @@ func WithValue[M, V any](q orm.Query[M], computed expr.RowValue[M, V]) RecordRea
 			field.Get = func(p unsafe.Pointer) (driver.Value, error) { return get(unsafe.Add(p, valueOffset)) }
 			return append(fields, field)
 		},
-		Callbacks: func(ex database.Executor, data func() (unsafe.Pointer, int)) *ormcore.ReadCallbacks {
+		Callbacks: func(ex database.Executor, data func() (unsafe.Pointer, int), relationLimit int) *ormcore.ReadCallbacks {
 			var models []M
-			hooks := parent.Callbacks(ex, func() (unsafe.Pointer, int) { return unsafe.Pointer(unsafe.SliceData(models)), len(models) })
+			hooks := parent.Callbacks(ex, func() (unsafe.Pointer, int) { return unsafe.Pointer(unsafe.SliceData(models)), len(models) }, relationLimit)
 			return &ormcore.ReadCallbacks{Needed: hooks.Needed, Complete: func(ctx context.Context, set lifecycle.Observers) error {
 				base, n := data()
 				items := unsafe.Slice((*Annotated[M, V])(base), n)

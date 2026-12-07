@@ -28,17 +28,18 @@ type Record struct {
 	Owner     any
 	Columns   []querycore.Column
 	Scan      func(database.Row, unsafe.Pointer) error
-	Callbacks func(database.Executor, func() (unsafe.Pointer, int)) *ReadCallbacks
+	Callbacks func(ex database.Executor, data func() (unsafe.Pointer, int), relationLimit int) *ReadCallbacks
 	Checks    []func() error
 	Err       error
 }
 
 // RecordSource returns SQL, result metadata and executor kind in one operation.
 type RecordSource struct {
-	Source      Source
-	Record      Record
-	Transaction bool
-	Direct      bool
+	Source        Source
+	Record        Record
+	Transaction   bool
+	Direct        bool
+	RelationLimit int // Zero loads relations for all decoded rows.
 }
 
 func ValidateRecord(r Record, typ reflect.Type) error {
@@ -113,7 +114,7 @@ func ReadRecord(ctx context.Context, ex database.Executor, r RecordSource, typ r
 	err := ValidateRecordSource(r, typ, transaction)
 	var callbacks *ReadCallbacks
 	if err == nil && r.Record.Callbacks != nil {
-		callbacks = r.Record.Callbacks(ex, batch)
+		callbacks = r.Record.Callbacks(ex, batch, r.RelationLimit)
 	}
 	return readComplete(ctx, ex, r.Source.Node, err, AppendChecks(r.Source.Checks, r.Record.Checks...), scan, callbacks, transaction)
 }

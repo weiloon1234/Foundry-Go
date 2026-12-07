@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -13,7 +14,7 @@ import (
 // MaxRollbackSteps bounds one explicit rollback.
 const MaxRollbackSteps = 1000
 
-// RollbackResult lists migrations whose reversal committed, newest first.
+// RollbackResult lists migrations whose reversal committed, in execution order.
 // Interrupted names the attempted reversal lacking a successful confirmation;
 // it may have committed when the returned database outcome is Unknown.
 type RollbackResult struct {
@@ -22,7 +23,7 @@ type RollbackResult struct {
 }
 
 // RollbackPlan reports, without locking or changing anything, the last steps
-// applied migrations that Rollback would reverse, newest first. It returns an
+// applied migrations that Rollback would reverse, in execution order. It returns an
 // error naming the obstacle when that rollback would be refused.
 func (p *Postgres) RollbackPlan(ctx context.Context, steps int) ([]Applied, error) {
 	history, err := p.history(ctx, p.db)
@@ -36,8 +37,9 @@ func (p *Postgres) RollbackPlan(ctx context.Context, steps int) ([]Applied, erro
 	return p.rollbackSelection(report, history, steps)
 }
 
-// Rollback reverses the last steps applied migrations, newest first, each in
-// its own transaction that runs the Down SQL and removes its history entry.
+// Rollback selects the newest steps applied migrations and reverses dependents
+// before prerequisites, taking the newest eligible migration first. Each runs
+// its Down SQL and removes its history entry in its own transaction.
 // It holds the migration lock and refuses before changing anything when
 // history has drifted or awaits reconciliation, when a selected migration belongs
 // to a disabled feature or has no Down SQL, or when a migration outside the
@@ -77,7 +79,7 @@ func (p *Postgres) Rollback(ctx context.Context, steps int) (result RollbackResu
 }
 
 // rollbackSelection picks the newest steps entries (batch, then registry
-// order, descending) and validates that every one can be reversed alone.
+// order, descending) and validates the selection before ordering its reversals.
 func (p *Postgres) rollbackSelection(report Report, history []Applied, steps int) ([]Applied, error) {
 	if steps < 1 || steps > MaxRollbackSteps {
 		return nil, safeerror.NewFault(fault.Invalid, fmt.Sprintf("rollback steps must be between 1 and %d", MaxRollbackSteps))
@@ -96,7 +98,7 @@ func (p *Postgres) rollbackSelection(report Report, history []Applied, steps int
 	ordered := slices.Clone(history)
 	slices.SortStableFunc(ordered, func(a, b Applied) int {
 		if a.Batch != b.Batch {
-			return int(b.Batch - a.Batch)
+			return cmp.Compare(b.Batch, a.Batch)
 		}
 		return p.registry.byKey[b.Key] - p.registry.byKey[a.Key]
 	})
@@ -119,7 +121,42 @@ func (p *Postgres) rollbackSelection(report Report, history []Applied, steps int
 			}
 		}
 	}
-	return selected, nil
+	return p.rollbackOrder(selected)
+}
+
+// The registry is acyclic. Count only dependents in the validated selection,
+// then take the first eligible entry in newest-first order at each step.
+func (p *Postgres) rollbackOrder(selected []Applied) ([]Applied, error) {
+	dependents := make(map[Key]int, len(selected))
+	for _, applied := range selected {
+		dependents[applied.Key] = 0
+	}
+	for _, applied := range selected {
+		for _, required := range p.registry.ordered[p.registry.byKey[applied.Key]].entry.Requires {
+			if count, chosen := dependents[required]; chosen {
+				dependents[required] = count + 1
+			}
+		}
+	}
+	ordered := make([]Applied, 0, len(selected))
+	for len(ordered) < len(selected) {
+		index := slices.IndexFunc(selected, func(applied Applied) bool {
+			count, pending := dependents[applied.Key]
+			return pending && count == 0
+		})
+		if index < 0 {
+			return nil, safeerror.NewFault(fault.Cycle, "rollback selection contains a migration dependency cycle")
+		}
+		applied := selected[index]
+		ordered = append(ordered, applied)
+		delete(dependents, applied.Key)
+		for _, required := range p.registry.ordered[p.registry.byKey[applied.Key]].entry.Requires {
+			if count, pending := dependents[required]; pending {
+				dependents[required] = count - 1
+			}
+		}
+	}
+	return ordered, nil
 }
 
 // reverse runs Down and removes the history entry atomically.

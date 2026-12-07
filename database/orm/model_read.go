@@ -26,13 +26,16 @@ func FoundryModelRead[M any](q Query[M], seal sqlowner.MetadataSeal) ormcore.Rec
 	record := modelRecord(q.state.table)
 	if len(q.state.relations) != 0 {
 		callbacks := record.Callbacks
-		record.Callbacks = func(ex database.Executor, data func() (unsafe.Pointer, int)) *ormcore.ReadCallbacks {
-			hooks := callbacks(ex, data)
+		record.Callbacks = func(ex database.Executor, data func() (unsafe.Pointer, int), relationLimit int) *ormcore.ReadCallbacks {
+			hooks := callbacks(ex, data, relationLimit)
 			return &ormcore.ReadCallbacks{Needed: func(lifecycle.Observers) bool { return true }, Complete: func(ctx context.Context, set lifecycle.Observers) error {
 				if err := hooks.Complete(ctx, set); err != nil {
 					return err
 				}
 				base, count := data()
+				if relationLimit > 0 {
+					count = min(count, relationLimit)
+				}
 				return loadPlans(ctx, ex, base, count, q.state.relations)
 			}}
 		}

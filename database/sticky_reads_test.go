@@ -90,6 +90,52 @@ func TestStickyReadsRouteToPrimaryAfterAWriteInScope(t *testing.T) {
 	})
 }
 
+// "after a write through this DB": a write through one database must not make
+// reads through another database in the same request scope leave its replica.
+func TestStickyReadsAreScopedToTheDatabaseThatWrote(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		writerState := &driverState{exec: func(context.Context, string, []driver.NamedValue) (driver.Result, error) {
+			return driver.RowsAffected(1), nil
+		}}
+		primary, read := &driverState{}, &driverState{}
+		var primaryReads, replicaReads atomic.Int64
+		counting := func(state *driverState, count *atomic.Int64) func(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+			return func(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+				count.Add(1)
+				return &resultRows{state: state, values: [][]driver.Value{{int64(1)}}}, nil
+			}
+		}
+		primary.query, read.query = counting(primary, &primaryReads), counting(read, &replicaReads)
+		config := database.DefaultPoolConfig()
+		config.MaxOpen, config.MaxIdle = 2, 1
+		window := database.WithStickyReads(50 * time.Millisecond)
+		writer, err := database.Open(t.Context(), database.Adapter{Connector: connector{writerState}}, config, readOption(&driverState{}, config, 4), window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer writer.Close(context.Background())
+		other, err := database.Open(t.Context(), database.Adapter{Connector: connector{primary}}, config, readOption(read, config, 4), window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer other.Close(context.Background())
+		scope := database.StickyReads(t.Context())
+		if _, err := writer.Exec(scope, "UPDATE records SET name = $1", "x"); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := other.QueryRead(scope, "SELECT 1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if primaryReads.Load() != 0 || replicaReads.Load() != 1 {
+			t.Fatalf("a write through another DB made this DB read its primary: primary=%d replica=%d", primaryReads.Load(), replicaReads.Load())
+		}
+	})
+}
+
 // The window starts again when a write completes, so a write longer than the
 // window does not consume it; session statements and primary queries count.
 func TestStickyReadsMeasureFromWriteCompletion(t *testing.T) {

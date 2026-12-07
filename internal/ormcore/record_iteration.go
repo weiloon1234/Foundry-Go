@@ -38,7 +38,7 @@ func RecordMayRetrieve(r Record, ex database.Executor) bool {
 		return false
 	}
 	set, known := database.FoundryObservers(ex, sqlowner.Observers())
-	return !known || r.Callbacks(ex, nil).Needed(set)
+	return !known || r.Callbacks(ex, nil, 0).Needed(set)
 }
 
 // RecordBatches shares complete-model iteration between both typed APIs. The

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/database"
@@ -136,4 +137,52 @@ func TestQueryFailureObserverGoexitReleasesConnection(t *testing.T) {
 	if err := db.Close(ctx); err != nil {
 		t.Fatal("query observer stranded shutdown")
 	}
+}
+
+func TestPoolShutdownWaitsForRunningQueryObserver(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		state := &driverState{}
+		state.query = func(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+			return &resultRows{state: state, columns: []string{"id"}, values: [][]driver.Value{{int64(1)}}}, nil
+		}
+		entered, release := make(chan struct{}), make(chan struct{})
+		finish := sync.OnceFunc(func() { close(release) })
+		config := database.DefaultPoolConfig()
+		db, err := database.Open(t.Context(), database.Adapter{Connector: connector{state}}, config,
+			database.WithQueryObserver(func(context.Context, database.QueryEvent) {
+				close(entered)
+				<-release
+			}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close(context.Background())
+		defer finish()
+		rows, err := db.Query(t.Context(), "SELECT id")
+		if err != nil {
+			t.Fatal(err)
+		}
+		closed := make(chan error, 1)
+		go func() { closed <- rows.Close() }()
+		<-entered
+		expired, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := db.Close(expired); err == nil {
+			t.Fatal("pool closed while the query observer was still running")
+		}
+		synctest.Wait()
+		select {
+		case <-db.Done():
+			t.Fatal("pool reported closed while the query observer was still running")
+		default:
+		}
+		finish()
+		if err := <-closed; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		<-db.Done()
+	})
 }

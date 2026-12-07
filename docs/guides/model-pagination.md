@@ -33,7 +33,7 @@ The `simple` function above uses the same scope and a count-free read.
 
 One base query reads at most size plus one rows. The extra row is fully decoded, then cleared and removed before returning the slice. It determines `HasMore`; an exactly full last page has `HasMore == false`. Empty and beyond-last pages return empty items and false. A number greater than one permits requesting the preceding page, without asserting that page still contains rows. There is no count query, but OFFSET still incurs skipped-row work.
 
-Model simple and cursor pages load requested relations only for returned models. The hidden extra row does not trigger relation queries or consume the related-row budget. Eager loading may add its normal batched queries, and its failures discard the complete page. Invalid stored values in the extra row still fail decoding.
+Model simple and cursor pages, and annotated simple pages, load requested relations only for returned models. The hidden extra row does not trigger relation queries or consume the related-row budget. Eager loading may add its normal batched queries, and its failures discard the complete page. Invalid stored values in the extra row still fail decoding.
 
 ## Projected, combined and single-value results
 
