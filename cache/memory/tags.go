@@ -71,8 +71,7 @@ func (b *Backend) InvalidateTags(ctx context.Context, keys []cache.EntryKey) err
 	return err
 }
 
-// Plan every metadata replacement before applying any live mutation. Existing
-// selected entries are moved ahead of eviction candidates before replacements.
+// Plan every metadata replacement before applying any live mutation.
 func (b *Backend) versions(ctx context.Context, keys []cache.EntryKey, replace bool) ([]cache.TagVersion, error) {
 	if err := b.validateTagKeys(ctx, keys); err != nil {
 		return nil, err
@@ -126,18 +125,19 @@ func (b *Backend) versions(ctx context.Context, keys []cache.EntryKey, replace b
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	for _, key := range keys {
-		if element := b.entries[key]; element != nil {
-			b.order.MoveToFront(element)
+	protected := &tagState{elements: make([]*list.Element, 0, len(keys))}
+	for i, key := range keys {
+		if !created[i] {
+			protected.elements = append(protected.elements, b.entries[key])
 		}
 	}
-	// Unchanged metadata was only moved to the front above; retain (and charge)
-	// just the entries that are new or replaced.
 	for i, item := range items {
 		if created[i] {
-			b.retain(item, now, nil)
+			b.retain(item, now, protected)
+			protected.elements = append(protected.elements, b.entries[item.key])
 		}
 	}
+	b.protectTags(protected)
 	return versions, nil
 }
 
@@ -174,6 +174,9 @@ func (b *Backend) checkTags(key cache.TaggedKey, now time.Time) (*tagState, erro
 
 // protectTags moves the tags to the front and returns the last of that prefix.
 func (b *Backend) protectTags(state *tagState) *list.Element {
+	if len(state.elements) == 0 {
+		return nil
+	}
 	for _, element := range state.elements {
 		b.order.MoveToFront(element)
 	}

@@ -26,6 +26,11 @@ if not can_keep_tags(2, #KEYS) then
 end
 if resolve then
     fingerprint = table.concat(versions)
+end
+if #updates > 0 and not redis.acl_check_cmd('MSET', unpack(updates)) then
+    return redis.error_reply('NOPERM Foundry cache tag metadata creation is not permitted')
+end
+local function publish_tags()
     if #updates > 0 then redis.call('MSET', unpack(updates)) end
 end
 -- Metadata must outlive the finite entry TTL this operation sets or retains.
@@ -33,6 +38,7 @@ local needed = tag_retention / 2
 if ARGV[6] ~= '0' then needed = math.max(needed, tonumber(ARGV[6])) end
 local exists, matches, obsolete = read_tagged_entry(key, fingerprint, bound)
 if op == 'exists' or op == 'expire' or op == 'get' or op == 'forget' then
+    publish_tags()
     for i = 2, #KEYS do keep_tag(KEYS[i], needed) end
 end
 if op == 'exists' or op == 'expire' then
@@ -55,12 +61,14 @@ if op == 'forget' then
     return {matches and 1 or 0}
 end
 if op == 'add' and matches then return {0} end
-if op == 'increment' and matches then
+if op == 'increment' and exists and not obsolete then
+    if not matches then return {-1} end
     local old = redis.call('HGET', key, 'value')
     if not canonical_integer(old) then return {-1} end
     local result = redis.pcall('HINCRBY', key, 'value', ARGV[5])
     local failure = integer_error(result)
     if failure then return failure end
+    publish_tags()
     for i = 2, #KEYS do keep_tag(KEYS[i], needed) end
     return {1, redis.call('HGET', key, 'value')}
 end
@@ -71,6 +79,7 @@ if not redis.acl_check_cmd(unpack(write)) or not redis.acl_check_cmd(unpack(expi
     return redis.error_reply('NOPERM Foundry tagged cache write is not permitted')
 end
 -- Stale, unusable or wrong-type entries are replaced as a whole.
+publish_tags()
 if exists then redis.call('DEL', key) end
 redis.call(unpack(write))
 redis.call(unpack(expiry))

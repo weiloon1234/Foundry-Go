@@ -44,7 +44,8 @@ type Config struct {
 	MaxValueBytes int
 	// Clock, when set, replaces PostgreSQL's clock_timestamp() for expiry. Leave
 	// it nil in production so every application server shares the database's
-	// time; tests may inject a deterministic clock.
+	// time; tests may inject a deterministic clock. Put samples an injected clock
+	// before sending its statement, including when the statement waits for a lock.
 	Clock clock.Clock
 	// PruneInterval runs automatic deletion of expired rows while the backend is
 	// started. Zero disables it; otherwise 1s to 24h.
@@ -380,19 +381,26 @@ func (b *Backend) write(ctx context.Context, key cache.EntryKey, data []byte, tt
 	return leave, id, nil
 }
 
-// Put replaces one row in a single atomic statement with the expiry computed
-// by the database (or injected) clock at write time.
+// Put replaces one row in a single atomic statement. PostgreSQL computes expiry
+// in the insert or locked conflict update. An injected clock is sampled when
+// sending the statement.
 func (b *Backend) Put(ctx context.Context, key cache.EntryKey, data []byte, ttl cache.TTL) error {
 	leave, id, err := b.write(ctx, key, data, ttl)
 	if err != nil {
 		return err
 	}
 	defer leave()
+	// An absent key can wait on a competing insert that later rolls back.
+	// In that case PostgreSQL inserts the expiry computed by VALUES before the wait.
 	expiry, value := b.expirySQL("$4", ttl)
+	conflictExpiry := "EXCLUDED.expires_at"
+	if b.config.Clock == nil {
+		conflictExpiry = expiry
+	}
 	var previous sql.NullInt64
 	_, err = queryRow(ctx, b.db.Primary(), `WITH previous AS (SELECT octet_length(address)+octet_length(payload) AS size FROM `+b.table+` WHERE key = $1)
 INSERT INTO `+b.table+` AS e (key,address,payload,expires_at) VALUES ($1,$2,$3,`+expiry+`)
-ON CONFLICT (key) DO UPDATE SET address=EXCLUDED.address,payload=EXCLUDED.payload,expires_at=EXCLUDED.expires_at
+ON CONFLICT (key) DO UPDATE SET address=EXCLUDED.address,payload=EXCLUDED.payload,expires_at=`+conflictExpiry+`
 RETURNING (SELECT size FROM previous)`, []any{id, key.String(), nonNil(data), value}, &previous)
 	if err != nil {
 		return err
@@ -489,14 +497,14 @@ func (b *Backend) Access(ctx context.Context, key cache.EntryKey, mode cacheatom
 				var payload []byte
 				var size int
 				var expiry sql.NullTime
-				exists, err := queryRow(ctx, tx, `SELECT address, CASE WHEN $2 AND octet_length(payload) <= $3 THEN payload END, octet_length(payload), expires_at FROM `+b.table+` WHERE key = $1 FOR UPDATE`, []any{id, mode == cacheatomic.Payload, b.config.MaxValueBytes}, &stored, &payload, &size, &expiry)
+				exists, err := queryRow(ctx, tx, `SELECT address, CASE WHEN $2 AND octet_length(payload) <= $3 THEN payload END, octet_length(payload), expires_at FROM `+b.table+` WHERE key = $1 FOR UPDATE`, []any{id, mode != cacheatomic.Metadata, b.config.MaxValueBytes}, &stored, &payload, &size, &expiry)
 				if err != nil {
 					return err
 				}
 				var old *cacheatomic.Record
 				if exists && stored == address && size <= b.config.MaxValueBytes {
 					old = &cacheatomic.Record{Data: payload, Expires: expiry.Time}
-					if mode == cacheatomic.Payload && old.Data == nil {
+					if mode != cacheatomic.Metadata && old.Data == nil {
 						old.Data = []byte{}
 					}
 				}

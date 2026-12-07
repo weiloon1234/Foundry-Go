@@ -32,6 +32,8 @@ const (
 	Metadata Mode = iota
 	// Payload supplies the previous record's verified bytes.
 	Payload
+	// AddPayload requires reporting I/O failures while deciding if Add may write.
+	AddPayload
 )
 
 // Change runs while the driver owns the key's atomic lock. now is the storage
@@ -161,7 +163,7 @@ func (b *Backend) write(ctx context.Context, key cache.EntryKey, data []byte, tt
 	mode := Metadata
 	if absent {
 		// Add must agree with Get about corrupt payloads, so it verifies bytes.
-		mode = Payload
+		mode = AddPayload
 	}
 	changed := false
 	err := b.access(ctx, key, mode, func(now time.Time, old *Record) (*Record, bool, error) {

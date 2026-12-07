@@ -88,3 +88,21 @@ func TestContextFieldsCrossAsynchronousBoundaries(t *testing.T) {
 		t.Fatal("decoded snapshot bypassed redaction", attrs)
 	}
 }
+
+// docs/guides/logging.md: AttrsFromContext returns "an owned copy". Editing a
+// grouped member of the returned snapshot must not change later records for the
+// original context.
+func TestAttrsFromContextOwnsGroupedMembers(t *testing.T) {
+	ctx := logging.WithAttrs(t.Context(), slog.Group("request", slog.String("route", "orders.show")))
+	snapshot := logging.AttrsFromContext(ctx)
+	for _, attr := range snapshot {
+		if attr.Key == "request" {
+			attr.Value.Group()[0] = slog.String("route", "tampered")
+		}
+	}
+	var output bytes.Buffer
+	logging.JSON(&output, logging.Options{}).InfoContext(ctx, "after")
+	if !strings.Contains(output.String(), `"route":"orders.show"`) || strings.Contains(output.String(), "tampered") {
+		t.Fatal("a returned snapshot shares grouped member storage with the context", output.String())
+	}
+}

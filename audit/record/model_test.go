@@ -333,3 +333,42 @@ func TestSensitiveNameConventionAndObserverIdentity(t *testing.T) {
 		t.Fatal("anonymous model received a shared audit observer name", err)
 	}
 }
+
+// docs/guides/audit.md: "A large value never fails or rolls back the business
+// write." Valid JSON just below the JSON size bound whose redaction adds bytes
+// (a numeric sensitive value becomes "[redacted]") must still be captured, as an
+// Oversized marker, not fail the capture.
+func TestAuditBorderlineJSONThatRedactionEnlargesNeverFailsTheWrite(t *testing.T) {
+	const prefix, suffix = `{"token":0,"pad":"`, `"}`
+	text := prefix + strings.Repeat("p", value.JSONMaxBytes-8-len(prefix)-len(suffix)) + suffix
+	if len(text) != value.JSONMaxBytes-8 {
+		t.Fatal("fixture is not eight bytes below the bound", len(text))
+	}
+	input, err := value.ParseJSON[map[string]any](text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := codec.JSON[map[string]any]()
+	change := changed(t, c, value.Optional[value.JSON[map[string]any]]{}, value.Set(input), true)
+	field, err := record.CaptureField[subject]("metadata", c, change, record.Automatic)
+	if err != nil {
+		t.Fatal("redaction growth failed the business write", err)
+	}
+	b := builder(t, lifecycle.Create)
+	if err := b.Add(field); err != nil {
+		t.Fatal(err)
+	}
+	item := built(t, b)
+	payload, err := item.Entry().Payload()
+	if err != nil || len(payload) > value.JSONMaxBytes {
+		t.Fatal("audit payload exceeded its bound", err)
+	}
+	stored, err := record.ReadField(inspect(t, item), "metadata", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	present, ok := stored.Get()
+	if !ok || present.After().State() != record.Oversized {
+		t.Fatal("borderline JSON did not become an oversized marker")
+	}
+}

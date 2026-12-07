@@ -113,7 +113,7 @@ func (k Key[V]) Find(ctx context.Context, m *Manager) (value.Optional[Record], e
 	if ctx == nil {
 		return value.Optional[Record]{}, invalid()
 	}
-	hit, ok, epoch := m.cached(k.Name())
+	hit, ok, read := m.cached(k.Name())
 	if ok {
 		if err := ctx.Err(); err != nil {
 			return value.Optional[Record]{}, err
@@ -139,7 +139,7 @@ func (k Key[V]) Find(ctx context.Context, m *Manager) (value.Optional[Record], e
 	if err != nil {
 		return value.Optional[Record]{}, err
 	}
-	m.remember(k.Name(), epoch, result)
+	m.remember(k.Name(), read, result)
 	return result, nil
 }
 
@@ -247,15 +247,15 @@ func ListPage(ctx context.Context, m *Manager, filter Filter, after Cursor, limi
 				result.Next = After(result.Records[len(result.Records)-1])
 				return errPageFull
 			}
-			if err := budget.Add(row.Value); err != nil {
-				return pageFull(&result, err)
-			}
-			if err := budget.Add(row.Parameters); err != nil {
-				return pageFull(&result, err)
-			}
 			record, err := m.record(ctx, row)
 			if err != nil {
-				return err
+				return pageFull(&result, err)
+			}
+			if err := budget.Add(record.data); err != nil {
+				return pageFull(&result, err)
+			}
+			if err := budget.Add(record.presentation.Parameters); err != nil {
+				return pageFull(&result, err)
 			}
 			result.Records = append(result.Records, record)
 			return nil
@@ -271,10 +271,11 @@ func ListPage(ctx context.Context, m *Manager, filter Filter, after Cursor, limi
 	return result, nil
 }
 
-// pageFull ends a non-empty page at the byte budget. A single row always fits:
-// stored values and parameters are individually far below MaxBatchBytes.
+// pageFull resumes a non-empty page before a row it could not admit. An
+// incompatible first row returns the original error so the cursor can advance
+// only after the row is fixed.
 func pageFull(page *Page, err error) error {
-	if len(page.Records) == 0 || !callback.ErrorIs(err, fault.Conflict) {
+	if len(page.Records) == 0 {
 		return err
 	}
 	page.Next = After(page.Records[len(page.Records)-1])
@@ -413,11 +414,11 @@ func (m *Manager) load(ctx context.Context, names []Name) (Batch, error) {
 	slices.Sort(names)
 	names = slices.Compact(names)
 	result := Batch{manager: m, selected: make(map[Name]value.Optional[Record], len(names))}
-	epochs := make(map[Name]uint64, len(names))
+	reads := make(map[Name]cacheRead, len(names))
 	missing := make([]string, 0, len(names))
 	cachedBytes := 0
 	for _, name := range names {
-		if hit, ok, epoch := m.cached(name); ok {
+		if hit, ok, read := m.cached(name); ok {
 			if record, present := hit.Get(); present {
 				if err := chargeBatchBytes(record, &cachedBytes); err != nil {
 					return Batch{}, err
@@ -425,7 +426,7 @@ func (m *Manager) load(ctx context.Context, names []Name) (Batch, error) {
 			}
 			result.selected[name] = hit
 		} else {
-			epochs[name] = epoch
+			reads[name] = read
 			missing = append(missing, string(name))
 		}
 	}
@@ -459,7 +460,7 @@ func (m *Manager) load(ctx context.Context, names []Name) (Batch, error) {
 		return Batch{}, err
 	}
 	for name, record := range loaded {
-		m.remember(name, epochs[name], record)
+		m.remember(name, reads[name], record)
 		result.selected[name] = record
 	}
 	return result, nil

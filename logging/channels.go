@@ -12,6 +12,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/dependency"
+	"github.com/weiloon1234/Foundry-Go/internal/lifecycle"
 	"github.com/weiloon1234/Foundry-Go/internal/namedservice"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
@@ -85,6 +86,7 @@ type channelSetState struct {
 	leaves          []channelLeaf
 	started, closed bool
 	closeErr        error
+	noticeDrain     context.Context
 }
 
 // channelLeaf records an owned sink or custom handler for Stats.
@@ -291,10 +293,11 @@ func (s *ChannelSet) Start(ctx context.Context) error {
 	if state.started {
 		return nil
 	}
+	state.noticeDrain = lifecycle.NoticeDrain(ctx)
 	for _, sink := range state.sinks {
 		if err := sink.Start(ctx); err != nil {
 			state.closed = true
-			state.closeErr = closeSinks(state.sinks)
+			state.closeErr = closeSinks(state.noticeDrain, state.sinks)
 			return safeerror.Join("operation failed", err, state.closeErr)
 		}
 	}
@@ -314,13 +317,18 @@ func (s *ChannelSet) Close() error {
 		return state.closeErr
 	}
 	state.closed = true
-	state.closeErr = closeSinks(state.sinks)
+	state.closeErr = closeSinks(state.noticeDrain, state.sinks)
 	return state.closeErr
 }
-func closeSinks(sinks []*Sink) error {
+func closeSinks(parent context.Context, sinks []*Sink) error {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, noticeDrainTimeout)
+	defer cancel()
 	var result error
 	for i := len(sinks) - 1; i >= 0; i-- {
-		result = safeerror.Join("operation failed", result, sinks[i].Close())
+		result = safeerror.Join("operation failed", result, sinks[i].close(ctx))
 	}
 	return result
 }

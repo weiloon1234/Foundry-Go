@@ -174,6 +174,7 @@ type sinkState struct {
 	queue       chan asyncRecord
 	queuedBytes atomic.Int64
 	writerDone  chan struct{}
+	closeDone   chan struct{}
 }
 
 type asyncRecord struct {
@@ -202,7 +203,7 @@ func PrepareSink(c SinkConfig) (*Sink, error) {
 	if err != nil {
 		return nil, err
 	}
-	state := &sinkState{config: c, location: location, events: newSinkEvents(c.Driver, os.Stderr)}
+	state := &sinkState{config: c, location: location, events: newSinkEvents(c.Driver, os.Stderr), closeDone: make(chan struct{})}
 	if c.Driver != Stderr {
 		state.fallback = os.Stderr
 	}
@@ -242,6 +243,7 @@ func (s *Sink) Start(ctx context.Context) error {
 	if err := state.open(); err != nil {
 		return err
 	}
+	state.events.startNotices()
 	state.startAsync()
 	return nil
 }
@@ -387,22 +389,39 @@ func (s *Sink) Stats() SinkStats {
 // Close drains accepted async records, stops owned cleanup work and releases
 // the destination. Stream sinks never close process stdout/stderr.
 func (s *Sink) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), noticeDrainTimeout)
+	defer cancel()
+	return s.close(ctx)
+}
+
+func (s *Sink) close(noticeCtx context.Context) error {
 	if s == nil || s.state == nil {
 		return nil
 	}
 	state := s.state
 	state.mu.Lock()
-	defer state.mu.Unlock()
 	if state.closed {
+		state.mu.Unlock()
+		<-state.closeDone
 		return nil
 	}
 	state.closed = true
+	state.target = nil
 	if state.queue != nil {
 		close(state.queue)
-		<-state.writerDone
 		state.queue = nil
 	}
-	state.target = nil
+	state.mu.Unlock()
+	defer close(state.closeDone)
+	if state.writerDone != nil {
+		<-state.writerDone
+	}
+	err := state.closeDestination()
+	state.events.closeNotices(noticeCtx)
+	return err
+}
+
+func (state *sinkState) closeDestination() error {
 	if state.file != nil {
 		if err := state.file.Close(); err != nil {
 			return safeerror.WrapFault(fault.Internal, "cannot close log destination", err)

@@ -17,6 +17,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/httpclient"
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
+	"github.com/weiloon1234/Foundry-Go/internal/lifecycle"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/logging"
 	"github.com/weiloon1234/Foundry-Go/schedule"
@@ -332,10 +333,20 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 	}
 	builder := foundation.NewBuilder(options...)
 	builder.Register(foundation.Module{Name: "foundry.application.logging", OnBoot: func(ctx context.Context, r *foundation.Runtime) error {
-		if err := r.OnShutdown("channels", func(context.Context) error { return channels.Close() }); err != nil {
+		noticeDrain, cancel := context.WithCancel(context.Background())
+		if err := r.OnShutdown("channels", func(ctx context.Context) error {
+			defer cancel()
+			if ctx.Err() != nil {
+				cancel()
+			}
+			stop := context.AfterFunc(ctx, cancel)
+			defer stop()
+			return channels.Close()
+		}); err != nil {
+			cancel()
 			return safeerror.Join("operation failed", err, channels.Close())
 		}
-		return channels.Start(ctx)
+		return channels.Start(lifecycle.WithNoticeDrain(ctx, noticeDrain))
 	}})
 	registerOutboundCapture(builder, s.Features.OutboundCapture, outboundRecorder, configured.clock, logger)
 	plan.Register(builder)

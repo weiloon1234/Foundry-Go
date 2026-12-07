@@ -1,8 +1,11 @@
 package file_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"github.com/weiloon1234/Foundry-Go/cache"
 	"github.com/weiloon1234/Foundry-Go/cache/file"
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -13,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -212,9 +216,7 @@ func TestCorruptRecordIsARemovableMiss(t *testing.T) {
 	if after, err := os.ReadFile(path); err != nil || string(after) != string(data) {
 		t.Fatal("expiry changed a corrupt record", err)
 	}
-	// A pass validates envelopes only: it skips and counts records with a
-	// corrupt header while it reclaims other expiry. Payload checksums are
-	// verified by reads, which treat a mismatch as a miss.
+	// A sweep skips and counts a corrupt header while reclaiming other expiry.
 	if err := os.WriteFile(path, append([]byte("BROKEN!!"), data[8:]...), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -356,5 +358,157 @@ func TestZeroBackendHasNoLifecycle(t *testing.T) {
 	}
 	if err := b.Close(t.Context()); err == nil {
 		t.Fatal("zero backend accepted lifecycle")
+	}
+}
+
+func TestAddNeverOverwritesALiveRecordItCannotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("file permissions do not restrict root")
+	}
+	root := t.TempDir()
+	b := open(t, file.DefaultConfig(root))
+	k := key(t, "unreadable")
+	if err := b.Put(t.Context(), k, []byte("original"), cache.Forever()); err != nil {
+		t.Fatal(err)
+	}
+	paths := records(t, root)
+	if len(paths) != 1 {
+		t.Fatal(paths)
+	}
+	if err := os.Chmod(paths[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	restored := false
+	restore := func() {
+		if !restored {
+			restored = true
+			if err := os.Chmod(paths[0], 0600); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	t.Cleanup(restore)
+	if _, _, err := b.Get(t.Context(), k); err == nil {
+		t.Error("Get reported an unreadable record as absence instead of failure")
+	}
+	added, err := b.Add(t.Context(), k, []byte("replacement"), cache.Forever())
+	if err == nil {
+		t.Error("Add succeeded over a record it could not read", added)
+	}
+	restore()
+	got, err := os.ReadFile(paths[0])
+	if err != nil || !bytes.Contains(got, []byte("original")) || bytes.Contains(got, []byte("replacement")) {
+		t.Fatalf("live record was replaced: %q %v", got, err)
+	}
+	if err := os.Chmod(paths[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Put(t.Context(), k, []byte("replacement"), cache.Forever()); err != nil {
+		t.Fatal("explicit replacement read the old record", err)
+	}
+	if got, hit, err := b.Get(t.Context(), k); err != nil || !hit || string(got) != "replacement" {
+		t.Fatal("explicit replacement did not publish", string(got), hit, err)
+	}
+}
+
+func TestStartupAndSweepContinuePastAnUnreadableRecord(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("file permissions do not restrict root")
+	}
+	root := t.TempDir()
+	source := testkit.NewClock(time.Now())
+	config := file.DefaultConfig(root)
+	config.Clock, config.PruneInterval = source, 0
+	b := open(t, config)
+	if err := b.Put(t.Context(), key(t, "unreadable"), []byte("payload"), cache.For(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	path := records(t, root)[0]
+	if err := b.Put(t.Context(), key(t, "expired"), nil, cache.For(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	source.Advance(2 * time.Second)
+	b = open(t, config)
+	result, err := b.Sweep(t.Context(), file.MaxPrune)
+	if err != nil || result.Corrupt != 1 || result.Removed != 1 || !slices.Equal(records(t, root), []string{path}) {
+		t.Fatal("sweep did not leave the unreadable file and reclaim the healthy expired file", result, err)
+	}
+}
+
+func TestSweepSkipsAndCountsChecksumCorruptRecords(t *testing.T) {
+	root := t.TempDir()
+	source := testkit.NewClock(time.Now())
+	c := file.DefaultConfig(root)
+	c.Clock = source
+	b := open(t, c)
+	if err := b.Put(t.Context(), key(t, "checksum"), []byte("payload"), cache.For(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	paths := records(t, root)
+	if len(paths) != 1 {
+		t.Fatal(paths)
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)-1] ^= 1
+	if err = os.WriteFile(paths[0], data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	source.Advance(2 * time.Second)
+	result, err := b.Sweep(t.Context(), file.MaxPrune)
+	if err != nil || result.Corrupt != 1 || result.Removed != 0 {
+		t.Fatalf("%+v %v", result, err)
+	}
+	if len(records(t, root)) != 1 {
+		t.Fatal("checksum-corrupt record was deleted as ordinary expiry")
+	}
+}
+
+func TestSweepCountsChecksumCorruptionAfterRemovalLimit(t *testing.T) {
+	root := t.TempDir()
+	source := testkit.NewClock(time.Now())
+	config := file.DefaultConfig(root)
+	config.Clock, config.PruneInterval = source, 0
+	b := open(t, config)
+	// First digest bytes 0 and 1 are processed in that shard order.
+	var paths [2]string
+	for i := range 10000 {
+		k := key(t, fmt.Sprintf("sweep-%d", i))
+		digest := sha256.Sum256([]byte(k.String()))
+		shard := digest[0]
+		if shard > 1 || paths[shard] != "" {
+			continue
+		}
+		if err := b.Put(t.Context(), k, []byte("payload"), cache.For(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		paths[shard] = filepath.Join(root, fmt.Sprintf("%x.cache", digest))
+		if paths[0] != "" && paths[1] != "" {
+			break
+		}
+	}
+	if paths[0] == "" || paths[1] == "" {
+		t.Fatal("could not put records in both fixture shards")
+	}
+	data, err := os.ReadFile(paths[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)-1] ^= 1
+	if err = os.WriteFile(paths[1], data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	source.Advance(2 * time.Second)
+	result, err := b.Sweep(t.Context(), 1)
+	if err != nil || !result.Complete || result.Removed != 1 || result.Corrupt != 1 || !slices.Equal(records(t, root), paths[1:]) {
+		t.Fatal("the removal limit hid corruption in a later shard", result, err)
 	}
 }

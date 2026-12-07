@@ -296,6 +296,31 @@ func TestPostgresReaderTrafficAggregatesBeforeQuantilesAndHonorsWindows(t *testi
 	}
 }
 
+// telemetry/read_types.go: TrafficQuery.Window is the span of traffic "ending
+// now". A bucket stamped in the future (a writer clock ahead of the database)
+// is not within a window ending now and must not inflate its totals.
+func TestPostgresReaderTrafficWindowExcludesFutureBuckets(t *testing.T) {
+	config := retentionConfig()
+	r, db, schema, now := postgresReader(t, config, RoutePolicy{})
+	storageTransaction(t, db, schema, func(tx *database.Tx) error {
+		run, err := seedRetentionRun(t.Context(), tx, now, retentionAt(t, now, time.Hour))
+		if err != nil {
+			return err
+		}
+		if err := seedReaderMetric(t.Context(), tx, run, "past", retentionAt(t, now, -time.Minute), 60, "past", 200, readerHistogram(1, .001, false)); err != nil {
+			return err
+		}
+		return seedReaderMetric(t.Context(), tx, run, "future", retentionAt(t, now, time.Hour), 60, "future", 503, readerHistogram(3, .003, false))
+	})
+	traffic, err := r.Traffic(t.Context(), TrafficQuery{Window: Window{Minutes: 15}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if traffic.Summary.Count != 1 || traffic.Summary.Failed != 0 || len(traffic.Items) != 1 || traffic.Items[0].Route != "past" {
+		t.Fatalf("a future bucket entered a window ending now: %+v", traffic)
+	}
+}
+
 func TestPostgresReaderTrafficRowAndGroupTruncation(t *testing.T) {
 	config := retentionConfig()
 	config.Reads.MaxTrafficRows = 2

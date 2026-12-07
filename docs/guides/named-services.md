@@ -201,12 +201,14 @@ A record larger than the current `max_value_bytes` (written under an earlier,
 larger bound), or a file record whose envelope or checksum is corrupt, is a miss:
 reads report it absent, `Expire` leaves it unchanged, `Put`, `Add` and `Increment`
 replace it, and `Forget` removes it while reporting `false`. Prune passes skip and
-count corrupt file records instead of stopping. `Store.Invalidate` physically
+count corrupt or unreadable file records and leave them in place. Startup counts
+files without reading their payloads. `Store.Invalidate` physically
 removes the namespace's file records or rows.
 
 PostgreSQL expiry uses the database clock (`clock_timestamp()`), so application
 servers need not agree on wall time. The adapter's `Config.Clock` exists for
-deterministic tests; configured applications pass their clock only when it is not
+deterministic tests. With an injected clock, `Put` samples the time when it sends
+the SQL statement. Configured applications pass their clock only when it is not
 the system clock. File expiry uses the application clock, so all processes sharing
 a root must use matching bounds and synchronized clocks. PostgreSQL stores sharing
 a schema must use matching bounds; expiry has database timestamp precision.

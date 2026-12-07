@@ -65,40 +65,48 @@ func (b *Backend) openRecord(root *os.Root, name, key string) (*fileRecord, erro
 	if err != nil {
 		return nil, safe(err)
 	}
-	fail := func() (*fileRecord, error) {
+	fail := func(err error) (*fileRecord, error) {
 		_ = f.Close()
-		return nil, errCorrupt
+		switch err {
+		case errCorrupt, io.EOF, io.ErrUnexpectedEOF:
+			return nil, errCorrupt
+		default:
+			return nil, safe(err)
+		}
 	}
 	info, err = f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() < recordHeaderBytes || info.Size() > maxRecordPayload+16384+recordHeaderBytes {
-		return fail()
+	if err != nil {
+		return fail(err)
+	}
+	if !info.Mode().IsRegular() || info.Size() < recordHeaderBytes || info.Size() > maxRecordPayload+16384+recordHeaderBytes {
+		return fail(errCorrupt)
 	}
 	header := make([]byte, recordHeaderBytes)
 	if _, err = io.ReadFull(f, header); err != nil {
-		return fail()
+		return fail(err)
 	}
 	if string(header[:8]) != recordMagic || header[30] > 1 {
-		return fail()
+		return fail(errCorrupt)
 	}
 	keyBytes := int(binary.BigEndian.Uint16(header[8:10]))
 	dataBytes := binary.BigEndian.Uint64(header[10:18])
 	nanos := binary.BigEndian.Uint32(header[26:30])
 	if keyBytes < 1 || keyBytes > 16384 || dataBytes > maxRecordPayload || info.Size() != int64(recordHeaderBytes+keyBytes)+int64(dataBytes) || nanos >= 1000000000 {
-		return fail()
+		return fail(errCorrupt)
 	}
 	address := make([]byte, keyBytes)
 	if _, err = io.ReadFull(f, address); err != nil {
-		return fail()
+		return fail(err)
 	}
 	digest := sha256.Sum256(address)
 	if hex.EncodeToString(digest[:])+".cache" != name || key != "" && key != string(address) {
-		return fail()
+		return fail(errCorrupt)
 	}
 	r := &fileRecord{file: f, address: string(address), size: int64(dataBytes), digest: header[recordMetadataBytes:], hash: sha256.New()}
 	if header[30] == 1 {
 		r.expires = time.Unix(int64(binary.BigEndian.Uint64(header[18:26])), int64(nanos)).UTC()
 	} else if binary.BigEndian.Uint64(header[18:26]) != 0 || nanos != 0 {
-		return fail()
+		return fail(errCorrupt)
 	}
 	_, _ = r.hash.Write(header[:recordMetadataBytes])
 	_, _ = r.hash.Write(address)
@@ -123,20 +131,17 @@ func (r *fileRecord) verify(ctx context.Context, destination io.Writer) error {
 }
 
 // load reads a record for a locked mutation or a lock-free read. Corrupt and
-// over-bound records return nil: they are misses that writes replace. Metadata
-// mode returns expiry only, without reading or verifying the payload.
-func (b *Backend) load(ctx context.Context, root *os.Root, name, key string, mode cacheatomic.Mode, data bool) (*cacheatomic.Record, error) {
+// over-bound records return nil: they are misses that writes replace. Get and
+// Add require the envelope to be readable before treating it as absent.
+func (b *Backend) load(ctx context.Context, root *os.Root, name, key string, data, requireReadable bool) (*cacheatomic.Record, error) {
 	r, err := b.openRecord(root, name, key)
-	if errors.Is(err, errCorrupt) || r == nil {
+	if errors.Is(err, errCorrupt) || !requireReadable && r == nil {
 		return nil, nil
 	}
-	if err != nil {
+	if err != nil || r == nil {
 		return nil, err
 	}
 	defer r.file.Close()
-	if mode == cacheatomic.Metadata {
-		return &cacheatomic.Record{Expires: r.expires}, nil
-	}
 	if r.size > int64(b.config.MaxValueBytes) {
 		return nil, nil
 	}
@@ -264,11 +269,8 @@ func (b *Backend) Inspect(ctx context.Context, key cache.EntryKey, inspect cache
 	}
 	defer unlock()
 	r, err := b.openRecord(root, name, key.String())
-	if errors.Is(err, errCorrupt) || r == nil {
+	if r == nil {
 		return false, nil
-	}
-	if err != nil {
-		return false, err
 	}
 	defer r.file.Close()
 	if r.size > int64(b.config.MaxValueBytes) {

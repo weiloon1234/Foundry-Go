@@ -342,10 +342,10 @@ the handle and context but does not call the backend.
 
 One namespace/application-tag snapshot covers the whole batch. Native adapters
 validate every snapshot and storage envelope before deleting any live entry.
-A corrupt later entry or superseded snapshot fails the batch and preserves earlier
-live entries. Redis sends one EVAL containing one exact DEL after validation;
-there is no chunking, scan, pipeline or automatic retry. A lost reply may hide an
-applied deletion: callers receive zero and an error, not a reliable partial count.
+A superseded snapshot fails the batch and preserves live entries. An unusable
+entry is removed as a miss, and the batch succeeds. Redis sends one EVAL with one
+exact DEL after validation. A lost reply may hide an applied deletion. Callers
+receive zero and an error when the deletion count is unknown.
 
 Counter exposes the same three methods with its concrete key type. WithTags views
 retain these APIs and their namespace protection. No payload codec or model getter
@@ -506,9 +506,11 @@ has changed the entry since. `Remember` still consults the store after a memoize
 miss because a fill needs its snapshot. Writes through the context (`Put`,
 `PutMany`, `Add`, `Forget`, `ForgetMany`, counter `Increment`, `Expire`) forget
 the key's memoized results, and `Store.Invalidate`/`InvalidateTags` through it
-forget the whole store's. A memo records at most `cache.MaxMemoEntries` (256)
-results and `cache.MaxMemoBytes` (1 MiB) of payload; further reads are simply not
-memoized. Each result still decodes its own copy. `Flexible` is not memoized.
+forget the whole store's. An invalidation also prevents reads already in flight
+from recording their results in the memo. A memo records at most
+`cache.MaxMemoEntries` (256) results and `cache.MaxMemoBytes` (1 MiB) of payload.
+Further reads are not memoized. Each result still decodes its own copy. `Flexible`
+is not memoized.
 
 ## Store and memory adapter
 

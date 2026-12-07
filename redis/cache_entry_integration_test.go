@@ -171,3 +171,54 @@ func TestRedisBatchReadsPlainAndTaggedEntries(t *testing.T) {
 		t.Fatal("stale snapshot batch read did not conflict", err)
 	}
 }
+
+// docs/guides/caching.md: malformed and out-of-range stored integers "fail
+// rather than being rounded or treated as zero". A live 21-byte decimal counter
+// is out of range, so Increment must fail and leave its bytes and expiry alone.
+func TestRedisIncrementRejectsLongMalformedCounterWithoutReplacingIt(t *testing.T) {
+	const stored = "123456789012345678901"
+	for _, tagged := range []bool{false, true} {
+		name := "plain"
+		if tagged {
+			name = "tagged"
+		}
+		t.Run(name, func(t *testing.T) {
+			client, key, track := integrationTracked(t, nil)
+			base := key("long-counter")
+			snapshot := (cachetest.TaggedFixture{Backend: client, Track: track}).Snapshot(t, base, key("tag"))
+			physical := base.String()
+			if tagged {
+				physical = snapshot.DataKey().String()
+			}
+			var err error
+			if tagged {
+				err = client.PutTagged(t.Context(), snapshot, []byte(stored), cache.For(time.Minute))
+			} else {
+				err = client.Put(t.Context(), base, []byte(stored), cache.For(time.Minute))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tagged {
+				_, err = client.IncrementTagged(t.Context(), snapshot, 1, cache.Forever())
+			} else {
+				_, err = client.Increment(t.Context(), base, 1, cache.Forever())
+			}
+			if !errors.Is(err, fault.Invalid) {
+				t.Fatal("malformed long counter was not rejected", err)
+			}
+			var data []byte
+			if tagged {
+				data, _, err = client.GetTagged(t.Context(), snapshot)
+			} else {
+				data, _, err = client.Get(t.Context(), base)
+			}
+			if err != nil || string(data) != stored {
+				t.Fatal("malformed counter bytes were replaced", string(data), err)
+			}
+			if ttl := client.raw.PTTL(t.Context(), physical).Val(); ttl <= 0 {
+				t.Fatal("malformed counter lost its finite expiry", ttl)
+			}
+		})
+	}
+}

@@ -105,10 +105,15 @@ Rotation and retention never drop a record:
   receives it; larger records are counted as dropped. Stderr sinks have no
   fallback. A record can therefore appear partially in the file and fully on
   stderr. Oversized records rejected by rotation follow the same fallback.
-- The first failure of each kind per sink writes one fixed-text JSON notice to
+- The first failure of each kind per sink queues one fixed-text JSON notice for
   stderr with the sink driver, a redacted `diagnostic` (Go error types and
   framework fault notes) and the OS `errno` text. It never contains error
   messages, paths from errors, or record payloads.
+
+Notices are best effort. Each sink sends them to stderr independently of record
+delivery and file control. A full notice queue or stalled stderr can lose
+notices. `Close` waits up to 100 ms for notice delivery, or until the application
+shutdown deadline if it comes sooner.
 
 The sink and handler still return the destination error. Go's `slog.Logger`
 methods discard handler errors, so read failure counts instead: `Sink.Stats()`
@@ -134,11 +139,11 @@ max_bytes = 4194304   # pending record bytes; zero selects 4 MiB
 ```
 
 Records are copied into the bounded queue. When either bound is full the newest
-record is dropped, counted in `Dropped`, reported once on stderr, and the handler
-returns `fault.Overloaded`; logging never blocks the caller. A single record larger
-than `max_bytes` is always dropped. Records are written
-in order, and `Close` (application shutdown) drains every accepted record before
-closing the destination. Async options must be absent unless `enabled` is true,
+record is dropped and counted in `Dropped`. The handler returns `fault.Overloaded`
+without waiting for the one-time stderr notice. A single record larger
+than `max_bytes` is always dropped. The sink's writer delivers records in order.
+`Close` drains accepted records.
+Async options must be absent unless `enabled` is true,
 and stacks cannot select them; configure each leaf.
 
 ## Syslog
@@ -159,9 +164,10 @@ tag = 'orders-api'        # optional: letters, digits, '.', '_', '-' (max 48)
 facility = 'local0'       # user (default), daemon or local0-local7
 ```
 
-Startup connects and fails if the daemon is unreachable. `log/syslog` reconnects
-once after a failed write; later failures follow the fallback rules above. File
-path and rotation options are rejected for syslog sinks.
+TCP and Unix socket startup fails if the daemon is unreachable. UDP is
+connectionless, so startup can succeed with no receiver listening. `log/syslog`
+reconnects once after a failed write. Later failures follow the fallback rules
+above. File path and rotation options are rejected for syslog sinks.
 
 ## Custom handlers
 

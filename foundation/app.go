@@ -62,6 +62,7 @@ type App struct {
 	listenerFailure     error
 	listenerDeadlineSet chan struct{}
 	stopWatching        [2]func() bool
+	cancelStopping      context.CancelFunc
 	stopOnce            sync.Once
 	runClaimed          bool
 	selected            []KernelKind
@@ -71,8 +72,10 @@ type App struct {
 }
 
 func newApp(settings settings, providers []providerEntry, services *Services, kernels map[KernelKind]kernelDefinition) *App {
+	stopping, cancel := context.WithCancel(context.Background())
+	services.stopping = lifecycle.Stopping{Context: stopping}
 	return &App{settings: settings, providers: providers, services: services, kernels: kernels,
-		state: Prepared, startDone: make(chan struct{}), done: make(chan struct{})}
+		state: Prepared, startDone: make(chan struct{}), done: make(chan struct{}), cancelStopping: cancel}
 }
 
 // Services returns the application's service registry.
@@ -447,6 +450,7 @@ func (a *App) shutdownResult() error {
 func (a *App) beginShutdown(reason stopReason) {
 	a.stopOnce.Do(func() {
 		a.mu.Lock()
+		a.cancelStopping()
 		if a.state == Prepared {
 			a.state = Stopped
 			a.startErr = safeerror.NewFault(fault.Closed, "application was stopped before startup")

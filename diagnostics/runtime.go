@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/health"
+	"github.com/weiloon1234/Foundry-Go/internal/lifecycle"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/maintenance"
 	"github.com/weiloon1234/Foundry-Go/observability"
@@ -38,6 +39,7 @@ type Runtime struct {
 	mu        sync.Mutex
 	state     func() foundation.State
 	recorder  *observability.Recorder
+	lifetime  context.Context
 	gate      *maintenance.Gate
 	probes    *health.Registry
 	slots     chan struct{}
@@ -65,8 +67,30 @@ func New(app *foundation.App, probes *health.Registry, config Config) (*Runtime,
 	if err != nil {
 		return nil, err
 	}
-	runtime.state, runtime.recorder, runtime.gate = app.State, app.Observability(), app.Maintenance()
+	if err := runtime.bind(app.Services(), app.State, app.Observability(), app.Maintenance()); err != nil {
+		return nil, err
+	}
 	return runtime, nil
+}
+
+func (r *Runtime) bind(services foundation.Resolver, state func() foundation.State, recorder *observability.Recorder, gate *maintenance.Gate) error {
+	stopping, err := foundation.Resolve(services, foundation.NewKey[lifecycle.Stopping](lifecycle.StoppingKey))
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.state != nil {
+		return safeerror.NewFault(fault.Conflict, "diagnostics already belongs to an application")
+	}
+	r.state, r.recorder, r.gate, r.lifetime = state, recorder, gate, stopping.Context
+	return nil
+}
+
+func (r *Runtime) readinessLifetime() context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lifetime
 }
 
 func (r *Runtime) source() (foundation.State, *observability.Recorder, *maintenance.Gate) {

@@ -41,10 +41,11 @@ applies the lifecycle, maintenance and dependency rules above, but because the
 route is public it never runs dependency probes per request: lifecycle and
 maintenance state are read live, and dependency results come from one check
 reused for `diagnostics.ReadinessCache(ttl)` (default one second, 100ms to one
-minute). The request that finds the result expired runs the check; others
-meanwhile receive the previous answer, so a flood cannot multiply dependency I/O
-or pull the instance from rotation. Public probes do not use the diagnostics
-operation slots of authenticated routes. Bodies are only
+minute). The request that finds the result expired starts a shared check. Other
+requests get the previous answer if one is available. The probe timeout bounds
+the check, which continues if the initiating request cancels. Application
+shutdown cancels the check. Public probes do
+not use the diagnostics operation slots of authenticated routes. Bodies are only
 `{"status":"up"}`/`{"status":"down"}` or `{"status":"ready"}`/`{"status":"unavailable"}`
 with 200/503; no states, probe IDs or errors are exposed. Configured assembly
 mounts them with `http.probes.liveness = true` (path `/up`) and

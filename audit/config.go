@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/weiloon1234/Foundry-Go/audit/internal/prunearea"
 	"github.com/weiloon1234/Foundry-Go/audit/record"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
@@ -98,12 +99,12 @@ func (r *Recorder) area(ctx context.Context) (Area, error) {
 	if r == nil || ctx == nil {
 		return "", safeerror.NewFault(fault.Invalid, "audit requires a recorder and context")
 	}
+	area, ok := ctx.Value(areaContextKey{}).(Area)
+	if prunearea.Resolve(ctx, string(r.config.Area)) || !ok {
+		area = r.config.Area
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
-	}
-	area, ok := ctx.Value(areaContextKey{}).(Area)
-	if !ok {
-		area = r.config.Area
 	}
 	return area, area.Validate()
 }

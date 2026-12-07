@@ -72,6 +72,7 @@ type persistResult struct {
 	state              receiptState
 	committed, expired bool
 	uncertain, absent  bool
+	rejected           bool
 }
 
 // flush consumes only the FIFO head. Enabled incidents derive their next bounded
@@ -79,6 +80,7 @@ type persistResult struct {
 // Receipt replay always uses the committed state instead.
 // Empty queues are a no-op. A committed-but-failed completion advances the queue
 // and returns its error; an unknown completion retains the same batch identity.
+// A deterministic encoding rejection drops the head after confirmed rollback.
 func (s *storage) flush(ctx context.Context, next []ruleProgress) error {
 	if s.config.Alerts.Enabled && next != nil {
 		return invalid("enabled telemetry incidents own their receipt progress")
@@ -121,8 +123,13 @@ func (s *storage) flush(ctx context.Context, next []ruleProgress) error {
 		}
 		c.pending[0] = batch{}
 		c.pending = c.pending[1:]
-	} else if result.expired {
-		c.dropBatchLocked(b)
+	} else if result.expired || result.rejected {
+		if result.rejected {
+			// Cumulative HTTP buckets can include requests already persisted by earlier batches.
+			c.dropLocked(uint64(len(b.issues)) + uint64(len(b.runtime.Samples)))
+		} else {
+			c.dropBatchLocked(b)
+		}
 		c.pending[0] = batch{}
 		c.pending = c.pending[1:]
 	}
@@ -178,7 +185,8 @@ func (s *storage) persist(ctx context.Context, b batch, staged receiptState) (pe
 	if err := staged.validate(); err != nil {
 		return result, err
 	}
-	tx, err := s.within(ctx, func(tx *database.Tx) error {
+	tx, err := s.within(ctx, func(tx *database.Tx) (err error) {
+		defer func() { _, result.rejected = err.(payloadEncodingError) }()
 		prior, err := orm.First(ctx, tx, flushes.Query().Where(orm.Eq(flushes.Key(), receiptKey(b.id))))
 		if err != nil {
 			return err
@@ -261,6 +269,10 @@ func (s *storage) persist(ctx context.Context, b batch, staged receiptState) (pe
 		result.state = staged.clone()
 		return nil
 	})
+	if result.rejected && tx != nil && tx.State() == database.TxRolledBack {
+		return result, nil
+	}
+	result.rejected = false
 	if tx != nil && tx.State() == database.TxCommitted {
 		if capacityRefused {
 			// A committed cleanup is not a committed batch: retain its identity

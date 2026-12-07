@@ -157,3 +157,101 @@ func TestPublicReadinessSharesOneCachedCheck(t *testing.T) {
 		t.Fatal("an unbounded readiness cache was accepted")
 	}
 }
+
+// docs/guides/production-diagnostics.md: public readiness reuses one dependency
+// check for its TTL "so a flood cannot multiply dependency I/O". A request that
+// cancels while the probe runs must not let the next request start another check
+// within that TTL.
+func TestPublicReadinessCancelledFirstRequestStillSharesTheCheckWithinTTL(t *testing.T) {
+	var checks atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	probes, err := health.NewRegistry(health.DefaultConfig(), health.Probe{ID: "storage", Check: func(ctx context.Context) error {
+		if checks.Add(1) == 1 {
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probes.Close(context.Background())
+	app, err := foundation.NewBuilder().Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Shutdown(context.Background())
+	if err := app.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := diagnostics.New(app, probes, diagnostics.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := foundryhttp.NewRouter(diagnostics.PublicProbe(runtime, "probes.ready", "/ready", diagnostics.Readiness, diagnostics.ReadinessCache(time.Minute)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/ready", nil).WithContext(ctx))
+	}()
+	<-started
+	cancel()
+	<-done
+	close(release)
+	for range 2 {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest("GET", "/ready", nil))
+		if got := checks.Load(); got != 1 || response.Code != 200 {
+			t.Fatal("readiness did not reuse the successful check after request cancellation", got, response.Code)
+		}
+	}
+}
+
+func TestPublicReadinessCancelsProbeWhenShutdownBegins(t *testing.T) {
+	probes := foundation.NewKey[*health.Registry]("readiness")
+	status := foundation.NewKey[*diagnostics.Runtime]("diagnostics")
+	started := make(chan struct{})
+	app, err := foundation.NewBuilder(foundation.WithShutdownTimeout(250*time.Millisecond)).Register(
+		health.Module("readiness", probes, health.DefaultConfig(), nil, func(foundation.Resolver) ([]health.Probe, error) {
+			return []health.Probe{{ID: "storage", Check: func(ctx context.Context) error {
+				close(started)
+				<-ctx.Done()
+				return ctx.Err()
+			}}}, nil
+		}),
+		diagnostics.Module("diagnostics", status, probes, diagnostics.DefaultConfig(), []foundation.ProviderID{"readiness"}),
+	).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Shutdown(context.Background())
+	if err := app.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := foundation.Resolve(app.Services(), status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := foundryhttp.NewRouter(diagnostics.PublicProbe(runtime, "probes.ready", "/ready", diagnostics.Readiness))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/ready", nil))
+	}()
+	<-started
+	if err := app.Shutdown(t.Context()); err != nil {
+		t.Fatal("shared readiness probe exhausted the shutdown budget", err)
+	}
+	<-done
+}

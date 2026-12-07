@@ -47,7 +47,15 @@ func WithAttrs(ctx context.Context, attrs ...slog.Attr) context.Context {
 }
 
 // AttrsFromContext returns an owned copy of the context's log fields.
-func AttrsFromContext(ctx context.Context) []slog.Attr { return slices.Clone(contextAttrs(ctx)) }
+func AttrsFromContext(ctx context.Context) []slog.Attr {
+	attrs := slices.Clone(contextAttrs(ctx))
+	for i, attr := range attrs {
+		if attr.Value.Kind() == slog.KindGroup {
+			attrs[i].Value = slog.GroupValue(slices.Clone(attr.Value.Group())...)
+		}
+	}
+	return attrs
+}
 
 func contextAttrs(ctx context.Context) []slog.Attr {
 	if ctx == nil {
