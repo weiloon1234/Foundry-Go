@@ -66,7 +66,7 @@ fi
 	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(t.Context(), binary, "unused", true, 2, 13*time.Minute, "1/1", nil, nil); err != nil {
+	if err := run(t.Context(), binary, "unused", true, 2, 13*time.Minute, "1/1", nil, nil, moduleDirectories[:]); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(log)
@@ -123,7 +123,7 @@ fi
 			if err := os.WriteFile(log, nil, 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := run(t.Context(), binary, "unused", tc.race, 6, time.Minute, tc.shard, []string{"pkg/b"}, tc.heavy); err != nil {
+			if err := run(t.Context(), binary, "unused", tc.race, 6, time.Minute, tc.shard, []string{"pkg/b"}, tc.heavy, moduleDirectories[:]); err != nil {
 				t.Fatal(err)
 			}
 			data, err := os.ReadFile(log)

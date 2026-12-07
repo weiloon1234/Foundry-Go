@@ -1290,10 +1290,11 @@ For Go changes, two `backends` shards run `make test-postgres` with
 `TEST_POSTGRES_SHARD=1/2` and `2/2`; only shard 1 also runs `make test-redis`.
 The Makefile's `RACE_HEAVY_PACKAGES` lists heavy import paths, heaviest first.
 The PostgreSQL runner assigns them round-robin using their positions in that list
-across all three modules. Each module ignores entries it does not contain, runs
-its assigned heavy packages first, then deals its remaining sorted packages
-round-robin starting at shard 1. A test rejects heavy entries absent from all
-three modules. Local runs default to `1/1` and retain the full sorted execution
+across the root, consumer, Go-way, and two plugin fixture modules. The list places
+the base plugin on shard 1 and the dependent plugin on shard 2. Each module ignores
+entries it does not contain, runs its assigned heavy packages first, then deals
+its remaining sorted packages round-robin starting at shard 1. A test rejects heavy entries absent from all
+race modules. Local runs default to `1/1` and retain the full sorted execution
 order. The Makefile's `RACE_EXEMPT_PACKAGES` list removes
 packages from `make race` and race-enabled PostgreSQL checks, while `make test`
 retains their ordinary coverage. The exemptions are `internal/retirement`,
@@ -1346,6 +1347,22 @@ actual findings and failure dispositions. Known affected functions, npm findings
 missing/malformed results and tool failures fail the gate even when JSON-mode
 scanner exit status is zero. Module/package-only findings are preserved for review.
 See the [security policy](../../SECURITY.md) for private disclosure.
+
+### Run timed Go fuzzing
+
+Run `make fuzz` to discover Go fuzz targets in the root and fixture modules and
+give each target 30 seconds. Ordinary tests run the seed inputs. To try a shorter
+run in one root-module package, use `make fuzz FUZZ_PACKAGES=./internal/cacheint FUZZTIME=2s`.
+To run one share of the full target list, use `make fuzz FUZZ_SHARD=1/3`.
+
+The [Go fuzzing workflow](../../.github/workflows/fuzz.yml) runs three shards
+nightly and accepts a `fuzztime` override on manual dispatch. It uses the same
+setup and Go cache actions as verification. The current targets require neither
+PostgreSQL nor Redis.
+
+If Go finds a failing input, it prints the path under the package's
+`testdata/fuzz/` directory and leaves the file there. A failed CI shard uploads
+its new inputs with their repository-relative paths.
 
 ## Optional frontend adapter acceptance
 

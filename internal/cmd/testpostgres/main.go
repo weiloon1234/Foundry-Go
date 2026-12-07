@@ -22,6 +22,13 @@ import (
 
 var moduleDirectories = [...]string{".", "tests/fixtures/consumer", "tests/fixtures/goway"}
 
+func testModuleDirectories(race bool) []string {
+	if race {
+		return append(moduleDirectories[:], "tests/fixtures/plugin_base", "tests/fixtures/plugin_dep")
+	}
+	return moduleDirectories[:]
+}
+
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -34,7 +41,7 @@ func main() {
 	batchSize := flag.Int("batch-size", 0, "required maximum packages per test invocation; configured by Makefile")
 	timeout := flag.Duration("timeout", 0, "required positive per-package test timeout; configured by Makefile")
 	flag.Parse()
-	if err := run(ctx, *goBinary, *file, *race, *batchSize, *timeout, *shardSpec, strings.Fields(*exempt), strings.Fields(*heavy)); err != nil {
+	if err := run(ctx, *goBinary, *file, *race, *batchSize, *timeout, *shardSpec, strings.Fields(*exempt), strings.Fields(*heavy), testModuleDirectories(*race)); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -82,7 +89,7 @@ func readURL(path string) (string, error) {
 	return value, nil
 }
 
-func run(ctx context.Context, goBinary, file string, race bool, batchSize int, timeout time.Duration, shardSpec string, exempt, heavy []string) error {
+func run(ctx context.Context, goBinary, file string, race bool, batchSize int, timeout time.Duration, shardSpec string, exempt, heavy, directories []string) error {
 	if batchSize <= 0 {
 		return errors.New("PostgreSQL test package batch size must be positive")
 	}
@@ -110,7 +117,7 @@ func run(ctx context.Context, goBinary, file string, race bool, batchSize int, t
 	} else if len(exempt) > 0 {
 		fmt.Printf("Race-exempt (covered by make test): %s\n", strings.Join(exempt, " "))
 	}
-	for _, dir := range moduleDirectories {
+	for _, dir := range directories {
 		args := []string{"test", "-mod=readonly", "-count=1", "-timeout=" + timeout.String()}
 		if race {
 			args = append(args, "-race")

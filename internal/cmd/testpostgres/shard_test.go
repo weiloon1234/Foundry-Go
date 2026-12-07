@@ -102,7 +102,7 @@ func TestMakeHeavyPackagesExistInListedModules(t *testing.T) {
 	goBinary := "go"
 	t.Setenv("GOWORK", "off")
 	var packages []string
-	for _, dir := range moduleDirectories {
+	for _, dir := range testModuleDirectories(true) {
 		listed, err := listPackages(t.Context(), goBinary, filepath.Join(root, dir), os.Environ())
 		if err != nil {
 			t.Fatal(dir, err)

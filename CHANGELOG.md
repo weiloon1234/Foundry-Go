@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `make fuzz` and nightly CI fuzzing with failing-input artifacts. CI race shards now cover both standalone plugin fixtures, and `keyspace` tests cover namespace syntax and typed key encoding.
+
 ## v0.66.0 — 2026-12-07
 
 - **Breaking.** `http.ApplyMiddleware` now enforces the idempotent-response contract around an already wrapped idempotent router and around a parent that dispatches to an idempotent router through `http.DefineFallback`. A previously accepted unmarked wrapper fails assembly with `middleware has no idempotent-response contract: <id>. If this wrapper preserves idempotent responses, mark it with PreservesIdempotentResponses()`. For a response-preserving wrapper, pass `wrapper.PreservesIdempotentResponses()` to `ApplyMiddleware`.
