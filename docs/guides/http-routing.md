@@ -351,6 +351,12 @@ classification report the route matched last. Do this sequentially, one
 dispatch at a time. Concurrent dispatches that share one request context are
 not supported: they write the same request state.
 
+Do not dispatch a route to reuse its logic. Put the shared work in a service
+that both handlers receive through their constructors and call directly. A
+handler that calls another route repeats matching, middleware, authentication
+and response encoding for work it could call as a function, and it ties the
+caller to the other route's wire format instead of its Go types.
+
 ## Foundation contributions
 
 Use `RegisterRoute` for a raw route declaration and `RegisterEndpoint` for a

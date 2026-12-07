@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Routing guide: reuse another route's logic through a shared service, not by dispatching the route from a handler.
+
 ## v0.68.0 — 2026-12-07
 
 - **Breaking for custom queue backends.** `jobs flush-failed` could erase a successful retry and its deduplication identity after reading an older failed record. `FlushFailed` now forgets only the failure it listed and requires the backend to implement `jobs.FailedForgetBackend` (`JobForgetFailed`); the memory and Redis backends do.
