@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/filename"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat"
 )
 
 // File is an opaque handle to a fully captured request-owned upload. Its zero
@@ -38,6 +40,9 @@ func (f File) ClientContentType() string { return f.declared }
 func (f File) ContentType() string { return f.detected }
 func (File) String() string        { return "uploaded file" }
 func (File) GoString() string      { return "uploaded file" }
+
+// Format writes the upload label without exposing file metadata.
+func (f File) Format(state fmt.State, verb rune) { safeformat.Label(state, verb, f.String()) }
 func (File) MarshalJSON() ([]byte, error) {
 	return nil, safeerror.NewFault(fault.Invalid, "uploaded files require multipart transport")
 }
@@ -88,6 +93,9 @@ type Reader struct {
 }
 
 func (*Reader) String() string { return "uploaded file reader" }
+
+// Format writes the upload reader label without exposing file metadata.
+func (r *Reader) Format(state fmt.State, verb rune) { safeformat.Label(state, verb, r.String()) }
 func (r *Reader) begin() error {
 	if r == nil || r.owner == nil {
 		return fs.ErrClosed

@@ -2,7 +2,7 @@ package orm
 
 import (
 	"database/sql/driver"
-	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"fmt"
 	"reflect"
 	"unsafe"
 
@@ -12,6 +12,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/ormcore"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
+	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -65,6 +67,9 @@ func (Assignment[M]) String() string { return "orm assignment" }
 
 // GoString redacts pending values in diagnostics. Example: fmt.Sprintf("%#v", assignment).
 func (Assignment[M]) GoString() string { return "orm assignment" }
+
+// Format writes the assignment label without exposing pending values.
+func (a Assignment[M]) Format(state fmt.State, verb rune) { safeformat.Label(state, verb, a.String()) }
 
 func bindModel[M, V any](d *declaration, ptr *V, c codec.Codec[V], nullable bool, opts ...ColumnOption[V]) *columnData[V] {
 	field := bindTyped(d, ptr, c, nullable, opts...)

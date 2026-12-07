@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -83,6 +84,9 @@ func (s URLSigner) String() string { return secret.Redacted }
 
 // GoString returns the redaction marker without exposing signing keys.
 func (s URLSigner) GoString() string { return secret.Redacted }
+
+// Format writes the redaction marker without exposing signing keys.
+func (URLSigner) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte(secret.Redacted)) }
 
 // NewURLSigner validates and binds signing keys and the application clock.
 func NewURLSigner(keys SigningKeys, applicationClock clock.Clock) (URLSigner, error) {

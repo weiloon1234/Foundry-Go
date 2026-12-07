@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"fmt"
 	stdhttp "net/http"
 	"reflect"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -53,6 +55,9 @@ func (c Cookie[V]) String() string { return "Cookie(" + string(c.name) + ")" }
 
 // GoString returns the cookie's name label without exposing values.
 func (c Cookie[V]) GoString() string { return c.String() }
+
+// Format writes the cookie name label without exposing values.
+func (c Cookie[V]) Format(s fmt.State, verb rune) { safeformat.Label(s, verb, c.String()) }
 
 // Validate checks retained declaration errors, codec presence and cookie attributes.
 func (c Cookie[V]) Validate() error {

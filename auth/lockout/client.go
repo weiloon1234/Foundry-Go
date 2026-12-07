@@ -73,7 +73,9 @@ func (t Throttle[K]) clientTargets(ctx context.Context, key K) ([]clientTarget, 
 // before verification; the verifier runs once; a failure is recorded in every
 // admitted window; a success clears the pair and account windows (subject to
 // their revision checks) and still fails if one of them locked or expired
-// meanwhile. The observer sees at most one notice per attempt.
+// meanwhile. The address ceiling is checked atomically with pair and account
+// completion. An address lock leaves all windows unchanged. The observer sees
+// at most one notice per attempt.
 func (t Throttle[K]) runClient(ctx context.Context, key K, verify func(context.Context) (bool, error)) (bool, error) {
 	verified := false
 	err := t.store.gate.Execute(ctx, func(op context.Context) error {
@@ -126,15 +128,29 @@ func (t Throttle[K]) runClient(ctx context.Context, key K, verify func(context.C
 		if verified {
 			outcome = Succeeded
 		}
+		var completed [3]Decision
+		withCeiling := verified && len(targets) == len(completed)
+		if withCeiling {
+			pair := AdmittedWindow{targets[0].key, targets[0].policy, snapshots[0]}
+			account := AdmittedWindow{targets[1].key, targets[1].policy, snapshots[1]}
+			address := targets[2]
+			completed, err = t.store.backend.LockoutFinishWithCeiling(op, pair, account, address.key, address.policy)
+			if err != nil {
+				return unavailableFailure(err)
+			}
+			if completed[2].Status == StatusExpired {
+				return unavailableFailure(safeerror.NewFault(fault.Internal, "lockout ceiling returned an expired decision"))
+			}
+		}
 		var locked, triggered Decision
 		expired := false
 		for i, target := range targets {
-			if verified && !target.clears {
-				continue
-			}
-			decision, err := t.store.backend.LockoutFinish(op, target.key, target.policy, snapshots[i], outcome)
-			if err != nil {
-				return unavailableFailure(err)
+			decision := completed[i]
+			if !withCeiling {
+				decision, err = t.store.backend.LockoutFinish(op, target.key, target.policy, snapshots[i], outcome)
+				if err != nil {
+					return unavailableFailure(err)
+				}
 			}
 			if err := decision.Validate(target.policy); err != nil {
 				return unavailableFailure(err)

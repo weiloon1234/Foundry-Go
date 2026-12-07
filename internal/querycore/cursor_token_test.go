@@ -10,7 +10,21 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat/formattest"
 )
+
+func TestCursorFormatsAsLabel(t *testing.T) {
+	token, err := makeCursor(strings.Repeat("a", 64), []driver.Value{"private-position"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor, err := ParseCursor[struct{}](token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	formattest.CheckLabel(t, cursor)
+}
 
 func TestCursorTransportRoundTripsExactDriverValues(t *testing.T) {
 	for _, original := range []driver.Value{nil, "", "private 值", []byte{0, 1, 255}, int64(math.MaxInt64), int64(math.MinInt64), 1.2345678901234567, true, false, time.Date(2026, 9, 11, 10, 11, 12, 123456000, time.UTC)} {

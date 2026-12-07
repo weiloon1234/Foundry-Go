@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -41,6 +42,9 @@ func (e CookieEncrypter) String() string { return secret.Redacted }
 
 // GoString returns the redaction marker without exposing encryption keys.
 func (e CookieEncrypter) GoString() string { return secret.Redacted }
+
+// Format writes the redaction marker without exposing encryption keys.
+func (CookieEncrypter) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte(secret.Redacted)) }
 
 // NewCookieEncrypter validates and binds the keyring and application clock.
 func NewCookieEncrypter(keyring *encryption.Keyring, applicationClock clock.Clock) (CookieEncrypter, error) {

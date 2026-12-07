@@ -1,10 +1,12 @@
 package querycore
 
 import (
-	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"fmt"
 	"unique"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -34,6 +36,9 @@ func (c Cursor[M]) Token() string { return cursorToken(c.state) }
 func (c Cursor[M]) String() string { return "[cursor]" }
 
 func (c Cursor[M]) GoString() string { return c.String() }
+
+// Format writes the cursor label without exposing the token.
+func (c Cursor[M]) Format(s fmt.State, verb rune) { safeformat.Label(s, verb, c.String()) }
 
 // ParseCursor validates bounded transport structure. CursorPaginate additionally
 // verifies the model/query scope and decodes every key through its field codec.

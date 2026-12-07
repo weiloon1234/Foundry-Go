@@ -27,6 +27,9 @@ func (k SigningKey) String() string { return secret.Redacted }
 // GoString returns the redaction marker without exposing the key.
 func (k SigningKey) GoString() string { return secret.Redacted }
 
+// Format writes the redaction marker without exposing the key.
+func (SigningKey) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte(secret.Redacted)) }
+
 // SigningKeys is an immutable rotation set. Active signs new values; previous
 // keys only verify. Removing a key invalidates signatures created with that key.
 type SigningKeys struct {
@@ -39,6 +42,9 @@ func (k SigningKeys) String() string { return secret.Redacted }
 
 // GoString returns the redaction marker without exposing keys.
 func (k SigningKeys) GoString() string { return secret.Redacted }
+
+// Format writes the redaction marker without exposing keys.
+func (SigningKeys) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte(secret.Redacted)) }
 
 // NewSigningKeys copies at most sixteen distinct keys. IDs are bounded ASCII
 // letters, digits, underscores or hyphens. Material is 32–1024 bytes. Neither keys

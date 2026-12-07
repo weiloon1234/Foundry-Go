@@ -200,9 +200,11 @@ HMAC and critical header extensions are rejected. The issuer must be one of
 `Issuers`, the audience must contain the client ID (with `azp` equal to it when
 there are several audiences or `azp` is present), `exp` and `iat` are checked with
 one minute of skew, the nonce must match the pending request and `sub` must be
-present. Keys are cached for an hour; an unknown key ID refetches the JWKS at
-most once a minute, so rotated keys are picked up without letting forged key IDs
-cause a provider request per callback.
+present. Keys are cached for an hour. A lookup that needs a fresh JWKS can
+trigger a fetch at most once a minute, including provider failures. During that
+minute, the client can still use matching keys within their original cache
+lifetime. Lookups that need new keys receive the recorded fetch failure. A
+fetch cancelled by its caller leaves the next sign-in free to fetch keys.
 
 Every rejected callback (missing, expired or tampered pending cookie, state
 mismatch, a provider `error` such as `access_denied` (cause `oauth.Denied`), a
@@ -213,7 +215,12 @@ provider failures remain operational errors.
 
 `Profile.Subject` is the stable account identifier at the provider (the `sub`
 claim, or GitHub's numeric account ID) and is what to link on; store it with
-`Profile.Provider`. `Email` is trustworthy only when `EmailVerified`: Google's
+`Profile.Provider`. Every entry in `Provider.Issuers` must be a spelling of the
+same issuer with one subject namespace. The Google preset accepts both of
+Google's issuer spellings. For issuers with separate subject namespaces, use
+separate provider declarations with distinct names.
+
+`Email` is trustworthy only when `EmailVerified`: Google's
 `email_verified` claim, or the verified primary address from GitHub's emails API
 (the public profile email is never treated as verified). Do not link an existing
 account by an unverified email. `Profile.Token` holds the provider access token

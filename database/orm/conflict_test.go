@@ -15,6 +15,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/encrypted"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat/formattest"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -163,6 +164,8 @@ func TestConflictFormattingRedactsValues(t *testing.T) {
 	table := hookedFields(nil)
 	u := orm.ConflictSet(table.Note, hookedInput{"private input"})
 	p := orm.OnConflict(orm.ConflictKey(table.Key())).DoUpdate(u)
+	formattest.CheckLabel(t, u)
+	formattest.CheckLabel(t, p)
 	for _, v := range []any{u, p} {
 		for _, format := range []string{"%v", "%+v", "%#v"} {
 			if strings.Contains(fmt.Sprintf(format, v), "private input") {

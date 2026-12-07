@@ -1,6 +1,7 @@
 package oauth_test
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -93,6 +94,8 @@ type fakeProvider struct {
 	idToken    func(nonce string) string
 	nonces     map[string]string // code -> nonce
 	emails     int               // status for /user/emails
+	jwksBlock  chan struct{}     // next JWKS request waits for client cancellation, guarded by mu
+	jwksFail   atomic.Bool       // answer /jwks with a 500
 }
 
 func newFakeProvider(t *testing.T) *fakeProvider {
@@ -108,7 +111,18 @@ func (f *fakeProvider) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/jwks":
 		f.jwksCalls.Add(1)
+		if f.jwksFail.Load() {
+			w.WriteHeader(500)
+			return
+		}
 		f.mu.Lock()
+		if blocked := f.jwksBlock; blocked != nil {
+			f.jwksBlock = nil
+			f.mu.Unlock()
+			close(blocked)
+			<-r.Context().Done()
+			return
+		}
 		keys := make([]map[string]string, len(f.keys))
 		for i, key := range f.keys {
 			keys[i] = key.jwk()
@@ -125,6 +139,7 @@ func (f *fakeProvider) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		challenge, known := f.challenges[code]
 		nonce := f.nonces[code]
+		idToken := f.idToken
 		delete(f.challenges, code)
 		f.mu.Unlock()
 		verifier := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
@@ -134,8 +149,8 @@ func (f *fakeProvider) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		body := map[string]any{"access_token": "access-" + code, "token_type": "Bearer", "expires_in": 3600, "scope": "read:user,user:email"}
-		if f.idToken != nil {
-			body["id_token"] = f.idToken(nonce)
+		if idToken != nil {
+			body["id_token"] = idToken(nonce)
 		}
 		_ = json.NewEncoder(w).Encode(body)
 	case "/user":
@@ -390,6 +405,127 @@ func TestOpenIDConnectKeyRotationAndES256(t *testing.T) {
 	}
 	if err := complete(old, "c4"); err != nil || f.jwksCalls.Load() != 2 {
 		t.Fatal("cached keys were not reused", err)
+	}
+}
+
+// A failed JWKS refresh still counts toward the once-per-minute refresh floor.
+func TestFailedJWKSRefreshCountsTowardRefreshFloor(t *testing.T) {
+	f := newFakeProvider(t)
+	old := rsaSigner(t, "rsa1")
+	rotated := rsaSigner(t, "rsa2")
+	f.keys = []signer{old}
+	now := testkit.NewClock(time.Now())
+	client, err := oauth.NewClient(googleLike(f), outbound(t, f.server), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	complete := func(key signer, code string) error {
+		f.idToken = func(nonce string) string { return key.sign(t, nil, claimsAt(now.Now(), nonce)) }
+		started, err := client.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		callback, _ := oauth.ParseCallback(f.authorize(t, started.URL, code))
+		_, err = client.Complete(t.Context(), started.Pending, callback)
+		return err
+	}
+	if err := complete(old, "c1"); err != nil || f.jwksCalls.Load() != 1 {
+		t.Fatal("priming failed", err)
+	}
+	now.Advance(2 * time.Minute)
+	f.jwksFail.Store(true)
+	for _, code := range []string{"c2", "c3"} {
+		if err := complete(rotated, code); err == nil {
+			t.Fatal("unknown key accepted while the JWKS endpoint failed")
+		}
+	}
+	if calls := f.jwksCalls.Load(); calls != 2 {
+		t.Fatal("failed JWKS refresh did not count toward the refresh floor: endpoint calls", calls)
+	}
+	if err := complete(old, "c4"); err != nil || f.jwksCalls.Load() != 2 {
+		t.Fatal("failed refresh discarded the existing keys", err)
+	}
+	f.jwksFail.Store(false)
+	f.keys = []signer{old, rotated}
+	now.Advance(time.Minute)
+	if err := complete(rotated, "c5"); err != nil || f.jwksCalls.Load() != 3 {
+		t.Fatal("refresh did not recover at the end of the floor", err)
+	}
+}
+
+func TestCallerCanceledJWKSFetchDoesNotThrottleSignIns(t *testing.T) {
+	old, rotated := rsaSigner(t, "old"), rsaSigner(t, "rotated")
+	for _, tc := range []struct {
+		name           string
+		warm, deadline bool
+	}{
+		{name: "cold"},
+		{name: "with cached keys", warm: true},
+		{name: "caller deadline", deadline: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeProvider(t)
+			now := testkit.NewClock(time.Now())
+			client, err := oauth.NewClient(googleLike(f), outbound(t, f.server), now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			useKey := func(key signer) {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				f.keys = []signer{key}
+				f.idToken = func(nonce string) string { return key.sign(t, nil, claimsAt(now.Now(), nonce)) }
+			}
+			complete := func(ctx context.Context, code string) error {
+				authorization, err := client.Begin(ctx)
+				if err != nil {
+					return err
+				}
+				callback, err := oauth.ParseCallback(f.authorize(t, authorization.URL, code))
+				if err != nil {
+					return err
+				}
+				_, err = client.Complete(ctx, authorization.Pending, callback)
+				return err
+			}
+			if tc.warm {
+				useKey(old)
+				if err := complete(t.Context(), "prime"); err != nil {
+					t.Fatal(err)
+				}
+				now.Advance(2 * time.Minute)
+			}
+			useKey(rotated)
+			started := make(chan struct{})
+			f.mu.Lock()
+			f.jwksBlock = started
+			f.mu.Unlock()
+			var ctx context.Context
+			var cancel context.CancelFunc
+			if tc.deadline {
+				ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+			} else {
+				ctx, cancel = context.WithCancel(t.Context())
+			}
+			defer cancel()
+			first := make(chan error, 1)
+			go func() { first <- complete(ctx, "first") }()
+			select {
+			case <-started:
+			case err := <-first:
+				t.Fatal("first sign-in did not reach JWKS", err)
+			}
+			if !tc.deadline {
+				cancel()
+			}
+			if err := <-first; ctx.Err() == nil || !errors.Is(err, ctx.Err()) {
+				t.Fatal("first sign-in lost its own context error", err)
+			}
+			calls := f.jwksCalls.Load()
+			if err := complete(t.Context(), "second"); err != nil || f.jwksCalls.Load() != calls+1 {
+				t.Fatal("healthy sign-in did not fetch its own keys", err, f.jwksCalls.Load())
+			}
+		})
 	}
 }
 

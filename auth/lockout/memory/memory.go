@@ -55,12 +55,41 @@ func New(maxEntries int, source clock.Clock) (*Backend, error) {
 
 var _ lockout.Backend = (*Backend)(nil)
 
-// run applies a complete state transition under one lock. A failed transition
-// changes nothing; live entries are never evicted to admit a different account.
+// run applies a complete state transition under one lock. Live entries are
+// never evicted to admit a different account.
 func (b *Backend) run(ctx context.Context, key lockout.Key, policy lockout.Policy, fn func(int64, entry, bool) (entry, bool, error)) error {
 	if err := lockout.ValidateOperation(ctx, key, policy); err != nil {
 		return err
 	}
+	return b.withTime(ctx, func(now int64) error {
+		item, exists, err := b.readEntry(key, policy, now)
+		if err != nil {
+			return err
+		}
+		updated, keep, err := fn(now, item, exists)
+		if err != nil {
+			return err
+		}
+		if !keep {
+			delete(b.entries, key)
+			return nil
+		}
+		if !exists && len(b.entries) >= b.capacity {
+			for key, item := range b.entries {
+				if now >= item.expiry() {
+					delete(b.entries, key)
+				}
+			}
+			if len(b.entries) >= b.capacity {
+				return safeerror.NewFault(fault.Conflict, "memory lockout capacity reached")
+			}
+		}
+		b.entries[key] = updated
+		return nil
+	})
+}
+
+func (b *Backend) withTime(ctx context.Context, fn func(int64) error) error {
 	if b == nil || b.clock == nil {
 		return safeerror.NewFault(fault.Invalid, "memory lockout is not initialized")
 	}
@@ -76,36 +105,22 @@ func (b *Backend) run(ctx context.Context, key lockout.Key, policy lockout.Polic
 	if now < 0 || now > ratewindow.MaxTimestamp-lockout.MaxDuration.Milliseconds() {
 		return safeerror.NewFault(fault.Conflict, "lockout authority clock outside supported range")
 	}
+	return fn(now)
+}
+
+// readEntry uses the caller's authority time and requires the mutex to be held.
+func (b *Backend) readEntry(key lockout.Key, policy lockout.Policy, now int64) (entry, bool, error) {
 	item, exists := b.entries[key]
 	if exists && now < item.last {
-		return safeerror.NewFault(fault.Conflict, "lockout authority clock moved backward")
+		return entry{}, false, safeerror.NewFault(fault.Conflict, "lockout authority clock moved backward")
 	}
 	if exists && now >= item.expiry() {
 		exists = false
 	}
 	if exists && item.policy != policy {
-		return safeerror.NewFault(fault.Conflict, "live lockout policy differs")
+		return entry{}, false, safeerror.NewFault(fault.Conflict, "live lockout policy differs")
 	}
-	updated, keep, err := fn(now, item, exists)
-	if err != nil {
-		return err
-	}
-	if !keep {
-		delete(b.entries, key)
-		return nil
-	}
-	if !exists && len(b.entries) >= b.capacity {
-		for key, item := range b.entries {
-			if now >= item.expiry() {
-				delete(b.entries, key)
-			}
-		}
-		if len(b.entries) >= b.capacity {
-			return safeerror.NewFault(fault.Conflict, "memory lockout capacity reached")
-		}
-	}
-	b.entries[key] = updated
-	return nil
+	return item, exists, nil
 }
 
 // LockoutBegin atomically checks the lock and returns the current snapshot for an
@@ -142,44 +157,97 @@ func (b *Backend) LockoutFinish(ctx context.Context, key lockout.Key, policy loc
 	}
 	var result lockout.Decision
 	err := b.run(ctx, key, policy, func(now int64, item entry, exists bool) (entry, bool, error) {
-		if !exists {
-			result = lockout.Decision{Status: lockout.StatusExpired}
-			return entry{}, false, nil
-		}
-		if item.generation != snapshot.Generation {
-			result = lockout.Decision{Status: lockout.StatusExpired}
-			return item, true, nil
-		}
-		if snapshot.Revision > item.revision {
-			return entry{}, false, safeerror.NewFault(fault.Invalid, "lockout snapshot revision is ahead of authority")
-		}
-		result = item.decision(now)
-		if result.Status == lockout.StatusLocked {
-			return item, true, nil
-		}
-		if outcome == lockout.Succeeded && snapshot.Revision != item.revision {
-			return item, true, nil
-		}
-		if item.revision == math.MaxUint32 {
-			return entry{}, false, safeerror.NewFault(fault.Conflict, "lockout revision capacity reached")
-		}
-		item.revision++
-		item.last = now
-		if outcome == lockout.Succeeded {
-			item.failures = 0
-		} else {
-			item.failures++
-			if item.failures == policy.MaxFailures {
-				item.lockedUntil = now + policy.LockFor.Milliseconds()
-			}
-		}
-		result = item.decision(now)
-		result.Triggered = result.Status == lockout.StatusLocked
-		return item, true, nil
+		decision, err := finishEntry(now, &item, exists, snapshot, outcome, true)
+		result = decision
+		return item, exists, err
 	})
 	if err != nil {
 		return lockout.Decision{}, err
 	}
+	return result, nil
+}
+
+// LockoutFinishWithCeiling checks all three windows under one mutex acquisition.
+func (b *Backend) LockoutFinishWithCeiling(ctx context.Context, pair, account lockout.AdmittedWindow, ceiling lockout.Key, ceilingPolicy lockout.Policy) ([3]lockout.Decision, error) {
+	windows := [2]lockout.AdmittedWindow{pair, account}
+	for _, window := range windows {
+		if err := lockout.ValidateOperation(ctx, window.Key, window.Policy); err != nil {
+			return [3]lockout.Decision{}, err
+		}
+		if err := window.Snapshot.Validate(); err != nil {
+			return [3]lockout.Decision{}, err
+		}
+	}
+	if err := lockout.ValidateOperation(ctx, ceiling, ceilingPolicy); err != nil {
+		return [3]lockout.Decision{}, err
+	}
+	if pair.Key == account.Key || pair.Key == ceiling || account.Key == ceiling {
+		return [3]lockout.Decision{}, safeerror.NewFault(fault.Invalid, "lockout completion requires three distinct windows")
+	}
+	var result [3]lockout.Decision
+	err := b.withTime(ctx, func(now int64) error {
+		item, exists, err := b.readEntry(ceiling, ceilingPolicy, now)
+		if err != nil {
+			return err
+		}
+		result[2].Status = lockout.StatusAllowed
+		if exists {
+			result[2] = item.decision(now)
+		}
+		clearFailures := result[2].Status == lockout.StatusAllowed
+		var updated [2]entry
+		var changes [2]bool
+		for i, window := range windows {
+			item, exists, err := b.readEntry(window.Key, window.Policy, now)
+			if err != nil {
+				return err
+			}
+			updated[i] = item
+			result[i], err = finishEntry(now, &updated[i], exists, window.Snapshot, lockout.Succeeded, clearFailures)
+			if err != nil {
+				return err
+			}
+			changes[i] = updated[i].revision != item.revision
+		}
+		for i, window := range windows {
+			if changes[i] {
+				b.entries[window.Key] = updated[i]
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return [3]lockout.Decision{}, err
+	}
+	return result, nil
+}
+
+func finishEntry(now int64, item *entry, exists bool, snapshot lockout.Snapshot, outcome lockout.Outcome, writable bool) (lockout.Decision, error) {
+	if !exists || item.generation != snapshot.Generation {
+		return lockout.Decision{Status: lockout.StatusExpired}, nil
+	}
+	if snapshot.Revision > item.revision {
+		return lockout.Decision{}, safeerror.NewFault(fault.Invalid, "lockout snapshot revision is ahead of authority")
+	}
+	result := item.decision(now)
+	if !writable || result.Status == lockout.StatusLocked || outcome == lockout.Succeeded && snapshot.Revision != item.revision {
+		return result, nil
+	}
+	if item.revision == math.MaxUint32 {
+		return lockout.Decision{}, safeerror.NewFault(fault.Conflict, "lockout revision capacity reached")
+	}
+	item.revision++
+	item.last = now
+	if outcome == lockout.Succeeded {
+		item.failures = 0
+	} else {
+		item.failures++
+		if item.failures == item.policy.MaxFailures {
+			item.lockedUntil = now + item.policy.LockFor.Milliseconds()
+		}
+	}
+	result = item.decision(now)
+	result.Triggered = result.Status == lockout.StatusLocked
 	return result, nil
 }
 

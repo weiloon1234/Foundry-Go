@@ -44,6 +44,52 @@ func Finish(t *testing.T, b lockout.Backend, k lockout.Key, p lockout.Policy, s 
 }
 func Run(t *testing.T, factory func(*testing.T) (lockout.Backend, func(string) lockout.Key)) {
 	t.Helper()
+	t.Run("completion-check-preserves-window", func(t *testing.T) {
+		b, key := factory(t)
+		k := key("completion-check")
+		pair := key("completing-pair")
+		account := key("completing-account")
+		p := lockout.DefaultPolicy()
+		p.MaxFailures = 2
+		check := func(status lockout.Status) {
+			t.Helper()
+			pairWindow := lockout.AdmittedWindow{Key: pair, Policy: p, Snapshot: Begin(t, b, pair, p)}
+			accountWindow := lockout.AdmittedWindow{Key: account, Policy: p, Snapshot: Begin(t, b, account, p)}
+			decisions, err := b.LockoutFinishWithCeiling(t.Context(), pairWindow, accountWindow, k, p)
+			allowed := lockout.Decision{Status: lockout.StatusAllowed}
+			if err != nil || decisions[0] != allowed || decisions[1] != allowed ||
+				decisions[2].Validate(p) != nil || decisions[2].Status != status || decisions[2].Triggered {
+				t.Fatal("completion check", decisions, err)
+			}
+		}
+		check(lockout.StatusAllowed)
+		if existed, err := b.LockoutReset(t.Context(), k, p); err != nil || existed {
+			t.Fatal("check created a window", existed, err)
+		}
+		Finish(t, b, k, p, Begin(t, b, k, p), lockout.Failed)
+		before := Begin(t, b, k, p)
+		check(lockout.StatusAllowed)
+		if after := Begin(t, b, k, p); after != before {
+			t.Fatal("check changed the current window")
+		}
+		if d := Finish(t, b, k, p, before, lockout.Failed); !d.Triggered {
+			t.Fatal("check cleared a failure", d)
+		}
+		seeds := make(map[lockout.Key]lockout.Snapshot, 2)
+		for _, target := range []lockout.Key{pair, account} {
+			Finish(t, b, target, p, Begin(t, b, target, p), lockout.Failed)
+			seeds[target] = Begin(t, b, target, p)
+		}
+		check(lockout.StatusLocked)
+		for _, target := range []lockout.Key{pair, account} {
+			if after := Begin(t, b, target, p); after != seeds[target] {
+				t.Fatal("address denial changed a completion snapshot")
+			}
+			if d := Finish(t, b, target, p, seeds[target], lockout.Failed); !d.Triggered {
+				t.Fatal("address denial cleared a prior failure", d)
+			}
+		}
+	})
 	t.Run("threshold-reset-and-generation", func(t *testing.T) {
 		b, key := factory(t)
 		k := key("threshold")

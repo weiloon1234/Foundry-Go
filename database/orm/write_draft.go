@@ -1,10 +1,12 @@
 package orm
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -26,6 +28,9 @@ func (*Write[M]) String() string { return "orm write draft" }
 
 // GoString redacts pending input. Example: fmt.Sprintf("%#v",write).
 func (*Write[M]) GoString() string { return "orm write draft" }
+
+// Format writes the draft label without exposing pending input.
+func (w *Write[M]) Format(state fmt.State, verb rune) { safeformat.Label(state, verb, w.String()) }
 
 // WriteSet replaces assigned fields; omission remains distinct from zero and NULL.
 // Example: WriteSet(write, Set(Members.Name, ""), SetNull(Members.Note)).

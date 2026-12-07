@@ -10,6 +10,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/database/orm/rows"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat/formattest"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlowner"
 )
 
@@ -32,6 +33,7 @@ func TestStatementRetentionRedaction(t *testing.T) {
 		t.Fatal("projection bindings changed")
 	}
 	assertRetentionRedacted(t, "orm", statement, secret)
+	formattest.CheckLabel(t, statement)
 	assertRetentionRedacted(t, "orm/sql", statement, statement.SQL())
 	assertRetentionRedacted(t, "rows", projected, secret)
 	raw, err := orm.Compile(table.Query().Where(orm.WhereRaw[predicateOwner]("'"+secret+"' = ?", secret)))
@@ -76,6 +78,7 @@ func TestAssignmentAndBoundRetentionRedaction(t *testing.T) {
 	}
 	assertRetentionRedacted(t, "orm/stored", orm.Set(table.Key(), secret), secret)
 	assertRetentionRedacted(t, "orm/input", orm.Set(table.ID, diagnosticInput{secret}), secret)
+	formattest.CheckLabel(t, orm.Set(table.ID, diagnosticInput{secret}))
 	assertRetentionRedacted(t, "bound/maximum", orm.AtMost[int64](945817263), "945817263")
 	assertRetentionRedacted(t, "bound/minimum", orm.AtLeast[int64](945817263), "945817263")
 }

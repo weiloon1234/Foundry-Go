@@ -58,6 +58,13 @@ func New[M model.Identifiable, K any](store *Store, provider auth.Provider[M, K]
 	return &Factors[M, K]{store: store, provider: provider, model: binding, attempts: attempts, address: address}, nil
 }
 
+func (f *Factors[M, K]) rotationAddress() Address {
+	if f == nil {
+		return Address{}
+	}
+	return f.address
+}
+
 // HasEnrolledFactor reports the model's stored enabled state. It implements
 // auth.EnrolledFactors for PasswordLogin.WithSecondFactor and performs no I/O.
 func (f *Factors[M, K]) HasEnrolledFactor(_ context.Context, subject M) (bool, error) {

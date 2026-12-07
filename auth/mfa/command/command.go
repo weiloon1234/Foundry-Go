@@ -7,13 +7,13 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"github.com/weiloon1234/Foundry-Go/internal/clidiag"
 	"io"
 
 	"github.com/weiloon1234/Foundry-Go/auth/mfa"
 	"github.com/weiloon1234/Foundry-Go/cli"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
+	"github.com/weiloon1234/Foundry-Go/internal/clidiag"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -66,11 +66,13 @@ func Parse(args []string, help io.Writer) (Command, error) {
 }
 
 // Declaration registers `mfa reencrypt` in the ordinary CLI registry. The
-// constructor resolves the configured MFA store after boot; parsing does no I/O.
-func Declaration(construct func(foundation.Resolver) (*mfa.Store, error)) (cli.Declaration, error) {
+// constructor resolves the configured MFA store after boot. Pass the complete
+// set of factor bindings for that namespace. Parsing does no I/O.
+func Declaration(construct func(foundation.Resolver) (*mfa.Store, error), first mfa.RotationBinding, rest ...mfa.RotationBinding) (cli.Declaration, error) {
 	if construct == nil {
 		return cli.Declaration{}, safeerror.NewFault(fault.Invalid, "MFA commands require a store constructor")
 	}
+	bindings := append([]mfa.RotationBinding{first}, rest...)
 	definition := cli.Define("mfa", "Re-encrypt stored MFA factors under the active encryption key", func(args []string, help io.Writer) (Command, error) {
 		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 			return Parse(args, help)
@@ -83,7 +85,7 @@ func Declaration(construct func(foundation.Resolver) (*mfa.Store, error)) (cli.D
 			return nil, err
 		}
 		return func(ctx context.Context, command Command, streams cli.Streams) error {
-			return command.Run(ctx, store, streams.Out)
+			return command.Run(ctx, store, streams.Out, bindings...)
 		}, nil
 	})
 }
@@ -95,12 +97,12 @@ type report struct {
 	Complete    bool   `json:"complete"`
 }
 
-// Run re-encrypts every factor that does not use the active key, in bounded
+// Run re-encrypts stale factors of the given bindings in bounded
 // batches, and reports committed counts, also when a later batch fails. Factors
 // whose key is no longer retained are counted as failed and make the command
 // fail after reporting; restore the retired key and run again. It never prints
 // factor material.
-func (c Command) Run(ctx context.Context, store *mfa.Store, output io.Writer) error {
+func (c Command) Run(ctx context.Context, store *mfa.Store, output io.Writer, bindings ...mfa.RotationBinding) error {
 	if ctx == nil || store == nil || output == nil || !c.parsed {
 		return safeerror.NewFault(fault.Invalid, "uninitialized MFA command; use Parse")
 	}
@@ -108,7 +110,7 @@ func (c Command) Run(ctx context.Context, store *mfa.Store, output io.Writer) er
 	cursor := mfa.RotationCursor{}
 	var runErr error
 	for range c.maxBatches {
-		batch, err := store.ReencryptStale(ctx, cursor, c.batch)
+		batch, err := store.ReencryptStale(ctx, cursor, c.batch, bindings...)
 		total.Reencrypted += batch.Reencrypted
 		total.Changed += batch.Changed
 		total.Failed += batch.Failed

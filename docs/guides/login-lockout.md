@@ -56,12 +56,15 @@ out forever. `lockout.Limits` therefore counts these windows per attempt:
 | `Account` | account, any client | 50 failures / 15 min, lock 15 min |
 | `Address` | client IP, any account | off; opt in with `value.Set(lockout.DefaultAddressPolicy())` (100 failures / 15 min, lock 15 min) |
 
-An attempt is denied when any window is locked, with the longest retry delay.
-The verifier runs once; a failure counts in every window. A success clears the
-pair and account windows but never the address ceiling, so an attacker's own
-valid account cannot reset its spraying budget. Each enabled ceiling must be at
-least the per-client threshold. IPv6 clients are grouped per /64 network, like
-`http.RateLimitByIP`.
+An attempt is denied when any window is locked at admission or completion, with
+the longest retry delay. The verifier runs once, and a failure counts in every
+admitted window. The backend checks the current address lock and completes the
+pair and account windows in one operation. A locked address leaves all three
+windows unchanged. With an open address ceiling, a successful verifier can
+clear the pair and account windows subject to their revision checks. The address
+counter and expiry remain in place.
+Each enabled ceiling must be at least the per-client threshold. IPv6 clients
+are grouped per /64 network, like `http.RateLimitByIP`.
 
 The account ceiling bounds distributed guessing. Its tradeoff: an attacker who
 spreads failures across many addresses can still lock one targeted account for
@@ -99,8 +102,9 @@ attempt starts a fresh generation.
 
 The backend checks both admission and completion. A callback that verified the
 right password still cannot publish an authenticated result if another attempt
-locked the account while it was running. Completing after window expiry or an
-explicit reset returns `lockout.Expired`, with no result; retry the attempt.
+locked an applicable window while it was running. Completing after expiry or
+reset of an admitted pair, account or single-key window returns `lockout.Expired`.
+Retry the attempt after expiry. An expired address window imposes no lock.
 Success clears only the failures present when that attempt started. Later
 failures remain, even when their completion races a correct password.
 

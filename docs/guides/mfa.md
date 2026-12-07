@@ -267,17 +267,22 @@ the configured database, schema and the [application key ring](encryption.md#app
 `Services.MFA()` returns it and `mfa.Config.Issuer` defaults to the application
 name. Enabling MFA without application encryption keys fails the build.
 
-`store.ReencryptStale(ctx, cursor, limit)` re-encrypts up to 256 stored factors
-per call under the active key, across every model and provider sharing the store,
-without any user's password or domain model. Each replacement is conditional on
-the factor's generation and envelope, so it is safe alongside logins and factor
-management; the secret, replay step and recovery hashes are unchanged and no
-credential is revoked. Factors that changed concurrently are skipped and picked
-up by a later run; envelopes whose key is no longer retained are reported as
-failed. The PostgreSQL adapter implements the `mfa.RotationBackend` contract
-(`StaleCiphertexts`, `ReplaceCiphertext`).
+`store.ReencryptStale(ctx, cursor, limit, bindings...)` re-encrypts up to 256 stored
+factors per call under the active key. Pass the complete set of `mfa.Factors`
+bindings for the store's namespace, as `mfa.RotationBinding` values. Use the
+same bindings for each batch. Empty sets and bindings from a different namespace
+return `fault.Invalid`. Factors from other namespaces sharing the table are
+untouched. The operation needs neither a password nor a model lookup.
 
-Register `application.MFACommand()` and run
+Each replacement checks the factor's scope, generation and envelope, so it is
+safe alongside logins and factor management. The secret, replay step and recovery
+hashes stay intact. A later run can pick up factors that changed concurrently.
+Envelopes whose key is no longer retained are reported as failed. Both
+`StaleCiphertexts` and `ReplaceCiphertext` on `mfa.Backend` take the stored scopes
+derived from the supplied bindings.
+
+Register `application.MFACommand(firstBinding, otherBindings...)` with the
+application's factor bindings, as in the [multifactor consumer](../../tests/fixtures/consumer/multifactor/rotation.go). Run
 `mfa reencrypt [--batch 128] [--max-batches 10000] [--format text|json]` after
 making a new key active. It reports `reencrypted`, `changed`, `failed` and
 `complete`, and fails when a factor uses a key that is no longer retained.

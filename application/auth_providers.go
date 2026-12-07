@@ -104,14 +104,15 @@ func registerAuth(builder *foundation.Builder, s AuthSettings, source clock.Cloc
 func (s Services) MFA() (*mfa.Store, error) { return Resolve(s, MFAKey) }
 
 // MFACommand declares the `mfa reencrypt` operator command. After adding a new
-// active key (keeping the old one in Encryption.Previous), it re-encrypts every
-// stored factor under the active key in bounded batches without any user's
-// password. Remove the previous key only after it reports complete with no
-// failures. Register it in the application's CLI registry.
-func MFACommand() (cli.Declaration, error) {
+// active key (keeping the old one in Encryption.Previous), it re-encrypts the
+// given bindings' factors under the active key in bounded batches. Pass the
+// complete set of bindings for the configured store's namespace. Register it in
+// the application's CLI registry and remove the previous key only after the
+// command reports complete with no failures.
+func MFACommand(first mfa.RotationBinding, rest ...mfa.RotationBinding) (cli.Declaration, error) {
 	return mfacommand.Declaration(func(r foundation.Resolver) (*mfa.Store, error) {
 		return foundation.Resolve(r, MFAKey)
-	})
+	}, first, rest...)
 }
 
 // Sessions resolves the application's session store.

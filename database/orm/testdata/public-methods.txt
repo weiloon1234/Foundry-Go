@@ -10,9 +10,11 @@ orm.AggregateSource
 orm.AnyColumnKind
   anyColumnKind func()
 orm.Assignment
+  Format func(state fmt.State, verb rune)
   GoString func() string
   String func() string
 *orm.Assignment
+  Format func(state fmt.State, verb rune)
   GoString func() string
   String func() string
 orm.AuditPolicy
@@ -48,6 +50,7 @@ orm.Changes
   Assigned func() bool
   Before func() github.com/weiloon1234/Foundry-Go/value.Optional[M]
   Changed func() bool
+  Format func(state fmt.State, verb rune)
   GoString func() string
   Operation func() github.com/weiloon1234/Foundry-Go/value.Optional[github.com/weiloon1234/Foundry-Go/database/lifecycle.Operation]
   String func() string
@@ -56,6 +59,7 @@ orm.Changes
   Assigned func() bool
   Before func() github.com/weiloon1234/Foundry-Go/value.Optional[M]
   Changed func() bool
+  Format func(state fmt.State, verb rune)
   GoString func() string
   Operation func() github.com/weiloon1234/Foundry-Go/value.Optional[github.com/weiloon1234/Foundry-Go/database/lifecycle.Operation]
   String func() string
@@ -75,6 +79,7 @@ orm.ColumnRole
 orm.Conflict
   DoNothing func() github.com/weiloon1234/Foundry-Go/database/orm.Conflict[M]
   DoUpdate func(updates ...github.com/weiloon1234/Foundry-Go/database/orm.ConflictUpdate[M]) github.com/weiloon1234/Foundry-Go/database/orm.Conflict[M]
+  Format func(state fmt.State, verb rune)
   GoString func() string
   String func() string
   TargetWhere func(predicates ...github.com/weiloon1234/Foundry-Go/database/orm.Predicate[M]) github.com/weiloon1234/Foundry-Go/database/orm.Conflict[M]
@@ -82,6 +87,7 @@ orm.Conflict
 *orm.Conflict
   DoNothing func() github.com/weiloon1234/Foundry-Go/database/orm.Conflict[M]
   DoUpdate func(updates ...github.com/weiloon1234/Foundry-Go/database/orm.ConflictUpdate[M]) github.com/weiloon1234/Foundry-Go/database/orm.Conflict[M]
+  Format func(state fmt.State, verb rune)
   GoString func() string
   String func() string
   TargetWhere func(predicates ...github.com/weiloon1234/Foundry-Go/database/orm.Predicate[M]) github.com/weiloon1234/Foundry-Go/database/orm.Conflict[M]
@@ -92,9 +98,11 @@ orm.ConflictSetRole
   columnRoleMarker func()
   conflictSetRole func()
 orm.ConflictUpdate
+  Format func(state fmt.State, verb rune)
   GoString func() string
   String func() string
 *orm.ConflictUpdate
+  Format func(state fmt.State, verb rune)
   GoString func() string
   String func() string
 orm.CreatedAt
@@ -102,11 +110,13 @@ orm.CreatedAt
 orm.CreatedRole
 *orm.CreatedRole
 orm.Cursor
+  Format func(s fmt.State, verb rune)
   GoString func() string
   String func() string
   Token func() string
   Validate func() error
 *orm.Cursor
+  Format func(s fmt.State, verb rune)
   GoString func() string
   String func() string
   Token func() string
@@ -649,11 +659,13 @@ orm.SourceKey
   Format func(s fmt.State, _ rune)
 orm.Statement
   Arguments func() []any
+  Format func(state fmt.State, verb rune)
   GoString func() string
   SQL func() string
   String func() string
 *orm.Statement
   Arguments func() []any
+  Format func(state fmt.State, verb rune)
   GoString func() string
   SQL func() string
   String func() string
@@ -752,6 +764,7 @@ orm.ValueLookup
   Validate func() error
 orm.Write
 *orm.Write
+  Format func(state fmt.State, verb rune)
   GoString func() string
   String func() string
 orm.WriteError

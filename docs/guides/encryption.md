@@ -186,7 +186,8 @@ storage adapters can select records that still use another key.
 
 With the application key ring, rotation is: generate a new key, set it as
 `Encryption.KeyID`/`Key` and move the old one to `Encryption.Previous`, deploy,
-run `mfa reencrypt` (and re-encrypt any application-owned records), then remove
+run [`mfa reencrypt`](mfa.md#key-rotation) with the application's factor bindings
+(and re-encrypt any application-owned records), then remove
 the previous key once nothing uses it. Encrypted model fields keep decrypting
 with the previous key; a row is written with the active key whenever its field is
 assigned again, and the envelope prefix (`EnvelopePrefix`) shows which rows still

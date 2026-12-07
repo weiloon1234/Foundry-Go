@@ -76,6 +76,19 @@ func TestLockoutRedisClockExpiryAndDenialsDoNotRenew(t *testing.T) {
 	if err != nil || a.Decision.RetryAfter != time.Second {
 		t.Fatal(a, err)
 	}
+	account := key("completing-account")
+	pair := key("completing-pair")
+	finish := func() ([3]lockout.Decision, error) {
+		t.Helper()
+		pwin := lockout.AdmittedWindow{Key: pair, Policy: p, Snapshot: lockouttest.Begin(t, c, pair, p)}
+		awin := lockout.AdmittedWindow{Key: account, Policy: p, Snapshot: lockouttest.Begin(t, c, account, p)}
+		return c.LockoutFinishWithCeiling(t.Context(), pwin, awin, k, p)
+	}
+	decisions, err := finish()
+	if err != nil || decisions[0].Status != lockout.StatusAllowed || decisions[1].Status != lockout.StatusAllowed ||
+		decisions[2] != (lockout.Decision{Status: lockout.StatusLocked, RetryAfter: time.Second}) {
+		t.Fatal("late ceiling decision", decisions, err)
+	}
 	if c.raw.Get(t.Context(), k.String()).Val() != wire || c.raw.PExpireTime(t.Context(), k.String()).Val().Milliseconds() != expiry {
 		t.Fatal("denial renewed lockout")
 	}
@@ -84,6 +97,14 @@ func TestLockoutRedisClockExpiryAndDenialsDoNotRenew(t *testing.T) {
 		t.Fatal("backward clock accepted", err)
 	}
 	clock.millis.Store(start + 3500)
+	decisions, err = finish()
+	allowed := lockout.Decision{Status: lockout.StatusAllowed}
+	if err != nil || decisions != [3]lockout.Decision{allowed, allowed, allowed} {
+		t.Fatal("expired ceiling decision", decisions, err)
+	}
+	if c.raw.Get(t.Context(), k.String()).Val() != wire || c.raw.PExpireTime(t.Context(), k.String()).Val().Milliseconds() != expiry {
+		t.Fatal("successful completion renewed expired ceiling")
+	}
 	fresh := lockouttest.Begin(t, c, k, p)
 	if fresh.Generation == old.Generation {
 		t.Fatal("unlock reused generation")

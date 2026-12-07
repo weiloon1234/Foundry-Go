@@ -25,6 +25,7 @@ import (
 // a Committed database outcome; an error is not permission to retry blindly.
 // Prune deletes only expired pending factors and acquires no model locks.
 type Backend interface {
+	RotationBackend
 	// Within prepares the model lock, reads the factor and applies one change in an owned
 	// transaction without retries.
 	Within(context.Context, Address, model.Identity, func(context.Context, *database.Tx) error, func(context.Context, *database.Tx, value.Optional[Record], temporal.DateTime) (Change, error)) (value.Optional[Record], error)

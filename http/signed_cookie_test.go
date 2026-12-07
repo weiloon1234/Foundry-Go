@@ -3,6 +3,8 @@ package http
 import (
 	"errors"
 	"fmt"
+	"github.com/weiloon1234/Foundry-Go/encryption"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat/formattest"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/testkit"
 	"net/http/httptest"
@@ -142,6 +144,43 @@ func TestSigningKeysValidateAndRedact(t *testing.T) {
 	}
 	if _, err := NewCookieSigner(keys, nil); err == nil {
 		t.Fatal("nil clock accepted")
+	}
+}
+
+func TestCookieAndURLSigningTypesFormatAsLabels(t *testing.T) {
+	key := SigningKey{ID: "test-key", Secret: secret.New(strings.Repeat("test-signing-material", 3))}
+	keys, err := NewSigningKeys(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := testkit.NewClock(time.Unix(0, 0))
+	urlSigner, err := NewURLSigner(keys, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	material, err := encryption.GenerateKey("test-cookie-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyring, err := encryption.NewKeyring("test-cookie-key", material)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypter, err := NewCookieEncrypter(keyring, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer := cookieTestSigner(t, keys, now)
+	cookie := DefineCookie("value", StringCookie[string](), DefaultCookieOptions())
+	for _, operand := range []fmt.Stringer{key, keys, signer, urlSigner, encrypter} {
+		for _, format := range []string{"%#v", "%#x", "%08d", "%10.3d"} {
+			if fmt.Sprintf(format, operand) != operand.String() {
+				t.Errorf("%s changed the label for %T", format, operand)
+			}
+		}
+	}
+	for _, operand := range []fmt.Stringer{cookie, cookie.Signed(signer), cookie.Encrypted(encrypter)} {
+		formattest.CheckLabel(t, operand)
 	}
 }
 

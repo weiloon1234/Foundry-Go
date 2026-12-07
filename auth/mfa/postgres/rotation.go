@@ -11,18 +11,19 @@ import (
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
-var _ mfa.RotationBackend = (*Backend)(nil)
-
 // Rotation statements are schema-qualified set operations: the typed query
 // layer has no prefix predicate or compare-and-set update. The schema passed
 // the shared identifier validator at construction; every value is bound.
 func (b *Backend) factorTable() string { return `"` + b.config.Schema + `".foundry_mfa_factors` }
 
-// StaleCiphertexts walks factors in primary-key order and returns those whose
+// StaleCiphertexts walks factors in the given scopes in key order and returns those whose
 // envelope does not carry the active key's prefix. It locks nothing.
-func (b *Backend) StaleCiphertexts(ctx context.Context, active encryption.KeyID, after string, limit int) ([]mfa.StoredCiphertext, error) {
+func (b *Backend) StaleCiphertexts(ctx context.Context, scopes []string, active encryption.KeyID, after string, limit int) ([]mfa.StoredCiphertext, error) {
 	if b == nil || b.db == nil || ctx == nil {
 		return nil, safeerror.NewFault(fault.Invalid, "MFA operation requires a backend and context")
+	}
+	if len(scopes) == 0 {
+		return nil, safeerror.NewFault(fault.Invalid, "MFA rotation requires at least one scope")
 	}
 	if limit < 1 || limit > mfa.MaxRotationBatch {
 		return nil, safeerror.NewFault(fault.Invalid, "invalid MFA rotation batch size")
@@ -32,7 +33,7 @@ func (b *Backend) StaleCiphertexts(ctx context.Context, active encryption.KeyID,
 		return nil, err
 	}
 	var result []mfa.StoredCiphertext
-	err = database.ForEach(ctx, b.db, `SELECT key, generation::text, ciphertext FROM `+b.factorTable()+` WHERE key > $1 AND left(ciphertext, $2) <> $3 ORDER BY key LIMIT $4`, []any{after, len(prefix), prefix, limit}, func(row database.Row) (mfa.StoredCiphertext, error) {
+	err = database.ForEach(ctx, b.db, `SELECT key, generation::text, ciphertext FROM `+b.factorTable()+` WHERE scope = ANY($1::text[]) AND key > $2 AND left(ciphertext, $3) <> $4 ORDER BY key LIMIT $5`, []any{scopes, after, len(prefix), prefix, limit}, func(row database.Row) (mfa.StoredCiphertext, error) {
 		var owner, generation, encoded string
 		if err := row.Scan(&owner, &generation, &encoded); err != nil {
 			return mfa.StoredCiphertext{}, err
@@ -60,16 +61,19 @@ func (b *Backend) StaleCiphertexts(ctx context.Context, active encryption.KeyID,
 }
 
 // ReplaceCiphertext is one conditional UPDATE: it waits for a concurrent factor
-// transaction holding the row and then rechecks generation and envelope, so a
+// transaction holding the row and then rechecks scope, generation and envelope, so a
 // replaced, removed or already rotated factor is never overwritten.
-func (b *Backend) ReplaceCiphertext(ctx context.Context, stored mfa.StoredCiphertext, next encryption.Ciphertext) (bool, error) {
+func (b *Backend) ReplaceCiphertext(ctx context.Context, scopes []string, stored mfa.StoredCiphertext, next encryption.Ciphertext) (bool, error) {
 	if b == nil || b.db == nil || ctx == nil {
 		return false, safeerror.NewFault(fault.Invalid, "MFA operation requires a backend and context")
+	}
+	if len(scopes) == 0 {
+		return false, safeerror.NewFault(fault.Invalid, "MFA rotation requires at least one scope")
 	}
 	if stored.Owner == "" || stored.Generation.IsZero() || stored.Ciphertext.IsZero() || next.IsZero() || len(next.Encoded()) > 512 {
 		return false, safeerror.NewFault(fault.Invalid, "invalid MFA ciphertext replacement")
 	}
-	result, err := b.db.Exec(ctx, `UPDATE `+b.factorTable()+` SET ciphertext = $4 WHERE key = $1 AND generation = $2 AND ciphertext = $3`, stored.Owner, stored.Generation.String(), stored.Ciphertext.Encoded(), next.Encoded())
+	result, err := b.db.Exec(ctx, `UPDATE `+b.factorTable()+` SET ciphertext = $5 WHERE scope = ANY($1::text[]) AND key = $2 AND generation = $3 AND ciphertext = $4`, scopes, stored.Owner, stored.Generation.String(), stored.Ciphertext.Encoded(), next.Encoded())
 	if err != nil {
 		return false, err
 	}

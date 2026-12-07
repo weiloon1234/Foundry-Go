@@ -13,10 +13,11 @@ implementations and their compatibility tests.
 `randomtoken.Bytes(size)` obtains cryptographic entropy. `Hex(size)` and
 `Base64(size)` encode that number of bytes; `Generate(length)` returns exactly that
 many alphanumeric characters using rejection sampling. Requests are bounded to
-1–4,096 bytes/characters. Encoded tokens return `secret.String`, so routine
-formatting/serialization is redacted; transmission requires `Reveal()`. Raw bytes
-are an explicit unredacted boundary. Character count is not the same as entropy
-byte count.
+1–4,096 bytes/characters. Encoded tokens return `secret.String`. Its formatter
+writes `[REDACTED]` even when a verb expects a number, and JSON and text
+serialization also use the marker. Call `Reveal()` to transmit the token.
+Raw bytes are an explicit disclosure boundary. Character count is not the same
+as entropy byte count.
 
 Stored authentication credentials reuse this generator while retaining the
 existing 32-byte, unpadded URL-safe base64 token and SHA-256-of-raw-bytes digest

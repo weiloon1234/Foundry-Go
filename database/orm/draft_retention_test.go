@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/database"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat/formattest"
 )
 
 // A live callback replaces inspection of legacy Mutation/MutationValues. Input
@@ -33,6 +34,7 @@ func TestWriteDraftRetentionAndExplicitInput(t *testing.T) {
 			}, orm.WithHooks(func() orm.Hooks[record] {
 				return orm.Hooks[record]{Creating: func(_ context.Context, _ *database.Tx, w *orm.Write[record]) error {
 					calls++
+					formattest.CheckLabel(t, w)
 					for _, v := range []any{w, *w, struct{ private *orm.Write[record] }{w}, struct{ nested any }{struct{ private *orm.Write[record] }{w}}, struct {
 						nested struct{ private *orm.Write[record] }
 					}{struct{ private *orm.Write[record] }{w}}} {

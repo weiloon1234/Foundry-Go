@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat/formattest"
 )
 
 func testBatch(t *testing.T, ctx context.Context, change func(*Config)) *Batch {
@@ -69,6 +70,8 @@ func TestCaptureOwnsMetadataReadersAndCleanup(t *testing.T) {
 	if _, ok := reader.(*os.File); ok {
 		t.Fatal("raw temporary file escaped")
 	}
+	formattest.CheckLabel(t, file)
+	formattest.CheckLabel(t, reader.(*Reader))
 	data, err := io.ReadAll(reader)
 	if err != nil || string(data) != "hello world" {
 		t.Fatalf("read %q: %v", data, err)

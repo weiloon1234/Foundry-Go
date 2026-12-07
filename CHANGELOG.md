@@ -8,6 +8,11 @@
 - A same-store local copy could replace a healthy destination with corrupt source bytes, and a move could then delete the source.
 - A signed attachment or variant link could serve active content inline through a response type override, a legacy JavaScript MIME type, or a malformed download disposition.
 - Outbound HTTP capture could retain webhook receiver response bodies while the delivery client drained them.
+- Mismatched `fmt` verbs could expose `secret.String` values and bypass redaction on other credential, signing, ORM, and upload types. Safe diagnostic labels retain their ordinary string formatting.
+- A correct password could succeed if its shared login address locked during verification. Completion now checks the address, pair, and account windows together. An address denial preserves all three windows. Custom lockout backends adopt `LockoutFinishWithCeiling(ctx, pair, account, ceiling, ceilingPolicy)` with two `lockout.AdmittedWindow` values and three returned decisions.
+- A failed OpenID Connect JWKS refresh could trigger more provider requests within a minute. Provider failures now count toward the refresh floor, and a fetch cancelled by its caller leaves later sign-ins free to fetch keys.
+- The OpenID Connect guide now spells out the issuer contract. A declaration that mixed separate subject namespaces could map accounts with the same subject to the same link key.
+- **Breaking.** MFA rotation could rewrite factors from other namespaces sharing the table. Pass the complete set of MFA bindings for the configured namespace as `mfa.RotationBinding` values. `Store.ReencryptStale(ctx, cursor, limit)` → `Store.ReencryptStale(ctx, cursor, limit, bindings...)`, `application.MFACommand()` → `application.MFACommand(first, rest...)`, `command.Declaration(construct)` → `command.Declaration(construct, first, rest...)`, and `Command.Run(ctx, store, output)` → `Command.Run(ctx, store, output, bindings...)`. `mfa.Backend` now requires `RotationBackend`, with `StaleCiphertexts(ctx, active, after, limit)` → `StaleCiphertexts(ctx, scopes, active, after, limit)` and `ReplaceCiphertext(ctx, stored, next)` → `ReplaceCiphertext(ctx, scopes, stored, next)`, including on the PostgreSQL adapter.
 
 ## v0.66.0 — 2026-12-07
 
