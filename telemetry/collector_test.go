@@ -453,3 +453,131 @@ func TestConcurrentAdmissionAndCapture(t *testing.T) {
 		t.Fatalf("issues/loss = %d/%d", issues, c.dropped)
 	}
 }
+
+const nulSampleName = "foundry_test_nul_label"
+
+func nulLabelRecorder(t *testing.T) *observability.Recorder {
+	t.Helper()
+	recorder, err := observability.New(observability.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.RegisterCollector("nul_label", func(w *observability.MetricWriter) {
+		w.Gauge(nulSampleName, "A sample with a NUL label.", 1, observability.Label{Name: "kind", Value: "a\x00b"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return recorder
+}
+
+func TestAdmittedRuntimeSamplesAreEncodableAsAReceipt(t *testing.T) {
+	c, _ := newCollector(t, collectorConfig())
+	recorder := nulLabelRecorder(t)
+	seen := false
+	for _, sample := range recorder.CollectSamples() {
+		if sample.Name == nulSampleName && strings.ContainsRune(sample.Labels, 0) {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatal("the recorder did not emit the NUL label")
+	}
+	if err := c.capture(recorder); err != nil {
+		t.Fatal(err)
+	}
+	runtime := c.pending[0].runtimeSnapshot()
+	if _, err := encodePayload(receiptState{Counters: runtime.Samples}, maxReceiptPayloadBytes); err != nil {
+		t.Fatal("an admitted sample cannot be persisted, so it would wedge the FIFO head", err)
+	}
+	assertDroppedNULSample(t, runtime)
+}
+
+func assertDroppedNULSample(t *testing.T, runtime Runtime) {
+	t.Helper()
+	for _, sample := range runtime.Samples {
+		if sample.Name == nulSampleName {
+			t.Fatal("the collector admitted a NUL label")
+		}
+	}
+	if len(runtime.Samples) == 0 || runtime.Dropped != 1 {
+		t.Fatal("the collector must retain valid samples and count one drop", len(runtime.Samples), runtime.Dropped)
+	}
+}
+
+func TestCollectorKeepsEscapedSamplesThatFitTheEncoder(t *testing.T) {
+	c, _ := newCollector(t, collectorConfig())
+	recorder, err := observability.New(observability.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const samples = 480
+	if err := recorder.RegisterCollector("escaped_labels", func(w *observability.MetricWriter) {
+		first, second := strings.Repeat("\x01", observability.MaxMetricLabelBytes), strings.Repeat("\x01", 64)
+		for i := range samples {
+			w.Gauge("escaped_label", "A large escaped label.", 1, observability.Label{Name: "a", Value: first}, observability.Label{Name: "b", Value: second}, observability.Label{Name: "id", Value: fmt.Sprintf("%03d", i)})
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.capture(recorder); err != nil {
+		t.Fatal(err)
+	}
+	runtime := c.pending[0].runtimeSnapshot()
+	var accepted int
+	for _, sample := range runtime.Samples {
+		if sample.Name == "escaped_label" {
+			accepted++
+		}
+	}
+	if runtime.Dropped != 0 || accepted != samples {
+		t.Fatal("admission discarded encodable samples", runtime.Dropped, accepted)
+	}
+	if _, err := encodePayload(runtime, maxRuntimePayloadBytes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := encodePayload(receiptState{Counters: runtime.Samples}, maxReceiptPayloadBytes); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func captureOversizedRuntime(t *testing.T, c *Collector) batch {
+	t.Helper()
+	recorder, err := observability.New(observability.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const gauges = 256
+	if err := recorder.RegisterCollector("escaped_labels", func(w *observability.MetricWriter) {
+		label := strings.Repeat("\x01", observability.MaxMetricLabelBytes)
+		labels := []observability.Label{{Name: "a", Value: label}, {Name: "b", Value: label}, {Name: "c", Value: label}}
+		for i := range gauges {
+			w.Gauge(fmt.Sprintf("oversized_%d", i), "Individually valid gauge.", 1, labels...)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.capture(recorder); err != nil {
+		t.Fatal(err)
+	}
+	b := c.pending[len(c.pending)-1]
+	var accepted int
+	for _, sample := range b.runtime.Samples {
+		if strings.HasPrefix(sample.Name, "oversized_") {
+			accepted++
+		}
+	}
+	if accepted != gauges {
+		t.Fatal("collector rejected individually valid gauges", accepted)
+	}
+	return b
+}
+
+func TestPayloadEncoderClassifiesAnOversizedRuntimeBatch(t *testing.T) {
+	c, _ := newCollector(t, collectorConfig())
+	b := captureOversizedRuntime(t, c)
+	if _, err := encodePayload(b.runtimeSnapshot(), maxRuntimePayloadBytes); err == nil {
+		t.Fatal("the complete runtime payload unexpectedly fits")
+	} else if _, ok := err.(payloadEncodingError); !ok {
+		t.Fatal("encoding failure was not classified as deterministic", err)
+	}
+}

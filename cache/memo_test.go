@@ -142,3 +142,58 @@ func TestMemoIsBoundedAndSeparatesViews(t *testing.T) {
 		t.Fatal("a full memo recorded another result", value, found, err)
 	}
 }
+
+// gatedReads pauses its first tagged read after it captured the stored bytes.
+type gatedReads struct {
+	*memory.Backend
+	armed    atomic.Bool
+	captured chan struct{}
+	release  chan struct{}
+}
+
+func (b *gatedReads) GetTagged(ctx context.Context, key cache.TaggedKey) ([]byte, bool, error) {
+	data, found, err := b.Backend.GetTagged(ctx, key)
+	if b.armed.CompareAndSwap(true, false) {
+		close(b.captured)
+		<-b.release
+	}
+	return data, found, err
+}
+
+// docs/guides/caching.md "Request memoization": writes through the context
+// forget the key's memoized results, so a read that was in flight across the
+// write must not repopulate the memo with the pre-write value.
+func TestMemoInFlightReadCannotRepopulateAfterASameContextWrite(t *testing.T) {
+	_, backend, _ := store(t, nil)
+	gated := &gatedReads{Backend: backend, captured: make(chan struct{}), release: make(chan struct{})}
+	s, err := cache.NewStore(gated, cache.DefaultConfig(namespace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := profiles.Bind(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Put(t.Context(), "a", profile{Name: "old"}, cache.Forever()); err != nil {
+		t.Fatal(err)
+	}
+	request := cache.WithMemo(t.Context())
+	gated.armed.Store(true)
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := c.Get(request, "a")
+		done <- err
+	}()
+	<-gated.captured
+	if err := c.Put(request, "a", profile{Name: "new"}, cache.Forever()); err != nil {
+		t.Fatal(err)
+	}
+	close(gated.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	value, found, err := c.Get(request, "a")
+	if err != nil || !found || value.Name != "new" {
+		t.Fatal("in-flight read repopulated the memo with a pre-write value", value, found, err)
+	}
+}

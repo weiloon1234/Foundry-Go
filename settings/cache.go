@@ -24,31 +24,36 @@ type cached struct {
 	expires time.Time
 }
 
+type cacheRead struct {
+	epoch   uint64
+	expires time.Time
+}
+
 func newCache(source clock.Clock) *cache {
 	return &cache{clock: source, entries: make(map[Name]cached), epochs: make(map[Name]uint64)}
 }
 
-// lookup returns a fresh entry and, on a miss, the epoch a subsequent read must
-// present to install its result.
-func (c *cache) lookup(name Name) (value.Optional[Record], bool, uint64) {
+// lookup returns a fresh entry or the epoch and expiry for installing a read.
+func (c *cache) lookup(name Name, ttl time.Duration) (value.Optional[Record], bool, cacheRead) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	now := c.clock.Now()
 	entry, ok := c.entries[name]
-	if ok && c.clock.Now().Before(entry.expires) {
-		return entry.record, true, 0
+	if ok && now.Before(entry.expires) {
+		return entry.record, true, cacheRead{}
 	}
 	if ok {
 		delete(c.entries, name)
 	}
-	return value.Optional[Record]{}, false, c.epochs[name]
+	return value.Optional[Record]{}, false, cacheRead{epoch: c.epochs[name], expires: now.Add(ttl)}
 }
-func (c *cache) remember(name Name, epoch uint64, ttl time.Duration, record value.Optional[Record]) {
+func (c *cache) remember(name Name, read cacheRead, record value.Optional[Record]) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.epochs[name] != epoch {
+	if c.epochs[name] != read.epoch || !c.clock.Now().Before(read.expires) {
 		return
 	}
-	c.entries[name] = cached{record: record, expires: c.clock.Now().Add(ttl)}
+	c.entries[name] = cached{record: record, expires: read.expires}
 }
 func (c *cache) invalidate(names ...Name) {
 	c.mu.Lock()
@@ -60,15 +65,16 @@ func (c *cache) invalidate(names ...Name) {
 }
 
 // cached reports a hit only for cache-enabled keys.
-func (m *Manager) cached(name Name) (value.Optional[Record], bool, uint64) {
-	if m.cache == nil || m.keys[name].cache <= 0 {
-		return value.Optional[Record]{}, false, 0
+func (m *Manager) cached(name Name) (value.Optional[Record], bool, cacheRead) {
+	ttl := m.keys[name].cache
+	if m.cache == nil || ttl <= 0 {
+		return value.Optional[Record]{}, false, cacheRead{}
 	}
-	return m.cache.lookup(name)
+	return m.cache.lookup(name, ttl)
 }
-func (m *Manager) remember(name Name, epoch uint64, record value.Optional[Record]) {
-	if ttl := m.keys[name].cache; m.cache != nil && ttl > 0 {
-		m.cache.remember(name, epoch, ttl, record)
+func (m *Manager) remember(name Name, read cacheRead, record value.Optional[Record]) {
+	if !read.expires.IsZero() {
+		m.cache.remember(name, read, record)
 	}
 }
 

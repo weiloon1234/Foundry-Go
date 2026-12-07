@@ -20,6 +20,7 @@ type memo struct {
 	mu      sync.Mutex
 	entries map[memoKey]memoEntry
 	bytes   int
+	epoch   uint64
 }
 
 // memoKey separates stores and tag views; tags is the view's canonical tag
@@ -61,6 +62,7 @@ type memoView struct {
 	memo  *memo
 	store *Store
 	tags  string
+	epoch uint64
 }
 
 // memoView resolves the memo and this view's tag identity once per call.
@@ -70,6 +72,9 @@ func (c Cache[K, V]) memoView(ctx context.Context) (memoView, error) {
 		return memoView{}, nil
 	}
 	view := memoView{memo: m, store: c.store}
+	m.mu.Lock()
+	view.epoch = m.epoch
+	m.mu.Unlock()
 	if len(c.tags) != 0 {
 		keys, err := resolveTagKeys(c.tags)
 		if err != nil {
@@ -100,6 +105,9 @@ func (v memoView) save(base EntryKey, data []byte, found bool) {
 	}
 	v.memo.mu.Lock()
 	defer v.memo.mu.Unlock()
+	if v.epoch != v.memo.epoch {
+		return
+	}
 	key := memoKey{v.store, base, v.tags}
 	if previous, ok := v.memo.entries[key]; ok {
 		v.memo.bytes -= len(previous.data)
@@ -127,6 +135,8 @@ func forgetMemo(ctx context.Context, store *Store, bases ...EntryKey) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// Fence in-flight reads without retaining a generation for every key written.
+	m.epoch++
 	for key, entry := range m.entries {
 		if key.store == store && (bases == nil || slices.Contains(bases, key.base)) {
 			m.bytes -= len(entry.data)

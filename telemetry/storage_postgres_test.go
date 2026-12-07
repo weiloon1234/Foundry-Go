@@ -492,3 +492,76 @@ func TestPostgresCaptureClockRollbackNeverDecreasesStoredHistograms(t *testing.T
 		})
 	}
 }
+
+func TestPostgresTelemetryFlushPersistsAfterDroppingANULLabel(t *testing.T) {
+	s, db, schema, _ := postgresStorage(t, collectorConfig(), engineConfig())
+	c := s.collector
+	recorder := nulLabelRecorder(t)
+	if err := c.Report(t.Context(), backendReport()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.capture(recorder); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.pending) != 1 {
+		t.Fatal("expected one captured batch", len(c.pending))
+	}
+	runtime := c.pending[0].runtimeSnapshot()
+	if err := s.flush(t.Context(), nil); err != nil {
+		t.Fatal("one admitted sample stalled the persistence queue", err)
+	}
+	if len(c.pending) != 0 {
+		t.Fatal("flush left the batch at the FIFO head")
+	}
+	if counts := countTelemetry(t, db, schema); counts.receipts != 1 || counts.issues != 1 {
+		t.Fatalf("report or receipt was not persisted: %+v", counts)
+	}
+	assertDroppedNULSample(t, runtime)
+}
+
+func TestPostgresTelemetryDrainDropsOversizedRuntimeHead(t *testing.T) {
+	s, db, schema, _ := postgresStorage(t, collectorConfig(), engineConfig())
+	c := s.collector
+	const requests = 100
+	for range requests {
+		c.ObserveRequest(t.Context(), request())
+	}
+	first := capture(t, c)
+	if err := s.flush(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if counts := countTelemetry(t, db, schema); s.applied != first.id || counts.receipts != 1 || counts.metrics != 2 {
+		t.Fatalf("initial traffic batch was not persisted: %+v", counts)
+	}
+	if err := c.Report(t.Context(), backendReport()); err != nil {
+		t.Fatal(err)
+	}
+	oversized := captureOversizedRuntime(t, c)
+	var cumulative uint64
+	for _, entry := range oversized.buckets {
+		if entry.Interval == time.Minute {
+			cumulative += entry.Metric.Count
+		}
+	}
+	if cumulative != requests {
+		t.Fatalf("oversized batch carries %d cumulative requests, want %d", cumulative, requests)
+	}
+	if err := c.Report(t.Context(), backendReport()); err != nil {
+		t.Fatal(err)
+	}
+	valid := capture(t, c)
+	engine := Engine{collector: c, storage: s}
+	if err := engine.drain(t.Context()); err != nil {
+		t.Fatal("encoding rejection stopped the drain", err)
+	}
+	wantDropped := oversized.runtime.Dropped + uint64(len(oversized.runtime.Samples)) + 1
+	if c.dropped != wantDropped {
+		t.Fatalf("dropped after encoding rejection = %d, want %d (issues and samples only)", c.dropped, wantDropped)
+	}
+	if len(c.pending) != 0 || s.applied != valid.id || c.failures != 0 {
+		t.Fatal("drain did not drop the oversized head and advance to the next batch", len(c.pending), s.applied == valid.id, c.failures)
+	}
+	if counts := countTelemetry(t, db, schema); counts.receipts != 2 || counts.metrics != 2 || counts.events != 1 || counts.issues != 1 {
+		t.Fatalf("only the two valid batches should persist: %+v", counts)
+	}
+}

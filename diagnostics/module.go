@@ -4,10 +4,8 @@ import (
 	"context"
 	"slices"
 
-	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/health"
-	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
 // Module borrows readiness dependencies and the application's recorder. Include
@@ -30,12 +28,6 @@ func Module(name foundation.ProviderID, key foundation.Key[*Runtime], probes fou
 		if err != nil {
 			return err
 		}
-		runtime.mu.Lock()
-		defer runtime.mu.Unlock()
-		if runtime.state != nil {
-			return safeerror.NewFault(fault.Conflict, "diagnostics already belongs to an application")
-		}
-		runtime.state, runtime.recorder, runtime.gate = app.State, app.Observability(), app.Maintenance()
-		return nil
+		return runtime.bind(app.Services(), app.State, app.Observability(), app.Maintenance())
 	}}
 }

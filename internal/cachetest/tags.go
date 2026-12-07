@@ -252,7 +252,7 @@ func RunTagged(t *testing.T, setup func(*testing.T) TaggedFixture) {
 		base := f.Key("counter")
 		tag := f.Key("tag")
 		snapshot := f.Snapshot(t, base, tag)
-		for _, raw := range []string{"01", "-0", "9223372036854775808"} {
+		for _, raw := range []string{"01", "-0", "9223372036854775808", "123456789012345678901"} {
 			if err := b.PutTagged(t.Context(), snapshot, []byte(raw), cache.For(time.Minute)); err != nil {
 				t.Fatal(err)
 			}
@@ -272,6 +272,12 @@ func RunTagged(t *testing.T, setup func(*testing.T) TaggedFixture) {
 		fresh := f.Snapshot(t, base, tag)
 		if got, err := b.IncrementTagged(t.Context(), fresh, 2, cache.For(time.Minute)); err != nil || got != 2 {
 			t.Fatal("obsolete value was decoded as a counter", got, err)
+		}
+		if err := b.Put(t.Context(), fresh.DataKey(), []byte("wrong shape"), cache.Forever()); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := b.IncrementTagged(t.Context(), fresh, 3, cache.For(time.Minute)); err != nil || got != 3 {
+			t.Fatal("wrong-shape value was not replaced as a miss", got, err)
 		}
 	})
 

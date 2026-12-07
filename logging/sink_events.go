@@ -2,13 +2,13 @@ package logging
 
 import (
 	"context"
-	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"io"
 	"log/slog"
 	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
 )
 
@@ -21,6 +21,8 @@ const (
 	noticePrune
 	noticeKinds
 )
+
+const noticeDrainTimeout = 100 * time.Millisecond
 
 var noticeMessages = [noticeKinds]string{
 	noticeWrite:    "log destination write failed; failed records fall back to stderr when bounded",
@@ -37,10 +39,21 @@ type sinkEvents struct {
 	records, failures, fallbacks, dropped atomic.Uint64
 	rotationFailures, pruneFailures       atomic.Uint64
 	noticed                               [noticeKinds]atomic.Bool
+	pending                               chan sinkNotice
+	done, abandon                         chan struct{}
+}
+
+type sinkNotice struct {
+	kind noticeKind
+	err  error
 }
 
 func newSinkEvents(driver SinkDriver, notices io.Writer) *sinkEvents {
-	return &sinkEvents{driver: driver, notices: notices}
+	e := &sinkEvents{driver: driver, notices: notices}
+	if notices != nil {
+		e.pending = make(chan sinkNotice, noticeKinds)
+	}
+	return e
 }
 
 func (e *sinkEvents) snapshot() SinkStats {
@@ -64,22 +77,56 @@ func (e *sinkEvents) pruneFailed(err error) {
 	}
 }
 
-// notice writes one fixed-text record per kind directly to the notice writer,
-// never through the failing sink. It contains the redacted error diagnostic
-// and the operating-system error name, never arbitrary error text or payloads.
+// notice records at most one notice per kind without waiting for stderr.
 func (e *sinkEvents) notice(kind noticeKind, err error) {
-	if e == nil || e.notices == nil || e.noticed[kind].Swap(true) {
+	if e == nil || e.pending == nil || e.noticed[kind].Swap(true) {
 		return
 	}
+	select {
+	case e.pending <- sinkNotice{kind: kind, err: err}:
+	default:
+	}
+}
+
+// Start one worker before any writes can use the sink.
+func (e *sinkEvents) startNotices() {
+	e.done, e.abandon = make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(e.done)
+		for notice := range e.pending {
+			select {
+			case <-e.abandon:
+				return
+			default:
+				e.writeNotice(notice)
+			}
+		}
+	}()
+}
+
+// The sink seals notice producers before closing the queue.
+func (e *sinkEvents) closeNotices(ctx context.Context) {
+	close(e.pending)
+	if e.done == nil {
+		return
+	}
+	select {
+	case <-e.done:
+	case <-ctx.Done():
+		close(e.abandon)
+	}
+}
+
+func (e *sinkEvents) writeNotice(notice sinkNotice) {
 	attrs := []slog.Attr{slog.String("sink", string(e.driver))}
-	if err != nil {
+	if err := notice.err; err != nil {
 		attrs = append(attrs, slog.Any("diagnostic", errordiag.Describe(err)))
 		var errno syscall.Errno
 		if callback.ErrorAs(err, &errno) {
 			attrs = append(attrs, slog.String("errno", errno.Error()))
 		}
 	}
-	record := slog.NewRecord(time.Now(), slog.LevelError, "Foundry "+noticeMessages[kind], 0)
+	record := slog.NewRecord(time.Now(), slog.LevelError, "Foundry "+noticeMessages[notice.kind], 0)
 	record.AddAttrs(attrs...)
 	_ = newJSONHandler(e.notices, Options{}).Handle(context.Background(), record)
 }

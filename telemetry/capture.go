@@ -11,6 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/observability"
 	"github.com/weiloon1234/Foundry-Go/temporal"
+	"github.com/weiloon1234/Foundry-Go/value"
 )
 
 type bucket struct {
@@ -123,7 +124,13 @@ func captureSamples(input []observability.MetricSample) ([]Sample, uint64) {
 			dropped++
 			continue
 		}
-		samples = append(samples, Sample{Name: strings.Clone(sample.Name), Labels: strings.Clone(sample.Labels), Value: sample.Value})
+		entry := Sample{Name: sample.Name, Labels: sample.Labels, Value: sample.Value}
+		if _, err := value.NewJSON(entry); err != nil {
+			dropped++
+			continue
+		}
+		entry.Name, entry.Labels = strings.Clone(entry.Name), strings.Clone(entry.Labels)
+		samples = append(samples, entry)
 	}
 	return samples, dropped
 }

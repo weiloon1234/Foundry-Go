@@ -65,7 +65,9 @@ func startReportWorkers(workers *sync.WaitGroup, queue <-chan ErrorReport, concu
 		workers.Go(func() {
 			for report := range queue {
 				for _, reporter := range reporters {
-					exportOne(timeout, failures, func(ctx context.Context) error { return reporter(ctx, report) })
+					owned := report
+					owned.Diagnostic = report.Diagnostic.Clone()
+					exportOne(timeout, failures, func(ctx context.Context) error { return reporter(ctx, owned) })
 				}
 			}
 		})

@@ -7,6 +7,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/lifecycle"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	pluginmanifest "github.com/weiloon1234/Foundry-Go/plugin/manifest"
 )
@@ -195,6 +196,7 @@ type Services struct {
 	values      map[string]serviceValue
 	collections map[string]collectionRef
 	order       []serviceRef
+	stopping    lifecycle.Stopping
 }
 type serviceValue struct {
 	typ   reflect.Type
@@ -202,6 +204,9 @@ type serviceValue struct {
 }
 
 func (s *Services) resolve(key serviceRef) (any, error) {
+	if key == ref(NewKey[lifecycle.Stopping](lifecycle.StoppingKey)) && s.stopping.Context != nil {
+		return s.stopping, nil
+	}
 	value, ok := s.values[key.name]
 	if !ok {
 		return nil, safeerror.NewFault(fault.Missing, "service "+key.name+" is not registered")

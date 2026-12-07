@@ -86,10 +86,16 @@ func (c Cache[K, V]) fill(ctx, owner context.Context, access entryAccess, ttl TT
 	}
 	coordination := c.store.coordination
 	deadline := time.Now().Add(coordination.config.Wait)
-	for {
+	for waiting := false; ; waiting = true {
+		if waiting && !time.Now().Before(deadline) {
+			return nil, fillWaitTimeout()
+		}
 		var data []byte
 		loaded := false
 		ran, err := coordination.leases.WithProof(ctx, access.fillKey, coordination.config.LeaseDuration, 0, func(ctx context.Context, proof lease.Proof) error {
+			if waiting && !time.Now().Before(deadline) {
+				return fillWaitTimeout()
+			}
 			var err error
 			data, err = c.load(ctx, owner, access, ttl, loader, settings, outcome, func(ctx context.Context, data []byte, ttl TTL) error {
 				return backend.PutLeased(ctx, access.key, data, ttl, proof)
@@ -118,7 +124,7 @@ func (c Cache[K, V]) fill(ctx, owner context.Context, access entryAccess, ttl TT
 			if coordination.config.Wait == 0 {
 				return nil, safeerror.NewFault(fault.Conflict, "cache fill lease is contended")
 			}
-			return nil, safeerror.WrapFault(fault.Timeout, "cache fill lease wait expired", context.DeadlineExceeded)
+			return nil, fillWaitTimeout()
 		}
 		delay := coordination.poll/2 + time.Duration(rand.Int64N(int64(coordination.poll-coordination.poll/2)))
 		timer := time.NewTimer(min(delay, remaining))
@@ -129,6 +135,10 @@ func (c Cache[K, V]) fill(ctx, owner context.Context, access entryAccess, ttl TT
 		case <-timer.C:
 		}
 	}
+}
+
+func fillWaitTimeout() error {
+	return safeerror.WrapFault(fault.Timeout, "cache fill lease wait expired", context.DeadlineExceeded)
 }
 
 // FillLeaseKey is the adapter address for a fill identity. Tagged callers use

@@ -481,7 +481,7 @@ func TestAuditScopePrunesInBoundedTransactions(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output strings.Builder
-	if err := applied.Run(ctx, scope, fixed, &output); err != nil || output.String() != "removed=5\n" {
+	if err := applied.Run(ctx, scope, fixed, &output); err != nil || output.String() != "area=test.audit removed=5\n" {
 		t.Fatal("applied prune", output.String(), err)
 	}
 	if err := within(ctx, func(tx *database.Tx) error {
@@ -520,6 +520,61 @@ func TestAuditScopePrunesInBoundedTransactions(t *testing.T) {
 	}
 	if _, err := disabledScope.PruneRetention(ctx, now, 2); !errors.Is(err, fault.Missing) {
 		t.Fatal("disabled retention pruned history", err)
+	}
+}
+
+// audit/command/command.go: --area is "audit area (recorder default when
+// omitted)". An inherited area on the caller's context must not redirect a
+// command that selected no area: it prunes the recorder's default area only.
+func TestAuditPruneCommandWithoutAreaUsesTheRecorderDefaultNotTheInheritedContextArea(t *testing.T) {
+	db, namespace, within := auditSchema(t, len(audit.Migrations()))
+	recorder := newRecorder(t)
+	scope, err := audit.NewScope(db, namespace, recorder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := audit.Define[approved]("record.pruned", 1)
+	ctx := t.Context()
+	other, err := audit.WithArea(ctx, "retained.area")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var retained audit.ActionID[approved]
+	if err := within(ctx, func(tx *database.Tx) error {
+		for range 5 {
+			if _, err := action.Record(ctx, tx, recorder, approved{Labels: []string{}}); err != nil {
+				return err
+			}
+		}
+		retained, err = action.Record(other, tx, recorder, approved{Labels: []string{}})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE foundry_audit SET created_at = '2000-01-01T00:00:00Z'::timestamptz`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now, err := temporal.NewDateTime(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied, err := command.Parse([]string{"audit", "prune", "--before", "2020-01-01T00:00:00Z", "--apply"}, &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output strings.Builder
+	if err := applied.Run(other, scope, fixedClock(now.UTC()), &output); err != nil || output.String() != "area=test.audit removed=5\n" {
+		t.Fatal("command without --area did not prune the recorder default area", output.String(), err)
+	}
+	if err := within(ctx, func(tx *database.Tx) error {
+		found, err := action.Find(other, tx, recorder, retained)
+		if err != nil || !found.IsSet() {
+			return errors.New("command without --area removed an entry of the inherited context area")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -462,3 +462,124 @@ func TestPostgresSettingsLoadGroupByteLimitHoldsWithWarmCache(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// docs/guides/settings.md: "A page ends early rather than retain more than 4 MiB
+// of JSON". Upgrade output is retained by the page, so small stored values whose
+// declared upgrades expand them must still end the page at the byte budget.
+func TestPostgresSettingsListPageBudgetCountsUpgradedValues(t *testing.T) {
+	f := extensiontest.Open(t, Migrations())
+	var oldRegistrations, newRegistrations []Registration
+	var oldKeys []Key[string]
+	expand := UpgradeFrom(1, contract.StringJSON[string](), func(context.Context, string) (string, error) {
+		return strings.Repeat("y", 230<<10), nil
+	})
+	for i := range 20 {
+		name := Name("upgrade.item" + strconv.Itoa(10+i))
+		oldKey := Define(name, 1, contract.StringJSON[string](), Presentation{Group: "upgrade"})
+		oldKeys = append(oldKeys, oldKey)
+		oldRegistrations = append(oldRegistrations, oldKey.Registration())
+		newKey := Define(name, 2, contract.StringJSON[string](), Presentation{Group: "upgrade"})
+		newRegistrations = append(newRegistrations, newKey.RegistrationWith(Options[string]{Upgrades: []Upgrade[string]{expand}}))
+	}
+	older, err := New(f.Store, oldRegistrations...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range oldKeys {
+		if err := key.Ensure(t.Context(), older, "tiny"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newer, err := New(f.Store, newRegistrations...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := ListPage(t.Context(), newer, Filter{Group: "upgrade"}, Cursor{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retained := 0
+	for _, record := range page.Records {
+		data, err := record.DynamicValue()
+		if err != nil {
+			t.Fatal(err)
+		}
+		retained += len(data)
+	}
+	if retained > MaxBatchBytes || page.Next.IsZero() {
+		t.Fatal("a page retained more JSON than its budget after upgrades", retained, len(page.Records), page.Next.IsZero())
+	}
+}
+
+// docs/guides/settings.md: changes made outside the manager "become visible
+// after at most Cache". A cold read that sampled the database before an outside
+// write and was slow to publish (here paused in an upgrade) must not serve its
+// old snapshot for a further full Cache after that write.
+func TestPostgresSettingsSlowColdReadCannotExtendStalenessBeyondCache(t *testing.T) {
+	f := extensiontest.Open(t, Migrations())
+	source := &manualClock{now: time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)}
+	store := clockedStore(t, f, source)
+	v1 := Define("site.name", 1, contract.StringJSON[string](), Presentation{Group: "site"})
+	older, err := New(store, v1.Registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v1.Ensure(t.Context(), older, "old"); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	upgrade := UpgradeFrom(1, contract.StringJSON[string](), func(_ context.Context, old string) (string, error) {
+		once.Do(func() { close(entered); <-release })
+		return old, nil
+	})
+	v2 := Define("site.name", 2, contract.StringJSON[string](), Presentation{Group: "site"})
+	m, err := New(store, v2.RegistrationWith(Options[string]{Cache: time.Minute, Upgrades: []Upgrade[string]{upgrade}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := make(chan error, 1)
+	go func() {
+		_, err := v2.Find(t.Context(), m)
+		read <- err
+	}()
+	<-entered
+	execute(t, f, `UPDATE foundry_settings SET version=2, value='"external"' WHERE name='site.name'`)
+	source.Advance(time.Minute + time.Second)
+	close(release)
+	if err := <-read; err != nil {
+		t.Fatal(err)
+	}
+	if got, err := v2.GetOr(t.Context(), m, ""); err != nil || got != "external" {
+		t.Fatal("an old snapshot was served after the outside write plus a full Cache", got, err)
+	}
+}
+
+func TestPostgresSettingsListPageKeepsRowsBeforeFailedUpgrade(t *testing.T) {
+	f := extensiontest.Open(t, Migrations())
+	schema := contract.StringJSON[string]()
+	first := Define("page.first", 1, schema, Presentation{Order: 1})
+	old := Define("page.second", 1, schema, Presentation{Order: 2})
+	current := Define("page.second", 2, schema, Presentation{Order: 2})
+	older, err := New(f.Store, first.Registration(), old.Registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []Key[string]{first, old} {
+		if err := key.Ensure(t.Context(), older, "stored"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newer, err := New(f.Store, first.Registration(), current.Registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := ListPage(t.Context(), newer, Filter{}, Cursor{}, 10)
+	if err != nil || len(page.Records) != 1 || page.Records[0].Name() != first.Name() || page.Next != After(page.Records[0]) {
+		t.Fatal("incompatible lookahead discarded the admitted row", len(page.Records), page.Next, err)
+	}
+	resumed, err := ListPage(t.Context(), newer, Filter{}, page.Next, 10)
+	if !errors.Is(err, fault.Conflict) || len(resumed.Records) != 0 || !resumed.Next.IsZero() {
+		t.Fatal("an incompatible first row did not fail the page", len(resumed.Records), resumed.Next, err)
+	}
+}

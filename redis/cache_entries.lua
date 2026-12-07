@@ -5,7 +5,8 @@
 local function read_plain_entry(key, bound)
     local kind = redis.call('TYPE', key).ok
     if kind == 'none' then return false, false end
-    if kind ~= 'string' or redis.call('STRLEN', key) > bound then return true, false end
+    if kind ~= 'string' then return true, false end
+    if redis.call('STRLEN', key) > bound then return true, false, true end
     return true, true
 end
 -- matches means the stored snapshot equals fingerprint and the payload is usable.

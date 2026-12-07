@@ -203,6 +203,9 @@ func capturedJSONOverflow(text string) (Snapshot, error) {
 		return oversized([]byte(text), false), nil
 	}
 	redacted, _, err := redactJSON(text, CurrentRedaction)
+	if err == errRedactedJSONTooLarge {
+		return oversized([]byte(text), false), nil
+	}
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -227,6 +230,8 @@ func encodedSnapshot(state State, bound driver.Value) (Snapshot, error) {
 
 const redactedJSONValue = "[redacted]"
 
+var errRedactedJSONTooLarge = invalidSnapshot()
+
 func redactJSON(text string, policy Redaction) (string, bool, error) {
 	canonical, tree, err := jsonwire.Parse([]byte(text))
 	if err != nil {
@@ -236,8 +241,11 @@ func redactJSON(text string, policy Redaction) (string, bool, error) {
 		return canonical, false, nil
 	}
 	encoded, err := json.Marshal(tree)
-	if err != nil || len(encoded) > jsonwire.MaxBytes {
+	if err != nil {
 		return "", false, invalidSnapshot()
+	}
+	if len(encoded) > jsonwire.MaxBytes {
+		return "", false, errRedactedJSONTooLarge
 	}
 	return string(encoded), true, nil
 }

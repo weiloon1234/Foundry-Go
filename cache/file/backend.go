@@ -423,7 +423,7 @@ func (b *Backend) Read(ctx context.Context, key cache.EntryKey, data bool) (*cac
 		return nil, time.Time{}, err
 	}
 	defer leave()
-	current, err := b.load(ctx, root, filename(key), key.String(), cacheatomic.Payload, data)
+	current, err := b.load(ctx, root, filename(key), key.String(), data, data)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
@@ -473,8 +473,8 @@ func (b *Backend) accessLocked(ctx context.Context, root *os.Root, name, key str
 		return false, safe(err)
 	}
 	var old *cacheatomic.Record
-	if previous >= 0 {
-		if old, err = b.load(ctx, root, name, key, mode, true); err != nil {
+	if previous >= 0 && mode != cacheatomic.Metadata {
+		if old, err = b.load(ctx, root, name, key, true, mode == cacheatomic.AddPayload); err != nil {
 			return false, err
 		}
 	}
@@ -630,7 +630,16 @@ func (b *Backend) sweepShard(ctx context.Context, root *os.Root, shard int, name
 			return safe(err)
 		}
 		r, err := b.openRecord(root, name, "")
-		if errors.Is(err, errCorrupt) {
+		if r != nil {
+			if limit > 0 {
+				err = r.verify(ctx, io.Discard)
+			}
+			_ = r.file.Close()
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if errors.Is(err, errCorrupt) || err != nil && flush == "" {
 			result.Corrupt++
 			result.Entries++
 			result.Bytes += info.Size()
@@ -642,7 +651,6 @@ func (b *Backend) sweepShard(ctx context.Context, root *os.Root, shard int, name
 		if r == nil {
 			continue
 		}
-		_ = r.file.Close()
 		drop := strings.HasPrefix(r.address, flush) && flush != "" ||
 			flush == "" && result.Removed < limit && !r.expires.IsZero() && !now.Before(r.expires)
 		if drop {

@@ -308,8 +308,10 @@ func TestRotatingSinkConcurrentRecordsAndClose(t *testing.T) {
 
 func TestRotationRefusesReplacedActiveFileAndRecovers(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app.jsonl")
-	var notices bytes.Buffer
-	events := newSinkEvents(File, &notices)
+	notices := newCapturedNotices()
+	events := newSinkEvents(File, notices)
+	events.startNotices()
+	t.Cleanup(func() { events.closeNotices(t.Context()) })
 	f, err := openRotatingFile(path, RotationConfig{MaxBytes: 4}, rotationTime(), time.UTC, events)
 	if err != nil {
 		t.Fatal(err)
@@ -334,8 +336,8 @@ func TestRotationRefusesReplacedActiveFileAndRecovers(t *testing.T) {
 	if saved, err := os.ReadFile(path + ".saved"); err != nil || string(saved) != "keptnextmore" {
 		t.Fatal("rotation failure lost records", string(saved), err)
 	}
-	if stats := events.snapshot(); stats.RotationFailures != 1 || strings.Count(notices.String(), "log rotation failed") != 1 || strings.Contains(notices.String(), path) {
-		t.Fatal("rotation failure was not counted once with a safe notice", stats, notices.String())
+	if stats, text := events.snapshot(), notices.text(t); stats.RotationFailures != 1 || strings.Count(text, "log rotation failed") != 1 || strings.Contains(text, path) {
+		t.Fatal("rotation failure was not counted once with a safe notice", stats, text)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
@@ -358,8 +360,10 @@ func TestRotationRefusesReplacedActiveFileAndRecovers(t *testing.T) {
 
 func TestPersistentPruneFailureNeverDropsRecords(t *testing.T) {
 	dir := t.TempDir()
-	var notices bytes.Buffer
-	events := newSinkEvents(File, &notices)
+	notices := newCapturedNotices()
+	events := newSinkEvents(File, notices)
+	events.startNotices()
+	t.Cleanup(func() { events.closeNotices(t.Context()) })
 	path := filepath.Join(dir, "app.jsonl")
 	now := rotationTime()
 	f, err := openRotatingFile(path, RotationConfig{}, now, time.UTC, events)
@@ -410,8 +414,8 @@ func TestPersistentPruneFailureNeverDropsRecords(t *testing.T) {
 	if err != nil || strings.Count(string(data), "rec") != written {
 		t.Fatal("cleanup failure dropped records", written, err)
 	}
-	if strings.Count(notices.String(), "log retention cleanup failed") != 1 {
-		t.Fatal("cleanup notice was not emitted exactly once", notices.String())
+	if text := notices.text(t); strings.Count(text, "log retention cleanup failed") != 1 {
+		t.Fatal("cleanup notice was not emitted exactly once", text)
 	}
 }
 

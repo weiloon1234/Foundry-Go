@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- `audit prune` could delete rows from an inherited context area when `--area` was omitted. It now uses the recorder's default area and prints the selected area in text output.
+- File cache reads could report an unreadable record as absent, and `Add` could overwrite it. Both now return the read failure.
+- Auditing could fail a business write when JSON redaction pushed a field over the size limit. Capture now keeps a size-only marker.
+- A runtime metric with a NUL label or a batch that exceeds the storage encoder's limit could block telemetry persistence. Capture counts rejected samples. After confirmed rollback, the writer skips rejected batches and counts only their issues and runtime samples.
+- Cancelling a public readiness request could discard its dependency check and cause the next request to repeat it. The shared check respects the probe timeout and application shutdown, and a result that finishes after shutdown cannot make a request ready.
+- A stalled stderr writer could block logging callers through a sink notice. Each sink now sends best-effort notices independently of record delivery and file control, with a bounded notice drain on close.
+- A settings page could exceed its JSON byte limit after an upgrade expanded its values. It now charges upgraded values and preserves admitted rows when a later row cannot fit or be converted.
+- Redis increments could replace malformed long counters and reset their expiry. Both plain and tagged counters now reject invalid stored data without changing the entry.
+- A PostgreSQL cache `Put` could return an already-expired value after waiting for a conflicting row lock. The database-clock path now computes expiry on the locked conflict update.
+- Memory cache tag resolution could evict metadata from the snapshot it was returning. It now protects the selected tags through eviction.
+- An in-flight read could restore stale data to the request memo after a write through the same context. Memo invalidation now prevents that read from installing its result.
+- A coordinated cache waiter could start a loader after its wait expired. It now returns `fault.Timeout`.
+- One error reporter could alter the diagnostic seen by a later reporter. Each reporter now receives an independent copy.
+- Editing grouped fields returned by `AttrsFromContext` could change later log records. The returned groups now own their members.
+- A slow settings read could extend stale cache data past its configured TTL. The TTL now starts when the read starts.
+- Future buckets could inflate telemetry traffic totals. The reader now excludes buckets after the database's current time.
+- The logging guide could lead operators to treat successful UDP syslog startup as proof of a receiver. It now explains the transport's startup behavior.
+- A file cache sweep could delete an expired record with a bad checksum. It now counts the record as corrupt and leaves it in place.
+- The caching guide could lead callers to expect `ForgetMany` to abort on an unusable entry. It now describes removal without counting the entry as a live hit.
+
 ## v0.67.0 — 2026-12-07
 
 - **Security fix.** Impersonation resume could restore actor access after the actor rotated their credential. Competing resumes could also invalidate a credential already returned to the actor. Resume now requires the credential generation verified at Start, and only the request that removes the impersonation can issue a replacement. Apply the PostgreSQL session migration `000005_bind_session_impersonator` (adds the digest column and a check constraint, then validates it) before upgrading. Custom session adapters must persist and return the actor digest and implement the new `Backend.ConsumeID(ctx, address, identity, id, digest)`, which removes the identified session only while it still carries the presented digest and is live, and reports whether this call removed it. Ending an impersonation (`Resume` and `Stop`) uses it, so a request admitted before the impersonation credential rotated or expired no longer ends it or issues an actor credential.

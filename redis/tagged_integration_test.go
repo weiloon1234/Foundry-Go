@@ -212,6 +212,53 @@ func TestRedisMissingTagCapabilityFailsBeforeMetadataWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRedisIncrementSnapshotWrongShapeAndMetadataExpiry(t *testing.T) {
+	for _, denied := range []bool{false, true} {
+		name := "allowed"
+		if denied {
+			name = "denied"
+		}
+		t.Run(name, func(t *testing.T) {
+			c, f := taggedFixture(t, nil)
+			base, tag := f.Key("value"), f.Key("tag")
+			keys := []cache.EntryKey{tag}
+			address, err := cache.TaggedDataKey(base, keys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.Track(address)
+			if err := c.Put(t.Context(), address, []byte("wrong shape"), cache.For(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if denied {
+				c.raw.AddHook(scriptPermissionFixture{prefix: "local real_redis=redis\nlocal redis=setmetatable({acl_check_cmd=function(command,...) if command=='HSET' then return false end return real_redis.acl_check_cmd(command,...) end},{__index=real_redis})\n"})
+			}
+			got, err := c.IncrementSnapshot(t.Context(), base, keys, 2, cache.For(time.Minute))
+			if denied {
+				if !errors.Is(err, fault.Internal) || c.raw.Exists(t.Context(), tag.String()).Val() != 0 || c.raw.Get(t.Context(), address.String()).Val() != "wrong shape" {
+					t.Fatal("refused increment mutated storage", got, err)
+				}
+			} else if err != nil || got != 2 || c.raw.PTTL(t.Context(), tag.String()).Val() <= 0 {
+				t.Fatal("wrong shape did not initialize a counter with expiring tag metadata", got, err)
+			}
+		})
+	}
+}
+
+func TestRedisIncrementTreatsZeroFingerprintAsAMiss(t *testing.T) {
+	c, f := taggedFixture(t, nil)
+	snapshot := f.Snapshot(t, f.Key("counter"), f.Key("tag"))
+	if err := c.PutTagged(t.Context(), snapshot, []byte("123456789012345678901"), cache.For(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.raw.HSet(t.Context(), snapshot.DataKey().String(), "fingerprint", string(make([]byte, cache.TagVersionBytes))).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.IncrementTagged(t.Context(), snapshot, 2, cache.For(time.Minute)); err != nil || got != 2 {
+		t.Fatal("non-matching fingerprint was treated as a current counter", got, err)
+	}
+}
 func TestRedisCrossClientInvalidationRejectsRememberOwner(t *testing.T) {
 	first, key, track := integrationTracked(t, nil)
 	second, err := Open(t.Context(), first.config)

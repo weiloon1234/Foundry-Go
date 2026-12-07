@@ -327,3 +327,63 @@ func TestUncoalescedSelfRecursiveLoaderIsCycle(t *testing.T) {
 		t.Fatal(value, err)
 	}
 }
+
+// deadlineContended reports the fill lease as held by someone else until the
+// wait deadline has been reached; the next attempt finds it free with no value
+// published.
+type deadlineContended struct {
+	coordinatedMemory
+	firstAttempt atomic.Pointer[time.Time]
+	wait         time.Duration
+}
+
+func (b *deadlineContended) LeaseAcquire(ctx context.Context, key lease.Key, owner lease.Owner, ttl time.Duration) (bool, error) {
+	now := time.Now()
+	b.firstAttempt.CompareAndSwap(nil, &now)
+	if now.Before(b.firstAttempt.Load().Add(b.wait)) {
+		return false, nil
+	}
+	return b.coordinatedMemory.LeaseAcquire(ctx, key, owner, ttl)
+}
+
+// docs/guides/distributed-cache.md "Limits and errors": a positive wait that
+// expires without the value appearing returns fault.Timeout; errors never cause
+// implicit loader fallback. A waiter must not elect itself loader after its wait.
+func TestCoordinatedWaiterTimesOutInsteadOfLoadingAfterItsWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clock := testkit.NewClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+		values, err := cachememory.New(cachememory.DefaultConfig(), clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leases, err := leasememory.New(64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = values.Close(context.Background()); _ = leases.Close() })
+		coordination := cache.DefaultCoordinationConfig()
+		coordination.Wait = time.Second
+		authority := &deadlineContended{coordinatedMemory: coordinatedMemory{Backend: values, leases: leases}, wait: coordination.Wait}
+		manager, err := lease.NewManager(authority, lease.DefaultConfig(namespace))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = manager.Close(context.Background()) })
+		s, err := cache.NewCoordinatedStore(manager, cache.DefaultConfig(namespace), coordination)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := profiles.Bind(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var loads atomic.Int32
+		got := <-asyncRemember(c, t.Context(), "key", func(context.Context) (profile, error) {
+			loads.Add(1)
+			return profile{Name: "loaded"}, nil
+		})
+		if !errors.Is(got.err, fault.Timeout) || loads.Load() != 0 {
+			t.Fatal("waiter did not time out without loading", got, loads.Load())
+		}
+	})
+}

@@ -92,9 +92,8 @@ func PublicProbe(runtime *Runtime, id foundryhttp.RouteID, path string, endpoint
 	})
 }
 
-// readinessCache shares one dependency check among public requests. Only
-// the request that finds the result expired runs the check; while it runs,
-// others reuse the previous answer (or wait for the first one).
+// readinessCache shares one dependency check among public requests. While it
+// refreshes, other requests reuse the previous answer or wait for the first one.
 type readinessCache struct {
 	runtime *Runtime
 	ttl     time.Duration
@@ -110,40 +109,48 @@ func (c *readinessCache) ready(ctx context.Context) bool {
 	if state != foundation.Running || gate.Mode() != maintenance.Serving {
 		return false
 	}
+	lifetime := c.runtime.readinessLifetime()
+	if lifetime.Err() != nil {
+		return false
+	}
 	c.mu.Lock()
 	if !c.checked.IsZero() && time.Since(c.checked) < c.ttl {
 		value := c.value
 		c.mu.Unlock()
-		return value
+		return value && lifetime.Err() == nil
 	}
-	if flight := c.flight; flight != nil {
-		value, known := c.value, !c.checked.IsZero()
+	flight := c.flight
+	if flight == nil {
+		flight = make(chan struct{})
+		c.flight = flight
+		go c.refresh(lifetime, flight)
+	} else if !c.checked.IsZero() {
+		value := c.value
 		c.mu.Unlock()
-		if known {
-			return value
-		}
-		select {
-		case <-flight:
-		case <-ctx.Done():
-			return false
-		}
-		c.mu.Lock()
-		value, known = c.value, !c.checked.IsZero()
-		c.mu.Unlock()
-		return known && value
+		return value && lifetime.Err() == nil
 	}
-	flight := make(chan struct{})
-	c.flight = flight
 	c.mu.Unlock()
-	report, err := c.runtime.Readiness(ctx)
-	value := err == nil && report.Ready
+	select {
+	case <-flight:
+	case <-ctx.Done():
+		return false
+	case <-lifetime.Done():
+		return false
+	}
 	c.mu.Lock()
-	c.flight = nil
-	// A caller that went away does not poison the shared answer.
-	if ctx.Err() == nil {
-		c.value, c.checked = value, time.Now()
-	}
+	value := c.value
 	c.mu.Unlock()
+	return value && lifetime.Err() == nil
+}
+
+func (c *readinessCache) refresh(ctx context.Context, flight chan struct{}) {
+	// The health registry sets a check timeout within the application lifetime.
+	report, err := c.runtime.Readiness(ctx)
+	c.mu.Lock()
+	if ctx.Err() == nil {
+		c.value, c.checked = err == nil && report.Ready, time.Now()
+	}
+	c.flight = nil
 	close(flight)
-	return value
+	c.mu.Unlock()
 }

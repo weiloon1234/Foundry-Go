@@ -132,7 +132,7 @@ func Run(t *testing.T, setup func(*testing.T) (Backend, func(string) cache.Entry
 	t.Run("corrupt-counter", func(t *testing.T) {
 		b, key := setup(t)
 		k := key("corrupt")
-		for _, raw := range []string{"", "-0", "+1", "01", " 1", "1 ", "1.0", "1e2", "9223372036854775808", "-9223372036854775809"} {
+		for _, raw := range []string{"", "-0", "+1", "01", " 1", "1 ", "1.0", "1e2", "9223372036854775808", "-9223372036854775809", "123456789012345678901"} {
 			if err := b.Put(t.Context(), k, []byte(raw), cache.For(time.Minute)); err != nil {
 				t.Fatal(err)
 			}

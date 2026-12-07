@@ -207,3 +207,46 @@ func TestObservationFailuresRemainIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// observability/contracts.go: a Reporter "receives owned metadata". One
+// reporter editing its diagnostic in place must not change what a later
+// reporter receives for the same failure.
+func TestReportersReceiveIndependentlyOwnedDiagnostics(t *testing.T) {
+	seen := make(chan string, 1)
+	first := func(_ context.Context, report observability.ErrorReport) error {
+		report.Diagnostic.Types[0] = "mutated-by-first-reporter"
+		return nil
+	}
+	second := func(_ context.Context, report observability.ErrorReport) error {
+		seen <- report.Diagnostic.Types[0]
+		return nil
+	}
+	recorder, err := observability.New(observability.DefaultConfig(), first, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- recorder.Run(t.Context()) }()
+	_, span, err := recorder.Start(t.Context(), observability.Operation{Kind: observability.CLI, Name: "example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	span.EndWithDiagnostic(observability.Result{Outcome: observability.Failed}, fault.Diagnostic{Types: []string{"*errors.errorString"}})
+	var got string
+	select {
+	case got = <-seen:
+	case <-time.After(3 * time.Second):
+		t.Fatal("second reporter did not run")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := recorder.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got != "*errors.errorString" {
+		t.Fatal("a later reporter received the first reporter's edit", got)
+	}
+}

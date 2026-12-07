@@ -107,7 +107,8 @@ changes made outside the manager, become visible after at most `Cache`: that is
 the staleness bound for multi-process deployments. `manager.Invalidate(keys...)`
 drops entries explicitly, for example after a SQL migration. Keys without
 `Cache` read the database each time. The cache is bounded by the registered keys
-and holds no process-global state. The cache uses the extension store's clock.
+and holds no process-global state. The cache measures TTL from the start of the
+read using the extension store's clock.
 
 <a id="recipe-upgrade-settings"></a>
 ## Versions and upgrades
@@ -176,10 +177,12 @@ literal name prefix and explicit `PublicOnly`; private settings are excluded whe
 `ListPage(ctx, manager, filter, cursor, limit)` returns one bounded page
 (`DefaultPageSize` 100, at most 1000) after a `Cursor` of group, sort order and
 name; continue with `Page.Next`, which is zero after the last page, or build a
-cursor from a record with `settings.After`. A page ends early rather than retain
-more than 4 MiB of JSON, so large settings never make a listing fail. `List`
-reads consecutive pages (each its own snapshot) and fails only above
-`MaxLoadBytes` (64 MiB); use `ListPage` for larger administrative listings.
+cursor from a record with `settings.After`. A page retains at most 4 MiB of JSON,
+including values after upgrades. If a later row exceeds the remaining budget or
+its conversion fails, the page returns the admitted rows. The cursor resumes at
+the rejected row. A conversion failure on the first row returns an error.
+`List` reads consecutive pages in separate snapshots and keeps up to
+`MaxLoadBytes` (64 MiB). Use `ListPage` for larger administrative listings.
 `Groups` reads presentation columns only and never loads values.
 
 `settings.Load(ctx, manager, SiteName, MailPort)` reads several registered keys

@@ -163,6 +163,8 @@ request paths. Excluded routes still produce traffic and security observations,
 but are omitted from ordinary traffic summaries and HTTP incident evaluation.
 
 Fixed limits include 512 runtime samples, 1,024 label bytes, and 20 frames.
+Capture counts samples rejected by the storage JSON encoder, including labels
+containing NUL, as dropped.
 Browser events have one quarter of `MaxEvents`; security events have one half.
 These shares and the total bound apply before persistence. Small capacities can
 therefore leave a source with no available share.
@@ -187,6 +189,9 @@ minute. Runtime callbacks run outside the admission lock.
 
 The writer processes immutable batches FIFO. Cumulative bucket snapshots from
 the same run replace stored values; retries never add the same snapshot twice.
+When the storage encoder rejects a batch, the writer waits for confirmed rollback,
+counts only that batch's issues and runtime samples as dropped, and moves to the
+next batch. Cumulative HTTP snapshots can include requests from earlier flushes.
 Issue groups coalesce before upsert, add counts once, preserve earliest and
 latest timestamps, and replace detail only for a strictly newer observation.
 

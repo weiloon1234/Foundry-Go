@@ -227,3 +227,30 @@ func TestPutTaggedSurvivesEvictionPressureUnderItsOwnSnapshot(t *testing.T) {
 		t.Fatal("successful PutTagged is unreadable under its own snapshot", string(data), found, err)
 	}
 }
+
+// ResolveTags returns versions for tags that a following tagged operation must
+// find current (cache/tag_backend.go: "ResolveTags returns versions in input
+// order"): resolving an existing tag together with a missing one must not evict
+// the existing tag from the snapshot it just returned.
+func TestResolveTagsDoesNotEvictAnExistingSelectedTagUnderPressure(t *testing.T) {
+	config := memory.DefaultConfig()
+	config.MaxEntries = 2
+	b := tagBackend(t, config)
+	base := tagKey(t, "profiles", "key")
+	tagA := tagKey(t, "teams", "a")
+	tagB := tagKey(t, "teams", "b")
+	other := tagKey(t, "others", "unrelated")
+	if _, err := b.ResolveTags(t.Context(), []cache.EntryKey{tagA}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Put(t.Context(), other, []byte("other"), cache.Forever()); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := b.Get(t.Context(), other); err != nil || !found {
+		t.Fatal("unrelated entry not readable", found, err)
+	}
+	current := snapshot(t, b, base, tagA, tagB)
+	if _, found, err := b.GetTagged(t.Context(), current); err != nil || found {
+		t.Fatal("snapshot conflicts with itself immediately after ResolveTags", found, err)
+	}
+}

@@ -7,15 +7,16 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"github.com/weiloon1234/Foundry-Go/internal/clidiag"
 	"io"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/audit"
+	"github.com/weiloon1234/Foundry-Go/audit/internal/prunearea"
 	"github.com/weiloon1234/Foundry-Go/cli"
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
+	"github.com/weiloon1234/Foundry-Go/internal/clidiag"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/temporal"
@@ -125,11 +126,15 @@ func (c Command) Run(ctx context.Context, scope *audit.Scope, now clock.Clock, o
 	if ctx == nil || scope == nil || now == nil || output == nil || !c.parsed {
 		return safeerror.NewFault(fault.Invalid, "uninitialized audit command; use Parse")
 	}
-	if area, present := c.area.Get(); present {
+	area, present := c.area.Get()
+	var selected *prunearea.Selection
+	if present {
 		var err error
 		if ctx, err = audit.WithArea(ctx, area); err != nil {
 			return err
 		}
+	} else {
+		ctx, selected = prunearea.Default(ctx)
 	}
 	current, err := temporal.NewDateTime(now.Now())
 	if err != nil {
@@ -150,7 +155,6 @@ func (c Command) Run(ctx context.Context, scope *audit.Scope, now clock.Clock, o
 	} else if count, err = scope.CountBefore(ctx, cutoff); err != nil {
 		return err
 	}
-	area, _ := c.area.Get()
 	report := result{Area: area, Applied: c.apply}
 	if c.apply {
 		report.Removed = count
@@ -158,13 +162,16 @@ func (c Command) Run(ctx context.Context, scope *audit.Scope, now clock.Clock, o
 		report.Matching = count
 	}
 	var writeErr error
+	if selected != nil {
+		area = audit.Area(selected.Name())
+	}
 	switch {
 	case c.json:
 		writeErr = json.NewEncoder(output).Encode(report)
 	case c.apply:
-		_, writeErr = fmt.Fprintf(output, "removed=%d\n", count)
+		_, writeErr = fmt.Fprintf(output, "area=%s removed=%d\n", area, count)
 	default:
-		_, writeErr = fmt.Fprintf(output, "matching=%d (dry run; rerun with --apply to remove)\n", count)
+		_, writeErr = fmt.Fprintf(output, "area=%s matching=%d (dry run; rerun with --apply to remove)\n", area, count)
 	}
 	if err != nil {
 		return err
