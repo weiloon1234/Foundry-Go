@@ -16,6 +16,8 @@ import (
 // a removed record. Clock sampling occurs after acquiring the relevant lock.
 // Errors may mean an unknown write outcome; they are not missing credentials.
 // Adapters return complete validated records and enforce bounded list/prune work.
+// Impersonation creation persists Creation.ImpersonatorHash and returns it in
+// the Record. Reads preserve it for the lifetime of the impersonation session.
 type Backend interface {
 	// Create atomically creates a session under the subject's capacity policy.
 	Create(context.Context, Address, Creation) (Record, error)
@@ -27,8 +29,18 @@ type Backend interface {
 	// Revoke removes the session identified by its credential digest and reports whether
 	// it existed.
 	Revoke(context.Context, Address, Digest) (bool, error)
-	// RevokeID removes the subject's identified session and reports whether it existed.
+	// RevokeID removes the subject's identified session and reports whether this
+	// call removed it.
 	RevokeID(context.Context, Address, model.Identity, model.ID[Record]) (bool, error)
+	// ConsumeID removes the subject's identified session only if it still carries the
+	// presented credential digest and is live, reporting whether this call removed it.
+	// It serialises with Rotate, Revoke, RevokeID and RevokeAll for the subject under
+	// the same subject lock and samples the clock after taking it. It matches subject,
+	// session ID and the presented digest, requires the session itself to be live (not
+	// the actor session it was started from), deletes only on a full match, and reports
+	// true only when this call removed the row. Impersonation ends through it, so a
+	// request admitted before the credential rotated or expired consumes nothing.
+	ConsumeID(context.Context, Address, model.Identity, model.ID[Record], Digest) (bool, error)
 	// RevokeAll removes all of the subject's sessions, serializing with creation.
 	RevokeAll(context.Context, Address, model.Identity) (uint64, error)
 	// List returns a bounded page of the subject's session records.
@@ -77,7 +89,8 @@ type CompletionBackend interface {
 }
 
 // ResumptionBackend returns to the original actor's session after
-// impersonation. ResumeActor runs check first, then, in the same transaction
+// impersonation. The expected record carries the actor digest bound at Start.
+// ResumeActor runs check first, then, in the same transaction
 // and under the subject lock, locks the exact live, fully authenticated,
 // unimpersonated record (same hash, ID, subject, creation time and absolute
 // expiry) and replaces its secret hash with next, recording activity. The ID,

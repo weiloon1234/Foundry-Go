@@ -18,8 +18,8 @@ import (
 const MaxImpersonation = 24 * time.Hour
 
 // ActorSessionEnded is the cause Resume reports (as auth.Unauthenticated) when
-// the impersonation ended but the original actor's session had been revoked or
-// had expired meanwhile: the actor must log in again.
+// the impersonation ended but the original actor's credential can no longer
+// be resumed. The actor must log in again.
 var ActorSessionEnded = safeerror.Sentinel(fault.Missing, "the impersonating actor's session has ended")
 
 // Impersonation lets an authenticated actor of one session binding act as a
@@ -114,10 +114,11 @@ func (i *Impersonation[A, AK, M, K]) Start(ctx context.Context, target model.Ref
 	if duration <= 0 || duration > i.maximum || duration%time.Microsecond != 0 {
 		return Issued[M, K]{}, safeerror.NewFault(fault.Invalid, "impersonation duration exceeds its bound")
 	}
-	actor, err := i.actors.Current(ctx)
+	current, err := i.actors.verifiedCurrent(ctx)
 	if err != nil {
 		return Issued[M, K]{}, err
 	}
+	actor := current.info
 	if actor.Impersonated() || actor.Assurance() != auth.Authenticated {
 		return Issued[M, K]{}, auth.ImpersonationForbidden.WithCause(nil)
 	}
@@ -144,7 +145,7 @@ func (i *Impersonation[A, AK, M, K]) Start(ctx context.Context, target model.Ref
 	if err := lifetime.Validate(); err != nil {
 		return Issued[M, K]{}, err
 	}
-	grant := impersonationGrant{impersonator: Impersonator{Subject: actorIdentity, Guard: i.actors.address.Guard, Session: actor.ID().value}, lifetime: lifetime}
+	grant := impersonationGrant{impersonator: Impersonator{Subject: actorIdentity, Guard: i.actors.address.Guard, Session: actor.ID().value}, hash: current.hash, lifetime: lifetime}
 	var result Issued[M, K]
 	err = i.targets.store.execute(ctx, func(op context.Context) error {
 		var err error
@@ -186,35 +187,50 @@ func (i *Impersonation[A, AK, M, K]) Actor(ctx context.Context) (value.Optional[
 
 // current reads the current target session's impersonation marker and checks
 // that it belongs to this binding's actors guard.
-func (i *Impersonation[A, AK, M, K]) current(ctx context.Context) (value.Optional[Impersonator], Info[M, K], error) {
-	info, err := i.targets.Current(ctx)
+func (i *Impersonation[A, AK, M, K]) current(ctx context.Context) (value.Optional[Impersonator], verifiedSession[M, K], error) {
+	current, err := i.targets.verifiedCurrent(ctx)
 	if err != nil {
-		return value.Optional[Impersonator]{}, Info[M, K]{}, err
+		return value.Optional[Impersonator]{}, verifiedSession[M, K]{}, err
 	}
-	recorded, present := info.Impersonator().Get()
+	marker := current.info.Impersonator()
+	recorded, present := marker.Get()
 	if present && recorded.Guard != i.actors.address.Guard {
-		return value.Optional[Impersonator]{}, Info[M, K]{}, auth.Forbidden.WithCause(nil)
+		return value.Optional[Impersonator]{}, verifiedSession[M, K]{}, auth.Forbidden.WithCause(nil)
 	}
-	return info.Impersonator(), info, nil
+	return marker, current, nil
 }
 
-// end revokes the current impersonation session and reports the stop.
-func (i *Impersonation[A, AK, M, K]) end(ctx context.Context) (Impersonator, error) {
-	impersonator, info, err := i.current(ctx)
+// end consumes the current impersonation session and reports the stop.
+func (i *Impersonation[A, AK, M, K]) end(ctx context.Context) (Impersonator, Digest, error) {
+	impersonator, current, err := i.current(ctx)
 	if err != nil {
-		return Impersonator{}, err
+		return Impersonator{}, Digest{}, err
 	}
 	recorded, present := impersonator.Get()
 	if !present {
-		return Impersonator{}, auth.Forbidden.WithCause(nil)
+		return Impersonator{}, Digest{}, auth.Forbidden.WithCause(nil)
 	}
-	if _, err := i.targets.RevokeID(ctx, info.Subject(), info.ID()); err != nil {
-		return Impersonator{}, err
+	info := current.info
+	identity, err := info.Subject().Identity()
+	if err != nil {
+		return Impersonator{}, Digest{}, err
+	}
+	var removed bool
+	err = i.targets.store.execute(ctx, func(op context.Context) error {
+		var err error
+		removed, err = i.targets.store.backend.ConsumeID(op, i.targets.address, identity, info.ID().value, current.hash)
+		return err
+	})
+	if err != nil {
+		return Impersonator{}, Digest{}, err
+	}
+	if !removed {
+		return Impersonator{}, Digest{}, auth.Unauthenticated.WithCause(nil)
 	}
 	if identity, err := info.Subject().Identity(); err == nil {
 		i.notify(ctx, auth.EventImpersonationStopped, identity, recorded.Subject)
 	}
-	return recorded, nil
+	return recorded, current.impersonatorHash, nil
 }
 
 // Stop ends the current impersonation session. Use it when the actor keeps its
@@ -223,7 +239,7 @@ func (i *Impersonation[A, AK, M, K]) Stop(ctx context.Context) error {
 	if err := i.Validate(); err != nil {
 		return err
 	}
-	_, err := i.end(ctx)
+	_, _, err := i.end(ctx)
 	return err
 }
 
@@ -243,9 +259,13 @@ func (i *Impersonation[A, AK, M, K]) Resume(ctx context.Context) (Issued[A, AK],
 	if !ok {
 		return Issued[A, AK]{}, safeerror.NewFault(fault.Invalid, "credential backend cannot resume impersonation atomically")
 	}
-	recorded, err := i.end(ctx)
+	recorded, boundHash, err := i.end(ctx)
 	if err != nil {
 		return Issued[A, AK]{}, err
+	}
+	ended := auth.Unauthenticated.WithCause(ActorSessionEnded)
+	if boundHash.IsZero() {
+		return Issued[A, AK]{}, ended
 	}
 	reference, err := i.actors.provider.Parse(recorded.Subject)
 	if err != nil {
@@ -269,8 +289,7 @@ func (i *Impersonation[A, AK, M, K]) Resume(ctx context.Context) (Issued[A, AK],
 	if err != nil {
 		return Issued[A, AK]{}, err
 	}
-	ended := auth.Unauthenticated.WithCause(ActorSessionEnded)
-	if !found || original.Impersonator.IsSet() || original.Assurance != auth.Authenticated {
+	if !found || !original.Hash.Equal(boundHash) || original.Impersonator.IsSet() || original.Assurance != auth.Authenticated {
 		return Issued[A, AK]{}, ended
 	}
 	credential, hash, err := newSecret()

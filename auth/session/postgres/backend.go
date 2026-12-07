@@ -187,6 +187,7 @@ func record(address session.Address, subject sessionstore.Subject, row sessionst
 		confirmed = value.Set(at)
 	}
 	var impersonator value.Optional[session.Impersonator]
+	var impersonatorHash session.Digest
 	if text, present := row.ImpersonatorIdentity.Get(); present {
 		actor, err := value.ParseJSON[model.Identity](text)
 		if err != nil {
@@ -200,6 +201,12 @@ func record(address session.Address, subject sessionstore.Subject, row sessionst
 		id, _ := row.ImpersonatorSession.Get()
 		impersonator = value.Set(session.Impersonator{Subject: subject, Guard: auth.GuardName(guard), Session: model.IDFromBytes[session.Record](id.Bytes())})
 	}
-	result := session.Record{ID: model.IDFromBytes[session.Record](row.ID.Bytes()), Address: address, Subject: identity, Hash: hash, Assurance: auth.Assurance(row.Assurance), Remember: row.Remember, Lifetime: session.Lifetime{Idle: time.Duration(row.IdleNanos), Absolute: row.ExpiresAt.UTC().Sub(row.CreatedAt.UTC()), Sliding: row.Sliding}, CreatedAt: row.CreatedAt, LastSeenAt: row.LastSeenAt, IdleExpiresAt: row.IdleExpiresAt, ExpiresAt: row.ExpiresAt, Device: device, ConfirmedAt: confirmed, Impersonator: impersonator}
+	if text, present := row.ImpersonatorHash.Get(); present {
+		impersonatorHash, err = session.ParseDigest(text)
+		if err != nil {
+			return session.Record{}, err
+		}
+	}
+	result := session.Record{ID: model.IDFromBytes[session.Record](row.ID.Bytes()), Address: address, Subject: identity, Hash: hash, Assurance: auth.Assurance(row.Assurance), Remember: row.Remember, Lifetime: session.Lifetime{Idle: time.Duration(row.IdleNanos), Absolute: row.ExpiresAt.UTC().Sub(row.CreatedAt.UTC()), Sliding: row.Sliding}, CreatedAt: row.CreatedAt, LastSeenAt: row.LastSeenAt, IdleExpiresAt: row.IdleExpiresAt, ExpiresAt: row.ExpiresAt, Device: device, ConfirmedAt: confirmed, Impersonator: impersonator, ImpersonatorHash: impersonatorHash}
 	return result, result.Validate(address)
 }

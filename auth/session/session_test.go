@@ -213,6 +213,47 @@ func TestInvalidConfigAndTypedNilBackend(t *testing.T) {
 	}
 }
 
+func TestImpersonatorHashIsRedacted(t *testing.T) {
+	_, hash, err := newSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	address, request := creation(t)
+	actor, err := (member{ID: 1}).reference().Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	actorSession, err := model.NewIDAt[Record](instant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Impersonator = value.Set(Impersonator{Subject: actor, Guard: address.Guard, Session: actorSession})
+	request.ImpersonatorHash = hash
+	record, err := request.At(address, instant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unboundRequest, unboundRecord := request, record
+	unboundRequest.ImpersonatorHash, unboundRecord.ImpersonatorHash = Digest{}, Digest{}
+	for _, pair := range [][2]any{
+		{unboundRequest, request},
+		{unboundRecord, record},
+	} {
+		for _, format := range []string{"%v", "%+v", "%#v"} {
+			if fmt.Sprintf(format, pair[0]) != fmt.Sprintf(format, pair[1]) {
+				t.Fatalf("%T formatting changed with the actor digest", pair[1])
+			}
+		}
+		encoded, err := json.Marshal(pair[1])
+		if err != nil {
+			t.Fatalf("could not marshal %T: %v", pair[1], err)
+		}
+		if strings.Contains(string(encoded), "ImpersonatorHash") || strings.Contains(string(encoded), hash.Hex()) {
+			t.Fatalf("%T JSON exposed the actor digest", pair[1])
+		}
+	}
+}
+
 // A canceled issuance keeps its capacity until the callback actually exits, so
 // other callers queue and then report fault.Overloaded. A backend that still
 // committed reports its result: a committed credential is never silently lost.

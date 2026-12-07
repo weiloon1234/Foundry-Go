@@ -46,6 +46,8 @@ ORM declarations for other mutations. Migrations
 nullable columns with `NOT VALID` checks (metadata-only, no table scan under an
 exclusive lock); `000004_validate_session_state` validates those checks in its
 own transaction, which does not block reads or writes.
+`000005_bind_session_impersonator` adds a nullable actor credential digest
+for new impersonations without rewriting existing rows.
 
 The namespace, guard name, provider name and stored model namespace form the
 credential address. Guards for one model can share a provider and store while
@@ -237,13 +239,28 @@ targets must therefore share one session store; `NewImpersonation` rejects
 bindings on different stores.
 
 `support.Resume(ctx)` ends the impersonation and returns to the actor session
-recorded at `Start` with a fresh secret (use it when both share one cookie). That
-session is rotated in place: its ID, creation time, absolute expiry and remember
-policy are unchanged, so repeated impersonation can never extend it.
+recorded at `Start` with a fresh secret (use it when both share one cookie).
+`Start` binds the impersonation to the credential that authenticated the
+actor's request. A successful resume rotates that session in place and keeps
+its ID, creation time, absolute expiry and remember policy.
 `support.Stop(ctx)` only ends the impersonation, for actors that keep their own
-credential. If the actor's session was revoked, rotated or expired meanwhile, or
-the actor is no longer eligible, `Resume` still ends the impersonation and fails
-with `auth.Unauthenticated` caused by `session.ActorSessionEnded`.
+credential. Once the actor's session ends (logout, revocation or expiry), the
+impersonation credential itself stops authenticating, so `Resume` fails with
+`auth.Unauthenticated` at authentication. When the actor's session was rotated
+meanwhile, when the actor is no longer eligible, or when the impersonation
+started before the binding migration and has no bound digest, `Resume` ends the
+impersonation and fails with `auth.Unauthenticated` caused by
+`session.ActorSessionEnded`. Impersonations created before the binding migration
+can still be used until they expire or are stopped.
+`Resume` and `Stop` consume the impersonation only if it still carries the
+credential that authenticated the request and has not expired. A request
+admitted before that credential was rotated or expired removes nothing and fails
+with `auth.Unauthenticated`.
+Any failure after the impersonation has been consumed, not only an ineligible or
+rotated actor, leaves the impersonation ended and the actor must sign in again.
+When one actor credential started several impersonations, resuming one rotates
+the actor credential, so the others can no longer resume; they can still be
+stopped, and they end with the actor's session.
 `support.WithObserver(observer)` reports `auth.EventImpersonationStarted` and
 `auth.EventImpersonationStopped` with both `Subject` and `Impersonator`; events a
 session binding emits from an impersonation session (such as `EventLogout`) also
@@ -251,10 +268,16 @@ carry `Impersonator`. Record them through an audit or outbox observer.
 
 Resume requires `session.ResumptionBackend` (provided by PostgreSQL). Its
 `ResumeActor` runs the actor eligibility check, then locks and revalidates the
-exact live actor session and replaces its secret in one transaction. Concurrent
-resumes have at most one winner; rotation, revocation and expiry cannot be
-bypassed between listing and rotation. Custom adapters must implement this atomic
-capability; unsupported adapters fail before ending the impersonation.
+exact live actor session and replaces its secret in one transaction. Only the
+request that removes the impersonation session can proceed to rotate the actor
+credential. A request that finds the impersonation already gone fails with
+`auth.Unauthenticated` and leaves the browser cookie alone.
+
+Custom adapters must persist `Creation.ImpersonatorHash` and return it in
+`Record.ImpersonatorHash`. `ConsumeID` must remove the identified session only
+while it still carries the presented digest and is live, and report whether that
+call removed it. An adapter without `ResumptionBackend` fails before ending the
+impersonation.
 
 ## Failure and maintenance
 

@@ -2704,6 +2704,7 @@ auth/session	field	Creation.Device
 auth/session	field	Creation.Hash
 auth/session	field	Creation.ID
 auth/session	field	Creation.Impersonator
+auth/session	field	Creation.ImpersonatorHash
 auth/session	field	Creation.Lifetime
 auth/session	field	Creation.Limit
 auth/session	field	Creation.Maximum
@@ -2727,6 +2728,7 @@ auth/session	field	Record.Hash
 auth/session	field	Record.ID
 auth/session	field	Record.IdleExpiresAt
 auth/session	field	Record.Impersonator
+auth/session	field	Record.ImpersonatorHash
 auth/session	field	Record.LastSeenAt
 auth/session	field	Record.Lifetime
 auth/session	field	Record.Remember
@@ -2741,6 +2743,7 @@ auth/session	func	ParseID
 auth/session	method	Address.Key
 auth/session	method	Address.SubjectKey
 auth/session	method	Address.Validate
+auth/session	method	Backend.ConsumeID
 auth/session	method	Backend.Create
 auth/session	method	Backend.List
 auth/session	method	Backend.Lookup
@@ -2849,6 +2852,7 @@ auth/session	type	TransactionalBackend
 auth/session	var	ActorSessionEnded
 auth/session/postgres	const	AddImpersonator
 auth/session/postgres	const	AddSessionState
+auth/session/postgres	const	BindImpersonator
 auth/session/postgres	const	CreateSessions
 auth/session/postgres	const	Introduced
 auth/session/postgres	const	MigrationOrigin
@@ -2861,6 +2865,7 @@ auth/session/postgres	func	New
 auth/session/postgres	method	Config.Validate
 auth/session/postgres	method*	Backend.Confirm
 auth/session/postgres	method*	Backend.ConfirmedWithin
+auth/session/postgres	method*	Backend.ConsumeID
 auth/session/postgres	method*	Backend.ConsumePendingIn
 auth/session/postgres	method*	Backend.Create
 auth/session/postgres	method*	Backend.CreateBefore

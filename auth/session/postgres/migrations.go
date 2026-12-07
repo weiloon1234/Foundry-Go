@@ -3,12 +3,14 @@ package postgres
 import "github.com/weiloon1234/Foundry-Go/database/migrate"
 
 const (
-	MigrationOrigin migrate.Origin  = "foundry.sessions"
-	CreateSessions  migrate.ID      = "000001_create_sessions"
-	AddSessionState migrate.ID      = "000002_session_device_confirmation"
-	AddImpersonator migrate.ID      = "000003_session_impersonation"
-	ValidateState   migrate.ID      = "000004_validate_session_state"
-	Introduced      migrate.Version = "v0.1.0"
+	MigrationOrigin migrate.Origin = "foundry.sessions"
+	CreateSessions  migrate.ID     = "000001_create_sessions"
+	AddSessionState migrate.ID     = "000002_session_device_confirmation"
+	AddImpersonator migrate.ID     = "000003_session_impersonation"
+	ValidateState   migrate.ID     = "000004_validate_session_state"
+	// BindImpersonator stores the actor credential digest for new impersonations.
+	BindImpersonator migrate.ID      = "000005_bind_session_impersonator"
+	Introduced       migrate.Version = "v0.1.0"
 )
 
 // Migrations returns owned historical definitions. Run them explicitly in the
@@ -71,5 +73,9 @@ CHECK (assurance <> 1 OR (NOT remember AND NOT sliding))
 		`ALTER TABLE foundry_sessions VALIDATE CONSTRAINT foundry_sessions_impersonator_identity`,
 		`ALTER TABLE foundry_sessions VALIDATE CONSTRAINT foundry_sessions_impersonator_guard`,
 		`ALTER TABLE foundry_sessions VALIDATE CONSTRAINT foundry_sessions_impersonation`,
+	}}, {Key: migrate.Key{Origin: MigrationOrigin, ID: BindImpersonator}, Version: Introduced, Requires: []migrate.Key{{Origin: MigrationOrigin, ID: ValidateState}}, SQL: []string{
+		`ALTER TABLE foundry_sessions ADD COLUMN impersonator_hash text`,
+		`ALTER TABLE foundry_sessions ADD CONSTRAINT foundry_sessions_impersonator_hash CHECK (impersonator_hash IS NULL OR (impersonator_session IS NOT NULL AND impersonator_hash ~ '^[0-9a-f]{64}$')) NOT VALID`,
+		`ALTER TABLE foundry_sessions VALIDATE CONSTRAINT foundry_sessions_impersonator_hash`,
 	}}}
 }

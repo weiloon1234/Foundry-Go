@@ -62,6 +62,9 @@ type Record struct {
 	ConfirmedAt value.Optional[temporal.DateTime] `json:",omitzero"`
 	// Impersonator marks an impersonation session with its original actor.
 	Impersonator value.Optional[Impersonator] `json:",omitzero"`
+	// ImpersonatorHash binds an impersonation to the actor's credential at
+	// Start. A zero digest on an impersonation record denotes a legacy row.
+	ImpersonatorHash Digest `json:"-"`
 }
 
 // Impersonator is the original actor of an impersonation session: its stored
@@ -122,6 +125,8 @@ func (r Record) Validate(address Address) error {
 		if r.Assurance != auth.Authenticated || r.Remember || r.ConfirmedAt.IsSet() {
 			return safeerror.NewFault(fault.Invalid, "invalid stored impersonation session")
 		}
+	} else if !r.ImpersonatorHash.IsZero() {
+		return safeerror.NewFault(fault.Invalid, "session credential binding requires an impersonator")
 	}
 	return r.Device.Validate()
 }
@@ -196,6 +201,9 @@ type Creation struct {
 	// only against PendingMaximum, like pending MFA, so they never evict or are
 	// rejected by the subject's own sessions.
 	Impersonator value.Optional[Impersonator]
+	// ImpersonatorHash is required for new impersonation sessions. Adapters
+	// persist it in the same digest format as Hash and return it on reads.
+	ImpersonatorHash Digest `json:"-"`
 }
 
 // Validate checks subject ownership, credential capacity, device, assurance and
@@ -229,6 +237,11 @@ func (c Creation) Validate(address Address) error {
 		if c.Assurance != auth.Authenticated || c.Remember {
 			return safeerror.NewFault(fault.Invalid, "impersonation sessions must be fully authenticated and not remembered")
 		}
+		if c.ImpersonatorHash.IsZero() {
+			return safeerror.NewFault(fault.Invalid, "impersonation session requires an actor credential binding")
+		}
+	} else if !c.ImpersonatorHash.IsZero() {
+		return safeerror.NewFault(fault.Invalid, "session credential binding requires an impersonator")
 	}
 	return nil
 }
@@ -252,6 +265,6 @@ func (c Creation) At(address Address, now time.Time) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	r := Record{ID: c.ID, Address: address, Subject: c.Subject, Hash: c.Hash, Assurance: c.Assurance, Remember: c.Remember, Lifetime: c.Lifetime, CreatedAt: created, LastSeenAt: created, IdleExpiresAt: idle, ExpiresAt: expires, Device: c.Device, Impersonator: c.Impersonator}
+	r := Record{ID: c.ID, Address: address, Subject: c.Subject, Hash: c.Hash, Assurance: c.Assurance, Remember: c.Remember, Lifetime: c.Lifetime, CreatedAt: created, LastSeenAt: created, IdleExpiresAt: idle, ExpiresAt: expires, Device: c.Device, Impersonator: c.Impersonator, ImpersonatorHash: c.ImpersonatorHash}
 	return r, r.Validate(address)
 }

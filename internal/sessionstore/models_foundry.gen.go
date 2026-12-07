@@ -179,6 +179,12 @@ type EntryTable struct {
 	//
 	// See [Entry.ImpersonatorSession].
 	ImpersonatorSession orm.NullableColumn[Entry, model.ID[Entry]]
+	//
+	// ImpersonatorHash binds the actor credential used to start impersonation.
+	// Example: orm.SetNull(Entries.ImpersonatorHash).
+	//
+	// See [Entry.ImpersonatorHash].
+	ImpersonatorHash orm.NullableText[Entry, string]
 }
 
 // Entries is the foundry_sessions table.
@@ -202,6 +208,7 @@ var Entries = orm.Define("foundry_sessions", func(b orm.Builder[Entry], m *Entry
 	field15 := orm.NullableTextOf(b, &m.ImpersonatorIdentity)
 	field16 := orm.NullableTextOf(b, &m.ImpersonatorGuard)
 	field17 := orm.NullableColumnOf(b, &m.ImpersonatorSession)
+	field18 := orm.NullableTextOf(b, &m.ImpersonatorHash)
 	return EntryTable{
 		Table:                table,
 		ID:                   field0,
@@ -222,8 +229,9 @@ var Entries = orm.Define("foundry_sessions", func(b orm.Builder[Entry], m *Entry
 		ImpersonatorIdentity: field15,
 		ImpersonatorGuard:    field16,
 		ImpersonatorSession:  field17,
+		ImpersonatorHash:     field18,
 	}
-}, orm.ModelFingerprint("1dd0c2758c7bd260e06a64ef31271bafe2d94a574d68e7859ba8ab0fab3766de"))
+}, orm.ModelFingerprint("b01cc4c1cfede4c6e856b695afdce42305c0da7c886d5dbc890241a1d40bdf8c"))
 
 type foundryEntryFields struct {
 	ID                   model.ID[Entry] "foundry:\"member=ID\""
@@ -244,6 +252,7 @@ type foundryEntryFields struct {
 	ImpersonatorIdentity foundryvalue.Nullable[string]
 	ImpersonatorGuard    foundryvalue.Nullable[string]
 	ImpersonatorSession  foundryvalue.Nullable[model.ID[Entry]] "foundry:\"role=column\""
+	ImpersonatorHash     foundryvalue.Nullable[string]          "json:\"-\""
 }
 
 var _ = foundryEntryFields(Entry{}) // Struct changed: run foundry generate.

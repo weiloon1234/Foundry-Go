@@ -58,13 +58,13 @@ func (b *Backend) create(ctx context.Context, address session.Address, creation 
 			return err
 		}
 		client, agent := deviceColumns(made)
-		impersonator, guard, actor, err := impersonatorColumns(made)
+		impersonator, guard, actor, actorHash, err := impersonatorColumns(made)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO `+b.sessions()+` (id, scope, subject_key, secret_hash, assurance, remember, sliding, idle_nanos, created_at, last_seen_at, idle_expires_at, expires_at, client_ip, user_agent, impersonator_identity, impersonator_guard, impersonator_session) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::uuid)`,
+		if _, err := tx.Exec(ctx, `INSERT INTO `+b.sessions()+` (id, scope, subject_key, secret_hash, assurance, remember, sliding, idle_nanos, created_at, last_seen_at, idle_expires_at, expires_at, client_ip, user_agent, impersonator_identity, impersonator_guard, impersonator_session, impersonator_hash) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::uuid, $18)`,
 			made.ID.String(), subject.Scope, subject.Key, made.Hash.Hex(), int16(made.Assurance), made.Remember, made.Lifetime.Sliding, int64(made.Lifetime.Idle),
-			made.CreatedAt.UTC(), made.LastSeenAt.UTC(), made.IdleExpiresAt.UTC(), made.ExpiresAt.UTC(), client, agent, impersonator, guard, actor); err != nil {
+			made.CreatedAt.UTC(), made.LastSeenAt.UTC(), made.IdleExpiresAt.UTC(), made.ExpiresAt.UTC(), client, agent, impersonator, guard, actor, actorHash); err != nil {
 			return err
 		}
 		result = made

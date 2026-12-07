@@ -51,6 +51,48 @@ func (b *Backend) RevokeID(ctx context.Context, address session.Address, identit
 	return removed, nil
 }
 
+// ConsumeID removes the identified session only if, under the subject lock, it still
+// carries the presented digest, belongs to the subject and is live. It reports whether
+// this call removed it; a rotated, expired, revoked or foreign row is left untouched.
+func (b *Backend) ConsumeID(ctx context.Context, address session.Address, identity model.Identity, id model.ID[session.Record], hash session.Digest) (bool, error) {
+	if err := validateCredential(address, hash); err != nil {
+		return false, err
+	}
+	if _, err := address.SubjectKey(identity); err != nil {
+		return false, err
+	}
+	if id.IsZero() {
+		return false, safeerror.NewFault(fault.Invalid, "session consumption requires an identifier")
+	}
+	removed := false
+	err := b.within(ctx, func(tx *database.Tx) error {
+		subject, row, present, err := credential(ctx, tx, address, hash)
+		if err != nil || !present {
+			return err
+		}
+		current, err := record(address, subject, row)
+		if err != nil {
+			return err
+		}
+		now, err := b.now()
+		if err != nil {
+			return err
+		}
+		if current.ID != id || current.Subject != identity || !current.Hash.Equal(hash) || !current.Live(now) {
+			return nil
+		}
+		if _, err := orm.Delete(ctx, tx, entries(subject.Scope, subject.Key), sessionstore.Entries.ID, row.ID); err != nil {
+			return err
+		}
+		removed = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return removed, nil
+}
+
 // List reads the subject's live sessions in one statement without locking the
 // subject, so listing never blocks issuance or request authentication.
 func (b *Backend) List(ctx context.Context, address session.Address, identity model.Identity, limit int) ([]session.Record, error) {

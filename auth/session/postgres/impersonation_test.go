@@ -12,13 +12,23 @@ import (
 	sessionpg "github.com/weiloon1234/Foundry-Go/auth/session/postgres"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
 type resumptionBackend struct {
 	*sessionpg.Backend
+	beforeEnd     func()
 	beforeConsume func()
 	afterConsume  func() error
+}
+
+// ConsumeID lets tests pause every impersonation end before it consumes the row.
+func (b *resumptionBackend) ConsumeID(ctx context.Context, address session.Address, identity model.Identity, id model.ID[session.Record], hash session.Digest) (bool, error) {
+	if b.beforeEnd != nil {
+		b.beforeEnd()
+	}
+	return b.Backend.ConsumeID(ctx, address, identity, id, hash)
 }
 
 // ResumeActor injects work before the resumption and inside its transaction,
@@ -142,24 +152,201 @@ func TestConcurrentSessionResumeHasOneWinner(t *testing.T) {
 	if _, err := sessions.Current(second); err != nil {
 		t.Fatal(err)
 	}
+	// Both calls are inside Resume, past authentication, before either consumes
+	// the impersonation.
 	var arrived sync.WaitGroup
 	arrived.Add(2)
-	backend.beforeConsume = func() { arrived.Done(); arrived.Wait() }
-	results := make(chan error, 2)
+	backend.beforeEnd = func() { arrived.Done(); arrived.Wait() }
+	type outcome struct {
+		issued session.Issued[member, int64]
+		err    error
+	}
+	results := make(chan outcome, 2)
 	for _, ctx := range []context.Context{first, second} {
-		go func() { _, err := impersonation.Resume(ctx); results <- err }()
+		go func() { issued, err := impersonation.Resume(ctx); results <- outcome{issued, err} }()
 	}
 	winners := 0
+	var winner session.Issued[member, int64]
 	for range 2 {
-		err := <-results
-		if err == nil {
+		got := <-results
+		if got.err == nil {
 			winners++
-		} else if !errors.Is(err, auth.Unauthenticated) {
-			t.Fatal("unexpected resume error", err)
+			winner = got.issued
+		} else if !errors.Is(got.err, auth.Unauthenticated) || !got.issued.Secret().IsZero() {
+			t.Fatal("unexpected resume outcome", got.err)
 		}
 	}
 	if winners != 1 || len(stored(t, s)) != 1 {
 		t.Fatal("actor credential was replaced more than once", winners)
+	}
+	if got, err := authenticate(t, sessions, winner.Secret()); err != nil || got.ID != 1 {
+		t.Fatal("winning credential no longer authenticates as the actor", err)
+	}
+}
+
+func TestSessionResumeFailsAfterActorSessionRotatedBeforeListing(t *testing.T) {
+	s := prepare(t)
+	backend := &resumptionBackend{Backend: s.backend}
+	sessions := resumptionSessions(t, s, backend)
+	impersonation, err := session.NewImpersonation(sessions, sessions, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := issue(t, sessions, 1, auth.Authenticated, false)
+	started, err := impersonation.Start(scoped(t, sessions, actor.Secret()), member{ID: 7}.reference(), time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The actor's own session is rotated after Start and before Resume lists it.
+	if _, err := sessions.Rotate(t.Context(), actor.Secret()); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := impersonation.Resume(scoped(t, sessions, started.Secret()))
+	if err == nil || !resumed.Secret().IsZero() {
+		t.Fatal("resume disclosed a session after the actor session was rotated")
+	}
+	if !errors.Is(err, auth.Unauthenticated) || !errors.Is(err, session.ActorSessionEnded) {
+		t.Fatal("actor end lost", err)
+	}
+	if _, err := authenticate(t, sessions, started.Secret()); !errors.Is(err, auth.Unauthenticated) {
+		t.Fatal("failed resume kept impersonation alive")
+	}
+}
+
+func TestSessionEndFailsWhenImpersonationCredentialChangedAfterAdmission(t *testing.T) {
+	for _, mode := range []string{"rotated", "expired"} {
+		for _, action := range []string{"resume", "stop"} {
+			t.Run(mode+" "+action, func(t *testing.T) {
+				s := prepare(t)
+				backend := &resumptionBackend{Backend: s.backend}
+				sessions := resumptionSessions(t, s, backend)
+				impersonation, err := session.NewImpersonation(sessions, sessions, time.Hour)
+				if err != nil {
+					t.Fatal(err)
+				}
+				actor := issue(t, sessions, 1, auth.Authenticated, false)
+				started, err := impersonation.Start(scoped(t, sessions, actor.Secret()), member{ID: 7}.reference(), time.Minute)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx := scoped(t, sessions, started.Secret())
+				if _, err := sessions.Current(ctx); err != nil {
+					t.Fatal(err)
+				}
+				switch mode {
+				case "rotated":
+					if _, err := sessions.Rotate(t.Context(), started.Secret()); err != nil {
+						t.Fatal(err)
+					}
+				case "expired":
+					s.clock.Advance(time.Minute)
+				}
+				var issued session.Issued[member, int64]
+				if action == "resume" {
+					issued, err = impersonation.Resume(ctx)
+				} else {
+					err = impersonation.Stop(ctx)
+				}
+				if err == nil || !issued.Secret().IsZero() || !errors.Is(err, auth.Unauthenticated) {
+					t.Fatal("stale impersonation request ended the impersonation or issued a credential", err)
+				}
+				if got, err := authenticate(t, sessions, actor.Secret()); err != nil || got.ID != 1 {
+					t.Fatal("stale request changed the actor credential", err)
+				}
+				if mode == "rotated" && len(stored(t, s)) != 2 {
+					t.Fatal("stale request consumed the rotated impersonation", len(stored(t, s)))
+				}
+			})
+		}
+	}
+}
+
+func TestSequentialSessionResumeHasOneWinner(t *testing.T) {
+	s := prepare(t)
+	backend := &resumptionBackend{Backend: s.backend}
+	sessions := resumptionSessions(t, s, backend)
+	impersonation, err := session.NewImpersonation(sessions, sessions, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := issue(t, sessions, 1, auth.Authenticated, false)
+	started, err := impersonation.Start(scoped(t, sessions, actor.Secret()), member{ID: 7}.reference(), time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := scoped(t, sessions, started.Secret()), scoped(t, sessions, started.Secret())
+	// Admit both requests before either resumes.
+	if _, err := sessions.Current(first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sessions.Current(second); err != nil {
+		t.Fatal(err)
+	}
+	winner, err := impersonation.Resume(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loser, err := impersonation.Resume(second)
+	if err == nil || !loser.Secret().IsZero() {
+		t.Fatal("second resume issued a second actor credential")
+	}
+	if !errors.Is(err, auth.Unauthenticated) {
+		t.Fatal("unexpected resume error", err)
+	}
+	if got, err := authenticate(t, sessions, winner.Secret()); err != nil || got.ID != 1 {
+		t.Fatal("winning credential no longer authenticates as the actor", err)
+	}
+}
+
+func TestLegacySessionImpersonationWithoutActorBinding(t *testing.T) {
+	s := prepare(t)
+	impersonation, err := session.NewImpersonation(s.sessions, s.sessions, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := issue(t, s.sessions, 1, auth.Authenticated, false)
+	target := member{ID: 7}.reference()
+	for _, action := range []string{"resume", "stop", "expire"} {
+		t.Run(action, func(t *testing.T) {
+			started, err := impersonation.Start(scoped(t, s.sessions, actor.Secret()), target, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := s.db.Exec(t.Context(), `UPDATE "`+s.schema+`".foundry_sessions SET impersonator_hash = NULL WHERE id = $1 AND impersonator_hash IS NOT NULL`, started.Info().ID().String())
+			if err != nil || result.RowsAffected != 1 {
+				t.Fatal("could not prepare a legacy impersonation row", err)
+			}
+			listed, err := s.sessions.List(t.Context(), target)
+			if err != nil || len(listed) != 1 || listed[0].ID() != started.Info().ID() || !listed[0].Impersonated() {
+				t.Fatal("legacy impersonation missing from listing", err)
+			}
+			ctx := scoped(t, s.sessions, started.Secret())
+			if info, err := s.sessions.Current(ctx); err != nil || !info.Impersonated() {
+				t.Fatal("legacy impersonation did not authenticate", err)
+			}
+			switch action {
+			case "resume":
+				issued, err := impersonation.Resume(ctx)
+				if !issued.Secret().IsZero() || !errors.Is(err, auth.Unauthenticated) || !errors.Is(err, session.ActorSessionEnded) {
+					t.Fatal("legacy impersonation did not fail closed", err)
+				}
+			case "stop":
+				if err := impersonation.Stop(ctx); err != nil {
+					t.Fatal("legacy impersonation could not stop", err)
+				}
+			case "expire":
+				s.clock.Advance(time.Minute)
+			}
+			if _, err := authenticate(t, s.sessions, started.Secret()); !errors.Is(err, auth.Unauthenticated) {
+				t.Fatal("ended legacy impersonation still authenticates", err)
+			}
+			if listed, err := s.sessions.List(t.Context(), target); err != nil || len(listed) != 0 {
+				t.Fatal("ended legacy impersonation is still listed", err)
+			}
+			if _, err := authenticate(t, s.sessions, actor.Secret()); err != nil {
+				t.Fatal("legacy impersonation changed the actor credential", err)
+			}
+		})
 	}
 }
 

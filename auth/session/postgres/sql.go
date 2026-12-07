@@ -28,7 +28,7 @@ func (b *Backend) sessions() string { return b.table("foundry_sessions") }
 // impersonation session it also reads the recorded actor session a (same
 // table), whose liveness bounds the impersonation.
 func (b *Backend) selectEntries() string {
-	return `SELECT e.id::text, e.scope, e.subject_key, e.secret_hash, e.assurance, e.remember, e.sliding, e.idle_nanos, e.created_at, e.last_seen_at, e.idle_expires_at, e.expires_at, e.client_ip, e.user_agent, e.confirmed_at, e.impersonator_identity, e.impersonator_guard, e.impersonator_session::text, s.key, s.scope, s.identity::text, ` +
+	return `SELECT e.id::text, e.scope, e.subject_key, e.secret_hash, e.assurance, e.remember, e.sliding, e.idle_nanos, e.created_at, e.last_seen_at, e.idle_expires_at, e.expires_at, e.client_ip, e.user_agent, e.confirmed_at, e.impersonator_identity, e.impersonator_guard, e.impersonator_session::text, e.impersonator_hash, s.key, s.scope, s.identity::text, ` +
 		`(a.id IS NOT NULL AND a.assurance = 2 AND a.impersonator_session IS NULL), a.idle_expires_at, a.expires_at FROM ` +
 		b.sessions() + ` e JOIN ` + b.table("foundry_session_subjects") + ` s ON s.key = e.subject_key AND s.scope = e.scope LEFT JOIN ` +
 		b.sessions() + ` a ON a.id = e.impersonator_session`
@@ -56,16 +56,16 @@ func instant(t time.Time) (temporal.DateTime, error) { return temporal.NewDateTi
 
 func scanSession(row database.Row) (storedSession, error) {
 	var (
-		result                       storedSession
-		id, identity                 string
-		assurance                    int16
-		created, seen, idle, expires time.Time
-		client, agent                sql.NullString
-		confirmed                    sql.NullTime
-		impersonator, guard, actor   sql.NullString
+		result                                storedSession
+		id, identity                          string
+		assurance                             int16
+		created, seen, idle, expires          time.Time
+		client, agent                         sql.NullString
+		confirmed                             sql.NullTime
+		impersonator, guard, actor, actorHash sql.NullString
 	)
 	e := &result.entry
-	if err := row.Scan(&id, &e.Scope, &e.SubjectKey, &e.SecretHash, &assurance, &e.Remember, &e.Sliding, &e.IdleNanos, &created, &seen, &idle, &expires, &client, &agent, &confirmed, &impersonator, &guard, &actor, &result.subject.Key, &result.subject.Scope, &identity, &result.actorValid, &result.actorIdle, &result.actorExpires); err != nil {
+	if err := row.Scan(&id, &e.Scope, &e.SubjectKey, &e.SecretHash, &assurance, &e.Remember, &e.Sliding, &e.IdleNanos, &created, &seen, &idle, &expires, &client, &agent, &confirmed, &impersonator, &guard, &actor, &actorHash, &result.subject.Key, &result.subject.Scope, &identity, &result.actorValid, &result.actorIdle, &result.actorExpires); err != nil {
 		return storedSession{}, err
 	}
 	parsed, err := model.ParseID[sessionstore.Entry](id)
@@ -110,6 +110,9 @@ func scanSession(row database.Row) (storedSession, error) {
 		}
 		e.ImpersonatorSession = value.Of(id)
 	}
+	if actorHash.Valid {
+		e.ImpersonatorHash = value.Of(actorHash.String)
+	}
 	result.subject.Identity, err = value.ParseJSON[model.Identity](identity)
 	if err != nil {
 		return storedSession{}, err
@@ -146,19 +149,20 @@ func deviceColumns(r session.Record) (sql.NullString, sql.NullString) {
 }
 
 // impersonatorColumns returns bound impersonation values; absent is NULL.
-func impersonatorColumns(r session.Record) (sql.NullString, sql.NullString, sql.NullString, error) {
-	var identity, guard, actor sql.NullString
+func impersonatorColumns(r session.Record) (sql.NullString, sql.NullString, sql.NullString, sql.NullString, error) {
+	var identity, guard, actor, hash sql.NullString
 	impersonator, present := r.Impersonator.Get()
 	if !present {
-		return identity, guard, actor, nil
+		return identity, guard, actor, hash, nil
 	}
 	encoded, err := value.NewJSON(impersonator.Subject)
 	if err != nil {
-		return identity, guard, actor, err
+		return identity, guard, actor, hash, err
 	}
 	text, err := encoded.MarshalJSON()
 	if err != nil {
-		return identity, guard, actor, err
+		return identity, guard, actor, hash, err
 	}
-	return sql.NullString{String: string(text), Valid: true}, sql.NullString{String: string(impersonator.Guard), Valid: true}, sql.NullString{String: impersonator.Session.String(), Valid: true}, nil
+	hash = sql.NullString{String: r.ImpersonatorHash.Hex(), Valid: true}
+	return sql.NullString{String: string(text), Valid: true}, sql.NullString{String: string(impersonator.Guard), Valid: true}, sql.NullString{String: impersonator.Session.String(), Valid: true}, hash, nil
 }

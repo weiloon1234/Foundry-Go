@@ -2,18 +2,37 @@ package http_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/auth/session"
+	sessionpg "github.com/weiloon1234/Foundry-Go/auth/session/postgres"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/model"
 )
+
+type browserImpersonationBackend struct {
+	*sessionpg.Backend
+	alreadyEnded atomic.Bool
+}
+
+func (b *browserImpersonationBackend) ConsumeID(ctx context.Context, address session.Address, subject model.Identity, id model.ID[session.Record], hash session.Digest) (bool, error) {
+	if b.alreadyEnded.Load() {
+		return false, nil
+	}
+	return b.Backend.ConsumeID(ctx, address, subject, id, hash)
+}
 
 // An administrator impersonates an account through the browser cookie, cannot
 // reach refused sensitive routes while impersonating, and stopping restores a
 // fresh administrator cookie while every intermediate cookie stops working.
 func TestBrowserImpersonationSwapsAndRestoresTheSessionCookie(t *testing.T) {
-	s := browserPrepare(t)
+	var backend *browserImpersonationBackend
+	s := browserPrepareWithBackend(t, func(raw *sessionpg.Backend) session.Backend {
+		backend = &browserImpersonationBackend{Backend: raw}
+		return backend
+	})
 	impersonation, err := session.NewImpersonation(s.sessions, s.sessions, time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -61,6 +80,11 @@ func TestBrowserImpersonationSwapsAndRestoresTheSessionCookie(t *testing.T) {
 	if w := browserServe(router, "POST", "/impersonate", impersonating); w.Code != 403 {
 		t.Fatal("nested impersonation accepted", w.Code)
 	}
+	backend.alreadyEnded.Store(true)
+	if w := browserServe(router, "POST", "/stop", impersonating); w.Code != 401 || w.Header().Get("Set-Cookie") != "" {
+		t.Fatal("unconfirmed removal changed the browser cookie", w.Code)
+	}
+	backend.alreadyEnded.Store(false)
 	restored := issuedCookie(t, browserServe(router, "POST", "/stop", impersonating))
 	if w := browserServe(router, "POST", "/whoami", restored); w.Code != 204 || seen != 7 {
 		t.Fatal("stopping did not restore the administrator", w.Code, seen)
