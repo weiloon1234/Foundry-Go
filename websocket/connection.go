@@ -53,15 +53,18 @@ type subscriptionState struct {
 	access accessResult
 }
 type connectionState struct {
-	clusterOpened    bool
-	pending          map[subscriptionKey]*pendingSubscription
-	hub              *Hub
-	id               ConnectionID
-	ip               netip.Addr
-	ctx              context.Context
-	cancel           context.CancelFunc
-	operationCancel  context.CancelFunc
-	transportContext context.Context
+	clusterOpened bool
+	// The serial operation loop can leave one presence scope for disconnect
+	// to invalidate, since an uncertain leave starts the connection drain.
+	failedLeavePresence *Scope
+	pending             map[subscriptionKey]*pendingSubscription
+	hub                 *Hub
+	id                  ConnectionID
+	ip                  netip.Addr
+	ctx                 context.Context
+	cancel              context.CancelFunc
+	operationCancel     context.CancelFunc
+	transportContext    context.Context
 	// rate is owned by the serial inbound loop.
 	rate           tokenBucket
 	authFreshUntil atomic.Int64

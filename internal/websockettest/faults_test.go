@@ -312,35 +312,55 @@ func TestTransientFailuresFailOnlyTheOperationAndPolicyConflictStops(t *testing.
 	if snapshot := s.hub.Snapshot(); snapshot.Degraded || snapshot.Stopping {
 		t.Fatal("successful retry did not recover", snapshot)
 	}
-	// A record left by a failed leave conflicts with a different re-join: the
-	// hub releases it and joins again instead of treating it as policy.
 	f.fail("leave", fault.New(fault.Timeout, "simulated failover"))
 	p.send(t, ws.Request{Action: ws.Unsubscribe, ID: "leave", Channel: channel.ID(), Room: room("1")})
-	// The local subscription is released; the failed remote leave is reported.
-	if code := p.next(t, ws.ErrorResponse).Code; code != ws.Unavailable {
-		t.Fatal("failed leave was not reported as retryable", code)
+	eventually(t, func() bool { return s.hub.Snapshot().Connections == 0 })
+	if f.remainingMemberships() != 0 {
+		t.Fatal("disconnect did not remove the failed socket's membership")
 	}
-	f.mu.Lock()
-	for id := range f.members {
-		for scope, m := range f.members[id] {
-			m.Data = json.RawMessage(`{"stale":true}`)
-			f.members[id][scope] = m
-		}
-	}
-	f.mu.Unlock()
-	leaves := f.count("leave")
-	p.subscribe(t, "rejoin", channel.ID(), room("1"), nil)
-	if f.count("leave") != leaves+1 || s.hub.Snapshot().Stopping {
-		t.Fatal("membership conflict was not replaced by leave and join")
+	reconnected := s.dial(t, false)
+	reconnected.subscribe(t, "rejoin", channel.ID(), room("1"), nil)
+	if s.hub.Snapshot().Stopping {
+		t.Fatal("failed leave stopped the hub")
 	}
 	f.fail("join", ws.PolicyConflict)
 	other := s.dial(t, false)
 	other.send(t, ws.Request{Action: ws.Subscribe, ID: "conflict", Channel: channel.ID(), Room: room("2")})
 	eventually(t, func() bool { return s.hub.Snapshot().Stopping })
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	stop, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	if err := s.hub.Stop(ctx); !errors.Is(err, ws.PolicyConflict) {
+	if err := s.hub.Stop(stop); !errors.Is(err, ws.PolicyConflict) {
 		t.Fatal("policy conflict was not terminal", err)
+	}
+}
+
+func TestSubscribeReplacesConflictingMembershipWithOneLeave(t *testing.T) {
+	adapter, guard, scopes := authenticated(t)
+	channel := ws.Private[PresenceOwner]("membership-conflict", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), guard, func(context.Context, Account, ws.Target[int64]) error { return nil }).WithAccessScopes(scopes)
+	presence := ws.WithPresence(channel, textContract[Member](), func(context.Context, Account) (Member, error) { return Member{"current"}, nil })
+	f := newFakeCluster(t)
+	s := serve(t, registry(t, ws.Register(presence.Channel())), adapter, f, faultConfig("membership-conflict"))
+	p := s.dial(t, true)
+	p.subscribe(t, "first", channel.ID(), room("1"), nil)
+	first := ws.Scope{Channel: channel.ID(), Room: "1", HasRoom: true}
+	second := ws.Scope{Channel: channel.ID(), Room: "2", HasRoom: true}
+	// Seed a record for the same connection in a scope it has yet to join locally.
+	f.mu.Lock()
+	for _, memberships := range f.members {
+		prior := memberships[first]
+		prior.Scope = second
+		prior.Data = payload("stale")
+		memberships[second] = prior
+	}
+	f.revision++
+	f.mu.Unlock()
+	joins, leaves := f.count("join"), f.count("leave")
+	joined := p.subscribe(t, "replace", channel.ID(), room("2"), nil)
+	if f.count("join") != joins+2 || f.count("leave") != leaves+1 || f.count("open") != 1 {
+		t.Fatal("membership conflict did not resolve with one leave and a rejoin on the same connection")
+	}
+	if len(joined.Members) != 1 || !bytes.Equal(joined.Members[0].Data, payload("current")) {
+		t.Fatal("rejoin did not replace the stored member data", joined.Members)
 	}
 }
 
@@ -546,3 +566,168 @@ func TestExclusionsTravelInTheEnvelopeAndUnknownEnvelopesAreDropped(t *testing.T
 }
 
 var _ ws.ClusterBackend = (*fakeCluster)(nil)
+
+// remainingMemberships counts the authority records of every connection.
+func (f *fakeCluster) remainingMemberships() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	total := 0
+	for _, scopes := range f.members {
+		total += len(scopes)
+	}
+	return total
+}
+
+// awaitRenewals waits for two further lease renewals, so a leftover record would
+// have been renewed twice, and reports whether the connection ended meanwhile.
+func awaitRenewals(t *testing.T, f *fakeCluster, p *peer) (closed bool) {
+	t.Helper()
+	touches := f.count("touch")
+	deadline := time.After(3 * time.Second)
+	for f.count("touch") < touches+2 {
+		select {
+		case <-p.done:
+			return true
+		case <-deadline:
+			t.Fatal("lease renewals did not run")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// A membership whose leave failed against the authority must not outlive the
+// local subscription for the life of the connection: it is retried, or the
+// connection ends (the guide says missed cleanup expires, not that it renews).
+func TestFailedLeaveDoesNotLeaveMembershipRenewedForTheLifeOfTheConnection(t *testing.T) {
+	channel := ws.Public[RoomOwner]("failed-leave", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
+	f := newFakeCluster(t)
+	cluster := faultConfig("failedleave")
+	cluster.ConnectionTTL = 600 * time.Millisecond
+	cluster.OperationTimeout = 100 * time.Millisecond
+	s := serve(t, registry(t, ws.Register(channel)), nil, f, cluster)
+	p := s.dial(t, false)
+	p.subscribe(t, "join", channel.ID(), room("1"), nil)
+	if f.remainingMemberships() != 1 {
+		t.Fatal("join did not register a membership")
+	}
+	f.fail("leave", fault.New(fault.Timeout, "simulated failover"))
+	p.send(t, ws.Request{Action: ws.Unsubscribe, ID: "leave", Channel: channel.ID(), Room: room("1")})
+	if !awaitRenewals(t, f, p) {
+		t.Fatal("connection kept renewing after a failed leave")
+	}
+}
+
+// The same leftover after a subscribe that failed after the authority join:
+// the compensating leave fails too and nothing retries it.
+func TestFailedCompensationLeaveDoesNotLeaveMembershipRenewedForTheLifeOfTheConnection(t *testing.T) {
+	channel := ws.Public[RoomOwner]("failed-compensation", ws.DefineRooms(foundryhttp.IntegerPath[int64]())).WithReplay(ws.ReplayConfig{Messages: 3, Bytes: 4096, TTL: time.Minute})
+	f := newFakeCluster(t)
+	cluster := faultConfig("failedcompensation")
+	cluster.ConnectionTTL = 600 * time.Millisecond
+	cluster.OperationTimeout = 100 * time.Millisecond
+	s := serve(t, registry(t, ws.Register(channel)), nil, f, cluster)
+	p := s.dial(t, false)
+	// The join succeeds, the history read inside the same call fails, and so
+	// does the compensating leave.
+	f.fail("history", fault.New(fault.Timeout, "simulated latency spike"))
+	f.fail("leave", fault.New(fault.Timeout, "simulated failover"))
+	p.send(t, ws.Request{Action: ws.Subscribe, ID: "join", Channel: channel.ID(), Room: room("1")})
+	if !awaitRenewals(t, f, p) {
+		t.Fatal("connection kept renewing after a failed compensating leave")
+	}
+	if f.count("join") != 1 || f.count("leave") != 1 {
+		t.Fatal("the sequence did not reach the compensating leave", f.count("join"), f.count("leave"))
+	}
+}
+
+func TestFailedLeaveNotifiesOtherHubOfPresenceChange(t *testing.T) {
+	adapter, guard, scopes := authenticated(t)
+	channel := ws.Private[PresenceOwner]("failed-presence-leave", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), guard, func(context.Context, Account, ws.Target[int64]) error { return nil }).WithAccessScopes(scopes)
+	presence := ws.WithPresence(channel, textContract[Member](), func(context.Context, Account) (Member, error) { return Member{"safe"}, nil })
+	r := registry(t, ws.Register(presence.Channel()))
+	f := newFakeCluster(t)
+	cluster := faultConfig("failed-presence-leave")
+	first, second := serve(t, r, adapter, f, cluster), serve(t, r, adapter, f, cluster)
+	leaving, observer := first.dial(t, true), second.dial(t, true)
+	joined := observer.subscribe(t, "observe", channel.ID(), room("1"), nil)
+	if len(joined.Members) != 1 || joined.Members[0].Connections != 1 {
+		t.Fatal("observer did not see its own tab", joined.Members)
+	}
+	leaving.subscribe(t, "join", channel.ID(), room("1"), nil)
+	both := observer.next(t, ws.PresenceUpdated)
+	if both.Member == nil || both.Member.ID != joined.Members[0].ID || both.Member.Connections != 2 {
+		t.Fatal("observer did not see both tabs", both.Member)
+	}
+	before := len(f.envelopes(t, "presence_changed"))
+	f.fail("leave", fault.New(fault.Timeout, "simulated failover"))
+	leaving.send(t, ws.Request{Action: ws.Unsubscribe, ID: "leave", Channel: channel.ID(), Room: room("1")})
+	eventually(t, func() bool { return first.hub.Snapshot().Connections == 0 })
+	changes := f.envelopes(t, "presence_changed")[before:]
+	var scope ws.Scope
+	if len(changes) != 1 {
+		t.Fatal("disconnect did not publish a presence invalidation", len(changes))
+	}
+	must(t, json.Unmarshal(changes[0]["scope"], &scope))
+	if want := (ws.Scope{Channel: channel.ID(), Room: "1", HasRoom: true}); scope != want {
+		t.Fatal("disconnect invalidated the wrong scope", scope, want)
+	}
+	updated := observer.next(t, ws.PresenceUpdated)
+	if updated.Member == nil || updated.Member.ID != joined.Members[0].ID || updated.Member.Connections != 1 {
+		t.Fatal("observer did not see the failed leave", updated.Member)
+	}
+}
+
+// A request that is not a WebSocket upgrade must not cost the authority an
+// open and a close.
+func TestNonUpgradeRequestCostsNoClusterOperations(t *testing.T) {
+	channel := ws.Public[RoomOwner]("non-upgrade", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
+	f := newFakeCluster(t)
+	s := serve(t, registry(t, ws.Register(channel)), nil, f, faultConfig("nonupgrade"))
+	opens, closes := f.count("open"), f.count("close")
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.http.URL, nil)
+	must(t, err)
+	request.Header.Set("Origin", s.http.URL)
+	request.Header.Set("Sec-WebSocket-Protocol", ws.Subprotocol)
+	response, err := http.DefaultClient.Do(request)
+	must(t, err)
+	response.Body.Close()
+	if response.StatusCode == http.StatusSwitchingProtocols {
+		t.Fatal("a plain request was upgraded")
+	}
+	eventually(t, func() bool { return s.hub.Snapshot().Connections == 0 })
+	if f.count("open") != opens || f.count("close") != closes {
+		t.Fatal("a non-upgrade request reached the authority", response.StatusCode, f.count("open")-opens, f.count("close")-closes)
+	}
+}
+
+func TestUpgradeWithFailedClusterOpenReturnsServiceUnavailable(t *testing.T) {
+	channel := ws.Public[RoomOwner]("failed-open", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
+	f := newFakeCluster(t)
+	s := serve(t, registry(t, ws.Register(channel)), nil, f, faultConfig("failedopen"))
+	f.fail("open", fault.New(fault.Timeout, "simulated failover"))
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	socket, response, err := transport.Dial(ctx, s.http.URL, &transport.DialOptions{
+		HTTPHeader:   http.Header{"Origin": []string{s.http.URL}},
+		Subprotocols: []string{ws.Subprotocol},
+	})
+	if socket != nil {
+		_ = socket.CloseNow()
+	}
+	if err == nil || response == nil || response.StatusCode != http.StatusServiceUnavailable {
+		t.Fatal("cluster open failure did not return HTTP 503", response, err)
+	}
+	if response.Header.Get("Sec-WebSocket-Accept") != "" {
+		t.Fatal("refused response contained an upgrade header")
+	}
+	eventually(t, func() bool { return s.hub.Snapshot().Connections == 0 })
+	if f.count("open") != 1 || f.count("close") != 1 {
+		t.Fatal("uncertain open did not have one cleanup call", f.count("open"), f.count("close"))
+	}
+}

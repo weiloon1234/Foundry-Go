@@ -3,6 +3,7 @@ package pubsub
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
@@ -24,6 +25,7 @@ type subscriptionState struct {
 	cancel               context.CancelFunc
 	mu                   sync.Mutex
 	closing, reading     bool
+	closingAt            time.Time
 	terminal, cleanupErr error
 	drained              chan struct{}
 }
@@ -52,6 +54,7 @@ func (s *subscriptionState) beginClose(reason error) {
 		return
 	}
 	s.closing = true
+	s.closingAt = time.Now()
 	s.terminal = reason
 	s.cancel()
 	if !s.reading {

@@ -3,7 +3,6 @@ package pubsub
 import (
 	"context"
 	rand "math/rand/v2"
-
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -16,8 +15,12 @@ import (
 const MaxSuperviseBackoff = 10 * time.Minute
 
 // SupervisePolicy bounds automatic re-subscription after an interruption. The
-// delay starts at InitialBackoff, doubles (with jitter) after each failed
-// attempt up to MaxBackoff, and resets once delivery has resumed.
+// delay starts at InitialBackoff and doubles up to MaxBackoff on each retry,
+// with jitter applied to the wait. It resets to InitialBackoff only if the
+// interrupted subscription delivered a payload or its lifetime through detection
+// of the interruption, including any adapter cleanup before detection, was at
+// least MaxBackoff. A reset based on lifetime still leaves at least MaxBackoff
+// between attempts.
 type SupervisePolicy struct {
 	InitialBackoff, MaxBackoff time.Duration
 }
@@ -35,9 +38,9 @@ func (p SupervisePolicy) Validate() error {
 	return nil
 }
 
-// Gap reports one interruption after which delivery has resumed. Payloads
-// published between Cause and the new subscription's readiness were lost:
-// Redis pub/sub is at-most-once. Attempts counts failed re-subscriptions.
+// Gap reports one interruption when a replacement subscription becomes ready.
+// Redis pub/sub is at-most-once, so payloads published during the gap may be
+// lost. Attempts counts failed re-subscriptions.
 type Gap struct {
 	Cause    error
 	Attempts int
@@ -46,8 +49,8 @@ type Gap struct {
 // Supervise keeps one key subscribed until ctx ends, the broker closes, or a
 // callback returns an error. receive handles each payload in order. After any
 // terminal interruption (disconnect, overflow, undecodable payload) Supervise
-// re-subscribes with backoff and, once the NEW subscription is confirmed ready,
-// calls gap before delivering anything else, so the application can reconcile
+// re-subscribes with backoff and calls gap once per successful re-subscription,
+// before delivering anything else, so the application can reconcile
 // state from its source of truth without missing a later change. Changes made
 // while gap runs are queued (within Buffer limits) and delivered afterwards, so
 // receive must tolerate a payload that the reconciliation already reflected.
@@ -86,14 +89,21 @@ func (t Topic[K, V]) Supervise(ctx context.Context, key K, policy SupervisePolic
 			}
 			continue
 		}
-		err = t.supervised(ctx, subscription, &interruption, &attempts, receive, gap)
+		established := time.Now()
+		delivered, err := t.supervised(ctx, subscription, &interruption, &attempts, receive, gap)
 		if err == nil || ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if !interrupted(err) {
 			return err
 		}
-		interruption, delay = err, policy.InitialBackoff
+		interruption = err
+		subscription.state.mu.Lock()
+		lifetime := subscription.state.closingAt.Sub(established)
+		subscription.state.mu.Unlock()
+		if delivered || lifetime >= policy.MaxBackoff {
+			delay = policy.InitialBackoff
+		}
 		if err := pause(ctx, &delay, policy); err != nil {
 			return err
 		}
@@ -102,7 +112,7 @@ func (t Topic[K, V]) Supervise(ctx context.Context, key K, policy SupervisePolic
 
 // supervised owns one subscription until it ends. A returned error that
 // interrupted reports as true is a gap; any other error ends supervision.
-func (t Topic[K, V]) supervised(ctx context.Context, subscription *Subscription[V], interruption *error, attempts *int, receive func(context.Context, V) error, gap func(context.Context, Gap) error) (err error) {
+func (t Topic[K, V]) supervised(ctx context.Context, subscription *Subscription[V], interruption *error, attempts *int, receive func(context.Context, V) error, gap func(context.Context, Gap) error) (delivered bool, err error) {
 	defer func() {
 		// A closing subscription's cleanup error does not hide the outcome.
 		_ = subscription.Close(context.WithoutCancel(ctx))
@@ -111,17 +121,18 @@ func (t Topic[K, V]) supervised(ctx context.Context, subscription *Subscription[
 		report := Gap{Cause: *interruption, Attempts: *attempts}
 		*interruption, *attempts = nil, 0
 		if err := callback.Invoke("pub/sub gap handler", func() error { return gap(ctx, report) }); err != nil {
-			return failedHandler(err)
+			return false, failedHandler(err)
 		}
 	}
 	for {
 		value, err := subscription.Receive(ctx)
 		if err != nil {
-			return err
+			return delivered, err
 		}
 		if err := callback.Invoke("pub/sub supervised receiver", func() error { return receive(ctx, value) }); err != nil {
-			return failedHandler(err)
+			return delivered, failedHandler(err)
 		}
+		delivered = true
 	}
 }
 

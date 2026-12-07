@@ -20,8 +20,8 @@ func (c *connectionState) joinCluster(ctx context.Context, subscription *subscri
 		presence, err = state.backend.WebSocketJoin(ctx, state.key, state.instance, c.id, membership)
 		replaced := false
 		if err != nil && isMembershipConflict(err) {
-			// A leave that failed transiently left this connection's previous
-			// record for the scope; release it and join with the new one.
+			// Release the authority's conflicting record for this connection
+			// before joining with the new one.
 			if err := state.backend.WebSocketLeave(ctx, state.key, state.instance, c.id, membership.Scope); err != nil {
 				return err
 			}
@@ -80,16 +80,27 @@ func (c *connectionState) leaveCluster(ctx context.Context, subscription *subscr
 	}
 	h := c.hub
 	state := h.cluster
-	return h.clusterCall(ctx, func(ctx context.Context) error {
-		if err := state.backend.WebSocketLeave(ctx, state.key, state.instance, c.id, subscription.key.scope()); err != nil {
+	scope := subscription.key.scope()
+	left := false
+	err := h.clusterCall(ctx, func(ctx context.Context) error {
+		if err := state.backend.WebSocketLeave(ctx, state.key, state.instance, c.id, scope); err != nil {
 			return err
 		}
+		left = true
 		if subscription.member != "" {
-			scope := subscription.key.scope()
 			return h.publishEnvelope(ctx, clusterEnvelope{Kind: clusterPresenceChanged, Scope: &scope})
 		}
 		return nil
 	})
+	if !left {
+		if subscription.member != "" {
+			c.failedLeavePresence = &scope
+		}
+		h.mu.Lock()
+		c.startRetryDrainLocked()
+		h.mu.Unlock()
+	}
+	return err
 }
 
 // touchCluster renews this connection's lease. A transient authority failure is
@@ -103,8 +114,14 @@ func (c *connectionState) touchCluster(now time.Time) bool {
 	ctx, cancel := context.WithTimeout(c.ctx, min(state.config.ConnectionTTL/3, state.config.OperationTimeout))
 	defer cancel()
 	err := h.clusterCall(ctx, func(ctx context.Context) error {
+		if c.closeStatus.Load() != 0 {
+			return codeFailure(Stopping)
+		}
 		return state.backend.WebSocketTouch(ctx, state.key, state.instance, c.id)
 	})
+	if c.closeStatus.Load() != 0 {
+		return false
+	}
 	transient := clusterCode(err) == Unavailable
 	if err != nil && !transient && c.ctx.Err() == nil && ctx.Err() != nil {
 		h.clusterDegraded(err)
@@ -135,6 +152,9 @@ func (c *connectionState) closeCluster(subscriptions []*subscriptionState) {
 	h := c.hub
 	state := h.cluster
 	var scopes []Scope
+	if c.failedLeavePresence != nil {
+		scopes = append(scopes, *c.failedLeavePresence)
+	}
 	for _, subscription := range subscriptions {
 		if subscription.member != "" {
 			scopes = append(scopes, subscription.key.scope())

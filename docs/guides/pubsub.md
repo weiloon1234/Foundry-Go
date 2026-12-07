@@ -104,8 +104,14 @@ deliver payloads without their typed key. Subscribe to explicit keys instead.
 `Topic.Supervise(ctx, key, policy, receive, gap)` keeps one key subscribed until
 `ctx` ends, the broker closes or a callback fails. After a terminal interruption
 (disconnect, overflow or an undecodable payload) it re-subscribes with jittered
-exponential backoff (`pubsub.DefaultSupervisePolicy()`: 100ms doubling to 30s).
-Once the **new** subscription is confirmed ready it calls `gap` with a
+exponential backoff. `pubsub.DefaultSupervisePolicy()` starts at 100 ms and caps
+the delay at 30 seconds. The delay resets to `InitialBackoff` only if the
+interrupted subscription delivered a payload or its lifetime through detection of
+the interruption, including any adapter cleanup before detection, was at least
+`MaxBackoff`. A reset based on lifetime still leaves at least `MaxBackoff` between
+attempts. Otherwise the next attempt uses the doubled delay, capped at
+`MaxBackoff`, with the usual jitter.
+Each successful re-subscription calls `gap` once with a
 `pubsub.Gap{Cause, Attempts}` before delivering anything else, so the application
 can reconcile from its source of truth without missing a change published after
 readiness. A failed initial attempt is reported the same way. Payloads published
