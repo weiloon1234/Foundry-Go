@@ -205,3 +205,37 @@ func TestAnnotatedRejectsDifferentDeclarationAndFailedRelation(t *testing.T) {
 		}
 	}
 }
+
+func TestEachReadAcceptsDistinctOnWithRetrieval(t *testing.T) {
+	fresh := func() *streamState {
+		return &streamState{columns: []string{"id", "parent_id", "name", "foundry_value"}, values: [][]driver.Value{{int64(1), int64(0), "Ada", int64(3)}}}
+	}
+	table := annotatedModels(orm.WithRetrievalHooks(func() orm.RetrievalHooks[annotatedModel] {
+		return orm.RetrievalHooks[annotatedModel]{Retrieved: func(context.Context, database.Executor, annotatedModel) error { return nil }}
+	}))
+	rel := orm.HasManyOf(table.Children, table.Key(), table.ParentID)
+	base := rows.WithValue(table.Query(), expr.RelatedValue(rel, expr.Count[annotatedModel]()))
+	name, parent := expr.Value(table.Name), expr.Value(table.ParentID)
+	for _, tc := range []struct {
+		name, order string
+		query       rows.RecordRead[annotatedModel, rows.Annotated[annotatedModel, int64]]
+	}{
+		{"unordered", `"annotated_models"."name" ASC, "annotated_models"."id" ASC`, rows.DistinctOnRecord(base, expr.Group(name))},
+		{"shortened prefix", `"annotated_models"."name" DESC, "annotated_models"."parent_id" ASC, "annotated_models"."id" ASC`, rows.DistinctOnRecord(base, expr.Group(name), expr.Group(parent)).OrderBy(expr.Desc(name))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := rows.CompileRead(tc.query); err != nil {
+				t.Fatal("CompileRead rejects the query", err)
+			}
+			if got, err := rows.ReadRecord(tc.query).All(t.Context(), openStreamDB(t, fresh())); err != nil || len(got) != 1 {
+				t.Fatal("All rejects the query", got, err)
+			}
+			state := fresh()
+			seen := 0
+			err := rows.EachRead(t.Context(), openStreamDB(t, state), tc.query, func(rows.Annotated[annotatedModel, int64]) error { seen++; return nil })
+			if err != nil || seen != 1 || !strings.Contains(state.sql, "ORDER BY "+tc.order+" LIMIT") {
+				t.Fatal("EachRead did not batch with the expected order", seen, state.sql, err)
+			}
+		})
+	}
+}

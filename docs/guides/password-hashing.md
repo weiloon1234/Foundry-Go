@@ -47,7 +47,7 @@ in the [official package guidance](https://pkg.go.dev/golang.org/x/crypto/argon2
 Passwords are never trimmed, case-folded, Unicode-normalized or silently truncated.
 Inputs must be nonempty and at most 4,096 bytes; domain strength validation remains
 explicit through `Plaintext.Secret()` when needed. A mismatch returns `false, nil`; invalid hashes, invalid input, overload
-and canceled work return errors. Login transport must avoid revealing whether the
+and cancellation before the computation starts return errors. Login transport must avoid revealing whether the
 account, hash or supplied password caused rejection.
 
 ## Generated login inputs
@@ -116,11 +116,12 @@ lockout.DefaultPolicy())`: without it a stolen session could brute-force the
 password through confirmation. A locked subject fails with `lockout.Locked`
 (HTTP 429) before any hashing.
 
-The timeout controls admission and result publication. Excess checks queue for at
+The timeout bounds admission. Excess checks queue for at
 most min(`Timeout`, 5s) before any KDF work starts, then fail with
 `fault.Overloaded`, which HTTP maps to 503 with `Retry-After`. Argon2 itself cannot
-stop mid-computation, so cancellation waits for actual callback exit and keeps the
-capacity slot occupied. There is no unbounded work queue. Each call owns its temporary byte buffers; the framework
+stop mid-computation. Once the computation starts, it holds the capacity slot until
+it completes, and the caller receives the result even if the deadline passed in
+the meantime. There is no unbounded work queue. Each call owns its temporary byte buffers; the framework
 does not promise that passwords or Argon2 working memory can be securely erased from
 Go's process memory. Rate limiting and model login policy remain separate controls.
 

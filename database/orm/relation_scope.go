@@ -144,10 +144,10 @@ func (r HasOne[M, N]) OfMany(orders ...Order[N]) HasOne[M, N] {
 	return r
 }
 
-// LatestOfMany chooses the highest target primary key. Example: UserRelations.LatestOrder.LatestOfMany().
+// LatestOfMany uses earlier explicit relation orders first, then the highest target primary key to break ties. Example: UserRelations.LatestOrder.LatestOfMany().
 func (r HasOne[M, N]) LatestOfMany() HasOne[M, N] { r.plan = ofMany(r.plan, 2); return r }
 
-// OldestOfMany chooses the lowest target primary key. Example: UserRelations.LatestOrder.OldestOfMany().
+// OldestOfMany uses earlier explicit relation orders first, then the lowest target primary key to break ties. Example: UserRelations.LatestOrder.OldestOfMany().
 func (r HasOne[M, N]) OldestOfMany() HasOne[M, N] { r.plan = ofMany(r.plan, 3); return r }
 
 // OfMany chooses one target per local key using these orders and the primary key. Example: OrderRelations.Buyer.OfMany(orm.Asc(Users.ID)).
@@ -156,10 +156,10 @@ func (r BelongsTo[M, N]) OfMany(orders ...Order[N]) BelongsTo[M, N] {
 	return r
 }
 
-// LatestOfMany chooses the highest target primary key. Example: OrderRelations.Buyer.LatestOfMany().
+// LatestOfMany uses earlier explicit relation orders first, then the highest target primary key to break ties. Example: OrderRelations.Buyer.LatestOfMany().
 func (r BelongsTo[M, N]) LatestOfMany() BelongsTo[M, N] { r.plan = ofMany(r.plan, 2); return r }
 
-// OldestOfMany chooses the lowest target primary key. Example: OrderRelations.Buyer.OldestOfMany().
+// OldestOfMany uses earlier explicit relation orders first, then the lowest target primary key to break ties. Example: OrderRelations.Buyer.OldestOfMany().
 func (r BelongsTo[M, N]) OldestOfMany() BelongsTo[M, N] { r.plan = ofMany(r.plan, 3); return r }
 
 // Expression filters and EXISTS share target-owner and scope validation.

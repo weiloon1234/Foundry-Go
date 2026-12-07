@@ -53,8 +53,8 @@ func (p Parameters) within(limit Parameters) bool {
 // 256 MiB (512 MiB worst case); size it to the instance's memory budget.
 // Excess requests queue for at most min(Timeout, 5s), then fail with
 // fault.Overloaded (HTTP 503) before any KDF work starts.
-// Timeout cancels admission/publication; a started KDF owns its slot until exit
-// because Argon2 has no cooperative cancellation. No background hash is abandoned.
+// Timeout bounds admission. A started KDF owns its slot until it completes and
+// its result is returned even if the deadline passed while it ran.
 type Config struct {
 	Parameters  Parameters
 	VerifyLimit Parameters

@@ -30,6 +30,20 @@ func TestPostgresPagesRetainRelationalSemantics(t *testing.T) {
 		if !valid || v.String() != "3" {
 			t.Fatal("page lost exact aggregate codec")
 		}
+		count := expr.Count[models.User]()
+		constant := expr.AsSelected(expr.ParamOf(count, int64(7)))
+		for _, order := range []expr.SelectedOrder[models.User]{expr.AscValue(count), expr.AscValue(expr.Raw[models.User, int64]("COUNT(*)"))} {
+			implicit := rows.ReadScalar(rows.OrderScalar(rows.SelectScalar(rows.From(models.Users.Query()), constant), order))
+			if got, err := implicit.All(t.Context(), tx); err != nil || !reflect.DeepEqual(got, []int64{7}) {
+				t.Fatal("aggregate order did not form one implicit group", got, err)
+			}
+			if got, err := implicit.Count(t.Context(), tx); err != nil || got != 1 {
+				t.Fatal("count lost the implicit group", got, err)
+			}
+			if got, err := implicit.Paginate(t.Context(), tx, orm.PageRequest{Number: 1, Size: 1}); err != nil || got.Total != 1 || got.Pages != 1 || !reflect.DeepEqual(got.Items, []int64{7}) {
+				t.Fatal("pagination lost the implicit group", got, err)
+			}
+		}
 		definition := rows.CTE("paged_reports", rows.RecordOf(rows.Limit(summaries(), 2)))
 		a := rows.AsRecord[reportAlias](definition, "report")
 		id := rows.At(rows.Scope(a), reports.UserSummaries.ID)

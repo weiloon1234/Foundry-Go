@@ -5,11 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +41,7 @@ type fakeCluster struct {
 	members   map[ws.ConnectionID]map[ws.Scope]ws.ClusterMembership
 	failures  map[string][]error
 	blocked   map[string]int
+	onLeave   func(context.Context)
 	calls     map[string][]time.Time
 	published [][]byte
 	topic     pubsub.Channel
@@ -182,6 +186,9 @@ func (f *fakeCluster) WebSocketLeave(ctx context.Context, _ ws.ClusterKey, _ ws.
 			f.revision++
 		}
 		delete(f.members[id], scope)
+	}
+	if f.onLeave != nil {
+		f.onLeave(ctx)
 	}
 	return nil
 }
@@ -729,5 +736,100 @@ func TestUpgradeWithFailedClusterOpenReturnsServiceUnavailable(t *testing.T) {
 	eventually(t, func() bool { return s.hub.Snapshot().Connections == 0 })
 	if f.count("open") != 1 || f.count("close") != 1 {
 		t.Fatal("uncertain open did not have one cleanup call", f.count("open"), f.count("close"))
+	}
+}
+
+// publishFailing wraps the fake authority so that only fan-out publishes fail.
+type publishFailing struct {
+	*fakeCluster
+	fails    atomic.Bool
+	stall    bool
+	attempts atomic.Int64
+}
+
+func (p *publishFailing) Publish(ctx context.Context, channel pubsub.Channel, data []byte) (uint64, error) {
+	if p.fails.Load() {
+		if p.stall {
+			<-ctx.Done()
+			p.attempts.Add(1)
+			return 0, ctx.Err()
+		}
+		p.attempts.Add(1)
+		return 0, fault.New(fault.Timeout, "simulated publish failure")
+	}
+	return p.fakeCluster.Publish(ctx, channel, data)
+}
+
+func TestConfirmedPresenceLeaveSucceedsWhenPublishFails(t *testing.T) {
+	for _, mode := range []string{"immediate", "deadline"} {
+		t.Run(mode, func(t *testing.T) {
+			adapter, guard, scopes := authenticated(t)
+			channel := ws.Private[PresenceOwner]("leave-publish-fails", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), guard, func(context.Context, Account, ws.Target[int64]) error { return nil }).WithAccessScopes(scopes)
+			presence := ws.WithPresence(channel, textContract[Member](), func(context.Context, Account) (Member, error) { return Member{"safe"}, nil })
+			f := &publishFailing{fakeCluster: newFakeCluster(t), stall: mode == "deadline"}
+			local := localConfig()
+			local.OperationTimeout = 100 * time.Millisecond
+			s := serveLocal(t, registry(t, ws.Register(presence.Channel())), adapter, f, faultConfig("leave-publish-fails"), local)
+			p := s.dial(t, true)
+			p.subscribe(t, "join", channel.ID(), room("1"), nil)
+			before := s.hub.Snapshot().Failures
+			f.fails.Store(true)
+			p.send(t, ws.Request{Action: ws.Unsubscribe, ID: "leave", Channel: channel.ID(), Room: room("1")})
+			if reply := p.next(t, ws.Unsubscribed); reply.ID != "leave" || f.remainingMemberships() != 0 {
+				t.Fatal("confirmed leave did not reach the client and authority", reply)
+			}
+			if f.attempts.Load() == 0 || s.hub.Snapshot().Failures <= before {
+				t.Fatal("publish failure did not reach cluster diagnostics")
+			}
+		})
+	}
+}
+
+func TestConfirmedPresenceLeaveSucceedsAfterRecoveryCrossesDeadline(t *testing.T) {
+	adapter, guard, scopes := authenticated(t)
+	channel := ws.Private[PresenceOwner]("leave-before-deadline", ws.DefineRooms(foundryhttp.IntegerPath[int64]()), guard, func(context.Context, Account, ws.Target[int64]) error { return nil }).WithAccessScopes(scopes)
+	presence := ws.WithPresence(channel, textContract[Member](), func(context.Context, Account) (Member, error) { return Member{"safe"}, nil })
+	f := newFakeCluster(t)
+	confirmed := make(chan context.Context, 1)
+	f.onLeave = func(ctx context.Context) {
+		select {
+		case confirmed <- ctx:
+		default:
+		}
+	}
+	passedDeadline := make(chan struct{}, 1)
+	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+		if attr.Key == slog.MessageKey && attr.Value.String() == "WebSocket cluster recovered" {
+			select {
+			case ctx := <-confirmed:
+				<-ctx.Done()
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					passedDeadline <- struct{}{}
+				}
+			default:
+			}
+		}
+		return attr
+	}}))
+	local := localConfig()
+	local.OperationTimeout = 100 * time.Millisecond
+	backend := &dropBackend{ClusterBackend: f}
+	s := serveLocal(t, registry(t, ws.Register(presence.Channel())), adapter, backend, faultConfig("leave-before-deadline"), local, ws.WithLogger(logger))
+	p := s.dial(t, true)
+	// Keep the join's invalidation from triggering a competing presence refresh.
+	backend.arm(1)
+	p.subscribe(t, "join", channel.ID(), room("1"), nil)
+	f.fail("members", fault.New(fault.Timeout, "simulated presence read failure"))
+	if _, err := presence.Members(t.Context(), s.hub, ws.Room(int64(1))); !errors.Is(err, ws.Unavailable) || !s.hub.Snapshot().Degraded {
+		t.Fatal("failed presence read did not degrade the hub", err)
+	}
+	p.send(t, ws.Request{Action: ws.Unsubscribe, ID: "leave", Channel: channel.ID(), Room: room("1")})
+	if reply := p.next(t, ws.Unsubscribed); reply.ID != "leave" || f.remainingMemberships() != 0 {
+		t.Fatal("confirmed leave did not reach the client and authority", reply)
+	}
+	select {
+	case <-passedDeadline:
+	default:
+		t.Fatal("the recovery log did not span the deadline after authority confirmation")
 	}
 }

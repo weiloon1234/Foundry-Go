@@ -1,6 +1,7 @@
 package querycore
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -8,7 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
-func (c *Compiler) DistinctSQL(s SelectNode, grouped map[FieldRef]bool, grouping bool) (string, error) {
+func (c *Compiler) distinctSQL(s *SelectNode, grouped map[FieldRef]bool, grouping bool) (string, error) {
 	d := s.Distinct
 	switch d.Kind {
 	case NoDistinct, DistinctRows:
@@ -65,6 +66,18 @@ func (c *Compiler) DistinctSQL(s SelectNode, grouped map[FieldRef]bool, grouping
 			if _, found := keys[key]; !found {
 				return "", safeerror.NewFault(fault.Invalid, "DISTINCT ON keys must precede other ORDER BY expressions")
 			}
+		}
+	}
+	if s.batchPrimary != nil {
+		orders := slices.Clip(s.Orders)
+		for _, key := range entries {
+			if keys[key] {
+				orders = append(orders, OrderNode{Expression: key.Node})
+			}
+		}
+		s.Orders = appendPrimaryOrder(orders, s.batchPrimary)
+		if len(s.Orders) > MaxExpressionNodes {
+			return "", safeerror.NewFault(fault.Invalid, "select exceeds its resource bound")
 		}
 	}
 	return "DISTINCT ON (" + strings.Join(names, ", ") + ") ", nil

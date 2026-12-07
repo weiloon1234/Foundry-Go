@@ -597,7 +597,8 @@ insert and removal of the progress row are atomic with each other; earlier SQL
 has already committed independently. Progress lives in a separate bounded table
 in the configured history schema, with a name derived from the history table.
 
-`Status` includes `Progress` on an incomplete migration. A ready checkpoint can
+`Status` reads history and progress in one read-only snapshot. It includes
+`Progress` on an incomplete migration. A ready checkpoint can
 resume its next unstarted statement. An in-flight or uncertain checkpoint blocks
 `Up`, even after restart. Earlier effects are preserved and no uncertain SQL is
 automatically replayed. A completed checkpoint can retry only final bookkeeping.

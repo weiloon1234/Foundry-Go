@@ -98,17 +98,39 @@ type OrderNode struct {
 }
 
 type SelectNode struct {
-	Locks      []LockSpec
-	Source     TableSource
-	Selections []SelectItem // Empty selects the constant 1, used by count/exists.
-	Distinct   DistinctSpec
-	GroupBy    []ValueExpression
-	Joins      []JoinNode
-	Predicates []Expression
-	Having     []Expression
-	Orders     []OrderNode
-	Limit      value.Optional[int]
-	Offset     int
+	Locks        []LockSpec
+	Source       TableSource
+	Selections   []SelectItem // Empty selects the constant 1, used by count/exists.
+	Distinct     DistinctSpec
+	GroupBy      []ValueExpression
+	Joins        []JoinNode
+	Predicates   []Expression
+	Having       []Expression
+	Orders       []OrderNode
+	Limit        value.Optional[int]
+	Offset       int
+	batchPrimary ValueExpression
+}
+
+// WithBatchOrder supplies a stable primary-key order for retrieval batches.
+func (s SelectNode) WithBatchOrder(primary ValueExpression) SelectNode {
+	if s.Distinct.Kind == DistinctOn {
+		s.batchPrimary = primary
+	} else {
+		s.Orders = appendPrimaryOrder(s.Orders, primary)
+	}
+	return s
+}
+
+func appendPrimaryOrder(orders []OrderNode, primary ValueExpression) []OrderNode {
+	if key, ok := UnwrapSensitivity(primary).(FieldRef); ok {
+		for _, order := range orders {
+			if field, ok := UnwrapSensitivity(order.Expression).(FieldRef); ok && field == key {
+				return orders
+			}
+		}
+	}
+	return append(slices.Clip(orders), OrderNode{Expression: primary})
 }
 
 // ModelOrder preserves plain-column identity for keyset and stable ordering.
@@ -283,7 +305,7 @@ func (c *Compiler) SelectSQLWithOuter(s SelectNode, outer *OuterScope) (string, 
 		}
 	}
 	names := make([]string, len(s.Selections))
-	distinct, err := c.DistinctSQL(s, grouped, grouping)
+	distinct, err := c.distinctSQL(&s, grouped, grouping)
 	if err != nil {
 		return "", err
 	}

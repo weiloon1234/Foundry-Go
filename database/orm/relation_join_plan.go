@@ -41,10 +41,8 @@ func copyJoined(p *relationPlan) *relationPlan {
 func relationTargetState(p *relationPlan, ctx context.Context) (queryState, error) {
 	q := p.query
 	q.ast.ScopeContext = ctx
+	explicit := len(q.ast.Orders)
 	if p.choice != 0 {
-		if p.choice > 1 {
-			q.ast.Orders = append(slices.Clone(q.ast.Orders), querycore.QueryOrder{Field: querycore.FieldRef{Table: q.ast.Table, Column: q.table.model.Primary}, Descending: p.choice == 2})
-		}
 		key := p.foreign
 		if p.join != nil && p.join.hop {
 			key = querycore.FieldRef{Table: querycore.RelationHopAlias, Column: p.join.first.Column}
@@ -53,6 +51,9 @@ func relationTargetState(p *relationPlan, ctx context.Context) (queryState, erro
 	}
 	var err error
 	q.ast, err = q.ast.StableOrder()
+	if err == nil && p.choice == 2 && len(q.ast.Orders) > explicit {
+		q.ast.Orders[explicit].Descending = true
+	}
 	return q, err
 }
 func relationSelect(p *relationPlan, ctx context.Context) (querycore.SelectNode, error) {

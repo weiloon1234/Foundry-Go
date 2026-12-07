@@ -183,7 +183,10 @@ func mutatePivotPlan(ctx context.Context, tx *database.Tx, p writePlan, hooked b
 	return out, err
 }
 
-func requirePivotLinks(ctx context.Context, tx *database.Tx, r *relationPlan, source pivotWriteKey, created []unsafe.Pointer) error {
+func requirePivotLinks(ctx context.Context, tx *database.Tx, r *relationPlan, source pivotWriteKey, targets []pivotWriteKey, created []unsafe.Pointer) error {
+	if len(created) != len(targets) {
+		return invalid("stored pivot does not satisfy relation endpoints and filters")
+	}
 	table := r.join.pivot.table
 	keys, err := pivotIdentities(table, created)
 	if err != nil {
@@ -193,11 +196,27 @@ func requirePivotLinks(ctx context.Context, tx *database.Tx, r *relationPlan, so
 	if err != nil {
 		return err
 	}
+	primary, target := table.primary, pivotColumn(table, r.join.second.Column)
+	links := make([]querycore.Expression, len(keys))
+	for i := range keys {
+		links[i] = querycore.Junction{Children: []querycore.Expression{
+			pivotKeyPredicate(primary, keys[i:i+1], false),
+			pivotKeyPredicate(target, targets[i:i+1], false),
+		}}
+	}
 	filters := []querycore.Expression{
-		pivotKeyPredicate(pivotColumn(table, table.model.Primary), keys, true),
+		querycore.Junction{Any: true, Children: links},
 		pivotKeyPredicate(pivotColumn(table, r.join.first.Column), []pivotWriteKey{source}, false),
 	}
 	node.Predicates = append(node.Predicates, querycore.Requalify(querycore.Junction{Children: filters}, querycore.RelationPivotAlias))
+	key := querycore.FieldRef{Table: querycore.RelationPivotAlias, Column: table.model.Primary}
+	node.Selections = []querycore.SelectItem{{Expression: key}}
+	node.GroupBy = []querycore.ValueExpression{key}
+	node.Having = []querycore.Expression{querycore.BinaryComparison{
+		Left: querycore.AggregateNode{Kind: querycore.CountAll}, Operator: querycore.Equal,
+		Right: querycore.ParameterNode{Kind: codec.TypeInteger, Value: querycore.RetainLiteral(int64(1))},
+	}}
+	node.Orders = nil
 	node.Limit = value.Set(len(created) + 1)
 	statement, err := querycore.CompileRead(node, ctx, true, nil, true)
 	if err != nil {

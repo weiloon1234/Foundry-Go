@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -204,6 +205,47 @@ func FuzzPHCParser(f *testing.F) {
 			}
 		} else if !hash.Encoded().IsZero() {
 			t.Fatal("partial hash escaped")
+		}
+	})
+}
+
+func TestHashAndCheckReturnCompletedResultsAfterDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := testHasher(t)
+		derive := h.argon2id
+		pastDeadline := func(operation func()) {
+			derived, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			h.argon2id = func(password, salt []byte, passes, memory uint32, threads uint8, size uint32) []byte {
+				key := derive(password, salt, passes, memory, threads, size)
+				close(derived)
+				<-release
+				return key
+			}
+			go func() {
+				defer close(done)
+				operation()
+			}()
+			select {
+			case <-derived:
+			case <-done:
+				t.Fatal("operation returned before deriving a key")
+			}
+			time.Sleep(h.config.Timeout + time.Nanosecond)
+			synctest.Wait()
+			close(release)
+			<-done
+		}
+		plain := plaintext(t, "secret")
+		var hash Hash
+		var err error
+		pastDeadline(func() { hash, err = h.Hash(t.Context(), plain) })
+		if err != nil || hash.Encoded().IsZero() {
+			t.Fatal("Hash lost its completed result", err)
+		}
+		var matched bool
+		pastDeadline(func() { matched, err = h.Check(t.Context(), plain, hash) })
+		if err != nil || !matched {
+			t.Fatal("Check lost its completed result", matched, err)
 		}
 	})
 }

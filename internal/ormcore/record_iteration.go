@@ -50,22 +50,8 @@ func RecordBatches(ctx context.Context, node querycore.SelectNode, primaryIndex 
 	if primaryIndex < 0 || primaryIndex >= len(node.Selections) {
 		return Invalid("retrieval batches require complete model primary metadata")
 	}
-	node.Orders = slices.Clone(node.Orders)
 	primary := node.Selections[primaryIndex].Expression
-	// Complete-model selections retain field references. Compare only those
-	// comparable nodes; arbitrary computed expressions can contain slices.
-	present := false
-	if key, ok := querycore.UnwrapSensitivity(primary).(querycore.FieldRef); ok {
-		for _, order := range node.Orders {
-			if field, ok := querycore.UnwrapSensitivity(order.Expression).(querycore.FieldRef); ok && field == key {
-				present = true
-				break
-			}
-		}
-	}
-	if !present {
-		node.Orders = append(node.Orders, querycore.OrderNode{Expression: primary})
-	}
+	node = node.WithBatchOrder(primary)
 	if err := compile(node); err != nil {
 		return err
 	}

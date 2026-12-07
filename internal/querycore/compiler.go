@@ -68,11 +68,17 @@ func SelectedColumns(table string, columns []Column) string {
 	return strings.Join(names, ", ")
 }
 
-// countNode omits an outer ORDER BY that cannot affect a count. Orders remain
-// when DISTINCT ON chooses rows or when a Limit/Offset window is counted.
+// CountNode drops plain column orders outside DISTINCT ON and limit/offset
+// windows. Computed orders can affect grouping, including opaque SQL.
 func CountNode(node SelectNode) SelectNode {
 	if _, limited := node.Limit.Get(); !limited && node.Offset == 0 && node.Distinct.Kind != DistinctOn {
-		node.Orders = nil
+		var orders []OrderNode
+		for _, order := range node.Orders {
+			if _, plain := UnwrapSensitivity(order.Expression).(FieldRef); !plain {
+				orders = append(orders, order)
+			}
+		}
+		node.Orders = orders
 	}
 	return node
 }

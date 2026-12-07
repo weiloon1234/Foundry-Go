@@ -363,6 +363,11 @@ with close code 1013. A hub already shutting down, for example after a policy
 conflict, keeps its own close code. The operation reply and close frame are best
 effort. The client reconnects and resumes its subscriptions either way.
 
+When the authority confirms a presence leave, the client still receives
+`unsubscribed` if publishing the notification fails or reaches the operation
+deadline. The hub reports the failure through its cluster diagnostics. Other
+hubs learn about the leave through periodic presence reconciliation.
+
 A lease renewal, bounded by `min(ConnectionTTL/3,
 OperationTimeout)`, that fails or times out is tolerated while another attempt can
 still finish before the last renewed lease expires; a lost or reassigned

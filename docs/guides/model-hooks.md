@@ -80,7 +80,7 @@ func unset(draft *orm.Write[hooks.Member]) error {
 }
 ```
 
-The field's setter retains model and input types. Drafts belong to their live before-write callback; do not retain them or the transaction. Caller assignments remain unchanged. Before hooks can supply required values or populate an empty update. Framework UUID preparation precedes creation hooks.
+The field's setter retains model and input types. Drafts belong to their live before-write callback; do not retain them or the transaction. Caller assignments remain unchanged. Before hooks can supply required values or populate an empty update. A UUID the framework generates is assigned after `Saving` and `Creating`. A hook that needs the key can assign it in `Creating` or read the generated key from the stored model in `Created`.
 
 Foundry validates the final assignment shape after hooks and conventions, before invoking mutators or encryption. A hook cannot patch an existing primary key. Mutators run once on assigned values; NULL clearing skips scalar mutators. Returned models and changes come from stored values, including database defaults and trigger changes.
 
