@@ -39,6 +39,13 @@ Shutdown cancels work, waits for boot and managed tasks, then closes resources o
 Shutdown removes the cancellation callback registered on the first `Start`
 caller's context, even when that context stays live.
 
+The cache drain guarantee applies to started applications. If you shut down
+an application that you built and never started, shutdown can finish while a
+cache refresh is still running.
+
+A blocked lifecycle log handler can delay completion. `Start` and `Shutdown`
+still honor caller cancellation and deadlines.
+
 The application logger records lifecycle events with safe structured fields: `application starting`, `application ready` (boot duration), `application startup failed`, `application shutdown started` (reason, stop delay, budget), `application cleanup failed`/`application cleanup timed out` (provider-qualified resource name and redacted `diagnostic`), and `application stopped` or `application stopped with failures`, which is written before `Done` closes so a process exiting when `Run` or `Shutdown` returns keeps it. Error text is never formatted.
 
 Every application has a maintenance gate. `WithMaintenance(gate)` supplies one (for example a gate shared with a fleet-wide store); otherwise the recorder's gate or a fresh gate is used. `App.Maintenance()`/`Runtime.Maintenance()` return it and every runtime context carries it for `maintenance.FromContext`. Shutdown drains it after the stop delay.

@@ -24,12 +24,15 @@ const maxObjectDepth = 64
 // Collections at declared keys become JSON for that key's codec. Dotted object
 // keys are rejected rather than ambiguously reinterpreted as namespace paths.
 func DecodeObject[T any](object map[string]any, schema *Schema[T], source string) (Values, error) {
+	return decodeObject(object, schema, source, false)
+}
+
+func decodeObject[T any](object map[string]any, schema *Schema[T], source string, namedTable bool) (Values, error) {
 	if schema == nil || object == nil || strings.TrimSpace(source) == "" {
 		return Values{}, safeerror.NewFault(fault.Invalid, "configuration object needs a schema, object and source")
 	}
-	fields, namespaces := make(map[string]bool), make(map[string]bool)
+	namespaces := make(map[string]bool)
 	for _, name := range schema.Names() {
-		fields[name] = true
 		for index := strings.LastIndexByte(name, '.'); index >= 0; index = strings.LastIndexByte(name, '.') {
 			name = name[:index]
 			namespaces[name] = true
@@ -46,7 +49,10 @@ func DecodeObject[T any](object map[string]any, schema *Schema[T], source string
 				return safeerror.NewFault(fault.Invalid, "configuration namespace segments cannot contain dots")
 			}
 			name, value := prefix+key, table[key]
-			if fields[name] {
+			if field, exists := schema.byName[name]; exists {
+				if namedTable && value == nil && field.rejectsTableNull() {
+					return invalidNamedTable()
+				}
 				text, err := objectText(value)
 				if err != nil {
 					return err
@@ -105,17 +111,18 @@ func objectKeys[V any](table map[string]V) []string {
 // Each supplied table REPLACES the whole collection: it does not merge entries
 // with earlier layers. Typed overrides also replace the collection. Empty maps
 // are allowed; an enabled service family's validator requires its default.
-// Names follow the service identifier grammar. Duplicate JSON keys, null,
-// oversized input and excessive depth fail without a partial result.
+// Names follow the service identifier grammar. Duplicate JSON keys, oversized
+// input and excessive depth fail without a partial result. Built-in string and
+// secret fields reject JSON null. Other fields pass it to their declared decoder.
 func DecodeTable[K ~string, V any](raw string, schema *Schema[V], defaults func(K) V, validate func(V) error) (map[K]V, error) {
 	if schema == nil || defaults == nil || len(raw) > MaxTableBytes {
-		return nil, safeerror.NewFault(fault.Invalid, "invalid named configuration table")
+		return nil, invalidNamedTable()
 	}
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.UseNumber()
 	decoded, err := readObjectValue(decoder, 0)
 	if err != nil {
-		return nil, safeerror.NewFault(fault.Invalid, "invalid named configuration table")
+		return nil, invalidNamedTable()
 	}
 	if _, err = decoder.Token(); err != io.EOF {
 		return nil, safeerror.NewFault(fault.Invalid, "named configuration requires one object")
@@ -133,7 +140,7 @@ func DecodeTable[K ~string, V any](raw string, schema *Schema[V], defaults func(
 		if !ok {
 			return nil, safeerror.NewFault(fault.Invalid, "named configuration entry must be an object")
 		}
-		layer, err := DecodeObject(entry, schema, "named configuration")
+		layer, err := decodeObject(entry, schema, "named configuration", true)
 		if err != nil {
 			return nil, err
 		}
@@ -144,6 +151,10 @@ func DecodeTable[K ~string, V any](raw string, schema *Schema[V], defaults func(
 		result[K(name)] = value
 	}
 	return result, nil
+}
+
+func invalidNamedTable() error {
+	return safeerror.NewFault(fault.Invalid, "invalid named configuration table")
 }
 
 // Token parsing preserves integer precision and rejects duplicates at every

@@ -23,6 +23,25 @@
 - A dispatch using a saved context from a completed inline run could leave the job queued.
 - Closing a lease manager could leave semaphore contenders asleep between probes until their own deadline.
 
+- An attachment could become unreadable after several changes to its variant names. Reads now count only ready variants named in the current declaration.
+- Formatting a struct with private encryption context or ciphertext fields could expose the binding or envelope bytes.
+- **Input rejection.** Portable TIFF admission could accept images whose live buffers exceeded `WorkingBytes` during strip inflation.
+- A blocked lifecycle log handler could keep `Start` or `Shutdown` waiting past the caller's deadline.
+- A kernel factory or kernel that exited via `runtime.Goexit` could make `Run` report success.
+- Document that cache drain applies to started applications and that shutdown before startup can finish while a refresh is still running.
+- An invalid credential source that no selected disk used could prevent a storage probe.
+- **Input rejection.** `Discard` could retire a prepared upload from another locale.
+- Clarify that AWS cleanup can leave delete markers for objects without a recorded version ID, including objects stored before versioning was enabled.
+- Document that a blocked devserver output writer delays helper process-group cleanup.
+- Testkit local disk cleanup could close its backend while an admitted write was still running.
+- Maintenance bypass cookies could use a second key ring with its own encryption budget.
+- A startup timeout could appear twice when a provider returned the deadline cause.
+- An outbound capture exclusion warning could disappear at build time when the application owned a file logger.
+- Selecting a configured database alias for migrations could skip its history when the alias supplied no target.
+- The storage HTTP error mapper could return 500 for a closed attachment manager.
+- **Input rejection.** A JSON null in a named table's built-in string or secret field could become the literal text `null`.
+- `Canvas` could paint its background over transparent source pixels.
+- GIF dithering could change colors even when the animation fit one 256-entry palette.
 - Routing guide: reuse another route's logic through a shared service, not by dispatching the route from a handler.
 - **Input rejection.** Batch relation writes could commit a pivot whose hook changed its target to another visible row. They now verify each stored pivot against its requested target and roll back a mismatch.
 - **Input rejection.** `Count` and numbered pagination could count input rows when an order expression, including raw SQL, formed one implicit group. The count pass now retains expression orders and can reject invalid expressions it previously discarded.

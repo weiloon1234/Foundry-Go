@@ -55,15 +55,16 @@ func DefaultSettings() Settings {
 }
 
 type options struct {
-	rehearsal         storage.Rehearsal
-	clock             clock.Clock
-	logger            *slog.Logger
-	mailDrivers       map[MailDriver]email.Driver
-	credentials       map[credentials.Name]credentials.Provider
-	redisStores       []RedisStore
-	encryption        *encryption.Keyring
-	statementDetector *database.StatementDetector
-	queryObserver     database.QueryObserver
+	storageCredentials map[credentials.Name]struct{}
+	rehearsal          storage.Rehearsal
+	clock              clock.Clock
+	logger             *slog.Logger
+	mailDrivers        map[MailDriver]email.Driver
+	credentials        map[credentials.Name]credentials.Provider
+	redisStores        []RedisStore
+	encryption         *encryption.Keyring
+	statementDetector  *database.StatementDetector
+	queryObserver      database.QueryObserver
 }
 
 // Option applies configuration to infrastructure planning.
@@ -99,6 +100,9 @@ func WithDatabaseEncryption(keys *encryption.Keyring) Option {
 // owns lifecycle and keeps it alive until the whole application has drained.
 func WithCredentials(name credentials.Name, provider credentials.Provider) Option {
 	return func(o *options) error {
+		if _, used := o.storageCredentials[name]; o.storageCredentials != nil && !used {
+			return nil
+		}
 		if err := name.Validate(); err != nil {
 			return err
 		}
@@ -157,12 +161,30 @@ func Configure(settings Settings, optionsList ...Option) (*Plan, error) {
 // so a problem elsewhere can't fail a storage check.
 func ConfigureStorage(settings Settings, optionsList ...Option) (*Plan, error) {
 	selected := DefaultSettings()
-	selected.Namespace, selected.Credentials, selected.Storage = settings.Namespace, settings.Credentials, settings.Storage
+	selected.Namespace, selected.Storage = settings.Namespace, settings.Storage
+	selected.Credentials = make(CredentialSources)
+	used := make(map[credentials.Name]struct{})
+	for _, disk := range selected.Storage.Disks {
+		switch disk.Driver {
+		case S3Disk, R2Disk, CompatibleDisk:
+			name := disk.Cloud.Credentials
+			if name != "" {
+				used[name] = struct{}{}
+				if source, ok := settings.Credentials[name]; ok {
+					selected.Credentials[name] = source
+				}
+			}
+		}
+	}
+	selectCredentials := func(o *options) error {
+		o.storageCredentials = used
+		return nil
+	}
 	withoutRedisStores := func(o *options) error {
 		o.redisStores = nil
 		return nil
 	}
-	return Configure(selected, append(slices.Clone(optionsList), withoutRedisStores)...)
+	return Configure(selected, append(append([]Option{selectCredentials}, optionsList...), withoutRedisStores)...)
 }
 
 // Providers returns a fresh declaration slice. Every registration constructs

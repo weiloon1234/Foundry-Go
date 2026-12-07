@@ -409,3 +409,127 @@ func TestSuccessfulKernelDoesNotHideAnotherKernelFailure(t *testing.T) {
 	}
 	t.Fatal("missing shutdown log")
 }
+
+// timeoutLeaves counts the context deadline leaves in an error graph; the
+// framework's startup timeout wraps exactly one.
+func timeoutLeaves(err error) int {
+	count := 0
+	errorgraph.WalkWithLeaf(err, func(current error, leaf bool, _ int) bool {
+		if leaf && current == context.DeadlineExceeded {
+			count++
+		}
+		return true
+	})
+	return count
+}
+
+// foundation.md: "Each failure is reported exactly once."
+func TestStartupTimeoutAppearsOnceWhenProviderReturnsCause(t *testing.T) {
+	app, err := foundation.NewBuilder(foundation.WithShutdownTimeout(time.Second), foundation.WithStartupTimeout(30*time.Millisecond)).Register(foundation.Module{Name: "slow", OnBoot: func(ctx context.Context, _ *foundation.Runtime) error {
+		<-ctx.Done()
+		return context.Cause(ctx)
+	}}).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	startErr := app.Start(t.Context())
+	if !errors.Is(startErr, fault.Timeout) {
+		t.Fatal("startup deadline not reported", startErr)
+	}
+	if n := timeoutLeaves(startErr); n != 1 {
+		t.Errorf("startup timeout appears %d times in the returned graph: %v", n, startErr)
+	}
+	_ = stop(t, app)
+}
+
+// gateHandler blocks the record with the given message until released.
+type gateHandler struct {
+	slog.Handler
+	message string
+	entered chan struct{}
+	release chan struct{}
+	once    *sync.Once
+}
+
+func newGateHandler(message string) gateHandler {
+	return gateHandler{Handler: slog.NewJSONHandler(&lockedBuffer{}, nil), message: message, entered: make(chan struct{}), release: make(chan struct{}), once: new(sync.Once)}
+}
+
+func (h gateHandler) Handle(ctx context.Context, record slog.Record) error {
+	if record.Message == h.message {
+		first := false
+		h.once.Do(func() { first = true })
+		if first {
+			close(h.entered)
+			<-h.release
+		}
+	}
+	return h.Handler.Handle(ctx, record)
+}
+
+// foundation.md: "Concurrent callers wait for that startup using their own
+// deadlines" and `app.Shutdown(ctx)` "bounds the caller's wait".
+func TestLifecycleLogHandlerCannotDefeatCallerDeadlines(t *testing.T) {
+	t.Run("start can return while logging blocks", func(t *testing.T) {
+		handler := newGateHandler("application starting")
+		t.Cleanup(func() { close(handler.release) })
+		app, err := foundation.NewBuilder(foundation.WithLogger(slog.New(handler)), foundation.WithShutdownTimeout(time.Second)).Register(foundation.Module{Name: "fast", OnBoot: func(context.Context, *foundation.Runtime) error { return nil }}).Build(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		started := make(chan error, 1)
+		go func() { started <- app.Start(ctx) }()
+		await(t, handler.entered)
+		cancel()
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Error("Start did not return at its caller's cancellation while the starting record was held")
+		}
+		state := make(chan foundation.State, 1)
+		go func() { state <- app.State() }()
+		select {
+		case <-state:
+		case <-time.After(2 * time.Second):
+			t.Error("State blocked behind the held starting record")
+		}
+	})
+	t.Run("shutdown cancels runtime and can return while logging blocks", func(t *testing.T) {
+		handler := newGateHandler("application shutdown started")
+		t.Cleanup(func() { close(handler.release) })
+		running, runtimeCanceled := make(chan struct{}), make(chan struct{})
+		task := foundation.Module{Name: "worker", OnBoot: func(_ context.Context, r *foundation.Runtime) error {
+			return r.Go("wait-for-shutdown", func(ctx context.Context) error {
+				close(running)
+				<-ctx.Done()
+				close(runtimeCanceled)
+				return ctx.Err()
+			})
+		}}
+		app, err := foundation.NewBuilder(foundation.WithLogger(slog.New(handler)), foundation.WithShutdownTimeout(time.Second)).Register(task).Build(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := app.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		await(t, running)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		result := make(chan error, 1)
+		go func() { result <- app.Shutdown(ctx) }()
+		await(t, handler.entered)
+		await(t, runtimeCanceled)
+		cancel()
+		select {
+		case err := <-result:
+			if !errors.Is(err, fault.Timeout) {
+				t.Errorf("Shutdown returned %v, want its caller's timeout", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Error("Shutdown did not return at its caller's deadline while the shutdown record was held")
+		}
+	})
+}

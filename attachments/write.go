@@ -268,12 +268,8 @@ func (c Collection[M, K]) publishPrepared(ctx context.Context, tx *database.Tx, 
 	}
 	result := Result[M, K]{Operation: prepared.operation}
 	err := m.calls.Run(ctx, "attachment publication", func(ctx context.Context) error {
-		locale, err := c.localeName(ctx, m)
-		if err != nil {
+		if err := c.checkPrepared(ctx, m, prepared); err != nil {
 			return err
-		}
-		if prepared.IsZero() || prepared.collection != c.Name() || prepared.locale != locale {
-			return attachmentFailure(fault.Invalid, "prepared upload belongs to another collection")
 		}
 		if c.definition.policy.Cardinality == Multiple && c.definition.policy.MaxFiles > 0 {
 			var isolation string
@@ -302,10 +298,10 @@ func (c Collection[M, K]) Discard(ctx context.Context, m *Manager, prepared Prep
 	if err := c.check(m); err != nil {
 		return err
 	}
-	if prepared.IsZero() || prepared.collection != c.Name() {
-		return attachmentFailure(fault.Invalid, "prepared upload belongs to another collection")
-	}
 	return m.calls.Run(ctx, "attachment discard", func(ctx context.Context) error {
+		if err := c.checkPrepared(ctx, m, prepared); err != nil {
+			return err
+		}
 		cleanupCtx, cancel := m.cleanupContext(ctx)
 		defer cancel()
 		id := model.IDFromBytes[store.File](prepared.operation.Bytes())
@@ -315,6 +311,17 @@ func (c Collection[M, K]) Discard(ctx context.Context, m *Manager, prepared Prep
 		_, err := m.reconcile(cleanupCtx, id, false)
 		return err
 	})
+}
+
+func (c Collection[M, K]) checkPrepared(ctx context.Context, m *Manager, prepared Prepared[M, K]) error {
+	locale, err := c.localeName(ctx, m)
+	if err != nil {
+		return err
+	}
+	if prepared.IsZero() || prepared.collection != c.Name() || prepared.locale != locale {
+		return attachmentFailure(fault.Invalid, "prepared upload belongs to another collection or locale")
+	}
+	return nil
 }
 
 // ownerIntentBound refuses more than MaxOwnerIntents unresolved intents for one

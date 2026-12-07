@@ -159,3 +159,17 @@ func TestMigrationGroupsRetainHistoryWhenRunnableDefinitionIsDeduplicated(t *tes
 		t.Fatal("deduplication discarded disabled history", groups, err)
 	}
 }
+
+// MigrationGroup: "Connections lists every configured name that addresses it,
+// sorted; any of them can run the group because they reach the same database
+// and schema." An alias without a target of its own still addresses the history.
+func TestMigrationGroupsListEveryConfiguredAliasOfTheHistory(t *testing.T) {
+	shared := migrationDefinition("foundry.outbox", "000001_create", "CREATE TABLE foundry_outbox (id uuid PRIMARY KEY)")
+	groups, err := migrationDatabases().MigrationGroups(infrastructure.MigrationTarget{Definitions: []migrate.Definition{shared}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 1 || !slices.Equal(groups[0].Connections, []database.ConnectionName{"alias", "main"}) {
+		t.Errorf("configured alias reaching the same database and schema is missing from the group: %+v", groups)
+	}
+}

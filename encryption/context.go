@@ -23,7 +23,7 @@ type Purpose string
 // when relevant. Empty bindings are rejected.
 type Context struct {
 	purpose Purpose
-	binding string
+	binding secret.String
 }
 
 // NewContext constructs a context from a semantic purpose and a nonempty, bounded binding.
@@ -31,11 +31,11 @@ func NewContext(purpose Purpose, binding secret.String) (Context, error) {
 	if !identifier.Semantic(string(purpose)) || binding.IsZero() || len(binding.Reveal()) > MaxBindingBytes {
 		return Context{}, safeerror.NewFault(fault.Invalid, "invalid encryption context")
 	}
-	return Context{purpose: purpose, binding: binding.Reveal()}, nil
+	return Context{purpose: purpose, binding: binding}, nil
 }
 
 // Validate validates the purpose and binding using NewContext.
-func (c Context) Validate() error { _, err := NewContext(c.purpose, secret.New(c.binding)); return err }
+func (c Context) Validate() error { _, err := NewContext(c.purpose, c.binding); return err }
 
 // Format writes a fixed label without exposing the binding.
 func (Context) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("encryption context")) }
@@ -48,7 +48,7 @@ func (Context) MarshalJSON() ([]byte, error) { return json.Marshal(secret.Redact
 func (c Context) aad(id KeyID) []byte {
 	// Length prefixes preserve exact boundaries, including arbitrary binary
 	// bindings that must not undergo UTF-8 replacement or normalization.
-	return appendContext(nil, version, string(id), string(c.purpose), c.binding)
+	return appendContext(nil, version, string(id), string(c.purpose), c.binding.Reveal())
 }
 func appendContext(out []byte, parts ...string) []byte {
 	for _, part := range parts {

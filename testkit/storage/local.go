@@ -18,21 +18,32 @@ func Local(t testing.TB, id storage.DiskID) *storage.Disk {
 	if err != nil {
 		t.Fatalf("open test storage: %v", err)
 	}
-	t.Cleanup(func() {
-		if err := backend.Close(); err != nil {
-			t.Errorf("close test storage backend: %v", err)
-		}
-	})
 	disk, err := storage.NewDisk(id, backend, storage.DefaultConfig())
 	if err != nil {
+		_ = backend.Close()
 		t.Fatalf("create test disk: %v", err)
 	}
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := disk.Close(ctx); err != nil {
-			t.Errorf("close test disk: %v", err)
-		}
+		closeLocalDisk(t, disk, backend.Close)
 	})
 	return disk
+}
+
+func closeLocalDisk(t testing.TB, disk *storage.Disk, closeBackend func() error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := disk.Close(ctx); err != nil {
+		t.Errorf("close test disk: %v", err)
+	}
+	select {
+	case <-disk.Done():
+		if err := closeBackend(); err != nil {
+			t.Errorf("close test storage backend: %v", err)
+		}
+	default:
+		go func() {
+			<-disk.Done()
+			_ = closeBackend()
+		}()
+	}
 }

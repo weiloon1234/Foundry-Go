@@ -385,8 +385,9 @@ retains its operation ID; `errors.As` exposes the underlying `*fault.Error`.
 Framework diagnostics survive containment; application hook errors retain their
 causes through `errors.Is/As` without exposing their text. They lock the owner, recount its intents and
 publish; the attachment is part of the caller's commit. A failed or rolled-back
-publication leaves the upload `stored`, ready for another attempt; `Discard`
-retires it at once, and `ReconcilePending` retires it after `StoredGrace`. Physical
+publication leaves the upload `stored`, ready for another attempt. `Discard`
+retires it at once when called on the same collection and locale.
+`ReconcilePending` retires it after `StoredGrace`. Physical
 deletion then waits `CleanupGrace`. Old-file cleanup and unqueued variant generation run after the commit, so a failure there
 is the transaction's after-commit error and leaves `cleanup` intents for
 reconciliation. `Publication` is `Published` once the savepoint succeeds, subject
@@ -394,8 +395,10 @@ to that commit. A
 retained version ID is deleted by version alone (it already selects one
 immutable object, and providers such as AWS cannot combine a delete condition
 with a version); without a version the ETag condition preserves a concurrent
-replacement. Versioned buckets therefore clean up replaced and detached files
-exactly, without leaving delete markers.
+replacement. When storage recorded a version ID for the object, cleanup deletes
+that version without leaving a delete marker. In AWS, cleanup can leave a marker
+for objects stored before versioning was enabled or for objects without a
+recorded version ID in a bucket with suspended versioning.
 
 Always inspect `Result.Publication` when an upload returns an error:
 
@@ -513,7 +516,8 @@ including writes that returned a version ID without an ETag. When the journal
 has a version ID, cleanup deletes that exact version.
 
 Loaded attachments (`Collection.Load`, `List`, `First`, `Find`, `LoadLocalized`) carry their
-ready variants from one extra bounded query. `Attachment.Variant(v)` and
+ready variants whose names appear in the current collection declaration.
+The bounded query counts only those variants. `Attachment.Variant(v)` and
 `Variants()` report them. `VariantPublicURLOf` and `VariantTemporaryURLOf` derive
 links with no database or storage I/O, pinned to the variant's stored version;
 an undeclared variant is invalid and one not generated yet fails with

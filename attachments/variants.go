@@ -811,7 +811,8 @@ func (m *Manager) settleVariant(ctx context.Context, id model.ID[store.Variant],
 // loadVariants attaches ready declared variants to loaded attachments using
 // one bounded query. Variants no longer declared are not returned.
 func (c Collection[M, K]) loadVariants(ctx context.Context, tx *database.Tx, m *Manager, files map[string][]Attachment[M, K]) error {
-	if len(c.definition.policy.Variants) == 0 {
+	variants := c.definition.policy.Variants
+	if len(variants) == 0 {
 		return nil
 	}
 	var ids []model.ID[store.File]
@@ -824,7 +825,11 @@ func (c Collection[M, K]) loadVariants(ctx context.Context, tx *database.Tx, m *
 		return nil
 	}
 	v := store.Variants
-	rows, err := orm.All(ctx, tx, store.Variants.Query().Where(orm.In(v.FileID, ids...), orm.Eq(v.State, string(VariantReady))).OrderBy(orm.Asc(v.FileID), orm.Asc(v.Name)).Limit(len(ids)*MaxVariants*2+1))
+	names := make([]string, len(variants))
+	for i, variant := range variants {
+		names[i] = string(variant.name)
+	}
+	rows, err := orm.All(ctx, tx, v.Query().Where(orm.In(v.FileID, ids...), orm.Eq(v.State, string(VariantReady)), orm.In(v.Name, names...)).OrderBy(orm.Asc(v.FileID), orm.Asc(v.Name)).Limit(len(ids)*MaxVariants*2+1))
 	if err != nil {
 		return err
 	}
@@ -833,9 +838,6 @@ func (c Collection[M, K]) loadVariants(ctx context.Context, tx *database.Tx, m *
 	}
 	byFile := make(map[[16]byte][]storedVariant, len(ids))
 	for _, row := range rows {
-		if _, declared := c.definition.policy.variant(VariantName(row.Name)); !declared {
-			continue
-		}
 		key, err := storage.ParseKey(row.ObjectKey)
 		if err != nil {
 			return err

@@ -115,7 +115,7 @@ func TestSixteenBitDeflateTIFFStripIsAdmittedAtItsLivePeak(t *testing.T) {
 	config := DefaultConfig()
 	config.Backend = PortableBackend
 	config.Limits.OutputBytes = 1 << 20
-	budget := int64(b.Len()) + side*side*(8+2*8) + 16 + tiffDecodeOverhead
+	budget := int64(b.Len()) + side*side*(8+3*8) + 16 + tiffDecodeOverhead
 	plan := NewPlan().Crop(0, 0, 1, 1).Format(PNG)
 	config.Limits.WorkingBytes = budget - 1
 	if result, err := testEngine(t, config).ProcessBytes(t.Context(), b.Bytes(), plan); err == nil || !strings.Contains(err.Error(), "image exceeds configured resource limits") || result.Size() != 0 {
@@ -125,6 +125,30 @@ func TestSixteenBitDeflateTIFFStripIsAdmittedAtItsLivePeak(t *testing.T) {
 	result, err := testEngine(t, config).ProcessBytes(t.Context(), b.Bytes(), plan)
 	if err != nil || result.Size() == 0 || result.Info().Width != 1 || result.Info().Height != 1 {
 		t.Fatalf("expected a decoded and cropped image at %d bytes: %v", budget, err)
+	}
+}
+
+// imaging.md: WorkingBytes is "the retained encoded input plus the live pixel
+// buffers of that phase". The pinned decoder inflates the strip through a
+// bytes.Buffer that doubles (8 MiB -> 16 MiB here) while the old buffer is still
+// live, so the canvas, the old buffer and the new buffer are live together.
+func TestSixteenBitDeflateTIFFAdmissionCountsBufferGrowthPeak(t *testing.T) {
+	const side = 1024
+	img := image.NewNRGBA64(image.Rect(0, 0, side, side))
+	var b bytes.Buffer
+	if err := tiff.Encode(&b, img, &tiff.Options{Compression: tiff.Deflate}); err != nil {
+		t.Fatal(err)
+	}
+	const raw, canvas = side * side * 8, side * side * 8
+	config := DefaultConfig()
+	config.Backend = PortableBackend
+	config.Limits.OutputBytes = 1 << 20
+	// Live at the growth step: canvas + old buffer (raw) + new buffer (2*raw).
+	livePeak := int64(b.Len()) + canvas + 3*raw
+	config.Limits.WorkingBytes = livePeak - 1
+	plan := NewPlan().Crop(0, 0, 1, 1).Format(PNG)
+	if result, err := testEngine(t, config).ProcessBytes(t.Context(), b.Bytes(), plan); err == nil || result.Size() != 0 {
+		t.Errorf("admitted a decode whose simultaneous buffers need %d bytes under a %d byte budget", livePeak, livePeak-1)
 	}
 }
 
@@ -211,7 +235,7 @@ func TestPortableTIFFWorkspaceIncludesSourcePixelsAndBlockTables(t *testing.T) {
 			input := tiff16Deflate(t, test.side, test.tile, test.samples)
 			limits := DefaultLimits()
 			// The portable codec decodes both formats to an 8-byte canvas.
-			budget := int64(len(input)) + int64(test.side)*int64(test.side)*int64(8+4*test.samples) + 16*int64(test.blocks) + tiffDecodeOverhead
+			budget := int64(len(input)) + int64(test.side)*int64(test.side)*int64(8+6*test.samples) + 16*int64(test.blocks) + tiffDecodeOverhead
 			limits.WorkingBytes = budget - 1
 			if _, err := Inspect(input, limits); err == nil || !strings.Contains(err.Error(), "image exceeds configured resource limits") {
 				t.Fatalf("expected workspace refusal: %v", err)

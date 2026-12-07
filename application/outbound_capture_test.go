@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	stdhttp "net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/httpclient"
 	outboundcapture "github.com/weiloon1234/Foundry-Go/httpclient/capture"
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
+	"github.com/weiloon1234/Foundry-Go/logging"
 	pgtest "github.com/weiloon1234/Foundry-Go/testkit/postgres"
 )
 
@@ -104,6 +107,44 @@ func TestOutboundCaptureBuildFailuresAndWarnings(t *testing.T) {
 	t.Cleanup(func() { stop(t, app) })
 	if !strings.Contains(logs.String(), "outbound capture exclusion names a client the application does not construct") || !strings.Contains(logs.String(), "client=conditional") || strings.Contains(logs.String(), "client=gateway") {
 		t.Fatal("unclaimed client-only exclusion was not logged once", logs.String())
+	}
+}
+
+// http-client.md: a client-only exclusion naming a client the application does
+// not construct "is logged once at Build", also with an owned file logger whose
+// channel opens only at boot (records before then go to standard error).
+func TestOutboundCaptureWarningReachesAnOwnedFileLoggerAtBuild(t *testing.T) {
+	dir := t.TempDir()
+	stderr, err := os.Create(filepath.Join(dir, "bootstrap.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousStderr := os.Stderr
+	os.Stderr = stderr
+	t.Cleanup(func() {
+		os.Stderr = previousStderr
+		if err := stderr.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	s := captureSettings()
+	s.HTTP.Enabled = false
+	path := filepath.Join(dir, "events.jsonl")
+	s.Log.Channels["default"] = logging.ChannelSettings{Sink: logging.SinkConfig{Driver: logging.File, Path: path}}
+	s.Features.OutboundCapture.Config.Exclude = []outboundcapture.Exclusion{{Client: "conditional"}}
+	app, err := application.New(s).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stop(t, app) })
+	bootstrap, err := os.ReadFile(stderr.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, _ := os.ReadFile(path)
+	message := "outbound capture exclusion names a client the application does not construct"
+	if n := strings.Count(string(bootstrap), message) + strings.Count(string(file), message); n != 1 {
+		t.Errorf("warning logged %d times during Build, want once; stderr=%q", n, bootstrap)
 	}
 }
 

@@ -387,9 +387,10 @@ canvas scratch. Their cost can dominate on very thin images; nearest-neighbor
 does not allocate resampling weights.
 
 Portable TIFF decode admission uses a conservative bound for the decoder. It
-counts the decoded canvas, twice the size of the uncompressed source image at
+counts the decoded canvas, three copies of the uncompressed source image at
 its original depth, and 16 bytes per strip or tile for the offset and byte-count
-tables. A fixed 64 KiB allowance covers decompressor and directory overhead.
+tables. Strip inflation can briefly hold the old buffer and its doubled
+allocation. A fixed 64 KiB allowance covers decompressor and directory overhead.
 When a padded tile exceeds the source image, the bound uses that tile's size
 for the uncompressed buffer.
 

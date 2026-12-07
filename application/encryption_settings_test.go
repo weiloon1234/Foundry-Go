@@ -100,6 +100,10 @@ func TestApplicationKeyRingLoadsFromSecretFilesAndRetainsPreviousKeys(t *testing
 	if _, err := app.Resources().CookieEncrypter(); err != nil {
 		t.Fatal("cookie encrypter did not use the application key ring", err)
 	}
+	// encryption.md: "Configured applications load one key ring from settings".
+	if app.Maintenance().Policy().Keys != keys {
+		t.Error("maintenance bypass cookies use a second parsed key ring with its own usage counters")
+	}
 }
 
 func TestApplicationKeyRingValidationAndMissingKeys(t *testing.T) {

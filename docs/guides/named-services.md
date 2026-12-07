@@ -107,8 +107,10 @@ root = "/srv/example/storage"
 
 Each supplied collection replaces the complete earlier collection. Every named
 entry starts with its adapter defaults, then applies the supplied nested fields.
-Durations use strings (`"5s"`); secrets retain `secret.String`; unknown fields,
-duplicate JSON keys, invalid widths and oversized/deep input fail. Environment
+Durations use strings (`"5s"`), and secrets retain `secret.String`. Unknown
+fields, duplicate JSON keys, invalid widths, and oversized or deeply nested input
+fail. Built-in string and secret fields reject JSON null. Other fields pass it
+to their declared decoder, including `config.JSON` and `config.NewKey` fields. Environment
 variables for a collection contain the same JSON object representation, e.g.
 `APP__SERVICES__CACHE__STORES`; individual dynamic names do not create generated
 Go identifiers. Typed `ConfigKeys().…Set` overrides keep the entire concrete

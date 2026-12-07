@@ -565,8 +565,11 @@ rejects new operations with `fault.Closed`, cancels the contexts of the store's
 running fills (Remember loaders whose callers have gone, uncoalesced loads and
 Flexible background refreshes) and waits until they have exited, bounded by `ctx`;
 `store.Done()` closes once they have. A canceled fill publishes nothing.
-Configured applications close every cache store during shutdown before its
-backend, lease manager or database closes. Memory construction starts no goroutines.
+When a configured application starts, its cache providers register shutdown
+cleanup. Shutdown drains each registered store before its backend, lease manager,
+or database closes. If you shut down an application before starting it, shutdown
+can finish while a cache refresh begun after `Build` is still running.
+Memory construction starts no goroutines.
 Close serializes with backend operations, rejects future access and releases the
 entry map. It does not manage application callbacks that already hold copied data.
 [Redis provider registration](redis.md#application-ownership) integrates connection

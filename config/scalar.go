@@ -24,6 +24,7 @@ type ScalarValue interface {
 func Scalar[T any, V ScalarValue](name string, field func(*T) *V) Key[T, V] {
 	key := NewKey(name, field, parseScalar[V])
 	kind := reflect.TypeFor[V]().Kind()
+	key.rejectTableNull = kind == reflect.String
 	if kind == reflect.Float32 || kind == reflect.Float64 {
 		key.check = func(value V) error {
 			number := reflect.ValueOf(value).Float()
@@ -87,7 +88,7 @@ func Text[T, V any, P interface {
 // Enum retains descriptor membership for file/environment values, defaults and
 // typed overrides. A type-correct but undeclared Go enum value is still invalid.
 func Enum[T any, V enum.Scalar](name string, field func(*T) *V, descriptor enum.Descriptor[V]) Key[T, V] {
-	key := Scalar(name, field)
+	key := NewKey(name, field, parseScalar[V])
 	key.declarationErr = descriptor.Validate()
 	key.check = func(value V) error {
 		if !descriptor.Contains(value) {

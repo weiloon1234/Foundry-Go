@@ -68,3 +68,13 @@ func TestResponseErrorInsideApplicationStreamSource(t *testing.T) {
 		t.Fatal("deferred application read did not return a clean 404")
 	}
 }
+
+// storage.md: "disk shutdown ... map to a retryable 503 unavailable response,
+// not 500" and ResponseError is for "an application-level storage or attachment
+// read". A closed attachment manager reports fault.Closed from its admission.
+func TestResponseErrorMapsAClosedAttachmentManagerToUnavailable(t *testing.T) {
+	cause := fmt.Errorf("attachment read: %w", fault.Closed)
+	if got := storagehttp.ResponseError(cause); !errors.Is(got, foundryhttp.Unavailable) {
+		t.Errorf("closed manager mapped to %v, want a retryable 503", got)
+	}
+}

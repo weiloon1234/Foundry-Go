@@ -3,6 +3,7 @@ package imaging
 import (
 	"context"
 	"image"
+	"image/draw"
 	"math"
 
 	"github.com/disintegration/gift"
@@ -60,7 +61,7 @@ func applyStep(ctx context.Context, img image.Image, s step, l Limits, backend B
 	case resizeFill, resizePad, resizeSmart:
 		return resizeOntoCanvas(ctx, img, s, b, l)
 	case resizeCanvas, resizeCanvasRelative:
-		return drawCanvas(ctx, img, b, s.background, s.position)
+		return drawCanvas(ctx, img, b, s.background, s.position, draw.Src)
 	case crop:
 		filter = gift.Crop(image.Rect(s.x, s.y, s.x+s.width, s.y+s.height).Add(img.Bounds().Min))
 	case cropPositioned:

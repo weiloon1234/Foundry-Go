@@ -23,6 +23,7 @@ var settingName = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
 type Field[T any] interface {
 	snapshot() Field[T]
 	name() string
+	rejectsTableNull() bool
 	valid() bool
 	sensitive() bool
 	decode(*T, string) error
@@ -38,12 +39,13 @@ func (k Key[T, V]) snapshot() Field[T] { return k }
 // The field accessor is compiler-checked; no reflection-based field-name lookup
 // or automatic dependency injection is performed.
 type Key[T, V any] struct {
-	id             string
-	access         func(*T) *V
-	parse          func(string) (V, error)
-	private        bool
-	check          func(V) error
-	declarationErr error
+	id              string
+	access          func(*T) *V
+	parse           func(string) (V, error)
+	private         bool
+	rejectTableNull bool
+	check           func(V) error
+	declarationErr  error
 }
 
 // NewKey declares a field accessor and text decoder without resolving the field
@@ -64,7 +66,8 @@ func (k Key[T, V]) name() string            { return k.id }
 func (k Key[T, V]) valid() bool {
 	return settingName.MatchString(k.id) && k.access != nil && k.parse != nil && k.declarationErr == nil
 }
-func (k Key[T, V]) sensitive() bool { return k.private }
+func (k Key[T, V]) sensitive() bool        { return k.private }
+func (k Key[T, V]) rejectsTableNull() bool { return k.rejectTableNull }
 
 // table reports a named collection (a map keyed by a string kind) decoded
 // from a JSON object, such as the generated connection tables.
@@ -131,7 +134,9 @@ func Duration[T any](name string, field func(*T) *time.Duration) Key[T, time.Dur
 
 // Secret declares a sensitive configuration key containing a secret string.
 func Secret[T any](name string, field func(*T) *secret.String) Key[T, secret.String] {
-	return NewKey(name, field, func(raw string) (secret.String, error) { return secret.New(raw), nil }).Sensitive()
+	key := NewKey(name, field, func(raw string) (secret.String, error) { return secret.New(raw), nil }).Sensitive()
+	key.rejectTableNull = true
+	return key
 }
 
 // Override is produced by Key.Set, preserving the value type at the call site.

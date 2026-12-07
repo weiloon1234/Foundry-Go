@@ -229,7 +229,8 @@ func tiffDecodeWorkspace(data []byte, order binary.ByteOrder, entries [][]byte, 
 		// A padded tile can be larger than a small decoded canvas.
 		rawBytes = max(rawBytes, ((tileWidth*bitsPerPixel+7)/8)*tileHeight)
 	}
-	return canvasBytes*width*height + 2*rawBytes + 16*blocks + tiffDecodeOverhead, nil
+	// Strip inflation can briefly hold the old buffer and its doubled allocation.
+	return canvasBytes*width*height + 3*rawBytes + 16*blocks + tiffDecodeOverhead, nil
 }
 
 func tiffFirstValue(data []byte, order binary.ByteOrder, entry []byte) (int64, error) {

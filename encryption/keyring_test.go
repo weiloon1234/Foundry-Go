@@ -184,7 +184,7 @@ func TestEncryptionBoundsAndCancellationReturnNoData(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || !encrypted.IsZero() {
 		t.Fatal("canceled encryption published")
 	}
-	for _, invalid := range []Context{{}, {purpose: "test"}, {binding: "record"}} {
+	for _, invalid := range []Context{{}, {purpose: "test"}, {binding: secret.New("record")}} {
 		encrypted, err := ring.Encrypt(t.Context(), invalid, secret.New("private"))
 		if err == nil || !encrypted.IsZero() {
 			t.Fatal("invalid context accepted")
@@ -267,6 +267,30 @@ func TestEncryptionValuesRedactFormattingJSONAndSlog(t *testing.T) {
 			if strings.Contains(output, raw) {
 				t.Fatal("sensitive encryption value leaked")
 			}
+		}
+	}
+}
+
+// encryption.md: "Keys, contexts and ciphertext redact ordinary formatting" -
+// including when application code holds them in a struct's private fields,
+// which fmt formats without calling their Format methods.
+func TestEncryptionValuesRedactInsideStructsWithPrivateFields(t *testing.T) {
+	key := testKey(t, "key")
+	ring := testRing(t, key.ID(), key)
+	binding := testContext(t, "test", "sensitive-binding")
+	ciphertext, err := ring.Encrypt(t.Context(), binding, secret.New("sensitive-plaintext"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type record struct {
+		context    Context
+		ciphertext Ciphertext
+	}
+	value := record{context: binding, ciphertext: ciphertext}
+	output := fmt.Sprintf("%v %+v %#v %s", value, value, value, value) + fmt.Sprintf("%+v", &value)
+	for _, raw := range []string{ciphertext.Encoded(), "sensitive-binding"} {
+		if strings.Contains(output, raw) {
+			t.Errorf("formatting a struct with private fields disclosed %.12q...", raw)
 		}
 	}
 }
