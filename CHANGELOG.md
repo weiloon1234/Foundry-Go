@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** `http.ApplyMiddleware` now enforces the idempotent-response contract around an already wrapped idempotent router and around a parent that dispatches to an idempotent router through `http.DefineFallback`. A previously accepted unmarked wrapper fails assembly with `middleware has no idempotent-response contract: <id>. If this wrapper preserves idempotent responses, mark it with PreservesIdempotentResponses()`. For a response-preserving wrapper, pass `wrapper.PreservesIdempotentResponses()` to `ApplyMiddleware`.
+- `http.StatementDetector` is admitted on idempotent routers and on strict routers, including strict routers without idempotent operations. It contains logger panics, `runtime.Goexit`, and returned errors. A blocking logger delays delivery and can prevent the client from receiving the response if the server's write timeout expires. The request stays owned until the logger returns.
+
 ## v0.65.3 — 2026-12-07
 
 - The `backup.py rebind` command is removed. It wrote the host registry without the host lock, so a root operator who ran it by hand could overwrite a newer registry. The tool upgrade now rebinds the backup commands and timers as one of its own steps, under the host lock and the backup repository lock. A failed rebind still leaves the upgrade pending: resume it with the original bundle. Run `ACTION=tools-plan` and then `ACTION=tools-apply` to install it.

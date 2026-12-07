@@ -6,11 +6,12 @@ import (
 	"log/slog"
 	stdhttp "net/http"
 	"net/http/httptest"
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/database"
+	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/idempotency"
 )
 
@@ -37,29 +38,8 @@ func TestStrictIdempotencyInventoryAndOrdinaryVariables(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		detector, err := database.NewStatementDetector(database.StatementDetectorConfig{Threshold: 1, MaxShapes: 1})
-		if err != nil {
-			t.Fatal(err)
-		}
-		issuesCookie := auditedMiddleware("test.issue_cookie", func(next stdhttp.Handler) (stdhttp.Handler, error) {
-			return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-				stdhttp.SetCookie(w, &stdhttp.Cookie{Name: "issued", Value: "new"})
-				next.ServeHTTP(w, r)
-			}), nil
-		})
 		var chain stdhttp.Handler = r
-		passthrough := DefineMiddleware("actual_passthrough", func(next stdhttp.Handler) (stdhttp.Handler, error) { return next, nil })
-		for depth := range 4 {
-			for _, item := range []Middleware{issuesCookie, StatementDetector(detector, slog.Default()), passthrough, passthrough.PreservesIdempotentResponses()} {
-				_, err := ApplyMiddleware(chain, item)
-				wantError := (depth == 0 && !item.idempotent) || (strict && (!item.idempotent || item.ID() == passthrough.ID()))
-				if (err != nil) != wantError {
-					t.Fatalf("strict=%t depth=%d middleware=%s marked=%t: %v", strict, depth, item.ID(), item.idempotent, err)
-				}
-				if item.ID() == issuesCookie.ID() && wantError && !strings.Contains(err.Error(), "no idempotent-response contract") {
-					t.Fatal(err)
-				}
-			}
+		for range 4 {
 			chain, err = ApplyMiddleware(chain, SecurityHeaders(DefaultSecurityHeadersConfig()))
 			if err != nil {
 				t.Fatal(err)
@@ -89,6 +69,121 @@ func TestStrictIdempotencyInventoryAndOrdinaryVariables(t *testing.T) {
 			}
 		} else if got := decodeFailure(t, w); got.Code != code {
 			t.Fatal(got)
+		}
+	}
+}
+
+func TestIdempotentMiddlewareAdmissionAtEveryDepth(t *testing.T) {
+	store := declarationStore(t)
+	detector, err := database.NewStatementDetector(database.StatementDetectorConfig{Threshold: 1, MaxShapes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := claimedUploadTestPool(t, 1, DefaultEndpointLimits().Multipart.Bytes)
+	upload := admittedEndpoint(t, pool).Handle(func(context.Context, multipartRequestInput) (NoContent, error) { return NoContent{}, nil })
+	for _, tc := range []struct {
+		name                   string
+		strict, replay, upload bool
+	}{
+		{name: "ordinary"},
+		{name: "idempotent", replay: true},
+		{name: "strict", strict: true},
+		{name: "strict_idempotent", strict: true, replay: true},
+		{name: "mixed_upload_idempotent", replay: true, upload: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			endpoint := DefineEndpoint(DefineRoute(RouteSpec{ID: "submit", Method: POST, Access: Public}, StaticPath("/submit")), EmptyQuery(), EmptyBody(), EmptyResponse(204))
+			if tc.strict {
+				endpoint = ConfigureEndpoint(endpoint, Within(admissionScope(t)))
+			}
+			registration := endpoint.Handle(func(context.Context, downloadRequest) (NoContent, error) { return NoContent{}, nil })
+			if tc.replay {
+				registration = Idempotent(endpoint, store, idempotency.Definition{ID: "jobs.submit", Version: 1}).Handle(
+					func(context.Context, downloadRequest) (idempotency.Scope, error) {
+						return idempotency.NewScope("jobs", "work")
+					},
+					func(context.Context, *database.Tx, downloadRequest) (NoContent, error) { return NoContent{}, nil })
+			}
+			registrations := []RouteRegistration{registration}
+			if tc.upload {
+				registrations = append(registrations, upload)
+			}
+			router, err := NewRouter(registrations...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, layers := range []struct {
+				name       string
+				middleware []Middleware
+			}{{"empty", nil}, {"security_headers", []Middleware{SecurityHeaders(DefaultSecurityHeadersConfig())}}} {
+				t.Run(layers.name, func(t *testing.T) {
+					checkIdempotentMiddlewareDepths(t, router, layers.middleware, detector, tc.strict, tc.replay)
+				})
+			}
+		})
+	}
+}
+
+func checkIdempotentMiddlewareDepths(t *testing.T, router *Router, layers []Middleware, detector *database.StatementDetector, strict, replay bool) {
+	t.Helper()
+	var builds int
+	pass := DefineMiddleware("actual_passthrough", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+		builds++
+		return next, nil
+	})
+	cookie := auditedMiddleware("test.issue_cookie", func(next stdhttp.Handler) (stdhttp.Handler, error) {
+		builds++
+		return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+			stdhttp.SetCookie(w, &stdhttp.Cookie{Name: "issued", Value: "new"})
+			next.ServeHTTP(w, r)
+		}), nil
+	})
+	for depth, chain := 0, stdhttp.Handler(router); ; depth++ {
+		if routeBodyCeiling(chain) != routeBodyCeiling(router) || !slices.Equal(uploadPools(chain), uploadPools(router)) || len(captureRouteInventory(chain)) != len(router.Routes()) {
+			t.Fatalf("depth %d lost route or upload metadata", depth)
+		}
+		if len(uploadPools(router)) > 0 {
+			req := httptest.NewRequest("POST", "/uploads", nil)
+			if selector := selectUpload(chain); selector == nil || selector(req) != router.uploadRoute(req) {
+				t.Fatalf("depth %d lost the upload selector", depth)
+			}
+		}
+		for _, probe := range []struct {
+			middleware                         Middleware
+			presentationRefusal, replayRefusal bool
+			tracksBuild                        bool
+		}{
+			{pass, strict, replay, true},
+			{pass.PreservesIdempotentResponses(), strict, false, true},
+			{cookie, false, replay, true},
+			{SecurityHeaders(DefaultSecurityHeadersConfig()), false, false, false},
+			{StatementDetector(detector, slog.Default()), false, false, false},
+		} {
+			item := probe.middleware
+			builds = 0
+			_, err := ApplyMiddleware(chain, item)
+			var want string
+			switch {
+			case probe.presentationRefusal:
+				want = "operation strict.submit: incompatible middleware " + string(item.ID())
+			case probe.replayRefusal:
+				want = "middleware has no idempotent-response contract: " + string(item.ID()) + ". If this wrapper preserves idempotent responses, mark it with PreservesIdempotentResponses()"
+			}
+			if want != "" {
+				if !errors.Is(err, fault.Invalid) || err.Error() != "invalid: "+want || builds != 0 {
+					t.Fatalf("depth %d, middleware %s, marked %t: got %v and %d builds, want %q before construction", depth, item.ID(), item.idempotent, err, builds, want)
+				}
+			} else if err != nil || (probe.tracksBuild && builds != 1) {
+				t.Fatalf("depth %d, middleware %s, marked %t: got %v and %d builds", depth, item.ID(), item.idempotent, err, builds)
+			}
+		}
+		if depth == 4 {
+			return
+		}
+		var err error
+		chain, err = ApplyMiddleware(chain, layers...)
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }

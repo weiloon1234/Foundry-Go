@@ -102,8 +102,10 @@ Assembly rejects two ordering hazards with an actionable error:
   routes are not covered by [`PublicURLs`](http-public-urls.md) in the same
   `ApplyMiddleware` call or on the route itself.
 
-The checks inspect the chain applied directly around a router and each route's
-own chain; wrap the router once with the complete global chain.
+The ordering checks inspect the chain applied directly around a router and each
+route's own chain. Wrap the router once with the complete global chain. The
+idempotent-response requirement applies at every `ApplyMiddleware` call around
+an idempotent router. See [idempotent operations](idempotent-operations.md).
 
 On ordinary routes an application wrapper receives the writer supplied by its
 outer transport. A custom wrapper that

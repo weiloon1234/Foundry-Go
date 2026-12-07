@@ -176,13 +176,9 @@ type strictRoutedHandler struct {
 	routedHandler
 	router       *Router
 	continuation stdhttp.Handler
-	idempotent   bool
 }
 
 func (h strictRoutedHandler) presentationRouter() *Router { return h.router }
-func (h strictRoutedHandler) requiresIdempotentMiddleware() bool {
-	return h.idempotent
-}
 
 // A continuation retains the router metadata that middleware constructors inspect.
 type routerContinuation struct{ *Router }

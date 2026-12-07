@@ -31,7 +31,7 @@ func presentationMiddlewareFactory(id MiddlewareID, construct func(stdhttp.Handl
 func validateIdempotentMiddlewares(items []Middleware) error {
 	for _, item := range items {
 		if !item.idempotent {
-			return safeerror.NewFault(fault.Invalid, "middleware has no idempotent-response contract: "+string(item.id))
+			return safeerror.NewFault(fault.Invalid, "middleware has no idempotent-response contract: "+string(item.id)+". If this wrapper preserves idempotent responses, mark it with PreservesIdempotentResponses()")
 		}
 	}
 	return nil
@@ -46,6 +46,11 @@ func (r *Router) requiresIdempotentMiddleware() bool {
 	}
 	for _, snapshot := range r.endpoints {
 		if snapshot().Idempotency != nil {
+			return true
+		}
+	}
+	for _, fallback := range r.fallbacks {
+		if requiresIdempotentMiddleware(fallback.handler) {
 			return true
 		}
 	}

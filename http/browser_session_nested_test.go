@@ -11,7 +11,9 @@ import (
 	"github.com/weiloon1234/Foundry-Go/auth"
 	"github.com/weiloon1234/Foundry-Go/auth/session"
 	"github.com/weiloon1234/Foundry-Go/contract"
+	"github.com/weiloon1234/Foundry-Go/database"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/idempotency"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -67,6 +69,63 @@ func memoryBrowserSessions(t *testing.T) (*memoryBrowserSessionStore, *foundryht
 
 func TestOrdinaryBrowserSessionNestedDispatch(t *testing.T) {
 	checkBrowserSessionNestedDispatch(t, nil)
+}
+
+func TestIdempotentMiddlewareBrowserSessionGates(t *testing.T) {
+	for _, name := range []string{"password_confirmation", "refuse_impersonation"} {
+		t.Run(name, func(t *testing.T) {
+			impersonate := name == "refuse_impersonation"
+			backend, browser := memoryBrowserSessions(t)
+			store := openReplayTestStore(t)
+			proof := browserProof(t)
+			login := foundryhttp.ConfigureEndpoint(browserEndpoint("/login", foundryhttp.POST, foundryhttp.Public), foundryhttp.Use(browser.Middleware())).Handle(func(ctx context.Context, _ authInput) (foundryhttp.NoContent, error) {
+				_, err := browser.Login(ctx, proof, session.IssueOptions{})
+				return foundryhttp.NoContent{}, err
+			})
+			binding := authBinding(t, browser.Authentication(), browser.Guard())
+			endpoint := foundryhttp.Authenticated(browserEndpoint("/submit", foundryhttp.POST, foundryhttp.Guarded), binding, binding.AnyActor())
+			gate := browser.RequirePasswordConfirmation(time.Minute)
+			if impersonate {
+				gate = browser.RefuseImpersonation()
+			}
+			control := foundryhttp.Authenticated(browserEndpoint("/control", foundryhttp.POST, foundryhttp.Guarded), binding, binding.AnyActor()).Handle(func(context.Context, authAccount, authInput) (foundryhttp.NoContent, error) {
+				return foundryhttp.NoContent{}, nil
+			})
+			endpoint = foundryhttp.ConfigureAuthenticated(endpoint, foundryhttp.ActorMiddleware[authAccount](gate))
+			op := foundryhttp.IdempotentAuthenticated(endpoint, store, idempotency.Definition{ID: "jobs.submit", Version: 1})
+			scopeCalls, businessCalls := 0, 0
+			router, err := foundryhttp.NewRouter(login, control, op.Handle(func(context.Context, authAccount, authInput) (idempotency.Scope, error) {
+				scopeCalls++
+				return idempotency.NewScope("jobs", "work")
+			}, func(context.Context, *database.Tx, authAccount, authInput) (foundryhttp.NoContent, error) {
+				businessCalls++
+				return foundryhttp.NoContent{}, nil
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cookie := issuedCookie(t, browserServe(router, "POST", "/login", nil))
+			if impersonate {
+				original, err := (authAccount{ID: 8}).reference().Identity()
+				if err != nil {
+					t.Fatal(err)
+				}
+				backend.record.Impersonator = value.Set(session.Impersonator{Subject: original, Guard: browser.Guard().Name(), Session: backend.record.ID})
+			}
+			if w := browserServe(router, "POST", "/control", cookie); w.Code != 204 {
+				t.Fatalf("control refused valid session: %d %q", w.Code, w.Body)
+			}
+			req := httptest.NewRequest("POST", "https://app.test/submit", nil)
+			req.Header.Set("Sec-Fetch-Site", "same-origin")
+			req.Header.Set("Idempotency-Key", "session-request-key")
+			req.AddCookie(cookie)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Code != 403 || !strings.Contains(w.Body.String(), `"error_code":"forbidden"`) || scopeCalls != 0 || businessCalls != 0 {
+				t.Fatalf("status %d, body %q, scope calls %d, business calls %d", w.Code, w.Body, scopeCalls, businessCalls)
+			}
+		})
+	}
 }
 
 // Each child gets a separate writer and only the parent's context. A raw login
