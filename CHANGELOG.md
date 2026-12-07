@@ -1,8 +1,17 @@
 # Changelog
 
-## Unreleased
+## v0.68.0 — 2026-12-07
 
+- **Breaking for custom queue backends.** `jobs flush-failed` could erase a successful retry and its deduplication identity after reading an older failed record. `FlushFailed` now forgets only the failure it listed and requires the backend to implement `jobs.FailedForgetBackend` (`JobForgetFailed`); the memory and Redis backends do.
+- **Breaking input rejection.** `Money` could emit JSON that exceeded `decimal.MaxDigits` after minor-unit padding. Construction and validation now refuse such amounts. Already-stored amounts, including those in JSON snapshots, no longer load if they have more whole digits than `decimal.MaxDigits` minus the currency's minor digits.
+- **Breaking narrowing.** A capped multiple-attachment collection could exceed its file cap and become unreadable after `AddIn` or `ReplaceIn` at REPEATABLE READ or SERIALIZABLE. Publish in a READ COMMITTED transaction.
+- **Migration required for archive users.** Failures with the same execution and retry cycle on different queues could be dropped. Drain old archive-writing workers, apply `000003_scope_failed_jobs_to_queue`, and restart workers on this version immediately. An old worker finalizing a failure on the migrated schema, or a new worker finalizing one on the old schema, logs the archive error and leaves the failure unarchived.
 - **Behaviour change.** A failed distributed WebSocket leave now closes the connection through the retry drain, normally with close code 1013. A hub already shutting down, for example after a policy conflict, keeps its own close code. The operation reply and close frame are best effort. Previously, the heartbeat could keep renewing a leftover membership for the life of the connection.
+- **Application change.** An envelope captured under the ordinary job name `foundry.workflow` version 1 is interpreted as a workflow marker and can fail publication permanently. Rename any ordinary declaration using that pair and let its queued jobs drain before upgrading.
+- **Input rejection.** XLSX imports could deliver truncated text when escape decoding hid the clipping. A clipped cell now produces a `length` issue.
+- **Input rejection.** Spreadsheet date-times in a time zone gap or overlap could be silently shifted or assigned to one occurrence. XLSX and CSV imports now report these wall times as `type` issues.
+- **Input rejection.** The Go generator could emit unconditional code for declarations in files with a platform suffix. It now refuses those declarations with a source-located build-constraint diagnostic.
+- **Input rejection.** A frontend plural entry missing `other` could pass export and fail during browser initialization. Export now rejects it with its locale, file, and key.
 - Pub/sub supervision now backs off when subscription cycles deliver no payloads and end before `MaxBackoff`, counting adapter cleanup before interruption detection. Previously, such cycles could cause retries at the initial delay indefinitely.
 - Invalid WebSocket upgrade requests are now rejected before cluster admission. Previously, they could trigger a cluster open and close.
 - Concurrent webhook registrations could exceed `MaxEndpoints` and cause `Publish` to fail with a fan-out conflict. Registrations now take a transaction advisory lock scoped to the schema before counting.
@@ -17,27 +26,19 @@
 - An annotated simple page could load relations for its hidden lookahead row and exhaust the page's related-row budget.
 - A write through one database could send another database's reads to its primary in the same request. Sticky scopes now also remove expired entries on their next read or write.
 - XLSX imports could read dates from 1904-system workbooks 1,462 days early. The importer now uses the workbook's date system.
-- **Input rejection.** XLSX imports could deliver truncated text when escape decoding hid the clipping. A clipped cell now produces a `length` issue.
-- **Input rejection.** Spreadsheet date-times in a time zone gap or overlap could be silently shifted or assigned to one occurrence. XLSX and CSV imports now report these wall times as `type` issues.
 - `docs render` could overwrite an edit saved after it loaded the document. It now compares the current bytes before rewriting and reports a conflict on a changed file.
 - Translation `Sync` could admit a locale added after the operation began. Validation, upsert, and deletion now share one locale snapshot.
-- **Input rejection.** The Go generator could emit unconditional code for declarations in files with a platform suffix. It now refuses those declarations with a source-located build-constraint diagnostic.
 - A custom `IsZero` method could exit the goroutine calling `value.EncodeJSON`. Omission inspection now reports panic and Goexit as internal faults.
 - TypeScript `validateRequest` could lock a raw upload stream before submission. Stream wrapping now starts when the request is sent.
 - TypeScript `followRealtime` could leave a socket open when `load` synchronously aborted the signal. The follower now settles and closes the socket.
 - A conditional `FileMaxSize` could become an unconditional form limit in the manifest. The published control limit now excludes conditional rules.
 - TypeScript could return more precision than Go for a decoded `float32`. The decoder now rounds to the declared width.
-- **Input rejection.** A frontend plural entry missing `other` could pass export and fail during browser initialization. Export now rejects it with its locale, file, and key.
 - `DoneExports` could close while a completed artifact was still being removed. It now waits for export generation and shutdown cleanup to drain.
 - The TypeScript client could drop a final SSE event whose blank line ended with a bare CR. It now delivers that event at EOF.
 - OpenAPI could require `expires` for permanent signed links. It now describes expiry as optional on routes that allow them.
 - CSV imports could reject a quoted first heading after a UTF-8 byte-order mark. The importer now strips the mark before CSV parsing.
-- **Breaking input rejection.** `Money` could emit JSON that exceeded `decimal.MaxDigits` after minor-unit padding. Construction and validation now refuse such amounts. Already-stored amounts, including those in JSON snapshots, no longer load if they have more whole digits than `decimal.MaxDigits` minus the currency's minor digits.
 - `collection.Chunk` could panic for a positive size such as `math.MaxInt`. It now accepts every positive size.
 - Redis expiry maintenance could refuse enqueue, reserve, or finish. Those operations now proceed when expiry cleanup is deferred. Redis defers removing expired independent records while more than 128 workflow groups remain in the queue's catalog, regardless of their age or state, or while proving independence would exceed 1 MiB of workflow group data. Those records still count toward retention and deduplicate envelope replays. The memory backend clears expired independent records regardless of workflow count.
-- `jobs flush-failed` could erase a successful retry and its deduplication identity after reading an older failed record.
-- **Application change.** An envelope captured under the ordinary job name `foundry.workflow` version 1 is interpreted as a workflow marker and can fail publication permanently. Rename any ordinary declaration using that pair and let its queued jobs drain before upgrading.
-- **Migration required for archive users.** Failures with the same execution and retry cycle on different queues could be dropped. Drain old archive-writing workers, apply `000003_scope_failed_jobs_to_queue`, and restart workers on this version immediately. An old worker finalizing a failure on the migrated schema, or a new worker finalizing one on the old schema, logs the archive error and leaves the failure unarchived.
 - Scheduler catch-up could skip every occurrence after a dense burst exceeded its forward scan limit.
 - Cancelling `RunNow` could release its overlap lease while the handler was still running and admit a second invocation.
 - A job could start an attempt after its `RetryUntil` deadline passed during admission.
@@ -65,7 +66,6 @@
 - The logging guide could lead operators to treat successful UDP syslog startup as proof of a receiver. It now explains the transport's startup behavior.
 - A file cache sweep could delete an expired record with a bad checksum. It now counts the record as corrupt and leaves it in place.
 - The caching guide could lead callers to expect `ForgetMany` to abort on an unusable entry. It now describes removal without counting the entry as a live hit.
-- **Breaking narrowing.** A capped multiple-attachment collection could exceed its file cap and become unreadable after `AddIn` or `ReplaceIn` at REPEATABLE READ or SERIALIZABLE. Publish in a READ COMMITTED transaction.
 - A failed attachment regeneration could retire a previous variant before the remaining new variants were ready.
 - A committed variant replacement with a lost acknowledgement could be listed as failed. Regeneration now returns the unknown outcome with the attachment's operation ID.
 - Cross-pool extension cleanup can erase old extension data when an owner is recreated under the same key after the absence check. Use fresh keys for new owners.
