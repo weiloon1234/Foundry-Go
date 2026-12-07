@@ -234,3 +234,48 @@ func TestSyncDriverHoldsReservationsWhileMaintenanceIsPaused(t *testing.T) {
 		checkLogs(2, 1)
 	})
 }
+
+// Guide (docs/guides/jobs.md:129): the sync dispatcher "runs each accepted job
+// synchronously in the dispatching caller". A context saved from a finished inline run
+// must not strand a later dispatch: the job runs before Dispatch returns.
+func TestSyncDriverRunsDispatchMadeWithContextSavedFromACompletedRun(t *testing.T) {
+	backend, err := inline.New(memory.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = backend.Close() })
+	welcome := jobs.Define[Welcome]("welcome", 1, jobs.DefaultPolicy("default"))
+	audit := jobs.Define[Audit]("audit", 1, jobs.DefaultPolicy("audit"))
+	var saved context.Context
+	var audited atomic.Int32
+	welcomeDeclaration, err := welcome.Declare(func(ctx context.Context, _ Welcome) error {
+		saved = context.WithoutCancel(ctx)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditDeclaration, err := audit.Declare(func(context.Context, Audit) error { audited.Add(1); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := jobs.NewRegistry(welcomeDeclaration, auditDeclaration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher, err := jobs.NewDispatcher(backend, registry, jobs.DefaultDispatchConfig(keyspace.Namespace{Application: "inline", Environment: "test"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := welcome.Dispatch(t.Context(), dispatcher, Welcome{User: "ada"}, jobs.Options[Welcome]{}); err != nil || saved == nil {
+		t.Fatal("outer dispatch", err)
+	}
+	receipt, err := audit.Dispatch(saved, dispatcher, Audit{Note: "late"}, jobs.Options[Audit]{})
+	if err != nil || !receipt.Inserted {
+		t.Fatal(receipt, err)
+	}
+	record, err := audit.Inspect(t.Context(), dispatcher, receipt.ID, "")
+	if stored, _ := record.Get(); err != nil || audited.Load() != 1 || stored.State != jobs.Succeeded {
+		t.Fatalf("the job dispatched with a context from a completed run did not run before Dispatch returned: handler calls=%d state=%s %v", audited.Load(), stored.State, err)
+	}
+}

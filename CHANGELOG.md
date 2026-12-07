@@ -13,6 +13,16 @@
 - An OTLP export could report success after a truncated response body. Body reads now count errors within the response read cap as export failures.
 - Telemetry could lose runtime samples when a capture was rejected or a pending batch expired without counting them in `Dropped`.
 - `PutMany` could panic on a zero-value cache handle. It now returns `fault.Invalid`.
+- Applications or namespaces sharing a failed-job archive table could lose failures when queue, execution ID and retry cycle matched. Use one archive table per job namespace.
+- Redis could evict a finished workflow before a newly terminal independent job, allowing the workflow to run again on replay. This can still happen when the workflow catalog exceeds the independence proof budget.
+- Calendar filters could displace eligible scheduler catch-up work or hang catch-up when a timezone boundary pointed backward.
+- Failed renewals could keep a job handler's context live after its reservation expired, until the next heartbeat or until a stalled renewal-failure log returned.
+- A job could run again after its handler succeeded if a successful lease renewal was acknowledged after the previous lease deadline.
+- A job handler could start after `RetryUntil` expired during `Before` middleware.
+- **Input rejection.** A workflow larger than the 1 MiB outbox payload limit could fail with a generic JSON error. `Workflow.Enqueue` now refuses it with a fault that names the limit.
+- A dispatch using a saved context from a completed inline run could leave the job queued.
+- Closing a lease manager could leave semaphore contenders asleep between probes until their own deadline.
+
 - Routing guide: reuse another route's logic through a shared service, not by dispatching the route from a handler.
 
 ## v0.68.0 — 2026-12-07

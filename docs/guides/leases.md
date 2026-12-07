@@ -83,7 +83,7 @@ scopes together, plus declarations, key bytes, command timeouts and waiting.
 When `MaxActive` is exhausted a new operation queues in FIFO order for at most the
 operation timeout (capped at five seconds) and its own deadline, then returns
 retryable `fault.Overloaded` (HTTP 503); `Close` ends queued waits with
-`fault.Closed`. Backend failures keep their framework classification through the
+`fault.Closed`, including semaphore contenders waiting between probes. Backend failures keep their framework classification through the
 lease wrapper (for example `Overloaded` or `Timeout` rather than `Internal`).
 Contention polling uses bounded jitter; `Manager.PollInterval` exposes the
 configured interval to integrations. Each live guard has at most one renewal

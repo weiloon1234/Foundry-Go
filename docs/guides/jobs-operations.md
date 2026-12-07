@@ -25,20 +25,28 @@ these defaults. Retry delays beyond the backoff slice reuse its last delay.
 Queue capacity defaults to 4,096 live (unfinished) jobs and 64 MiB of accounted
 envelope storage; a full queue returns the retryable `jobs.ErrQueueFull`
 (`fault.Overloaded`). Terminal records are retained separately, with a default
-limit of 65,536 (`MaxRetained`) and oldest records evicted first. Quarantined
+limit of 65,536 (`MaxRetained`). Eviction normally removes the oldest independent
+terminal records first, followed by finished workflows. Quarantined
 charges and records awaiting Redis cleanup can exceed retained limits.
 Unfinished jobs are never evicted.
 
 Redis expiry maintenance removes up to 128 expired workflow groups and examines
 up to 128 expired independent records per pass. A group leaves only after Redis
-verifies all its retained members. Redis defers removing expired independent
-records while more than 128 workflow groups remain in the queue's catalog,
-regardless of their age or state. It also defers removal if proving independence
-would require reading more than 1 MiB of workflow group data. An expired
+verifies all its retained members. Redis cannot prove a record is independent
+while more than 128 workflow groups remain in the queue's catalog, regardless
+of their age or state, or when the proof requires reading more than 1 MiB of
+workflow group data. Redis defers removing expired independent records in either
+case. Retention pressure can then evict a finished workflow ahead of an
+independent record, allowing the workflow to run again on replay. An expired
 independent record still counts toward retention and deduplicates replays of
 its envelope until Redis removes it. Enqueue, reserve, and finish proceed while
-cleanup is deferred. The memory backend removes expired independent records
-during cleanup regardless of workflow count.
+cleanup is deferred.
+
+If replay is the first Redis call to discover that a job's reservation expired
+and its attempts are exhausted, Redis can acknowledge the replay as a duplicate
+and evict the job in the same call. For example, this can happen with
+`MaxRetained=1` and a finished one-step workflow. The memory backend has no
+catalog proof limit and applies expiry and eviction before checking replay identity.
 
 Each worker runs a bounded number of goroutine reservation loops. Active work has
 a heartbeat goroutine; channels coordinate its completion and cancellation.
@@ -48,11 +56,12 @@ Redis durability depends on its persistence/failover configuration.
 
 Timeouts cancel context; they cannot terminate a handler that ignores cancellation.
 Its slot and owned dependencies remain live until actual exit. Backend failures
-(including Redis client overload) never stop the worker: each is logged with a
-redacted diagnostic, the loop backs off with jitter up to `FailureBackoff` and
-retries. The framework does not silently switch backends. A renewal error keeps
-retrying until the lease would really have expired; a lost lease cancels only its
-own handler while the other reservation loops keep running.
+(including Redis client overload) never stop the worker. Reservation loops log a
+redacted diagnostic, back off with jitter up to `FailureBackoff`, and retry.
+With failure logging enabled, the heartbeat logs the first failure in each
+streak of failed renewals. The framework does not silently switch backends.
+A renewal error keeps retrying until the lease would really have expired.
+A lost lease cancels only its own handler while the other reservation loops keep running.
 
 On shutdown the worker drains: it stops reserving, lets admitted handlers finish
 within `DrainTimeout` while their heartbeats continue, then cancels the rest and
@@ -90,9 +99,13 @@ A direct invalid-target operation changes nothing. There is no automatic repair.
 
 The logger never receives the payload, raw error, panic value, reservation owner
 or retry token. Context-aware handlers retain framework correlation. Existing log
-channels own file rotation and retention. Logs are emitted after finalization;
+channels own file rotation and retention. Attempt logs are emitted after finalization;
 a custom logger panic/Goexit cannot turn completed work into another execution.
-A blocking logger retains its worker slot and shutdown ownership until it returns.
+A log handler used by workers must not block. Use the configured
+[asynchronous sinks](logging.md#asynchronous-sinks) for slow destinations.
+The heartbeat waits for renewal-failure logging before finalization can proceed.
+A blocked log handler can let the reservation expire before the worker confirms
+completion, and it retains the worker slot and shutdown ownership until it returns.
 
 For domain-specific diagnostics use `jobs.Middleware[Payload].Failed` with
 `Definition.DeclareWith`, or `application.JobWith` in configured assembly. The
@@ -331,6 +344,10 @@ the new version immediately. The migration keeps existing rows and makes the
 archive unique per queue, execution and cycle. If an old worker finalizes a
 failed job after the migration, it logs the archive error and leaves the failure
 unarchived. A new worker on the old schema has the same failure.
+
+One archive serves one job namespace. Use separate archive tables for
+different applications or job namespaces.
+
 Recording is bounded by `OperationTimeout`, logged as a backend failure
 when it fails and never changes the job's outcome; a crash between finalization
 and recording can miss an entry.

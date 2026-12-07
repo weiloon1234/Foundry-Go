@@ -166,6 +166,9 @@ func (s Semaphore[K]) poll(ctx context.Context, wait time.Duration, attempt func
 		case <-ctx.Done():
 			timer.Stop()
 			return false, ctx.Err()
+		case <-s.leases.manager.ctx.Done():
+			timer.Stop()
+			return false, safeerror.NewFault(fault.Closed, "lease manager is closed")
 		case <-timer.C:
 		}
 	}

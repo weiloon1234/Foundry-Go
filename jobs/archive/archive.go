@@ -101,6 +101,8 @@ type Archived struct{}
 type ID = model.ID[Archived]
 
 // Store writes and reads the archive in one schema of a borrowed pool.
+// One archive serves one job namespace. Use separate archive tables for
+// different applications or job namespaces.
 type Store struct {
 	db     *database.DB
 	schema string

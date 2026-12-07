@@ -143,7 +143,24 @@ func (d Definition[P]) DeclareWith(handler Handler[P], options HandlerOptions[P]
 			}
 		}
 		run := func(ctx context.Context) error {
-			err := invokeMiddleware(ctx, payload, handler, middleware)
+			frame, _ := ctx.Value(executionKey{}).(*executionFrame)
+			expired := false
+			err := invokeMiddleware(ctx, payload, func(ctx context.Context, payload P) error {
+				expired = retryExpired(envelope.Policy().RetryUntil)
+				if expired {
+					return safeerror.New("job retry deadline expired")
+				}
+				if frame != nil && frame.heartbeat != nil {
+					defer frame.heartbeat.handlerFinished()
+				}
+				return handler(ctx, payload)
+			}, middleware)
+			if expired {
+				if frame != nil {
+					frame.retryExpired = true
+				}
+				return err
+			}
 			if err != nil && options.Throttle.enabled() && ctx.Err() == nil {
 				options.Throttle.record(ctx, payload)
 			}

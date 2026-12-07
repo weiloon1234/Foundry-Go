@@ -142,6 +142,11 @@ func TestRedisCorruptJobCountersDoNotMutateAnyQueueKey(t *testing.T) {
 
 func jobFixture(t *testing.T) (*Client, *JobBackend, jobs.Key) {
 	t.Helper()
+	return jobFixtureWithConfig(t, jobs.DefaultQueueConfig())
+}
+
+func jobFixtureWithConfig(t *testing.T, config jobs.QueueConfig) (*Client, *JobBackend, jobs.Key) {
+	t.Helper()
 	client, namespace, track := integrationAddresses(t, nil)
 	key, err := jobs.NewKey(namespace, "contract")
 	if err != nil {
@@ -150,15 +155,17 @@ func jobFixture(t *testing.T) (*Client, *JobBackend, jobs.Key) {
 	for _, physical := range jobKeys(key) {
 		track(physical)
 	}
-	backend, err := NewJobBackend(client, jobs.DefaultQueueConfig())
+	backend, err := NewJobBackend(client, config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return client, backend, key
 }
 func TestRedisSharedJobContract(t *testing.T) {
-	jobtest.Run(t, func(t *testing.T) jobtest.Fixture {
-		client, backend, key := jobFixture(t)
+	jobtest.Run(t, func(t *testing.T, maxRetained int) jobtest.Fixture {
+		config := jobs.DefaultQueueConfig()
+		config.MaxRetained = maxRetained
+		client, backend, key := jobFixtureWithConfig(t, config)
 		return jobtest.Fixture{Backend: backend, Key: key, Advance: func(d time.Duration) {
 			now, err := client.raw.HGet(t.Context(), jobKeys(key)[4], "time").Int64()
 			if err != nil {

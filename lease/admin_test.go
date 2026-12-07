@@ -378,3 +378,40 @@ func TestSemaphoreWaitDeadlineBoundsProbesAndPreservesAcquiredLease(t *testing.T
 		}
 	}
 }
+
+// Guide (docs/guides/leases.md:81): "Close ends queued waits with fault.Closed", and
+// Close rejects new work and cancels owned work. A contender that is asleep between
+// two semaphore probes must end with fault.Closed when the manager closes, without
+// waiting out its own deadline.
+func TestSemaphoreWaiterBetweenProbesEndsClosedWhenManagerCloses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		raw, _ := memory.New(16)
+		t.Cleanup(func() { raw.Close() })
+		m, _ := manager(t, raw, func(c *lease.Config) { c.PollInterval = time.Minute })
+		semaphore, err := lease.DefineSemaphore("closing", keyspace.StringKeys[string](), 1).Bind(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := semaphore.Acquire(t.Context(), "resource", time.Hour, 0); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		result := make(chan error, 1)
+		go func() {
+			_, _, err := semaphore.Acquire(t.Context(), "resource", time.Hour, 15*time.Second)
+			result <- err
+		}()
+		synctest.Wait() // the first probe failed and the contender sleeps until the next poll
+		if err := m.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		select {
+		case err := <-result:
+			if !errors.Is(err, fault.Closed) {
+				t.Fatal("contender ended with the wrong error", err)
+			}
+		default:
+			t.Fatal("a contender asleep between probes stayed blocked after Close until its own deadline")
+		}
+	})
+}

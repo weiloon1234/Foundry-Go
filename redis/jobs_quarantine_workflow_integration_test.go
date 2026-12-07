@@ -577,13 +577,6 @@ func TestRedisQuarantineProofIncludesStagedGroupAndRollsBack(t *testing.T) {
 	for _, count := range []int{127, 128} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			f := newQuarantineFixture(t)
-			config := f.backend.config
-			config.MaxRetained = 1
-			var err error
-			f.backend, err = NewJobBackend(f.client, config)
-			if err != nil {
-				t.Fatal(err)
-			}
 			for range count {
 				f.workflow(t, false, 1, false)
 			}
@@ -594,10 +587,17 @@ func TestRedisQuarantineProofIncludesStagedGroupAndRollsBack(t *testing.T) {
 			b := f.enqueue(t)
 			f.at(t, b.ID(), 1)
 			f.finish(t, f.reserve(t), jobs.Succeeded)
-			// Eviction quarantined A while B was not yet in the persisted finished index.
+			for next := f.list(t).Next; !next.IsZero(); {
+				page, err := f.backend.JobList(t.Context(), f.key, jobs.ListOptions{Limit: jobs.MaxListLimit, After: next})
+				if err != nil {
+					t.Fatal(err)
+				}
+				next = page.Next
+			}
 			if f.client.raw.ZCard(t.Context(), f.keys[10]).Val() != 1 {
 				t.Fatal("A was not quarantined")
 			}
+			f.lowerRetainedLimit(t)
 			f.put(t, b.ID(), "corrupt B")
 			group, err := jobs.NewChain(f.pending(t).Step())
 			if err != nil {

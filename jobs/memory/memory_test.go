@@ -29,8 +29,12 @@ type fixture struct {
 
 func setup(t *testing.T, attempts uint32) fixture {
 	t.Helper()
+	return setupWithConfig(t, attempts, memory.DefaultConfig())
+}
+
+func setupWithConfig(t *testing.T, attempts uint32, config memory.Config) fixture {
+	t.Helper()
 	c := testkit.NewClock(time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC))
-	config := memory.DefaultConfig()
 	config.Clock = c
 	config.MaxHistory = 4
 	config.Retention = time.Hour

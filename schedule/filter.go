@@ -35,13 +35,20 @@ func (w Window) Validate() error {
 	return nil
 }
 func offset(t temporal.Time) time.Duration {
-	return time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute + time.Duration(t.Second())*time.Second + time.Duration(t.Nanosecond())
+	return clockOffset(t.Hour(), t.Minute(), t.Second(), t.Nanosecond())
+}
+func wallOffset(t time.Time) time.Duration {
+	hour, minute, second := t.Clock()
+	return clockOffset(hour, minute, second, t.Nanosecond())
+}
+func clockOffset(hour, minute, second, nanosecond int) time.Duration {
+	return time.Duration(hour)*time.Hour + time.Duration(minute)*time.Minute + time.Duration(second)*time.Second + time.Duration(nanosecond)
 }
 func (w Window) admits(local time.Time) bool {
 	if !w.enabled() {
 		return true
 	}
-	at := time.Duration(local.Hour())*time.Hour + time.Duration(local.Minute())*time.Minute + time.Duration(local.Second())*time.Second + time.Duration(local.Nanosecond())
+	at := wallOffset(local)
 	from, to := offset(w.From), offset(w.To)
 	inside := from <= at && at < to
 	if from > to {
@@ -86,4 +93,36 @@ func (o Options) admits(spec Spec, at time.Time) bool {
 		return false
 	}
 	return o.Between.admits(local)
+}
+
+// catchUpBoundaryLimit bounds the calendar edges and zone transitions examined
+// by one search within the catch-up window.
+const catchUpBoundaryLimit = 256
+
+func (d Declaration) nextCatchUp(after, until time.Time) (time.Time, error) {
+	for range catchUpBoundaryLimit {
+		at, err := d.spec.Next(after)
+		if err != nil || at.After(until) || d.options.admits(d.spec, at) {
+			return at, err
+		}
+		// A rejected occurrence stays excluded until a window edge, midnight,
+		// or a zone transition. Jump to that boundary even for dense specs.
+		local := at.In(d.spec.location())
+		wall := wallOffset(local)
+		next := 24 * time.Hour
+		for _, edge := range [...]time.Duration{offset(d.options.Between.From), offset(d.options.Between.To)} {
+			if edge > wall {
+				next = min(next, edge)
+			}
+		}
+		boundary := at.Add(next - wall)
+		if _, zoneEnd := local.ZoneBounds(); zoneEnd.After(at) && zoneEnd.Before(boundary) {
+			boundary = zoneEnd
+		}
+		if boundary.After(until) {
+			return time.Time{}, nil
+		}
+		after = boundary.Add(-time.Nanosecond)
+	}
+	return time.Time{}, safeerror.NewFault(fault.Internal, "schedule catch-up filter search exceeded its limit")
 }

@@ -116,10 +116,11 @@ type lostLeaseBackend struct {
 
 // JobRenew reports the loss only once the handler runs. A loss any earlier would
 // correctly keep the handler from starting; see TestLeaseLostBeforeStartDoesNotRunHandler.
-func (b *lostLeaseBackend) JobRenew(context.Context, jobs.Key, jobs.Ownership, time.Duration) (jobs.LeaseStatus, error) {
+func (b *lostLeaseBackend) JobRenew(ctx context.Context, key jobs.Key, owner jobs.Ownership, _ time.Duration) (jobs.LeaseStatus, error) {
 	select {
 	case <-b.running:
-		return jobs.LeaseStatus{}, nil
+		_, _, err := b.Backend.JobFinish(ctx, key, owner, jobs.Result{State: jobs.Waiting, Reason: jobs.LeaseExpired, Delay: time.Hour})
+		return jobs.LeaseStatus{}, err
 	default:
 		return jobs.LeaseStatus{Owned: true}, nil
 	}
@@ -130,7 +131,7 @@ func (b *lostLeaseBackend) JobFinish(ctx context.Context, key jobs.Key, owner jo
 }
 
 // Lease loss cancels the handler and keeps its slot until actual exit; the
-// worker itself keeps running and never acknowledges the lost reservation.
+// worker itself keeps running and the backend rejects the stale completion.
 func TestLeaseLossCancelsAndRetainsLiveHandler(t *testing.T) {
 	running := make(chan struct{})
 	cancelled := make(chan struct{})
@@ -159,7 +160,7 @@ func TestLeaseLossCancelsAndRetainsLiveHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.enqueue(t)
+	id := f.enqueue(t)
 	done := make(chan error, 1)
 	go func() { done <- worker.Run(t.Context()) }()
 	select {
@@ -191,7 +192,8 @@ func TestLeaseLossCancelsAndRetainsLiveHandler(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if backend.finishes.Load() != 0 {
-		t.Fatal("lost owner acknowledged work")
+	if backend.finishes.Load() != 1 {
+		t.Fatal("worker did not attempt to finish with its stale reservation")
 	}
+	waitRecord(t, f, id, jobs.Waiting)
 }

@@ -321,7 +321,9 @@ The workflow transport reserves the ordinary job declaration pair
 Convert captured values with `pending.Step()`, then call `NewChain(steps...)` or
 `NewBatch(steps...)`. Optional `batch.WithCompletion(step)` adds a success-only
 final job. A workflow is an immutable retryable capture; `workflow.Dispatch`
-atomically accepts every member or none. Maximum 256 steps plus the optional completion, catch and finally jobs (259 members), 8 MiB total member envelopes, one queue authority. Members must have
+atomically accepts every member or none. A workflow supports up to 256 steps
+plus the optional completion, catch and finally jobs (259 members) in one queue
+authority. Direct dispatch allows up to 8 MiB of member envelopes. Members must have
 distinct IDs and no independent uniqueness window. Cross-queue workflows are
 not part of this contract; select a common workflow queue at capture time.
 
@@ -354,8 +356,10 @@ retired after its retention is absent. The memory and Redis backends implement
 the optional `jobs.WorkflowStatusBackend`.
 
 `workflow.Enqueue(ctx, tx, producer)` writes the whole workflow into a business
-transaction through a `jobs.Outbox`; after commit the shared publisher submits it
-as one atomic group on the job route (rollback suppresses it). Every member must
+transaction through a `jobs.Outbox`. The serialized workflow must fit the
+1 MiB (1,048,576 byte) outbox payload limit. Larger workflows return
+`fault.Invalid`. After commit, the shared publisher submits the workflow as
+one atomic group on the job route. Rollback suppresses it. Every member must
 be registered with the producer's dispatcher, and the stable workflow and member
 IDs deduplicate repeated publication.
 

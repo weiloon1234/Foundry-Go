@@ -335,7 +335,7 @@ func (s *Scheduler) tick(ctx, admit context.Context, proof lease.Proof, now time
 			if first.Before(now.Add(-d.options.CatchUp.Window)) {
 				first, _ = d.spec.Next(catchUpStart(now, d.options.CatchUp.Window))
 			}
-			recent, oldest, dropped, err := recentOccurrences(d.spec, first, now, max(1, d.options.CatchUp.Max))
+			recent, oldest, dropped, err := recentOccurrences(d, first, now, max(1, d.options.CatchUp.Max))
 			if err != nil {
 				return skipped, handled, err
 			}
@@ -346,7 +346,10 @@ func (s *Scheduler) tick(ctx, admit context.Context, proof lease.Proof, now time
 			}
 			due = recent
 			if len(due) == 0 {
-				status.Next, _ = d.spec.Next(now)
+				if d.options.EvenInMaintenanceMode || gate.Admit() == nil {
+					pending.deferred = time.Time{}
+					status.Next, _ = d.spec.Next(now)
+				}
 				continue
 			}
 		}
@@ -371,18 +374,11 @@ func (s *Scheduler) tick(ctx, admit context.Context, proof lease.Proof, now time
 			if err := ctx.Err(); err != nil {
 				return skipped, handled, err
 			}
-			if !d.options.admits(d.spec, intended) {
+			if !catchUp && !d.options.admits(d.spec, intended) {
 				// A filtered occurrence behaves like a time the spec never
 				// produced: no history, no log and no execution slot.
 				pending.deferred = time.Time{}
-				if catchUp && index < len(due)-1 {
-					continue
-				}
-				cursor := intended
-				if !catchUp {
-					cursor = now
-				}
-				next, err := d.spec.Next(cursor)
+				next, err := d.spec.Next(now)
 				if err != nil && !callback.ErrorIs(err, fault.Missing) {
 					return skipped, handled, err
 				}
@@ -429,7 +425,7 @@ func (s *Scheduler) tick(ctx, admit context.Context, proof lease.Proof, now time
 				s.tasks.Go(func() { s.execute(ctx, i, id, invocation, now) })
 			}
 			cursor := last
-			if !catchUp {
+			if !catchUp || last == due[len(due)-1] {
 				cursor = now
 			}
 			next, err := d.spec.Next(cursor)
@@ -452,14 +448,22 @@ const recentScanLimit = 10000
 // [first, now], oldest first. dropped counts older occurrences that were not
 // selected (a lower bound when the span had to be narrowed); oldest is the
 // earliest of them.
-func recentOccurrences(spec Spec, first, now time.Time, limit int) ([]time.Time, time.Time, int, error) {
+func recentOccurrences(d Declaration, first, now time.Time, limit int) ([]time.Time, time.Time, int, error) {
+	nextDue := func(after time.Time) (time.Time, error) { return d.nextCatchUp(after, now) }
+	if !first.IsZero() && !first.After(now) && !d.options.admits(d.spec, first) {
+		var err error
+		first, err = nextDue(first)
+		if err != nil && !callback.ErrorIs(err, fault.Missing) {
+			return nil, time.Time{}, 0, err
+		}
+	}
 	var recent []time.Time
 	for at, scanned := first, 0; !at.IsZero() && !at.After(now); scanned++ {
 		if scanned == recentScanLimit {
 			// There are already more than limit occurrences. Fill the tail
 			// backwards with the last occurrence at or before each cutoff.
 			for i := len(recent) - 1; i >= 0; i-- {
-				latest, err := lastOccurrence(spec, first, now)
+				latest, err := lastOccurrence(nextDue, first, now)
 				if err != nil {
 					return nil, time.Time{}, 0, err
 				}
@@ -471,7 +475,7 @@ func recentOccurrences(spec Spec, first, now time.Time, limit int) ([]time.Time,
 			recent = recent[1:]
 		}
 		recent = append(recent, at)
-		next, err := spec.Next(at)
+		next, err := nextDue(at)
 		if err != nil && !callback.ErrorIs(err, fault.Missing) {
 			return nil, time.Time{}, 0, err
 		}
@@ -485,10 +489,10 @@ func recentOccurrences(spec Spec, first, now time.Time, limit int) ([]time.Time,
 
 // Next(mid) is due exactly when mid precedes the last occurrence by cutoff.
 // Move the lower bound to a known occurrence so a sparse tail cannot be lost.
-func lastOccurrence(spec Spec, latest, cutoff time.Time) (time.Time, error) {
+func lastOccurrence(nextDue func(time.Time) (time.Time, error), latest, cutoff time.Time) (time.Time, error) {
 	for upper := cutoff; latest.Before(upper); {
 		middle := latest.Add(upper.Sub(latest) / 2)
-		next, err := spec.Next(middle)
+		next, err := nextDue(middle)
 		if err != nil && !callback.ErrorIs(err, fault.Missing) {
 			return time.Time{}, err
 		}

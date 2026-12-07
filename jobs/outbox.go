@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -11,6 +12,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/sqlscope"
 	"github.com/weiloon1234/Foundry-Go/outbox"
 	"github.com/weiloon1234/Foundry-Go/outbox/publisher"
+	"github.com/weiloon1234/Foundry-Go/value"
 )
 
 const jobMessageKind = "job"
@@ -113,7 +115,8 @@ func (p Pending[P]) Enqueue(ctx context.Context, tx *database.Tx, producer *Outb
 // Enqueue snapshots the whole workflow into the business transaction. After
 // commit the shared publisher submits it as one atomic group through the job
 // route; rollback suppresses it. Every member must be registered with the
-// producer's dispatcher. The stable workflow and member IDs deduplicate
+// producer's dispatcher, and the serialized workflow must fit the outbox
+// payload limit. The stable workflow and member IDs deduplicate
 // repeated publication, bounded by queue retention.
 func (w Workflow) Enqueue(ctx context.Context, tx *database.Tx, producer *Outbox) (outbox.ID[WorkflowExecution], error) {
 	if producer == nil || tx == nil {
@@ -130,6 +133,9 @@ func (w Workflow) Enqueue(ctx context.Context, tx *database.Tx, producer *Outbox
 	data, err := w.envelope.MarshalJSON()
 	if err != nil {
 		return outbox.ID[WorkflowExecution]{}, err
+	}
+	if len(data) > value.JSONMaxBytes {
+		return outbox.ID[WorkflowExecution]{}, safeerror.NewFault(fault.Invalid, fmt.Sprintf("workflow exceeds the outbox payload limit of %d bytes", value.JSONMaxBytes))
 	}
 	var row outboxstore.Message
 	appendRow := func(tx *database.Tx) error {
