@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/cache"
 	"github.com/weiloon1234/Foundry-Go/cache/file"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/cacheint"
 	"github.com/weiloon1234/Foundry-Go/internal/cachetest"
 	"github.com/weiloon1234/Foundry-Go/internal/filelock"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
@@ -409,6 +410,70 @@ func TestAddNeverOverwritesALiveRecordItCannotRead(t *testing.T) {
 	if got, hit, err := b.Get(t.Context(), k); err != nil || !hit || string(got) != "replacement" {
 		t.Fatal("explicit replacement did not publish", string(got), hit, err)
 	}
+}
+
+// docs/guides/caching.md "Counters": existing counters keep their expiry, and a
+// live counter that cannot be read must not be replaced by a fresh one.
+func TestIncrementNeverOverwritesALiveCounterItCannotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("file permissions do not restrict root")
+	}
+	root := t.TempDir()
+	source := testkit.NewClock(time.Now())
+	config := file.DefaultConfig(root)
+	config.Clock, config.PruneInterval = source, 0
+	b := open(t, config)
+	k := key(t, "counter")
+	if _, err := b.Increment(t.Context(), k, 41, cache.For(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	paths := records(t, root)
+	if len(paths) != 1 {
+		t.Fatal(paths)
+	}
+	if err := os.Chmod(paths[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	restored := false
+	restore := func() {
+		if !restored {
+			restored = true
+			if err := os.Chmod(paths[0], 0600); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	t.Cleanup(restore)
+	if changed, err := b.Expire(t.Context(), k, cache.Forever()); changed || !errors.Is(err, os.ErrPermission) {
+		t.Error("Expire did not report the unreadable counter's read failure", changed, err)
+	}
+	if found, err := b.Exists(t.Context(), k); found || !errors.Is(err, os.ErrPermission) {
+		t.Error("Exists did not report the unreadable counter's read failure", found, err)
+	}
+	if removed, err := b.Forget(t.Context(), k); removed || !errors.Is(err, os.ErrPermission) {
+		t.Error("Forget did not report the unreadable counter's read failure", removed, err)
+	}
+	value, err := b.Increment(t.Context(), k, 1, cache.Forever())
+	if err == nil {
+		t.Error("Increment succeeded over a counter it could not read", value)
+	}
+	restore()
+	if got, hit, err := b.Get(t.Context(), k); err != nil || !hit || cacheintValue(t, got) != 41 {
+		t.Fatalf("live counter was replaced: %v %v %v", got, hit, err)
+	}
+	source.Advance(2 * time.Minute)
+	if _, hit, err := b.Get(t.Context(), k); err != nil || hit {
+		t.Fatal("the counter's finite expiry was replaced by Forever", hit, err)
+	}
+}
+
+func cacheintValue(t *testing.T, data []byte) int64 {
+	t.Helper()
+	v, err := cacheint.Decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
 }
 
 func TestStartupAndSweepContinuePastAnUnreadableRecord(t *testing.T) {

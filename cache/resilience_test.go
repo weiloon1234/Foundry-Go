@@ -387,3 +387,78 @@ func TestCoordinatedWaiterTimesOutInsteadOfLoadingAfterItsWait(t *testing.T) {
 		}
 	})
 }
+
+// grantedThenSlowRead refuses the first fill lease, grants the second, and
+// then delays tagged reads made after the grant.
+type grantedThenSlowRead struct {
+	coordinatedMemory
+	attempts atomic.Int32
+	granted  atomic.Bool
+	slowRead atomic.Bool
+	delay    time.Duration
+}
+
+func (b *grantedThenSlowRead) LeaseAcquire(ctx context.Context, key lease.Key, owner lease.Owner, ttl time.Duration) (bool, error) {
+	if b.attempts.Add(1) == 1 {
+		return false, nil
+	}
+	ok, err := b.coordinatedMemory.LeaseAcquire(ctx, key, owner, ttl)
+	if ok {
+		b.granted.Store(true)
+	}
+	return ok, err
+}
+
+func (b *grantedThenSlowRead) GetTagged(ctx context.Context, key cache.TaggedKey) ([]byte, bool, error) {
+	if b.granted.Load() {
+		b.slowRead.Store(true)
+		time.Sleep(b.delay)
+	}
+	return b.coordinatedMemory.GetTagged(ctx, key)
+}
+
+// docs/guides/distributed-cache.md "Limits and errors": a waiter whose loader
+// has not started when the wait expires returns fault.Timeout. A lease
+// granted before the deadline whose post-acquisition read runs past it must not
+// start the loader.
+func TestCoordinatedWaiterGrantedBeforeWaitDoesNotLoadAfterItsWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clock := testkit.NewClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+		values, err := cachememory.New(cachememory.DefaultConfig(), clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leases, err := leasememory.New(64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = values.Close(context.Background()); _ = leases.Close() })
+		coordination := cache.DefaultCoordinationConfig()
+		coordination.Wait = time.Second
+		authority := &grantedThenSlowRead{coordinatedMemory: coordinatedMemory{Backend: values, leases: leases}, delay: 2 * time.Second}
+		manager, err := lease.NewManager(authority, lease.DefaultConfig(namespace))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = manager.Close(context.Background()) })
+		s, err := cache.NewCoordinatedStore(manager, cache.DefaultConfig(namespace), coordination)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := profiles.Bind(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var loads atomic.Int32
+		got := <-asyncRemember(c, t.Context(), "key", func(context.Context) (profile, error) {
+			loads.Add(1)
+			return profile{Name: "loaded"}, nil
+		})
+		if !authority.slowRead.Load() {
+			t.Fatal("fixture did not delay the read after acquiring the lease")
+		}
+		if !errors.Is(got.err, fault.Timeout) || loads.Load() != 0 {
+			t.Fatal("waiter started its loader after its wait expired", got, loads.Load())
+		}
+	})
+}

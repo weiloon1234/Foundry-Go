@@ -276,7 +276,8 @@ logger.InfoContext(ctx, "sending invoice", slog.String("origin_request_id", stri
 ```
 
 `logging.ContextFields` is a bounded JSON object; decoding reapplies every limit
-and redaction rule. Durations and times travel as text. Trace context has its own
+and redaction rule. If canonicalization exceeds the byte limit, decoding returns
+`fault.Invalid`. Durations and times travel as text. Trace context has its own
 explicit propagation form: `tracing.Context` marshals as `traceparent` JSON and
 `tracing.WithContext` restores it. Only put correlation identifiers and safe
 scalar labels in these fields, never credentials or personal data.
@@ -333,8 +334,9 @@ the active descriptor and invalidates its generation; it never unlinks its name.
 Only a closed archive can be deleted. IDs expire when the process restarts.
 
 Controls stop admission and drain accepted async records before operating.
-Pre-barrier cancellation makes no change. Once native I/O starts its actual
-outcome must be reconciled; a caller deadline is not proof of rollback. Retention
+Pre-barrier cancellation makes no change and leaves the record queue available.
+Once native I/O starts its actual outcome must be reconciled; a caller deadline
+is not proof of rollback. Retention
 can remove a listed archive before it is read. Absolute paths, arbitrary names,
 symlinks and rotation locks are never accepted as control inputs. The owning
 process alone controls its files; do not build a second writer or use external

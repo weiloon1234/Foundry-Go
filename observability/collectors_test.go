@@ -53,6 +53,45 @@ func TestPrometheusIncludesRuntimeAndProcessMetrics(t *testing.T) {
 	}
 }
 
+// docs/guides/observability.md: "Collectors cannot reuse built-in families ... and one
+// metric/label set appears once." A custom gauge named like a built-in histogram's
+// derived _count sample must be rejected, not emitted as a second identical sample.
+func TestCollectorCannotDuplicateABuiltInHistogramSample(t *testing.T) {
+	recorder, err := observability.New(observability.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, span, err := recorder.Start(t.Context(), observability.Operation{Kind: observability.CLI, Name: "example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	span.End(observability.Result{Outcome: observability.Succeeded})
+	for _, suffix := range []string{"_bucket", "_sum", "_count"} {
+		name := observability.Name("foundry_operation_duration_seconds" + suffix)
+		if err := recorder.RegisterCollector(name, func(*observability.MetricWriter) {}); !errors.Is(err, fault.Invalid) {
+			t.Fatal("registered a collector with a reserved histogram sample name", name, err)
+		}
+	}
+	if err := recorder.RegisterCollector("collision", func(w *observability.MetricWriter) {
+		w.Gauge("foundry_operation_duration_seconds_count", "Collides.", 7,
+			observability.Label{Name: "kind", Value: "cli"}, observability.Label{Name: "name", Value: "example"},
+			observability.Label{Name: "outcome", Value: "succeeded"}, observability.Label{Name: "status", Value: "0"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	text := exposition(t, recorder)
+	const identity = `foundry_operation_duration_seconds_count{kind="cli",name="example",outcome="succeeded",status="0"} `
+	if got := strings.Count(text, identity); got != 1 {
+		t.Fatal("one metric/label set did not appear exactly once", got, text)
+	}
+	if strings.Contains(text, "# TYPE foundry_operation_duration_seconds_count") {
+		t.Fatal("custom family claimed a built-in histogram's derived sample name")
+	}
+	if !strings.Contains(text, "foundry_collector_failures_total 1\n") {
+		t.Fatal("collision was not counted as a collector failure", text)
+	}
+}
+
 func TestCollectorsAreValidatedIsolatedAndGrouped(t *testing.T) {
 	recorder, err := observability.New(observability.DefaultConfig())
 	if err != nil {

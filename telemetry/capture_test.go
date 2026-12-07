@@ -91,6 +91,68 @@ func TestPendingExpiryIgnoresApplicationClockJumps(t *testing.T) {
 	}
 }
 
+func gaugeRecorder(t *testing.T) *observability.Recorder {
+	t.Helper()
+	recorder, err := observability.New(observability.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.RegisterCollector("pool", func(w *observability.MetricWriter) { w.Gauge("app_pool_connections", "Pool connections.", 3) }); err != nil {
+		t.Fatal(err)
+	}
+	return recorder
+}
+
+// Config.MaxPendingBatches: "when that many are pending a new capture is dropped and
+// counted". A capture whose only observation is a runtime gauge sample is still dropped.
+func TestRejectedCaptureCountsRuntimeSamples(t *testing.T) {
+	config := collectorConfig()
+	config.MaxPendingBatches = 1
+	c, _ := newCollector(t, config)
+	capture(t, c)
+	before := c.dropped
+	recorder := gaugeRecorder(t)
+	collected, _ := captureSamples(recorder.CollectSamples())
+	if len(collected) == 0 {
+		t.Fatal("fixture collected no runtime samples")
+	}
+	if err := c.capture(recorder); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.pending) != 1 {
+		t.Fatal("full queue accepted the capture", len(c.pending))
+	}
+	if c.dropped != before+uint64(len(collected)) {
+		t.Fatal("a rejected capture lost its runtime samples without counting them", before, c.dropped, len(collected))
+	}
+}
+
+// Config.PendingRetention: a batch that waits too long "is discarded as expired"; the
+// loss is counted like every other dropped observation.
+func TestExpiredBatchCountsRuntimeSamples(t *testing.T) {
+	config := collectorConfig()
+	config.PendingRetention = time.Minute
+	c, wall := newCollector(t, config)
+	elapsed := &testClock{}
+	elapsed.set(wall.Now())
+	c.elapsed = elapsed.Now
+	if err := c.capture(gaugeRecorder(t)); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.pending) != 1 || len(c.pending[0].runtime.Samples) == 0 {
+		t.Fatal("fixture batch lacks its runtime samples", len(c.pending))
+	}
+	held := uint64(len(c.pending[0].runtime.Samples))
+	elapsed.advance(time.Minute)
+	capture(t, c)
+	if len(c.pending) != 1 || len(c.pending[0].runtime.Samples) != 0 {
+		t.Fatal("expired batch was not discarded")
+	}
+	if c.dropped != held {
+		t.Fatal("an expired batch lost its runtime samples without counting them", c.dropped, held)
+	}
+}
+
 func TestConfigurationSnapshotPrecedesInjectedClock(t *testing.T) {
 	config := collectorConfig()
 	clock := clockFunc(func() time.Time {

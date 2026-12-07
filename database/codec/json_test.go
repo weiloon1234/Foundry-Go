@@ -3,12 +3,12 @@ package codec_test
 import (
 	"errors"
 	"fmt"
-	"github.com/weiloon1234/Foundry-Go/fault"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/database/codec"
+	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -50,6 +50,29 @@ func TestJSONCodecSeparatesNullAndOwnsScan(t *testing.T) {
 	}
 	if got, err := nullable.Decode("null"); err != nil || got.IsNull() {
 		t.Fatal("JSON null became SQL NULL", err)
+	}
+}
+
+func TestJSONCodecAppliesTheByteLimitToCompactScans(t *testing.T) {
+	c := codec.JSON[[]string]()
+	payload := strings.Repeat("x", value.JSONMaxBytes-len(`["","y"]`))
+	compact := `["` + payload + `","y"]`
+	rendered := `["` + payload + `", "y"]`
+	for _, source := range []any{rendered, []byte(rendered)} {
+		doc, err := c.Decode(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := doc.Text(); err != nil || got != compact {
+			t.Fatal("scan did not preserve the compact document", err)
+		}
+	}
+	oversized := `["` + payload + `x", "y"]`
+	overRawLimit := strings.Repeat(" ", 2*value.JSONMaxBytes) + `[]`
+	for _, source := range []any{oversized, []byte(oversized), overRawLimit, []byte(overRawLimit)} {
+		if _, err := c.Decode(source); !errors.Is(err, fault.Invalid) {
+			t.Fatal("scan accepted a document over its compact or raw limit", err)
+		}
 	}
 }
 

@@ -128,6 +128,51 @@ func TestOTLPExporterPostsBatchedJSONThroughRecorder(t *testing.T) {
 	}
 }
 
+type truncatedBody struct{ read bool }
+
+func (b *truncatedBody) Read(p []byte) (int, error) {
+	if b.read {
+		return 0, io.ErrUnexpectedEOF
+	}
+	b.read = true
+	return copy(p, "{\"partial"), nil
+}
+func (*truncatedBody) Close() error { return nil }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// docs/guides/observability.md "Each batch is attempted once; a non-2xx response or
+// transport error counts as an export failure without retry." A 200 whose body ends
+// with a transport error leaves the receiver's acceptance unknown and must not be
+// reported as a successful export.
+func TestOTLPExporterReportsATruncatedSuccessResponseAsAFailure(t *testing.T) {
+	var attempts int
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		attempts++
+		body := io.ReadCloser(&truncatedBody{})
+		if attempts == 2 {
+			body = io.NopCloser(strings.NewReader(strings.Repeat("x", 128<<10)))
+		}
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: http.Header{}, Body: body, Request: r}, nil
+	})}
+	exporter, err := observability.NewOTLPExporter(observability.OTLPConfig{Endpoint: "https://collector.invalid/v1/traces", ServiceName: "orders", Client: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := observability.Entry{Operation: observability.Operation{Kind: observability.Job, Name: "deliver"}, Result: observability.Result{Outcome: observability.Succeeded}, Started: time.Now()}
+	if err := exporter(t.Context(), []observability.Entry{entry}); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatal("export did not report the truncated response", err)
+	}
+	if attempts != 1 {
+		t.Fatal("batch was not attempted exactly once", attempts)
+	}
+	if err := exporter(t.Context(), []observability.Entry{entry}); err != nil {
+		t.Fatal("export failed on a response beyond the read cap", err)
+	}
+}
+
 func TestOTLPExporterRejectsUnsafeConfigurationAndFailedExports(t *testing.T) {
 	for _, config := range []observability.OTLPConfig{
 		{Endpoint: "ftp://collector/v1/traces", ServiceName: "orders"},

@@ -208,10 +208,13 @@ func NewOTLPExporter(config OTLPConfig) (TraceBatchExporter, error) {
 		if err != nil {
 			return safeerror.WrapFailure(fault.Internal, "OTLP export request failed", err)
 		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxOTLPResponseBytes))
+		_, readErr := io.Copy(io.Discard, io.LimitReader(response.Body, maxOTLPResponseBytes))
 		closeErr := response.Body.Close()
 		if response.StatusCode < 200 || response.StatusCode > 299 {
 			return safeerror.NewFault(fault.Internal, "OTLP collector rejected the export with status "+strconv.Itoa(response.StatusCode))
+		}
+		if readErr != nil {
+			return safeerror.WrapFailure(fault.Internal, "OTLP export response failed", safeerror.Join("OTLP export response failed", readErr, closeErr))
 		}
 		return closeErr
 	}, nil

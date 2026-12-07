@@ -206,11 +206,14 @@ files without reading their payloads. `Store.Invalidate` physically
 removes the namespace's file records or rows.
 
 PostgreSQL expiry uses the database clock (`clock_timestamp()`), so application
-servers need not agree on wall time. The adapter's `Config.Clock` exists for
-deterministic tests. With an injected clock, `Put` samples the time when it sends
-the SQL statement. Configured applications pass their clock only when it is not
-the system clock. File expiry uses the application clock, so all processes sharing
-a root must use matching bounds and synchronized clocks. PostgreSQL stores sharing
+servers need not agree on wall time. When `Add` or `Put` inserts a key after
+waiting on a competing insert that rolls back or a competing delete that commits,
+the new row keeps the expiry computed before the wait. The adapter's `Config.Clock`
+exists for deterministic tests. With an injected clock, `Add` and `Put` sample the
+time when they send the SQL statement. Configured applications pass their clock
+only when it is not the system clock. File expiry uses the application clock,
+so all processes sharing a root must use matching bounds and synchronized
+clocks. PostgreSQL stores sharing
 a schema must use matching bounds; expiry has database timestamp precision.
 `plan.Migrations()` returns database/schema targets for explicit cache migrations.
 No migration runs at application boot, a PostgreSQL store's startup performs no

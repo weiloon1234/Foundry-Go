@@ -158,6 +158,71 @@ func TestPublicReadinessSharesOneCachedCheck(t *testing.T) {
 	}
 }
 
+// docs/guides/production-diagnostics.md: "lifecycle and maintenance state are read
+// live, and dependency results come from one check". A pause that overlaps a healthy
+// dependency check must not be cached as a dependency failure after the resume.
+func TestPublicReadinessPauseDuringCheckIsNotCachedAfterResume(t *testing.T) {
+	var checks atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	probes, err := health.NewRegistry(health.DefaultConfig(), health.Probe{ID: "storage", Check: func(ctx context.Context) error {
+		if checks.Add(1) == 1 {
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probes.Close(context.Background())
+	gate := &maintenance.Gate{}
+	app, err := foundation.NewBuilder(foundation.WithMaintenance(gate)).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Shutdown(context.Background())
+	if err := app.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := diagnostics.New(app, probes, diagnostics.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := foundryhttp.NewRouter(diagnostics.PublicProbe(runtime, "probes.ready", "/ready", diagnostics.Readiness, diagnostics.ReadinessCache(time.Minute)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := make(chan int, 1)
+	go func() {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest("GET", "/ready", nil))
+		first <- response.Code
+	}()
+	<-started
+	if err := gate.Set(true); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if code := <-first; code != 503 {
+		t.Fatal("a request during a pause was ready", code)
+	}
+	if err := gate.Set(false); err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest("GET", "/ready", nil))
+	if response.Code != 200 {
+		t.Fatal("a pause that overlapped a healthy check kept readiness at 503 after resume", response.Code, checks.Load())
+	}
+	if checks.Load() != 1 {
+		t.Fatal("resuming discarded a healthy dependency result", checks.Load())
+	}
+}
+
 // docs/guides/production-diagnostics.md: public readiness reuses one dependency
 // check for its TTL "so a flood cannot multiply dependency I/O". A request that
 // cancels while the probe runs must not let the next request start another check

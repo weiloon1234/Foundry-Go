@@ -66,8 +66,8 @@ func (s *ChannelSet) FileSink(name ChannelName) (*Sink, error) {
 	return nil, safeerror.NewFault(fault.Missing, "owned rotating log channel is unavailable")
 }
 
-// withFile stops admission under mu and places a barrier behind every accepted
-// async record. The writer never takes mu. Cancellation before the barrier does
+// withFile stops admission under mu and waits for every accepted async record
+// through a barrier outside the queue. Cancellation before the barrier does
 // not perform the operation; once admitted the native file operation owns its
 // result even if the caller's deadline ends.
 func (s *Sink) withFile(ctx context.Context, work func(*rotatingFile) error) error {
@@ -88,17 +88,19 @@ func (s *Sink) withFile(ctx context.Context, work func(*rotatingFile) error) err
 		return safeerror.NewFault(fault.Missing, "sink has no owned rotating file")
 	}
 	if state.queue != nil {
-		done := make(chan struct{})
-		select {
-		case state.queue <- asyncRecord{barrier: done}:
-		case <-ctx.Done():
-			return ctx.Err()
+		state.drainMu.Lock()
+		if state.queuedBytes.Load() != 0 {
+			done := make(chan struct{})
+			state.drainDone = done
+			state.drainMu.Unlock()
+			select {
+			case <-done:
+			case <-ctx.Done():
+			}
+			state.drainMu.Lock()
+			state.drainDone = nil
 		}
-		select {
-		case <-done:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		state.drainMu.Unlock()
 	}
 	if err := ctx.Err(); err != nil {
 		return err

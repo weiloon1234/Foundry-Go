@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- PostgreSQL JSONB separator spaces could make an in-limit audit payload roll back its business write or stall telemetry persistence. The shared scan codec applies the byte limit after compacting, with a raw cap of twice that limit.
+- File cache `Increment` could replace a live record after a read failure, and `Expire` could report it absent. Operations that need the previous payload now return the read failure.
+- Cancelling a log file control could leave its barrier in the record queue and cause the next record to be dropped.
+- PostgreSQL cache `Add` could report success for a replacement that expired while waiting for a row lock. On the database-clock path, the conflict update now computes expiry after acquiring the lock.
+- A coordinated cache waiter could invoke its loader after its wait ended if the read following lease acquisition ran long. It now returns `fault.Timeout` before invoking the loader.
+- Public readiness could cache a `503` caused by maintenance and keep returning it after the application resumed. The cache now stores only dependency health.
+- **Input rejection.** A collector could duplicate a built-in histogram sample. Its `_bucket`, `_sum` and `_count` names are now reserved at collector registration and sample emission.
+- **Input rejection.** `ContextFields` could decode successfully and lose all fields when canonicalization pushed it over the byte limit. Decoding now returns `fault.Invalid`.
+- An OTLP export could report success after a truncated response body. Body reads now count errors within the response read cap as export failures.
+- Telemetry could lose runtime samples when a capture was rejected or a pending batch expired without counting them in `Dropped`.
+- `PutMany` could panic on a zero-value cache handle. It now returns `fault.Invalid`.
 - Routing guide: reuse another route's logic through a shared service, not by dispatching the route from a handler.
 
 ## v0.68.0 — 2026-12-07

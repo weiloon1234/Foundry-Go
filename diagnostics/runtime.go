@@ -136,23 +136,30 @@ func (r *Runtime) Liveness() LivenessReport {
 // Readiness checks dependencies only while the app can admit new work. A
 // shutdown/maintenance transition during the check is reflected in the result.
 func (r *Runtime) Readiness(ctx context.Context) (ReadinessReport, error) {
+	report, _, err := r.checkReadiness(ctx)
+	return report, err
+}
+
+// checkReadiness reports whether a dependency check ran. Public probes cache
+// its dependency result only when the check was admitted.
+func (r *Runtime) checkReadiness(ctx context.Context) (ReadinessReport, bool, error) {
 	state, _, gate := r.source()
 	report := ReadinessReport{State: state, Mode: gate.Mode(), Dependencies: health.Report{Results: []health.Result{}}}
 	if ctx == nil {
-		return report, safeerror.NewFault(fault.Invalid, "readiness requires a context")
+		return report, false, safeerror.NewFault(fault.Invalid, "readiness requires a context")
 	}
 	if err := ctx.Err(); err != nil {
-		return report, err
+		return report, false, err
 	}
 	if state != foundation.Running || report.Mode != maintenance.Serving {
-		return report, nil
+		return report, false, nil
 	}
 	dependencies, err := r.probes.Check(ctx)
 	report.Dependencies = dependencies
 	report.State, _, gate = r.source()
 	report.Mode = gate.Mode()
 	report.Ready = err == nil && dependencies.Ready && report.State == foundation.Running && report.Mode == maintenance.Serving
-	return report, err
+	return report, true, err
 }
 
 // Snapshot returns application state and observations, including the application's maintenance

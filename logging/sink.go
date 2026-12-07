@@ -173,14 +173,15 @@ type sinkState struct {
 	// writer goroutine that never takes mu.
 	queue       chan asyncRecord
 	queuedBytes atomic.Int64
+	drainMu     sync.Mutex
+	drainDone   chan struct{} // one file control waiting for accepted writes
 	writerDone  chan struct{}
 	closeDone   chan struct{}
 }
 
 type asyncRecord struct {
-	data    []byte
-	level   slog.Level
-	barrier chan struct{}
+	data  []byte
+	level slog.Level
 }
 
 // destination writes one complete record. Severity-aware destinations use the
@@ -323,7 +324,7 @@ func (s *Sink) writeRecord(data []byte, level slog.Level) (int, error) {
 	if state.queue == nil {
 		return state.deliver(state.target, data, level)
 	}
-	// Only Write sends, under mu, so a length check makes the send non-blocking.
+	// Writers send under mu, so a length check makes the send non-blocking.
 	async := state.config.Async.resolved()
 	if len(state.queue) == cap(state.queue) || int64(len(data)) > async.MaxBytes-state.queuedBytes.Load() {
 		state.events.dropped.Add(1)
@@ -361,12 +362,15 @@ func (state *sinkState) deliver(target destination, data []byte, level slog.Leve
 func (state *sinkState) runAsync(target destination, queue <-chan asyncRecord) {
 	defer close(state.writerDone)
 	for record := range queue {
-		if record.barrier != nil {
-			close(record.barrier)
-			continue
-		}
 		_, _ = state.deliver(target, record.data, record.level)
-		state.queuedBytes.Add(-int64(len(record.data)))
+		if state.queuedBytes.Add(-int64(len(record.data))) == 0 {
+			state.drainMu.Lock()
+			// Admission may have resumed since the byte count reached zero.
+			if state.drainDone != nil && state.queuedBytes.Load() == 0 {
+				close(state.drainDone)
+			}
+			state.drainMu.Unlock()
+		}
 	}
 }
 

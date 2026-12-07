@@ -390,17 +390,13 @@ func (b *Backend) Put(ctx context.Context, key cache.EntryKey, data []byte, ttl 
 		return err
 	}
 	defer leave()
-	// An absent key can wait on a competing insert that later rolls back.
-	// In that case PostgreSQL inserts the expiry computed by VALUES before the wait.
+	// Add and Put use the expiry computed by VALUES before waiting if the key
+	// is absent after a competing insert rolls back or a competing delete commits.
 	expiry, value := b.expirySQL("$4", ttl)
-	conflictExpiry := "EXCLUDED.expires_at"
-	if b.config.Clock == nil {
-		conflictExpiry = expiry
-	}
 	var previous sql.NullInt64
 	_, err = queryRow(ctx, b.db.Primary(), `WITH previous AS (SELECT octet_length(address)+octet_length(payload) AS size FROM `+b.table+` WHERE key = $1)
 INSERT INTO `+b.table+` AS e (key,address,payload,expires_at) VALUES ($1,$2,$3,`+expiry+`)
-ON CONFLICT (key) DO UPDATE SET address=EXCLUDED.address,payload=EXCLUDED.payload,expires_at=`+conflictExpiry+`
+ON CONFLICT (key) DO UPDATE SET address=EXCLUDED.address,payload=EXCLUDED.payload,expires_at=`+expiry+`
 RETURNING (SELECT size FROM previous)`, []any{id, key.String(), nonNil(data), value}, &previous)
 	if err != nil {
 		return err
@@ -422,7 +418,7 @@ func (b *Backend) Add(ctx context.Context, key cache.EntryKey, data []byte, ttl 
 	var previous sql.NullInt64
 	added, err := queryRow(ctx, b.db.Primary(), `WITH previous AS (SELECT octet_length(address)+octet_length(payload) AS size FROM `+b.table+` WHERE key = $1)
 INSERT INTO `+b.table+` AS e (key,address,payload,expires_at) VALUES ($1,$2,$3,`+expiry+`)
-ON CONFLICT (key) DO UPDATE SET address=EXCLUDED.address,payload=EXCLUDED.payload,expires_at=EXCLUDED.expires_at
+ON CONFLICT (key) DO UPDATE SET address=EXCLUDED.address,payload=EXCLUDED.payload,expires_at=`+expiry+`
 WHERE e.address <> EXCLUDED.address OR octet_length(e.payload) > $5 OR e.expires_at <= `+now+`
 RETURNING (SELECT size FROM previous)`, append([]any{id, key.String(), nonNil(data), value, b.config.MaxValueBytes}, clockArgs...), &previous)
 	if err != nil || !added {

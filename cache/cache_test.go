@@ -135,6 +135,17 @@ func TestDeclarationsAreValidatedBoundedAndNotInterchangeable(t *testing.T) {
 	if _, _, err := zero.Get(t.Context(), "key"); !errors.Is(err, fault.Invalid) {
 		t.Fatal("zero handle accepted", err)
 	}
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("zero handle PutMany panicked: %v", r)
+			}
+		}()
+		err := zero.PutMany(t.Context(), cache.Forever(), cache.Entry[string, int]{Key: "key", Value: 1})
+		if !errors.Is(err, fault.Invalid) {
+			t.Fatal("zero handle PutMany accepted", err)
+		}
+	}()
 }
 
 type readBackend struct {

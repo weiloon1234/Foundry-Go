@@ -278,6 +278,9 @@ TTL must always be valid. `Put` explicitly replaces both the value and TTL; `Add
 initializes only an absent/expired entry. `Get` returns `(int64, bool, error)` and
 `Forget` removes the entry. A cached zero remains a hit.
 
+The file backend returns a read failure when an operation needs the previous
+payload and cannot read it. `Put` can explicitly replace an unreadable record.
+
 Overflow returns an error without changing the existing value or expiry. Stored
 integers use canonical decimal bytes; malformed data, fractional values and values
 outside int64 fail rather than being rounded or treated as zero. Counts above 2^53
@@ -327,7 +330,8 @@ limits belong to `Get`. Existence is an observation, not a reservation: a later
 read can miss after expiry/invalidation or fail its own decoding checks.
 
 `Expire` updates a live entry's expiry without replacing its bytes or running its
-codec. `cache.Forever()` removes expiry. True means a current entry accepted the
+codec. The file backend returns a read failure if it cannot read that entry.
+`cache.Forever()` removes expiry. True means a current entry accepted the
 requested TTL, including when it was already persistent. Missing, expired or
 invalidated entries return false. A zero/negative TTL fails before I/O; use Forget
 for deletion. Later counter increments retain this updated expiry. Memory uses its

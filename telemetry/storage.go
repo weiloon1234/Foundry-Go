@@ -126,7 +126,7 @@ func (s *storage) flush(ctx context.Context, next []ruleProgress) error {
 	} else if result.expired || result.rejected {
 		if result.rejected {
 			// Cumulative HTTP buckets can include requests already persisted by earlier batches.
-			c.dropLocked(uint64(len(b.issues)) + uint64(len(b.runtime.Samples)))
+			c.dropCapturedLocked(b.issues, b.runtime.Samples)
 		} else {
 			c.dropBatchLocked(b)
 		}
@@ -139,8 +139,12 @@ func (s *storage) flush(ctx context.Context, next []ruleProgress) error {
 	return err
 }
 
+func (c *Collector) dropCapturedLocked(issues []observedIssue, samples []Sample) {
+	c.dropLocked(uint64(len(issues)) + uint64(len(samples)))
+}
+
 func (c *Collector) dropBatchLocked(b batch) {
-	c.dropLocked(uint64(len(b.issues)))
+	c.dropCapturedLocked(b.issues, b.runtime.Samples)
 	for _, entry := range b.buckets {
 		if entry.Interval == time.Minute {
 			c.dropLocked(entry.Metric.Count)

@@ -18,6 +18,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/migrate"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/jsonwire"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 	pgtest "github.com/weiloon1234/Foundry-Go/testkit/postgres"
@@ -328,6 +329,95 @@ func TestAuditLargeValuesAreDigestedWithoutFailingTheWrite(t *testing.T) {
 		payload, err := page.Items[0].Changes().Entry().Payload()
 		if err != nil || strings.Contains(payload, large[:64]) {
 			return errors.New("large value was stored")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// wideCreate captures a create whose "name1".."name4" fields carry the given
+// ASCII sizes, through the real capture boundary.
+func wideCreate(sizes [4]int) (record.Entry, error) {
+	ids, text := codec.Signed[int64](), codec.String[string]()
+	b, err := record.NewBuilder(subjectRef(), lifecycle.Create, "id", record.Automatic)
+	if err != nil {
+		return record.Entry{}, err
+	}
+	id, err := lifecycle.CompareField(ids, value.Optional[int64]{}, value.Set(int64(7)), true)
+	if err != nil {
+		return record.Entry{}, err
+	}
+	if err := record.Capture(b, "id", ids, id, record.Automatic); err != nil {
+		return record.Entry{}, err
+	}
+	for i, size := range sizes {
+		field, err := lifecycle.CompareField(text, value.Optional[string]{}, value.Set(strings.Repeat("L", size)), true)
+		if err != nil {
+			return record.Entry{}, err
+		}
+		if err := record.Capture(b, "name"+string(rune('1'+i)), text, field, record.Automatic); err != nil {
+			return record.Entry{}, err
+		}
+	}
+	item, err := b.Build()
+	if err != nil {
+		return record.Entry{}, err
+	}
+	return item.Entry(), nil
+}
+
+// docs/guides/audit.md: "A large value never fails or rolls back the business write."
+// An audit payload whose compact JSON is within the 1 MiB representation bound, but
+// whose PostgreSQL JSONB text rendering (which adds separator spaces) is above it,
+// must still be stored and readable.
+func TestAuditPayloadNearTheBoundSurvivesJSONBRendering(t *testing.T) {
+	_, _, within := auditSchema(t, len(audit.Migrations()))
+	recorder, err := audit.New(audit.Config{Area: "test.audit", MaxValueBytes: record.MaxCapturedValueBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const slack = 4
+	sizes := [4]int{record.MaxCapturedValueBytes, record.MaxCapturedValueBytes, record.MaxCapturedValueBytes, 1000}
+	probe, err := wideCreate(sizes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := probe.Payload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sizes[3] += jsonwire.MaxBytes - slack - len(payload)
+	if sizes[3] > record.MaxCapturedValueBytes {
+		t.Fatal("fixture field exceeds the per-value cap", sizes)
+	}
+	entry, err := wideCreate(sizes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload, err = entry.Payload(); err != nil || len(payload) > jsonwire.MaxBytes || len(payload) < jsonwire.MaxBytes-slack-1 {
+		t.Fatal("fixture is not within the compact bound", len(payload), err)
+	}
+	ctx := t.Context()
+	if err := within(ctx, func(tx *database.Tx) error {
+		var rendered int
+		if err := database.ScanOne(ctx, tx, `SELECT octet_length($1::jsonb::text)`, []any{payload}, &rendered); err != nil {
+			return err
+		}
+		if rendered <= jsonwire.MaxBytes {
+			return errors.New("fixture precondition failed: JSONB rendering did not exceed the bound")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := within(ctx, func(tx *database.Tx) error { return recorder.RecordModel(ctx, tx, entry) }); err != nil {
+		t.Fatal("a payload within the compact bound failed the business write", err)
+	}
+	if err := within(ctx, func(tx *database.Tx) error {
+		page, err := audit.ModelTimeline(ctx, tx, recorder, subjectRef(), audit.TimelineRequest{Size: 1})
+		if err != nil || len(page.Items) != 1 {
+			return errors.New("stored row was not readable")
 		}
 		return nil
 	}); err != nil {

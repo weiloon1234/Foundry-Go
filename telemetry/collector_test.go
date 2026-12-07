@@ -15,6 +15,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/observability"
+	"github.com/weiloon1234/Foundry-Go/value"
 )
 
 type testClock struct{ nanos atomic.Int64 }
@@ -570,6 +571,81 @@ func captureOversizedRuntime(t *testing.T, c *Collector) batch {
 		t.Fatal("collector rejected individually valid gauges", accepted)
 	}
 	return b
+}
+
+// captureNearBoundRuntime captures individually valid runtime gauges, then trims and tunes
+// the batch's samples so the compact runtime payload is exactly value.JSONMaxBytes-slack
+// bytes: within the encoder's bound, with only that much room for PostgreSQL's JSONB
+// text rendering (which adds a space after every separator).
+func captureNearBoundRuntime(t *testing.T, c *Collector, slack int) (batch, string) {
+	t.Helper()
+	recorder, err := observability.New(observability.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const gauges = 230
+	if err := recorder.RegisterCollector("near_bound_labels", func(w *observability.MetricWriter) {
+		label := strings.Repeat("\x01", observability.MaxMetricLabelBytes-1)
+		labels := []observability.Label{{Name: "a", Value: label}, {Name: "b", Value: label}, {Name: "c", Value: label}}
+		for i := range gauges {
+			w.Gauge(fmt.Sprintf("near_bound_%d", i), "Individually valid gauge.", 1, labels...)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.capture(recorder); err != nil {
+		t.Fatal(err)
+	}
+	last := len(c.pending) - 1
+	all := c.pending[last].runtime.Samples
+	target := value.JSONMaxBytes - slack
+	size := func(samples []Sample) int {
+		c.pending[last].runtime.Samples = samples
+		encoded, err := encodePayload(c.pending[last].runtimeSnapshot(), maxRuntimePayloadBytes)
+		if err != nil {
+			return value.JSONMaxBytes + 1
+		}
+		text, err := encoded.Text()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(text)
+	}
+	n := len(all)
+	for n > 0 && size(all[:n]) > target {
+		n--
+	}
+	if n == len(all) {
+		t.Fatal("fixture gauges do not reach the bound")
+	}
+	tuned := append([]Sample(nil), all[:n+1]...)
+	tuned[n].Labels = ""
+	room := target - size(tuned)
+	if room < 0 || room > 6*maxSampleLabelBytes {
+		t.Fatal("fixture cannot be tuned to the bound", room)
+	}
+	escaped := min(room/6, maxSampleLabelBytes)
+	tuned[n].Labels = strings.Repeat("\x01", escaped) + strings.Repeat("x", room-6*escaped)
+	if len(tuned[n].Labels) > maxSampleLabelBytes || size(tuned) != target {
+		t.Fatal("fixture sample is not valid or not at the target", len(tuned[n].Labels), size(tuned), target)
+	}
+	encoded, err := encodePayload(c.pending[last].runtimeSnapshot(), maxRuntimePayloadBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := encoded.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.pending[last], text
+}
+
+func TestNearBoundRuntimeFixtureIsWithinTheCompactBound(t *testing.T) {
+	c, _ := newCollector(t, collectorConfig())
+	_, text := captureNearBoundRuntime(t, c, 4)
+	if len(text) != value.JSONMaxBytes-4 {
+		t.Fatal(len(text))
+	}
 }
 
 func TestPayloadEncoderClassifiesAnOversizedRuntimeBatch(t *testing.T) {

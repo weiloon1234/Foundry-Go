@@ -130,21 +130,30 @@ func (r *fileRecord) verify(ctx context.Context, destination io.Writer) error {
 	return nil
 }
 
-// load reads a record for a locked mutation or a lock-free read. Corrupt and
-// over-bound records return nil: they are misses that writes replace. Get and
-// Add require the envelope to be readable before treating it as absent.
-func (b *Backend) load(ctx context.Context, root *os.Root, name, key string, data, requireReadable bool) (*cacheatomic.Record, error) {
+// openUsableRecord filters corrupt headers and over-bound records as misses.
+// An I/O failure leaves the record's state unknown.
+func (b *Backend) openUsableRecord(root *os.Root, name, key string) (*fileRecord, error) {
 	r, err := b.openRecord(root, name, key)
-	if errors.Is(err, errCorrupt) || !requireReadable && r == nil {
+	if errors.Is(err, errCorrupt) {
 		return nil, nil
 	}
 	if err != nil || r == nil {
 		return nil, err
 	}
-	defer r.file.Close()
 	if r.size > int64(b.config.MaxValueBytes) {
+		_ = r.file.Close()
 		return nil, nil
 	}
+	return r, nil
+}
+
+// load reads a record for a locked mutation or a lock-free read.
+func (b *Backend) load(ctx context.Context, root *os.Root, name, key string, data bool) (*cacheatomic.Record, error) {
+	r, err := b.openUsableRecord(root, name, key)
+	if err != nil || r == nil {
+		return nil, err
+	}
+	defer r.file.Close()
 	var payload bytes.Buffer
 	var destination io.Writer = io.Discard
 	if data {
@@ -268,14 +277,11 @@ func (b *Backend) Inspect(ctx context.Context, key cache.EntryKey, inspect cache
 		return false, err
 	}
 	defer unlock()
-	r, err := b.openRecord(root, name, key.String())
-	if r == nil {
-		return false, nil
+	r, err := b.openUsableRecord(root, name, key.String())
+	if err != nil || r == nil {
+		return false, err
 	}
 	defer r.file.Close()
-	if r.size > int64(b.config.MaxValueBytes) {
-		return false, nil
-	}
 	if err = r.verify(ctx, io.Discard); errors.Is(err, errCorrupt) {
 		return false, nil
 	} else if err != nil {

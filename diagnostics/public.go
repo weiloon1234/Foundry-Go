@@ -105,50 +105,54 @@ type readinessCache struct {
 
 func (c *readinessCache) ready(ctx context.Context) bool {
 	// A stop delay, shutdown or pause is reported at once, without I/O.
-	state, _, gate := c.runtime.source()
-	if state != foundation.Running || gate.Mode() != maintenance.Serving {
+	if !c.serving() {
 		return false
 	}
 	lifetime := c.runtime.readinessLifetime()
-	if lifetime.Err() != nil {
-		return false
-	}
-	c.mu.Lock()
-	if !c.checked.IsZero() && time.Since(c.checked) < c.ttl {
-		value := c.value
+	return lifetime.Err() == nil && c.dependenciesReady(ctx, lifetime) && c.serving() && lifetime.Err() == nil
+}
+
+func (c *readinessCache) serving() bool {
+	state, _, gate := c.runtime.source()
+	return state == foundation.Running && gate.Mode() == maintenance.Serving
+}
+
+func (c *readinessCache) dependenciesReady(ctx, lifetime context.Context) bool {
+	for waited := false; ; waited = true {
+		c.mu.Lock()
+		flight := c.flight
+		if !c.checked.IsZero() && (time.Since(c.checked) < c.ttl || flight != nil && !waited) {
+			value := c.value
+			c.mu.Unlock()
+			return value
+		}
+		if flight == nil {
+			flight = make(chan struct{})
+			c.flight = flight
+			go c.refresh(lifetime, flight)
+		}
 		c.mu.Unlock()
-		return value && lifetime.Err() == nil
+		select {
+		case <-flight:
+			// A skipped refresh leaves the previous result expired. Check live
+			// admission before starting or joining another refresh.
+			if !c.serving() || ctx.Err() != nil || lifetime.Err() != nil {
+				return false
+			}
+		case <-ctx.Done():
+			return false
+		case <-lifetime.Done():
+			return false
+		}
 	}
-	flight := c.flight
-	if flight == nil {
-		flight = make(chan struct{})
-		c.flight = flight
-		go c.refresh(lifetime, flight)
-	} else if !c.checked.IsZero() {
-		value := c.value
-		c.mu.Unlock()
-		return value && lifetime.Err() == nil
-	}
-	c.mu.Unlock()
-	select {
-	case <-flight:
-	case <-ctx.Done():
-		return false
-	case <-lifetime.Done():
-		return false
-	}
-	c.mu.Lock()
-	value := c.value
-	c.mu.Unlock()
-	return value && lifetime.Err() == nil
 }
 
 func (c *readinessCache) refresh(ctx context.Context, flight chan struct{}) {
-	// The health registry sets a check timeout within the application lifetime.
-	report, err := c.runtime.Readiness(ctx)
+	// Refresh admission rechecks lifecycle and maintenance after scheduling.
+	report, checked, err := c.runtime.checkReadiness(ctx)
 	c.mu.Lock()
-	if ctx.Err() == nil {
-		c.value, c.checked = err == nil && report.Ready, time.Now()
+	if checked && ctx.Err() == nil {
+		c.value, c.checked = err == nil && report.Dependencies.Ready, time.Now()
 	}
 	c.flight = nil
 	close(flight)
