@@ -93,6 +93,9 @@ type Entry struct {
 	// ImpersonatorSession binds the persisted Entry.ImpersonatorSession column.
 	// Example: orm.SetNull(Entries.ImpersonatorSession).
 	ImpersonatorSession value.Nullable[model.ID[Entry]] `foundry:"role=column"`
+	// ImpersonatorHash binds the actor credential used to start impersonation.
+	// Example: orm.SetNull(Entries.ImpersonatorHash).
+	ImpersonatorHash value.Nullable[string] `json:"-"`
 }
 
 func (Subject) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("session subject")) }

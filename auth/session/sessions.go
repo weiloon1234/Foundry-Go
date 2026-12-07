@@ -25,7 +25,7 @@ type Sessions[M model.Identifiable, K any] struct {
 	provider auth.Provider[M, K]
 	address  Address
 	guard    auth.Guard[M]
-	current  auth.CredentialSlot[Info[M, K]]
+	current  auth.CredentialSlot[verifiedSession[M, K]]
 	observer auth.Observer
 }
 
@@ -41,7 +41,7 @@ func New[M model.Identifiable, K any](store *Store, name auth.GuardName, provide
 	if err := address.Validate(); err != nil {
 		return nil, err
 	}
-	sessions := &Sessions[M, K]{store: store, provider: provider, address: address, current: auth.NewCredentialSlot[Info[M, K]]()}
+	sessions := &Sessions[M, K]{store: store, provider: provider, address: address, current: auth.NewCredentialSlot[verifiedSession[M, K]]()}
 	// A session record holds no scope grants and verify only builds unscoped proofs.
 	strategy := authscope.Unscoped(auth.DefineStrategy(source, sessions.verify))
 	sessions.guard = auth.DefineGuard(name, provider, strategy)
@@ -110,10 +110,11 @@ func (s *Sessions[M, K]) verify(ctx context.Context, credential secret.String) (
 		// second lookup; the attachment is scoped to this verification. An
 		// impersonation session can act as its subject but never mint another
 		// credential for it (auth.CurrentProof refuses it).
+		current := verifiedSession[M, K]{info: info, hash: record.Hash, impersonatorHash: record.ImpersonatorHash}
 		if info.Impersonated() {
-			verified, err = auth.AttachImpersonatedCredential(verified, s.current, info)
+			verified, err = auth.AttachImpersonatedCredential(verified, s.current, current)
 		} else {
-			verified, err = auth.AttachCredential(verified, s.current, info)
+			verified, err = auth.AttachCredential(verified, s.current, current)
 		}
 		if err != nil {
 			return err
@@ -197,6 +198,7 @@ func (s *Sessions[M, K]) issue(ctx context.Context, proof auth.Proof[M, K], opti
 // impersonationGrant marks an impersonation session and fixes its bounded lifetime.
 type impersonationGrant struct {
 	impersonator Impersonator
+	hash         Digest
 	lifetime     Lifetime
 }
 
@@ -230,11 +232,13 @@ func (s *Sessions[M, K]) issueWith(ctx context.Context, proof auth.Proof[M, K], 
 			policy = s.store.config.Pending
 		}
 		var impersonator value.Optional[Impersonator]
+		var impersonatorHash Digest
 		if granted, present := grant.Get(); present {
 			if options.Remember || proof.Assurance() != auth.Authenticated || proof.HasIssuanceCheck() {
 				return safeerror.NewFault(fault.Invalid, "impersonation sessions are fully authenticated, unchecked and never remembered")
 			}
 			policy, impersonator = granted.lifetime, value.Set(granted.impersonator)
+			impersonatorHash = granted.hash
 		}
 		id, err := model.NewIDAt[Record](time.Now())
 		if err != nil {
@@ -245,7 +249,7 @@ func (s *Sessions[M, K]) issueWith(ctx context.Context, proof auth.Proof[M, K], 
 			return err
 		}
 		config := s.store.config
-		request := Creation{ID: id, Subject: proof.Identity(), Hash: hash, Assurance: proof.Assurance(), Remember: options.Remember, Lifetime: policy, Maximum: config.MaxPerSubject, PendingMaximum: config.MaxPendingPerSubject, Limit: config.Limit, Device: auth.DeviceFrom(op), Impersonator: impersonator}
+		request := Creation{ID: id, Subject: proof.Identity(), Hash: hash, Assurance: proof.Assurance(), Remember: options.Remember, Lifetime: policy, Maximum: config.MaxPerSubject, PendingMaximum: config.MaxPendingPerSubject, Limit: config.Limit, Device: auth.DeviceFrom(op), Impersonator: impersonator, ImpersonatorHash: impersonatorHash}
 		var record Record
 		if proof.HasIssuanceCheck() {
 			backend, ok := s.store.backend.(CheckedBackend)
@@ -268,7 +272,7 @@ func (s *Sessions[M, K]) issueWith(ctx context.Context, proof auth.Proof[M, K], 
 		if err != nil {
 			return err
 		}
-		if record.ID != id || record.Subject != request.Subject || !record.Hash.Equal(hash) || record.Assurance != request.Assurance || record.Remember != request.Remember || record.Lifetime != request.Lifetime || record.Device != request.Device || record.Impersonator != request.Impersonator {
+		if record.ID != id || record.Subject != request.Subject || !record.Hash.Equal(hash) || record.Assurance != request.Assurance || record.Remember != request.Remember || record.Lifetime != request.Lifetime || record.Device != request.Device || record.Impersonator != request.Impersonator || !record.ImpersonatorHash.Equal(request.ImpersonatorHash) {
 			return safeerror.NewFault(fault.Invalid, "session backend changed issued credential metadata")
 		}
 		info, err := s.info(record)

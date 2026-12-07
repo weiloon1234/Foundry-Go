@@ -10,12 +10,23 @@ import (
 	"github.com/weiloon1234/Foundry-Go/secret"
 )
 
+type verifiedSession[M, K any] struct {
+	info             Info[M, K]
+	hash             Digest
+	impersonatorHash Digest
+}
+
 // Current returns the metadata of the session that authenticated this guard in
 // the current auth scope (for example to mark "this device" in List results by
 // comparing IDs). It reuses the scope's verification; no second lookup runs.
 func (s *Sessions[M, K]) Current(ctx context.Context) (Info[M, K], error) {
+	current, err := s.verifiedCurrent(ctx)
+	return current.info, err
+}
+
+func (s *Sessions[M, K]) verifiedCurrent(ctx context.Context) (verifiedSession[M, K], error) {
 	if err := s.Validate(); err != nil {
-		return Info[M, K]{}, err
+		return verifiedSession[M, K]{}, err
 	}
 	return auth.CurrentCredential(ctx, s.guard, s.current)
 }
@@ -37,7 +48,7 @@ func (s *Sessions[M, K]) CurrentProof(ctx context.Context) (auth.Proof[M, K], er
 func (s *Sessions[M, K]) Logout(ctx context.Context, credential secret.String) (bool, error) {
 	removed, err := s.Revoke(ctx, credential)
 	if err == nil && removed && s.observer != nil {
-		if info, current := auth.CurrentCredential(ctx, s.guard, s.current); current == nil {
+		if info, current := s.Current(ctx); current == nil {
 			s.notify(ctx, auth.EventLogout, info, 0)
 		} else {
 			auth.Notify(ctx, s.observer, auth.Event{Kind: auth.EventLogout, Guard: s.address.Guard, Provider: s.address.Provider})
