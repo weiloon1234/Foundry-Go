@@ -28,9 +28,10 @@ type Info struct {
 // to the public value returned to consumers.
 type inspection struct {
 	Info
-	avif   *avifContainer
-	webp   *webpContainer
-	native bool
+	avif          *avifContainer
+	webp          *webpContainer
+	native        bool
+	tiffWorkspace int64
 }
 
 func (i inspection) decodeWorkspace() int64 {
@@ -42,6 +43,9 @@ func (i inspection) decodeWorkspace() int64 {
 	}
 	if i.avif != nil {
 		return i.avif.workspace()
+	}
+	if i.tiffWorkspace != 0 {
+		return i.tiffWorkspace
 	}
 	return int64(i.Width) * int64(i.Height) * i.Format.decodePeakBytes()
 }
@@ -113,9 +117,9 @@ func inspect(data []byte, limits Limits) (inspection, error) {
 		cfg, err = bmp.DecodeConfig(r)
 	case bytes.HasPrefix(data, []byte("II\x2a\x00")) || bytes.HasPrefix(data, []byte("MM\x00\x2a")):
 		info.Format = TIFF
-		info.Images, info.Orientation, err = tiffDetails(data, limits)
+		cfg, err = tiff.DecodeConfig(r)
 		if err == nil {
-			cfg, err = tiff.DecodeConfig(r)
+			info.Images, info.Orientation, info.tiffWorkspace, err = tiffDetails(data, limits, cfg)
 		}
 	case len(data) >= 8 && string(data[4:8]) == "ftyp":
 		info.Format = AVIF

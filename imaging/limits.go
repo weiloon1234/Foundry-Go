@@ -59,13 +59,13 @@ const (
 
 // decodePeakBytes bounds decoder memory per source pixel while decoding.
 // Progressive JPEG retains coefficient blocks (4 bytes per sample) beside the
-// image; 16-bit PNG/TIFF decode to 8 bytes per pixel; lossless WebP keeps an
+// image; 16-bit PNG decodes to 8 bytes per pixel; lossless WebP keeps an
 // ARGB plane and transform buffers beside its NRGBA result.
 func (f Format) decodePeakBytes() int64 {
 	switch f {
 	case JPEG:
 		return 20
-	case PNG, TIFF:
+	case PNG:
 		return 9
 	case WebP:
 		return 12

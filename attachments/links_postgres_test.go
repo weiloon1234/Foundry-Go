@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	extensionidentity "github.com/weiloon1234/Foundry-Go/extensions"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/extensiontest"
 	"github.com/weiloon1234/Foundry-Go/storage"
@@ -22,6 +23,8 @@ type linkingBackend struct {
 	mu     sync.Mutex
 	stats  int
 	signed []storage.LinkOptions
+	// hold, when set, blocks every signing call until it returns.
+	hold func()
 }
 
 func (b *linkingBackend) Stat(ctx context.Context, key storage.ObjectKey, options storage.ReadOptions) (storage.ObjectInfo, error) {
@@ -36,7 +39,11 @@ func (b *linkingBackend) PublicURL(_ context.Context, key storage.ObjectKey) (st
 func (b *linkingBackend) TemporaryURL(_ context.Context, key storage.ObjectKey, options storage.LinkOptions) (storage.TemporaryURL, error) {
 	b.mu.Lock()
 	b.signed = append(b.signed, options)
+	hold := b.hold
 	b.mu.Unlock()
+	if hold != nil {
+		hold()
+	}
 	return storage.NewTemporaryURL("https://signed.example/"+key.String()+"?signature=fixture", time.Now().Add(options.ExpiresIn))
 }
 
@@ -127,6 +134,132 @@ func TestPostgresAttachmentLinksDeriveFromLoadedRowsWithoutIO(t *testing.T) {
 	}
 	if disk.Stats().Streams != 0 {
 		t.Fatal("closed attachment stream retained capacity")
+	}
+}
+
+// Link signing uses the manager's read pool, so Close waits for a blocked
+// signer and rejects new signing while the borrowed disk is still live.
+func TestPostgresAttachmentLoadedLinkSigningIsAdmittedAndDrained(t *testing.T) {
+	t.Run("original", func(t *testing.T) {
+		f := openAttachments(t)
+		m, _, links := linkedManager(t, f, testMultiple.Registration())
+		result, err := testMultiple.Add(t.Context(), m, member(t, 1), uploadText("signed document"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := attachmentOf(t, result)
+		assertLoadedSigningDrains(t, m, links, func(ctx context.Context) (storage.TemporaryURL, error) {
+			return testMultiple.TemporaryURLOf(ctx, m, file, storage.LinkOptions{ExpiresIn: time.Minute})
+		})
+	})
+	t.Run("variant", func(t *testing.T) {
+		f := openAttachments(t, testPhotos.Registration())
+		m, _, links := linkedManager(t, f, testPhotos.Registration())
+		result, err := testPhotos.Add(t.Context(), m, member(t, 1), pngUpload(t, 10, 10))
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := attachmentOf(t, result)
+		assertLoadedSigningDrains(t, m, links, func(ctx context.Context) (storage.TemporaryURL, error) {
+			return testPhotos.VariantTemporaryURLOf(ctx, m, file, testPreview, storage.LinkOptions{ExpiresIn: time.Minute})
+		})
+	})
+}
+
+func assertLoadedSigningDrains(t *testing.T, m *Manager, links *linkingBackend, sign func(context.Context) (storage.TemporaryURL, error)) {
+	t.Helper()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	links.mu.Lock()
+	links.hold = func() {
+		var first bool
+		once.Do(func() { first = true })
+		if first {
+			close(entered)
+			<-release
+		}
+	}
+	links.mu.Unlock()
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	signed := make(chan error, 1)
+	go func() {
+		_, err := sign(context.Background())
+		signed <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-signed:
+		t.Fatal("signing exited before reaching the barrier", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("signer did not reach the barrier")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := m.Close(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Close returned %v while a signer still held the disk", err)
+	}
+	select {
+	case <-m.Done():
+		t.Error("manager Done closed while a signer was still running")
+	default:
+	}
+	if _, err := sign(context.Background()); err == nil {
+		t.Error("a closing manager admitted new link signing")
+	}
+	unblock()
+	<-signed
+	select {
+	case <-m.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("manager did not finish after the signer exited")
+	}
+}
+
+// A loaded attachment only yields links through the collection that loaded it,
+// including a same-named collection of another owner scope.
+func TestPostgresAttachmentLinksRejectForeignOwnerScope(t *testing.T) {
+	f := openAttachments(t)
+	m, _, _ := linkedManager(t, f, testMultiple.Registration())
+	owner := member(t, 1)
+	if _, err := testMultiple.Add(t.Context(), m, owner, uploadText("scoped document")); err != nil {
+		t.Fatal(err)
+	}
+	files, err := testMultiple.List(t.Context(), m, owner)
+	if err != nil || len(files) != 1 {
+		t.Fatal(err)
+	}
+	alt := extensionidentity.DefineORMOwner("members_alt", extensiontest.MemberIdentity("extension_members"), extensionidentity.OwnerOptions{})
+	altDocuments := Define(alt, "documents", Policy{Disk: testDisk, Cardinality: Multiple, MaxFiles: 3, Accepted: []storage.MediaType{"text/plain"}})
+	owners, err := extensionidentity.NewRegistry(alt.Registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	altSettings := extensionidentity.DefaultConfig()
+	altSettings.Schema = f.Schema
+	altStore, err := extensionidentity.New(f.DB, owners, altSettings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := altStore.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	other := f
+	other.Store = altStore
+	altManager, _, altLinks := linkedManager(t, other, altDocuments.Registration())
+	if _, err := altDocuments.TemporaryURLOf(t.Context(), altManager, files[0], storage.LinkOptions{ExpiresIn: time.Minute}); !errors.Is(err, fault.Invalid) {
+		t.Errorf("foreign-scope attachment was signed: %v", err)
+	}
+	altLinks.mu.Lock()
+	signed := len(altLinks.signed)
+	altLinks.mu.Unlock()
+	if signed != 0 {
+		t.Errorf("signer saw %d requests for a foreign-scope attachment", signed)
 	}
 }
 

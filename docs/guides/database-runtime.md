@@ -224,7 +224,8 @@ expose literal or identifier-form values through reports, warnings or assertions
 
 Pass `application.WithQueryObserver(observer)` to `application.New` to observe
 statements on every framework-configured named database, including primary and
-read endpoints, and the short-lived primary pool used by `RunDatabaseCommand`.
+read endpoints, and the short-lived primary pool used by `RunDatabaseCommand`
+for migration and seeding.
 Direct infrastructure assembly offers `infrastructure.WithQueryObserver`.
 A nil or repeated observer is rejected before startup. Each application retains
 its own borrowed callback; callbacks are not global or composed implicitly.

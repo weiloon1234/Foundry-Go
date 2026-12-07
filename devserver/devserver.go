@@ -270,7 +270,6 @@ func devFailure(err error) string {
 func startChild(ctx context.Context, dir, executable string, args, env []string, streams cli.Streams) (func() error, error) {
 	cmd := exec.CommandContext(ctx, executable, args...)
 	cmd.Dir = dir
-	cmd.Stdin = streams.In
 	cmd.Stdout = streams.Out
 	cmd.Stderr = streams.Err
 	if env != nil {
@@ -278,12 +277,37 @@ func startChild(ctx context.Context, dir, executable string, args, env []string,
 	}
 	cmd.WaitDelay = DefaultWaitDelay
 	finish := configureProcess(cmd)
+	var inputWriter *os.File
+	if input, ok := streams.In.(*os.File); ok {
+		cmd.Stdin = input
+	} else if streams.In != nil {
+		// Passing a file keeps exec.Wait independent of the caller's Read.
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			return nil, safeerror.WrapFault(fault.Internal, "cannot create child input pipe", err)
+		}
+		defer reader.Close()
+		cmd.Stdin = reader
+		inputWriter = writer
+	}
 	if err := cmd.Start(); err != nil {
+		if inputWriter != nil {
+			inputWriter.Close()
+		}
 		return nil, safeerror.WrapFault(fault.Missing, "cannot start "+filepath.Base(executable)+"; check that it is installed and the project directory exists", err)
+	}
+	if inputWriter != nil {
+		go func() {
+			defer inputWriter.Close()
+			_, _ = io.Copy(inputWriter, streams.In)
+		}()
 	}
 	return func() error {
 		err := cmd.Wait()
 		finish()
+		if inputWriter != nil {
+			inputWriter.Close()
+		}
 		return err
 	}, nil
 }

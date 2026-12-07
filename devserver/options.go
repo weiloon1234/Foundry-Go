@@ -49,7 +49,8 @@ type Options struct {
 	// Target is the Go package to build (default: "./cmd/artisan").
 	Target string
 
-	// Binary is the path where the built executable is placed.
+	// Binary is the path where the built executable is placed. Relative paths
+	// are resolved under Root.
 	// Optional; defaults to filepath.Join(Root, "bin", "dev-server").
 	Binary string
 
@@ -72,6 +73,9 @@ type Options struct {
 
 	// Helpers defines persistent child processes to run alongside the server
 	// (e.g. Vite dev servers for frontend portals).
+	// Each helper copies a generic Streams.In reader in a goroutine. A blocked
+	// read keeps that goroutine until it returns. Pass a file or nil if the
+	// reader can block indefinitely.
 	Helpers []Helper
 
 	// OnChange is an optional validation callback executed after a file change settles,
@@ -109,6 +113,8 @@ func (o Options) Validate() (Options, error) {
 	}
 	if res.Binary == "" {
 		res.Binary = filepath.Join(res.Root, "bin", "dev-server")
+	} else if !filepath.IsAbs(res.Binary) {
+		res.Binary = filepath.Join(res.Root, res.Binary)
 	}
 	if res.PollInterval <= 0 {
 		res.PollInterval = DefaultPollInterval

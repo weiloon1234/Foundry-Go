@@ -248,6 +248,7 @@ func (c Collection[M, K]) prepareAdmitted(ctx context.Context, m *Manager, owner
 // Discard or ReconcilePending. Old-object cleanup and unqueued variant
 // generation run after tx commits; their failure is the transaction's
 // after-commit error and leaves work for ReconcilePending.
+// A capped Multiple collection requires READ COMMITTED to check its file cap.
 func (c Collection[M, K]) AddIn(ctx context.Context, tx *database.Tx, m *Manager, owner model.Reference[M, K], prepared Prepared[M, K]) (Result[M, K], error) {
 	return c.publishPrepared(ctx, tx, m, owner, prepared, false)
 }
@@ -273,6 +274,15 @@ func (c Collection[M, K]) publishPrepared(ctx context.Context, tx *database.Tx, 
 		}
 		if prepared.IsZero() || prepared.collection != c.Name() || prepared.locale != locale {
 			return attachmentFailure(fault.Invalid, "prepared upload belongs to another collection")
+		}
+		if c.definition.policy.Cardinality == Multiple && c.definition.policy.MaxFiles > 0 {
+			var isolation string
+			if err := database.ScanOne(ctx, tx, "SHOW transaction_isolation", nil, &isolation); err != nil {
+				return err
+			}
+			if isolation != "read committed" && isolation != "read uncommitted" {
+				return attachmentFailure(fault.Invalid, "publish into a capped attachment collection in a READ COMMITTED transaction")
+			}
 		}
 		id := model.IDFromBytes[store.File](prepared.operation.Bytes())
 		attachment, old, err := c.publish(ctx, tx, m, id, owner, replace || c.definition.policy.Cardinality == Single)

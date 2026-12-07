@@ -60,11 +60,17 @@ func (e *Environment) Start(t testing.TB, app Application, domain ...infrastruct
 		return app.Shutdown(ctx)
 	}
 	var cleanup sync.Once
-	closeCleanup := func() (err error) {
+	var cleanupErr error
+	closeCleanup := func(startupErr error) error {
 		cleanup.Do(func() {
-			err = stop()
+			cleanupErr = stop()
 			select {
 			case <-done:
+				// A completed application can return its original boot error
+				// from Shutdown. Store only failures of shutdown itself.
+				if startupErr != nil && reflect.ValueOf(startupErr).Comparable() && cleanupErr == startupErr {
+					cleanupErr = nil
+				}
 				release()
 			default:
 				// A shutdown deadline bounds the caller's wait, not resource
@@ -75,14 +81,19 @@ func (e *Environment) Start(t testing.TB, app Application, domain ...infrastruct
 				}()
 			}
 		})
-		return err
+		return cleanupErr
 	}
 	closeFailed := func(cause error) error {
-		return errors.Join(cause, closeCleanup())
+		return errors.Join(cause, closeCleanup(nil))
 	}
 	t.Cleanup(func() {
-		if err := closeCleanup(); err != nil {
+		if err := closeCleanup(nil); err != nil {
 			t.Errorf("shutdown scoped application: %v", err)
+		}
+		select {
+		case <-done:
+		default:
+			t.Error("scoped application is still shutting down; retaining its PostgreSQL test schema")
 		}
 	})
 	started := time.Now()
@@ -96,7 +107,7 @@ func (e *Environment) Start(t testing.TB, app Application, domain ...infrastruct
 	}
 	t.Logf("Scoped migration preparation: %s", time.Since(started))
 	if err := app.Start(t.Context()); err != nil {
-		return closeFailed(err)
+		return errors.Join(err, closeCleanup(err))
 	}
 	return nil
 }

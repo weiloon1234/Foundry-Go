@@ -215,6 +215,10 @@ func (c Command) NeedsDatabase() bool {
 	return c.operation != listSeeders && c.operation != listPrunables && c.operation != showMigration
 }
 
+// RunsPruning reports whether this invocation executes a pruning run. An
+// application uses its assembled database and observers for this command.
+func (c Command) RunsPruning() bool { return c.operation == runPrunables }
+
 func (c Command) migrates() bool {
 	return c.operation == status || c.operation == up || c.operation == rollback || c.operation == showMigration
 }

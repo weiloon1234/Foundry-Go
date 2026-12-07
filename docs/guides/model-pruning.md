@@ -25,14 +25,23 @@ The registry repeats until fewer than `BatchSize` models are removed or `MaxBatc
 
 ## Command
 
-Expose the registry through `command.Resources.Prunables` in the [database command setup](migrations-and-seeding.md#consumer-commands).
+Pass the registry in `application.DatabaseCommandResources.Prunables` when
+calling `app.RunDatabaseCommand`. For direct command assembly, supply
+`command.Resources.Prunables` and the appropriate database.
+See the [database command setup](migrations-and-seeding.md#consumer-commands).
 
 ```text
 prune list [--format text|json]
 prune run [--database name] [--format text|json] [--name app.sessions ...] [--batch-size N] [--max-batches N]
 ```
 
-Without `--name`, the command runs declarations in name order. `--database` names the connection the command uses.
+Without `--name`, the command runs declarations in name order. `--database`
+selects the configured connection. `RunDatabaseCommand` runs `prune run` on
+that connection with its registered model observers. If the application is
+already running, the command borrows its services and leaves shutdown to the
+app's owner. If it is only built, the command boots with the CLI kernel selected
+and shuts down before returning. `prune list` reads the registry without
+booting the application or connecting to the database.
 
 ## Scheduled pruning
 

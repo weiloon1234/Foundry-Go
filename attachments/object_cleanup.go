@@ -64,46 +64,38 @@ func (m *Manager) fenceOriginal(ctx context.Context, id model.ID[store.File], di
 	return deleteEndedObject(ctx, disk, key, temporal.DateTime{})
 }
 
-func (m *Manager) fenceVariant(ctx context.Context, original store.File, id model.ID[store.Variant], disk *storage.Disk, key storage.ObjectKey) error {
+func (m *Manager) fenceVariant(ctx context.Context, original store.File, id model.ID[store.Variant], disk *storage.Disk, key storage.ObjectKey, version storage.VersionID) error {
 	ctx, cancel := m.cleanupContext(ctx)
 	defer cancel()
-	ended := false
-	var retiredAt temporal.DateTime
-	err := m.store.Write(ctx, func(ctx context.Context, tx *database.Tx) error {
-		ended = false
-		row, err := orm.RequireLocked(ctx, tx, orm.Lock(store.Variants.Query()).Where(orm.Eq(store.Variants.Key(), id)))
-		if err != nil {
-			return err
-		}
-		if err := m.validateVariant(row, original); err != nil {
-			return err
-		}
-		if row.ObjectKey != key.String() || row.Disk != string(disk.ID()) {
-			return invalid()
-		}
-		if (row.State == string(VariantWriting) || row.State == string(VariantUncertain)) && row.WriterID != m.writer {
-			now, err := m.store.Now()
-			if err != nil {
-				return err
-			}
-			row, err = orm.Update(ctx, tx, store.Variants.Query(), store.Variants.Key(), id, orm.Set(store.Variants.State, string(VariantCleaned)), orm.Set(store.Variants.LastFailure, "writer_fenced"), orm.Set(store.Variants.UpdatedAt, now))
-			if err != nil {
-				return err
-			}
-			ended = true
-			retiredAt = row.UpdatedAt
-		} else {
-			ended = row.State == string(VariantCleaned) || row.State == string(VariantCleanup)
-			retiredAt = row.UpdatedAt
-		}
-		return nil
+	var row store.Variant
+	err := m.store.Read(ctx, func(ctx context.Context, tx *database.Tx) error {
+		var err error
+		row, err = orm.Require(ctx, tx, store.Variants.Query().Where(orm.Eq(store.Variants.Key(), id)))
+		return err
 	})
-	if err != nil || !ended {
+	if err != nil {
 		return err
 	}
-	eligible, err := m.cleanupEligible(retiredAt)
+	if err := m.validateVariant(row, original); err != nil {
+		return err
+	}
+	if row.ObjectKey != key.String() || row.Disk != string(disk.ID()) {
+		return invalid()
+	}
+	if variantAwaitingDeletion(row) {
+		_, err := m.cleanupVariant(ctx, id)
+		return err
+	}
+	if row.State != string(VariantCleaned) {
+		return nil
+	}
+	eligible, err := m.cleanupEligible(row.UpdatedAt)
 	if err != nil || !eligible {
 		return err
+	}
+	// A late write can arrive after settlement confirmed absence.
+	if version != "" {
+		return disk.Delete(ctx, key, storage.DeleteOptions{Version: version})
 	}
 	return deleteEndedObject(ctx, disk, key, temporal.DateTime{})
 }

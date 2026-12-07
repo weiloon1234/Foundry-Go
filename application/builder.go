@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/config"
@@ -294,7 +295,12 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	options := []foundation.Option{foundation.WithClock(configured.clock), foundation.WithLogger(logger), foundation.WithShutdownTimeout(s.ShutdownTimeout), foundation.WithStopDelay(s.StopDelay), foundation.WithStartupTimeout(s.StartupTimeout)}
+	var logChannelsOpen atomic.Bool
+	appLogger := logger
+	if configured.logger == nil {
+		appLogger = lifecycleLogger(logger, &logChannelsOpen)
+	}
+	options := []foundation.Option{foundation.WithClock(configured.clock), foundation.WithLogger(appLogger), foundation.WithShutdownTimeout(s.ShutdownTimeout), foundation.WithStopDelay(s.StopDelay), foundation.WithStartupTimeout(s.StartupTimeout)}
 	gate, err := prepareMaintenance(s, configured)
 	if err != nil {
 		return nil, err
@@ -332,10 +338,17 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 	}
 	builder := foundation.NewBuilder(options...)
 	builder.Register(foundation.Module{Name: "foundry.application.logging", OnBoot: func(ctx context.Context, r *foundation.Runtime) error {
-		if err := r.OnShutdown("channels", func(context.Context) error { return channels.Close() }); err != nil {
+		if err := r.OnShutdown("channels", func(context.Context) error {
+			logChannelsOpen.Store(false)
+			return channels.Close()
+		}); err != nil {
 			return safeerror.Join("operation failed", err, channels.Close())
 		}
-		return channels.Start(ctx)
+		if err := channels.Start(ctx); err != nil {
+			return err
+		}
+		logChannelsOpen.Store(true)
+		return nil
 	}})
 	registerOutboundCapture(builder, s.Features.OutboundCapture, outboundRecorder, configured.clock, logger)
 	plan.Register(builder)

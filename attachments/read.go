@@ -427,8 +427,19 @@ func (c Collection[M, K]) TemporaryURLOf(ctx context.Context, m *Manager, file A
 	if options.Version != "" {
 		return storage.TemporaryURL{}, invalid()
 	}
-	return c.signTemporaryURL(ctx, m, file.disk, file.key, file.version, file.info.MediaType, options)
+	return c.signLoadedTemporaryURL(ctx, m, file.disk, file.key, file.version, file.info.MediaType, options)
 }
+
+func (c Collection[M, K]) signLoadedTemporaryURL(ctx context.Context, m *Manager, disk storage.DiskID, key storage.ObjectKey, version storage.VersionID, media storage.MediaType, options storage.LinkOptions) (storage.TemporaryURL, error) {
+	var link storage.TemporaryURL
+	err := m.reads.Run(ctx, "attachment temporary URL", func(ctx context.Context) error {
+		var err error
+		link, err = c.signTemporaryURL(ctx, m, disk, key, version, media, options)
+		return err
+	})
+	return link, err
+}
+
 func (c Collection[M, K]) publicURL(ctx context.Context, m *Manager, file Attachment[M, K]) (string, error) {
 	// A stable public URL renders inline; script-capable files would run in
 	// the serving origin (stored XSS) unless the policy explicitly allows it.
@@ -491,7 +502,7 @@ func (c Collection[M, K]) owns(m *Manager, file Attachment[M, K]) error {
 	if err := c.check(m); err != nil {
 		return err
 	}
-	if file.IsZero() || file.collection != c.Name() || file.disk != c.definition.policy.Disk.ID() || file.locale != c.locale || file.key.IsZero() || file.etag == "" {
+	if file.IsZero() || file.scope != c.definition.owner.Scope() || file.collection != c.Name() || file.disk != c.definition.policy.Disk.ID() || file.locale != c.locale || file.key.IsZero() || file.etag == "" {
 		return invalid()
 	}
 	return nil

@@ -49,11 +49,15 @@ returns nil for a clean graceful stop, so the executable needs no second
 HTTP `Server.ShutdownTimeout` grace (default 10s) and every cleanup share it.
 Build rejects a budget where `StopDelay` plus an enabled listener's grace (plus the
 WebSocket drain for a dedicated realtime listener) is not shorter than
-`ShutdownTimeout`. `StartupTimeout` optionally bounds provider boot. Lifecycle
-events (starting, ready, shutdown started, cleanup failures, stopped) are logged
-through the default logger with redacted diagnostics. A shutdown that exceeded its
-budget reports `fault.Timeout` when it completes, also when a cleanup returned its own
-error.
+`ShutdownTimeout`. `StartupTimeout` optionally bounds provider boot.
+When the application owns its default logging channel, lifecycle records go
+to that channel while it is open. Before it opens and after it closes,
+the bootstrap logger writes to standard error. This includes
+`application starting`, the final `application stopped` record, and
+`application shutdown started` if startup stops before the channel opens.
+A borrowed default logger receives every lifecycle record. Diagnostics are redacted.
+A shutdown that exceeded its budget reports `fault.Timeout` when it completes,
+also when a cleanup returned its own error.
 
 Its [Build function](../../tests/fixtures/consumer/bootstrap/settings.go) calls
 `application.New(settings.App).HTTP(...)`. The HTTP callback constructs domain

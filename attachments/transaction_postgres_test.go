@@ -3,12 +3,15 @@ package attachments
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/extensiontest"
+	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/storage"
 )
 
@@ -201,6 +204,54 @@ func TestPostgresAttachmentRetirementInCleanupFailureIsAfterCommit(t *testing.T)
 	status, err := f.manager.Reconcile(t.Context(), initial.Operation)
 	if err != nil || status.State != Cleaned {
 		t.Fatal("cleanup could not recover", err)
+	}
+}
+
+var testCappedAtOne = Define(extensiontest.Members, "capped", Policy{Disk: testDisk, Cardinality: Multiple, MaxFiles: 1, Accepted: []storage.MediaType{"text/plain"}})
+
+// Capped publications refuse to enforce the file cap against a stale snapshot.
+func TestPostgresAttachmentCappedPublicationAtRepeatableRead(t *testing.T) {
+	for name, publish := range map[string]func(context.Context, *database.Tx, *Manager, model.Reference[extensiontest.Member, int64], Prepared[extensiontest.Member, int64]) (Result[extensiontest.Member, int64], error){
+		"add":     testCappedAtOne.AddIn,
+		"replace": testCappedAtOne.ReplaceIn,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := openAttachments(t, testCappedAtOne.Registration())
+			owner := member(t, 1)
+			first, err := testCappedAtOne.Prepare(t.Context(), f.manager, owner, uploadText("first"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			second, err := testCappedAtOne.Prepare(t.Context(), f.manager, owner, uploadText("second"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			txErr := f.DB.Transaction(t.Context(), func(tx *database.Tx) error {
+				// Establish the repeatable-read snapshot before the concurrent commit.
+				var snapshot int
+				if err := database.ScanOne(t.Context(), tx, `SELECT 1`, nil, &snapshot); err != nil {
+					return err
+				}
+				if err := f.Store.Write(t.Context(), func(ctx context.Context, other *database.Tx) error {
+					_, err := testCappedAtOne.AddIn(ctx, other, f.manager, owner, first)
+					return err
+				}); err != nil {
+					return err
+				}
+				_, err := publish(t.Context(), tx, f.manager, owner, second)
+				return err
+			}, database.TxOptions{Isolation: database.RepeatableRead})
+			if !errors.Is(txErr, fault.Invalid) || !strings.Contains(txErr.Error(), "READ COMMITTED") {
+				t.Errorf("repeatable-read publication should direct callers to READ COMMITTED: %v", txErr)
+			}
+			files, err := testCappedAtOne.List(t.Context(), f.manager, owner)
+			if err != nil || len(files) != 1 {
+				t.Fatalf("collection is unreadable or over its cap: %d files, %v (publication error %v)", len(files), err, txErr)
+			}
+			if files[0].ID().Bytes() != first.Operation().Bytes() {
+				t.Fatal("refused publication displaced the first file")
+			}
+		})
 	}
 }
 

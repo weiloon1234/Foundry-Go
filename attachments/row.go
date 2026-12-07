@@ -114,5 +114,5 @@ func (c Collection[M, K]) attachment(m *Manager, row store.File) (Attachment[M, 
 	if row.Locale != "" {
 		locale = value.Set(i18n.LocaleID(row.Locale))
 	}
-	return Attachment[M, K]{owner: owner, File: File[M]{id: model.IDFromBytes[FileOf[M]](row.ID.Bytes()), collection: Name(row.Collection), locale: locale, info: UploadInfo{OriginalName: row.OriginalName, MediaType: storage.MediaType(row.ContentType), Size: row.Size, Width: int(row.Width), Height: int(row.Height)}, disk: storage.DiskID(row.Disk), key: key, etag: storage.ETag(row.ETag), version: storage.VersionID(row.ObjectVersion), digest: digest, properties: row.Properties, position: row.SortOrder, created: row.CreatedAt}}, nil
+	return Attachment[M, K]{owner: owner, File: File[M]{id: model.IDFromBytes[FileOf[M]](row.ID.Bytes()), scope: row.Scope, collection: Name(row.Collection), locale: locale, info: UploadInfo{OriginalName: row.OriginalName, MediaType: storage.MediaType(row.ContentType), Size: row.Size, Width: int(row.Width), Height: int(row.Height)}, disk: storage.DiskID(row.Disk), key: key, etag: storage.ETag(row.ETag), version: storage.VersionID(row.ObjectVersion), digest: digest, properties: row.Properties, position: row.SortOrder, created: row.CreatedAt}}, nil
 }

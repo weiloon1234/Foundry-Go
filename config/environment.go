@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"sort"
 	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/regularfile"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -56,7 +56,10 @@ func readValueFile(path string) (string, error) {
 	if path == "" || strings.ContainsRune(path, 0) {
 		return "", safeerror.NewFault(fault.Invalid, "configuration file path is empty or invalid")
 	}
-	file, err := os.Open(path)
+	file, err := regularfile.Open(path)
+	if err == regularfile.ErrSpecial {
+		return "", safeerror.NewFault(fault.Invalid, "configuration value file must be a regular file")
+	}
 	if err != nil {
 		return "", err
 	}

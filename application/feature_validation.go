@@ -6,6 +6,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/extensions"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/i18n"
 	"github.com/weiloon1234/Foundry-Go/internal/namedservice"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
@@ -107,7 +108,8 @@ func prepareFeatureSettings(s Settings, source clock.Clock) (FeatureSettings, er
 				return f, err
 			}
 			// Two browser actors must not overwrite one another's credentials.
-			id := string(policy.Cookie) + "\x00" + policy.Options.Domain + "\x00" + policy.Options.Path
+			options := http.DefineCookie(policy.Cookie, http.SecretCookie(), policy.Options).Options()
+			id := string(policy.Cookie) + "\x00" + options.Domain + "\x00" + options.Path
 			if cookies[id] {
 				return f, safeerror.NewFault(fault.Duplicate, "browser guard policies share a cookie scope")
 			}
