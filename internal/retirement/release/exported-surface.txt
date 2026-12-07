@@ -1,4 +1,4 @@
-# Recorded at release v0.66.0.
+# Recorded at release v0.67.0.
 # Exported API of the framework's importable packages: every non-internal,
 # non-main package of the root module, type-checked for linux/amd64,
 # darwin/arm64 and windows/amd64 with cgo off (the union of the three).
@@ -2258,6 +2258,9 @@ auth/lockout	const	Succeeded
 auth/lockout	const	Unavailable
 auth/lockout	field	Admission.Decision
 auth/lockout	field	Admission.Snapshot
+auth/lockout	field	AdmittedWindow.Key
+auth/lockout	field	AdmittedWindow.Policy
+auth/lockout	field	AdmittedWindow.Snapshot
 auth/lockout	field	Config.MaxConcurrent
 auth/lockout	field	Config.MaxDeclarations
 auth/lockout	field	Config.MaxKeyBytes
@@ -2288,6 +2291,7 @@ auth/lockout	func	ValidateOperation
 auth/lockout	method	Admission.Validate
 auth/lockout	method	Backend.LockoutBegin
 auth/lockout	method	Backend.LockoutFinish
+auth/lockout	method	Backend.LockoutFinishWithCeiling
 auth/lockout	method	Backend.LockoutReset
 auth/lockout	method	Code.Error
 auth/lockout	method	Config.Validate
@@ -2297,6 +2301,7 @@ auth/lockout	method	Declaration.Limits
 auth/lockout	method	Declaration.Name
 auth/lockout	method	Declaration.Policy
 auth/lockout	method	Declaration.Validate
+auth/lockout	method	Generation.Format
 auth/lockout	method	Generation.GoString
 auth/lockout	method	Generation.String
 auth/lockout	method	Generation.Token
@@ -2325,6 +2330,7 @@ auth/lockout	method*	Rejection.Triggered
 auth/lockout	method*	Rejection.Unwrap
 auth/lockout	method*	Store.Namespace
 auth/lockout	type	Admission
+auth/lockout	type	AdmittedWindow
 auth/lockout	type	Backend
 auth/lockout	type	Code
 auth/lockout	type	Config
@@ -2346,6 +2352,7 @@ auth/lockout/memory	func	New
 auth/lockout/memory	method*	Backend.Close
 auth/lockout/memory	method*	Backend.LockoutBegin
 auth/lockout/memory	method*	Backend.LockoutFinish
+auth/lockout/memory	method*	Backend.LockoutFinishWithCeiling
 auth/lockout/memory	method*	Backend.LockoutReset
 auth/lockout/memory	type	Backend
 auth/mfa	const	DefaultRecoveryCodes
@@ -2413,6 +2420,8 @@ auth/mfa	method	Address.Key
 auth/mfa	method	Address.SubjectKey
 auth/mfa	method	Address.Validate
 auth/mfa	method	Backend.Prune
+auth/mfa	method	Backend.ReplaceCiphertext
+auth/mfa	method	Backend.StaleCiphertexts
 auth/mfa	method	Backend.Within
 auth/mfa	method	Change.Before
 auth/mfa	method	Change.Deadline
@@ -2505,6 +2514,7 @@ auth/mfa	type	RecoveryHash
 auth/mfa	type	Response
 auth/mfa	type	Rotation
 auth/mfa	type	RotationBackend
+auth/mfa	type	RotationBinding
 auth/mfa	type	RotationCursor
 auth/mfa	type	Store
 auth/mfa	type	StoredCiphertext
@@ -2705,6 +2715,7 @@ auth/session	field	Creation.Device
 auth/session	field	Creation.Hash
 auth/session	field	Creation.ID
 auth/session	field	Creation.Impersonator
+auth/session	field	Creation.ImpersonatorHash
 auth/session	field	Creation.Lifetime
 auth/session	field	Creation.Limit
 auth/session	field	Creation.Maximum
@@ -2728,6 +2739,7 @@ auth/session	field	Record.Hash
 auth/session	field	Record.ID
 auth/session	field	Record.IdleExpiresAt
 auth/session	field	Record.Impersonator
+auth/session	field	Record.ImpersonatorHash
 auth/session	field	Record.LastSeenAt
 auth/session	field	Record.Lifetime
 auth/session	field	Record.Remember
@@ -2742,6 +2754,7 @@ auth/session	func	ParseID
 auth/session	method	Address.Key
 auth/session	method	Address.SubjectKey
 auth/session	method	Address.Validate
+auth/session	method	Backend.ConsumeID
 auth/session	method	Backend.Create
 auth/session	method	Backend.List
 auth/session	method	Backend.Lookup
@@ -2850,6 +2863,7 @@ auth/session	type	TransactionalBackend
 auth/session	var	ActorSessionEnded
 auth/session/postgres	const	AddImpersonator
 auth/session/postgres	const	AddSessionState
+auth/session/postgres	const	BindImpersonator
 auth/session/postgres	const	CreateSessions
 auth/session/postgres	const	Introduced
 auth/session/postgres	const	MigrationOrigin
@@ -2862,6 +2876,7 @@ auth/session/postgres	func	New
 auth/session/postgres	method	Config.Validate
 auth/session/postgres	method*	Backend.Confirm
 auth/session/postgres	method*	Backend.ConfirmedWithin
+auth/session/postgres	method*	Backend.ConsumeID
 auth/session/postgres	method*	Backend.ConsumePendingIn
 auth/session/postgres	method*	Backend.Create
 auth/session/postgres	method*	Backend.CreateBefore
@@ -4512,6 +4527,7 @@ database/lifecycle	method	FieldChange.After
 database/lifecycle	method	FieldChange.Assigned
 database/lifecycle	method	FieldChange.Before
 database/lifecycle	method	FieldChange.Changed
+database/lifecycle	method	FieldChange.Format
 database/lifecycle	method	FieldChange.GoString
 database/lifecycle	method	FieldChange.String
 database/lifecycle	method	Observer.Declare
@@ -5037,6 +5053,7 @@ database/orm	func	WriteNullableGet
 database/orm	func	WriteSet
 database/orm	func	WriteUnset
 database/orm	method	AggregateRelation.Using
+database/orm	method	Assignment.Format
 database/orm	method	Assignment.GoString
 database/orm	method	Assignment.String
 database/orm	method	BelongsTo.LatestOfMany
@@ -5052,17 +5069,21 @@ database/orm	method	Changes.After
 database/orm	method	Changes.Assigned
 database/orm	method	Changes.Before
 database/orm	method	Changes.Changed
+database/orm	method	Changes.Format
 database/orm	method	Changes.GoString
 database/orm	method	Changes.Operation
 database/orm	method	Changes.String
 database/orm	method	Conflict.DoNothing
 database/orm	method	Conflict.DoUpdate
+database/orm	method	Conflict.Format
 database/orm	method	Conflict.GoString
 database/orm	method	Conflict.String
 database/orm	method	Conflict.TargetWhere
 database/orm	method	Conflict.Where
+database/orm	method	ConflictUpdate.Format
 database/orm	method	ConflictUpdate.GoString
 database/orm	method	ConflictUpdate.String
+database/orm	method	Cursor.Format
 database/orm	method	Cursor.GoString
 database/orm	method	Cursor.String
 database/orm	method	Cursor.Token
@@ -5154,6 +5175,7 @@ database/orm	method	RetrievalObserver.Validate
 database/orm	method	SimplePage.Validate
 database/orm	method	SourceKey.Format
 database/orm	method	Statement.Arguments
+database/orm	method	Statement.Format
 database/orm	method	Statement.GoString
 database/orm	method	Statement.SQL
 database/orm	method	Statement.String
@@ -5190,6 +5212,7 @@ database/orm	method*	CursorInputError.Error
 database/orm	method*	CursorInputError.GoString
 database/orm	method*	CursorInputError.Is
 database/orm	method*	CursorInputError.Unwrap
+database/orm	method*	Write.Format
 database/orm	method*	Write.GoString
 database/orm	method*	Write.String
 database/orm	method*	WriteError.Candidate
@@ -8979,6 +9002,7 @@ http	method	CompressionEncoder.Encoding
 http	method	CompressionEncoder.Validate
 http	method	Cookie.Clear
 http	method	Cookie.Encrypted
+http	method	Cookie.Format
 http	method	Cookie.GoString
 http	method	Cookie.Name
 http	method	Cookie.Options
@@ -8989,10 +9013,12 @@ http	method	Cookie.String
 http	method	Cookie.Validate
 http	method	CookieCodec.Format
 http	method	CookieCodec.Parse
+http	method	CookieEncrypter.Format
 http	method	CookieEncrypter.GoString
 http	method	CookieEncrypter.String
 http	method	CookieEncrypter.Validate
 http	method	CookieName.Validate
+http	method	CookieSigner.Format
 http	method	CookieSigner.GoString
 http	method	CookieSigner.String
 http	method	CookieSigner.Validate
@@ -9017,6 +9043,7 @@ http	method	Download.WithMediaType
 http	method	Download.WithName
 http	method	ETagConfig.Validate
 http	method	EncryptedCookie.Clear
+http	method	EncryptedCookie.Format
 http	method	EncryptedCookie.GoString
 http	method	EncryptedCookie.Name
 http	method	EncryptedCookie.Options
@@ -9126,6 +9153,7 @@ http	method	ServerConfig.Validate
 http	method	SignedAuthenticatedEndpoint.Handle
 http	method	SignedAuthenticatedEndpoint.URL
 http	method	SignedCookie.Clear
+http	method	SignedCookie.Format
 http	method	SignedCookie.GoString
 http	method	SignedCookie.Name
 http	method	SignedCookie.Options
@@ -9136,9 +9164,11 @@ http	method	SignedCookie.Validate
 http	method	SignedEndpoint.Handle
 http	method	SignedEndpoint.URL
 http	method	SignedURLInfo.Validate
+http	method	SigningKey.Format
 http	method	SigningKey.GoString
 http	method	SigningKey.String
 http	method	SigningKeys.ActiveID
+http	method	SigningKeys.Format
 http	method	SigningKeys.GoString
 http	method	SigningKeys.String
 http	method	SigningKeys.Validate
@@ -9152,6 +9182,7 @@ http	method	TicketEndpoint.Handle
 http	method	TicketEndpoint.URL
 http	method	TrustedProxyConfig.Validate
 http	method	URLScalarInfo.Normalize
+http	method	URLSigner.Format
 http	method	URLSigner.GoString
 http	method	URLSigner.String
 http	method	URLSigner.Validate
@@ -9159,6 +9190,7 @@ http	method	UploadSettings.Validate
 http	method	UploadedFile.ClientContentType
 http	method	UploadedFile.ContentType
 http	method	UploadedFile.Extension
+http	method	UploadedFile.Format
 http	method	UploadedFile.GoString
 http	method	UploadedFile.IsZero
 http	method	UploadedFile.MarshalJSON
@@ -12002,9 +12034,11 @@ lease	method	Leases.TryAcquire
 lease	method	Leases.With
 lease	method	Leases.WithProof
 lease	method	Owner.Bytes
+lease	method	Owner.Format
 lease	method	Owner.GoString
 lease	method	Owner.String
 lease	method	Owner.Validate
+lease	method	Proof.Format
 lease	method	Proof.GoString
 lease	method	Proof.Key
 lease	method	Proof.Owner
@@ -13293,6 +13327,7 @@ redis	method*	Client.ListRange
 redis	method*	Client.ListTrim
 redis	method*	Client.LockoutBegin
 redis	method*	Client.LockoutFinish
+redis	method*	Client.LockoutFinishWithCeiling
 redis	method*	Client.LockoutReset
 redis	method*	Client.PeekRateLimit
 redis	method*	Client.Ping
@@ -13836,6 +13871,7 @@ schedule/command	method	Command.Run
 schedule/command	type	Command
 secret	const	Redacted
 secret	func	New
+secret	method	String.Format
 secret	method	String.GoString
 secret	method	String.IsZero
 secret	method	String.LogValue

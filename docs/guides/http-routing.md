@@ -343,6 +343,13 @@ func fitsDirectIngress(r *stdhttp.Request) bool {
 }
 ```
 
+Calling a router or an `ApplyMiddleware` handler from inside a handler with the
+handler's own request context continues the same request. It shares that
+request's scope and budget, and the request observer, access log and deadline
+classification report the route matched last. Do this sequentially, one
+dispatch at a time. Concurrent dispatches that share one request context are
+not supported: they write the same request state.
+
 ## Foundation contributions
 
 Use `RegisterRoute` for a raw route declaration and `RegisterEndpoint` for a
