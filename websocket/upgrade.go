@@ -1,10 +1,9 @@
 package websocket
 
-import "time"
-
 import (
 	"context"
 	stdhttp "net/http"
+	"time"
 
 	transport "github.com/coder/websocket"
 	"github.com/weiloon1234/Foundry-Go/attribution"
@@ -172,15 +171,17 @@ func (h *Hub) ServeHTTP(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		return
 	}
 	if h.cluster != nil {
-		c.clusterOpened = true
-		if err := h.clusterCall(ctx, func(ctx context.Context) error {
-			return h.cluster.backend.WebSocketOpen(ctx, h.cluster.key, h.cluster.instance, c.id)
-		}); err != nil {
-			// Transient cluster failures reject only this upgrade (retryable 503).
-			h.counters.rejected.Add(1)
-			rejectUpgrade(w, r, foundryhttp.Unavailable)
-			return
-		}
+		w = &clusterHandshake{ResponseWriter: w, headers: w.Header().Clone(), admit: func(w stdhttp.ResponseWriter) bool {
+			c.clusterOpened = true // An uncertain open still needs cleanup.
+			if err := h.clusterCall(ctx, func(ctx context.Context) error {
+				return h.cluster.backend.WebSocketOpen(ctx, h.cluster.key, h.cluster.instance, c.id)
+			}); err != nil {
+				h.counters.rejected.Add(1)
+				rejectUpgrade(w, r, foundryhttp.Unavailable)
+				return false
+			}
+			return true
+		}}
 	}
 	// The exact scheme/authority policy above is stricter than the transport's
 	// host-pattern policy. Disable that second policy only after ours passes.

@@ -7,8 +7,8 @@ import (
 	transport "github.com/coder/websocket"
 )
 
-// Close statuses for drained connections: hub shutdown, and a lost cluster
-// stream after which clients should reconnect and request replay.
+// Close statuses for drained connections: hub shutdown, and cluster failure
+// after which clients should reconnect and request replay.
 const (
 	closeGoingAway     = transport.StatusGoingAway
 	closeTryAgainLater = transport.StatusTryAgainLater
@@ -22,6 +22,12 @@ func (c *connectionState) startDrainLocked(status transport.StatusCode) {
 		c.drainTimer = time.AfterFunc(c.hub.config.DrainTimeout, c.cancel)
 	}
 }
+
+func (c *connectionState) startRetryDrainLocked() {
+	c.startDrainLocked(closeTryAgainLater)
+	c.operationCancel()
+}
+
 func (c *connectionState) drain(status transport.StatusCode) {
 	ctx, cancel := context.WithTimeout(c.transportContext, c.hub.config.DrainTimeout)
 	defer cancel()

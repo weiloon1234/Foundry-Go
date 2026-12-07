@@ -28,9 +28,8 @@ import (
 var PolicyConflict = safeerror.Sentinel(fault.Conflict, "live WebSocket cluster policy differs")
 
 // MembershipConflict reports that the authority still holds a different
-// membership of this connection for the scope, typically left behind by a
-// leave that failed transiently. The hub releases that record and joins again;
-// it is a per-operation failure, never a namespace policy conflict.
+// membership of this connection for the scope. The hub releases that record
+// and joins again. The conflict applies to the membership only.
 var MembershipConflict = safeerror.Sentinel(fault.Conflict, "WebSocket connection holds a different membership for this scope")
 
 // Resubscription backoff after a lost fan-out stream.
@@ -516,8 +515,7 @@ func (h *Hub) streamLost(cause error) {
 		// Live delivery may have been lost. Retryable closure lets clients
 		// reconnect and request recent replay instead of silently missing events.
 		for _, connection := range h.connections {
-			connection.startDrainLocked(closeTryAgainLater)
-			connection.operationCancel()
+			connection.startRetryDrainLocked()
 			closed++
 		}
 	}

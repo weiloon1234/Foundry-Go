@@ -3,6 +3,7 @@ package pubsub_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -315,4 +316,59 @@ func TestSuperviseRetriesDisconnectsAndStopsOnlyOnShutdownSentinel(t *testing.T)
 	if !errors.Is(err, fault.Invalid) || flaky.calls != 1 {
 		t.Fatal("invalid input was retried", err, flaky.calls)
 	}
+}
+
+// endingSubscriptions establishes streams that end at once with a disconnect.
+type endingSubscriptions struct {
+	pubsub.Backend
+	calls int
+}
+
+func (b *endingSubscriptions) Subscribe(context.Context, []pubsub.Channel, pubsub.Limits) (pubsub.Stream, error) {
+	b.calls++
+	return &endedStream{done: make(chan struct{})}, nil
+}
+
+type endedStream struct {
+	done chan struct{}
+	once sync.Once
+}
+
+func (s *endedStream) Next(context.Context) (pubsub.Message, error) {
+	return pubsub.Message{}, pubsub.ErrDisconnected
+}
+func (s *endedStream) Close(context.Context) error { s.once.Do(func() { close(s.done) }); return nil }
+func (s *endedStream) Done() <-chan struct{}       { return s.done }
+func (s *endedStream) Err() error                  { return pubsub.ErrDisconnected }
+
+// The delay doubles per failed attempt and resets only once delivery resumed:
+// a subscription that dies before delivering anything keeps backing off.
+func TestSuperviseBacksOffWhenSubscriptionsDieBeforeDelivering(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ending := &endingSubscriptions{}
+		broker, err := pubsub.NewBroker(ending, pubsub.DefaultConfig(keyspace.Namespace{Application: "test", Environment: "typed-pubsub"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		topic, err := changed.Bind(broker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		gaps := 0
+		err = topic.Supervise(ctx, 1, pubsub.DefaultSupervisePolicy(), func(context.Context, payload) error { return nil }, func(context.Context, pubsub.Gap) error {
+			gaps++
+			return nil
+		})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		broker.Close(context.Background())
+		// 100ms doubling (with jitter, at least half of each delay) allows about a
+		// dozen attempts in ten seconds; a constant 100ms allows around a hundred.
+		if ending.calls > 20 {
+			t.Fatal("supervision did not back off between subscriptions that died before delivering", ending.calls, gaps)
+		}
+	})
 }

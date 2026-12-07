@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Behaviour change.** A failed distributed WebSocket leave now closes the connection through the retry drain, normally with close code 1013. A hub already shutting down, for example after a policy conflict, keeps its own close code. The operation reply and close frame are best effort. Previously, the heartbeat could keep renewing a leftover membership for the life of the connection.
+- Pub/sub supervision now backs off when subscription cycles deliver no payloads and end before `MaxBackoff`, counting adapter cleanup before interruption detection. Previously, such cycles could cause retries at the initial delay indefinitely.
+- Invalid WebSocket upgrade requests are now rejected before cluster admission. Previously, they could trigger a cluster open and close.
+
 ## v0.67.0 — 2026-12-07
 
 - **Security fix.** Impersonation resume could restore actor access after the actor rotated their credential. Competing resumes could also invalidate a credential already returned to the actor. Resume now requires the credential generation verified at Start, and only the request that removes the impersonation can issue a replacement. Apply the PostgreSQL session migration `000005_bind_session_impersonator` (adds the digest column and a check constraint, then validates it) before upgrading. Custom session adapters must persist and return the actor digest and implement the new `Backend.ConsumeID(ctx, address, identity, id, digest)`, which removes the identified session only while it still carries the presented digest and is live, and reports whether this call removed it. Ending an impersonation (`Resume` and `Stop`) uses it, so a request admitted before the impersonation credential rotated or expired no longer ends it or issues an actor credential.

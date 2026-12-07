@@ -352,18 +352,23 @@ first of each kind as a warning with the channel id and no room. A burst of `Not
 
 ## Failure handling
 
-A failing per-connection authority operation (open, join, leave, touch, members,
-publish), for example a Redis latency spike, failover or evicted key, fails only
-that operation: an upgrade is rejected with a retryable 503, a subscribe or message
-replies `unavailable`, and a trusted API returns the error. The hub is marked
-degraded until an operation succeeds and keeps serving; there is no automatic
-mutation retry. A lease renewal, bounded by `min(ConnectionTTL/3,
+A transient authority failure on open, join, members, or publish fails only that
+operation. A valid upgrade receives a retryable HTTP 503, a subscribe or message
+receives `unavailable`, and a trusted API returns the error. The hub keeps
+serving and marks itself degraded until an operation succeeds.
+
+If the authority cannot confirm a leave during unsubscribe or during cleanup of a
+failed subscribe, the hub closes the connection through the retry drain, normally
+with close code 1013. A hub already shutting down, for example after a policy
+conflict, keeps its own close code. The operation reply and close frame are best
+effort. The client reconnects and resumes its subscriptions either way.
+
+A lease renewal, bounded by `min(ConnectionTTL/3,
 OperationTimeout)`, that fails or times out is tolerated while another attempt can
 still finish before the last renewed lease expires; a lost or reassigned
 connection record closes that connection. A subscribe that finds a different
-record of the same connection for the scope (left by a leave that failed
-transiently) releases it and joins again (`websocket.MembershipConflict` from the
-adapter), so it never stops the hub. A
+record of the same connection for the scope releases it and joins again
+(`websocket.MembershipConflict` from the adapter). A
 failed disconnect release is counted (`Diagnostics.CleanupFailures`), expires by
 TTL and is reconciled by the presence refresh. The authority clock never moves
 backwards: a Redis `TIME` stepped back by at most the namespace retention window
@@ -407,10 +412,17 @@ Presence stores only the declared safe DTO and an opaque guard/provider/stored-m
 identity digest. Per-connection leases count tabs under a single subject. Last-tab
 leave removes that subject; missed process cleanup expires by TTL. Heartbeat renews
 live leases; renewal touches only the connection's own entries and restores a
-missing entry from the connection record. The presence worker reconciles locally
-observed scopes. Revisions prevent an older response from overwriting newer counts. DTOs refresh on new joins, not on every
-authorization refresh. `Presence.Members` and `Presence.Count` query the authority and return
-errors during failure instead of inventing local authoritative counts.
+missing entry from the connection record. A failed leave closes the connection
+and stops new renewals. If disconnect cleanup fails to release the memberships,
+they expire when their lease, measured by the authority's clock, runs out after
+the last renewal. That includes any renewal already in flight when the drain began.
+
+During disconnect cleanup, the hub publishes best-effort presence invalidations,
+including for the failed leave's scope. If a publish fails, periodic reconciliation
+covers the remaining scopes. Revisions prevent an older response from overwriting
+newer counts. DTOs refresh on new joins, not on every authorization refresh.
+`Presence.Members` and `Presence.Count` query the authority and return errors during
+failure instead of inventing local authoritative counts.
 
 Trusted server code calls `DisconnectSubject(ctx, publisher, guard, user.FoundryReference())`
 after committed credential revocation, or `DisconnectConnection(ctx, publisher, id)`
