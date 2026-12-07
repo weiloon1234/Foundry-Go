@@ -149,7 +149,10 @@ completed or deliberately skipped occurrence. When the lease backend implements
 persisted in the coordination store, so a restart or leadership change does not
 replay occurrences another process already completed; otherwise it lives only in
 the scheduler process. A cancelled occurrence (shutdown, leadership loss) is not
-recorded, so catch-up may replay it.
+recorded, so catch-up may replay it. The cursor is one timestamp per schedule:
+once a later occurrence of the same schedule completes or is skipped, catch-up
+resumes after it and does not return to an earlier occurrence that was cancelled
+or still running, even inside the catch-up window.
 
 `MaxPerTick` bounds total admissions/skip decisions; a rotating schedule cursor
 gives due schedules turns. When all `Concurrency` slots (default 16) are busy, a
