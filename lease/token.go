@@ -147,7 +147,7 @@ func (t Token[K]) MarshalText() ([]byte, error) {
 		raw.WriteString(part)
 	}
 	raw.Write(a.Hash[:])
-	raw.Write(t.owner.value[:])
+	raw.Write(t.owner.Bytes())
 	var ttl [8]byte
 	binary.BigEndian.PutUint64(ttl[:], uint64(t.ttl))
 	raw.Write(ttl[:])

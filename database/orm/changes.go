@@ -2,6 +2,7 @@ package orm
 
 import (
 	"database/sql/driver"
+	"fmt"
 	"reflect"
 	"unsafe"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/lifecycle"
 	"github.com/weiloon1234/Foundry-Go/internal/lifecore"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -64,6 +66,9 @@ func (Changes[M]) String() string { return "orm changes" }
 
 // GoString redacts snapshots. Example: fmt.Sprintf("%#v",changes).
 func (Changes[M]) GoString() string { return "orm changes" }
+
+// Format writes the changes label without exposing snapshots.
+func (c Changes[M]) Format(state fmt.State, verb rune) { safeformat.Label(state, verb, c.String()) }
 
 // ChangeOf selects a required persisted field with its stored type (including encrypted fields using decoded equality).
 // Example: orm.ChangeOf(changes, Orders.TotalCents).

@@ -494,5 +494,5 @@ func mutableType(typ reflect.Type) bool {
 }
 
 func immutableConfigurationType(typ reflect.Type) bool {
-	return typ == reflect.TypeFor[time.Time]() || typ == reflect.TypeFor[netip.Prefix]()
+	return typ == reflect.TypeFor[time.Time]() || typ == reflect.TypeFor[netip.Prefix]() || typ == reflect.TypeFor[secret.String]()
 }

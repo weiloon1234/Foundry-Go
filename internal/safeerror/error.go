@@ -2,9 +2,12 @@
 package safeerror
 
 import (
+	"fmt"
+	"slices"
+
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
-	"slices"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat"
 )
 
 // Wrap retains cause for inspection without invoking its formatting methods.
@@ -100,6 +103,8 @@ func IsDiagnostic(err error) bool {
 func (e *redacted) Error() string    { return e.message }
 func (e *redacted) GoString() string { return e.message }
 func (e *redacted) Unwrap() error    { return e.cause }
+
+func (e *redacted) Format(state fmt.State, verb rune) { safeformat.Label(state, verb, e.message) }
 
 // Seal keeps application causes opaque to foreign-library formatting and error
 // inspection. Reveal restores them after the foreign operation has returned.

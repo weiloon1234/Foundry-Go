@@ -3,8 +3,11 @@ package http
 import (
 	"context"
 	"errors"
-	"github.com/weiloon1234/Foundry-Go/value"
+	"fmt"
 	stdhttp "net/http"
+
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat"
+	"github.com/weiloon1234/Foundry-Go/value"
 )
 
 // SignedCookie preserves the cookie's concrete value type while authenticating
@@ -21,6 +24,9 @@ func (c SignedCookie[V]) String() string { return "SignedCookie(" + string(c.coo
 
 // GoString returns the signed cookie's name label without exposing values.
 func (c SignedCookie[V]) GoString() string { return c.String() }
+
+// Format writes the signed cookie name label without exposing values.
+func (c SignedCookie[V]) Format(s fmt.State, verb rune) { safeformat.Label(s, verb, c.String()) }
 
 // Signed binds this cookie declaration to a signer.
 func (c Cookie[V]) Signed(signer CookieSigner) SignedCookie[V] { return SignedCookie[V]{c, signer} }

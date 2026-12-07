@@ -1,9 +1,11 @@
 package orm
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat"
 )
 
 // ConflictColumn is a model-owned unique-index column. Example: orm.ConflictKey(Users.Email).
@@ -35,6 +37,11 @@ func (ConflictUpdate[M]) String() string { return "orm conflict update" }
 
 // GoString redacts literal inputs. Example: fmt.Sprintf("%#v",update).
 func (ConflictUpdate[M]) GoString() string { return "orm conflict update" }
+
+// Format writes the conflict update label without exposing input.
+func (u ConflictUpdate[M]) Format(state fmt.State, verb rune) {
+	safeformat.Label(state, verb, u.String())
+}
 
 // ConflictSet captures the column's write input, including distinct mutator inputs.
 // Encrypted fields have no conflict assignment capability.
@@ -86,6 +93,9 @@ func (Conflict[M]) String() string { return "orm conflict policy" }
 
 // GoString omits captured conflict values. Example: fmt.Sprintf("%#v",policy).
 func (Conflict[M]) GoString() string { return "orm conflict policy" }
+
+// Format writes the conflict policy label without exposing values.
+func (c Conflict[M]) Format(state fmt.State, verb rune) { safeformat.Label(state, verb, c.String()) }
 
 // OnConflict infers a unique index from typed columns. Empty targets support DO NOTHING.
 // Example: orm.OnConflict(orm.ConflictKey(Users.Email)).DoNothing().

@@ -44,10 +44,12 @@ type publicKey struct {
 // keySet caches the provider's JWKS. One fetch runs at a time; concurrent
 // verifications wait for it or their own context.
 type keySet struct {
-	mu      sync.Mutex
-	keys    map[string]publicKey
-	fetched time.Time
-	loading chan struct{}
+	mu         sync.Mutex
+	keys       map[string]publicKey
+	fetched    time.Time
+	attempted  time.Time
+	refreshErr error
+	loading    chan struct{}
 }
 
 func newKeySet() *keySet { return &keySet{} }
@@ -67,21 +69,20 @@ func (s *keySet) find(kid, alg string) (publicKey, bool) {
 	return match, count == 1
 }
 
-// lookup returns the key for kid/alg, refetching the JWKS when the cache is
-// stale or (at most once per keyRefreshFloor) when kid is unknown after rotation.
+// lookup returns a fresh cached key or fetches the JWKS. The refresh floor
+// applies to provider responses and failures, excluding caller cancellation.
 func (s *keySet) lookup(ctx context.Context, c *Client, kid, alg string) (publicKey, error) {
 	for {
+		if err := ctx.Err(); err != nil {
+			return publicKey{}, err
+		}
 		s.mu.Lock()
 		now := c.clock.Now()
-		fresh := !s.fetched.IsZero() && now.Sub(s.fetched) < keyTTL && !now.Before(s.fetched)
+		fresh := s.keys != nil && now.Sub(s.fetched) < keyTTL && !now.Before(s.fetched)
 		if fresh {
 			if key, ok := s.find(kid, alg); ok {
 				s.mu.Unlock()
 				return key, nil
-			}
-			if now.Sub(s.fetched) < keyRefreshFloor {
-				s.mu.Unlock()
-				return publicKey{}, auth.Unauthenticated.WithCause(safeerror.NewFault(fault.Invalid, "ID token signing key is unknown"))
 			}
 		}
 		if wait := s.loading; wait != nil {
@@ -93,16 +94,30 @@ func (s *keySet) lookup(ctx context.Context, c *Client, kid, alg string) (public
 				return publicKey{}, ctx.Err()
 			}
 		}
+		if (s.keys != nil || s.refreshErr != nil) && now.Sub(s.attempted) < keyRefreshFloor && !now.Before(s.attempted) {
+			err := s.refreshErr
+			s.mu.Unlock()
+			if err == nil {
+				err = auth.Unauthenticated.WithCause(safeerror.NewFault(fault.Invalid, "ID token signing key is unknown"))
+			}
+			return publicKey{}, err
+		}
 		loading := make(chan struct{})
 		s.loading = loading
 		s.mu.Unlock()
 		keys, err := c.fetchKeys(ctx)
+		ctxErr := ctx.Err()
+		// The outbound client returns the operation's context error directly.
+		callerCanceled := ctxErr != nil && err == ctxErr
 		s.mu.Lock()
+		if !callerCanceled {
+			s.attempted, s.refreshErr = c.clock.Now(), err
+		}
+		if err == nil {
+			s.keys, s.fetched = keys, s.attempted
+		}
 		s.loading = nil
 		close(loading)
-		if err == nil {
-			s.keys, s.fetched = keys, c.clock.Now()
-		}
 		s.mu.Unlock()
 		if err != nil {
 			return publicKey{}, err

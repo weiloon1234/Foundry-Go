@@ -34,6 +34,7 @@ func (m factorSubject) reference() model.Reference[factorSubject, int64] {
 func (m factorSubject) FoundryIdentity() (model.Identity, error) { return m.reference().Identity() }
 
 type protocolBackend struct {
+	Backend
 	mode string
 	now  temporal.DateTime
 	seen *Record

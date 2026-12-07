@@ -16,6 +16,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/lifecycle"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/lifecore"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat/formattest"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -533,6 +534,7 @@ func TestEncryptedChangesUseDecodedEqualityAndRedactedDiagnostics(t *testing.T) 
 	if strings.Contains(fmt.Sprintf("%v %+v %#v", field, changes, nullable), "private") {
 		t.Fatal("encrypted change leak")
 	}
+	formattest.CheckLabel(t, changes)
 }
 
 func TestDeletionObserversDispatchOnlyDeletionStages(t *testing.T) {

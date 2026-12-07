@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/attribution"
 	"github.com/weiloon1234/Foundry-Go/auth/lockout"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat/formattest"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -43,6 +45,31 @@ func login(t *testing.T, s *lockout.Store, limits lockout.Limits) lockout.Thrott
 
 func wrong(context.Context) (bool, error) { return false, nil }
 func right(context.Context) (bool, error) { return true, nil }
+
+func TestGenerationFormatsAsLabel(t *testing.T) {
+	generation, err := lockout.NewGeneration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	formattest.CheckLabel(t, generation)
+}
+
+func TestGenerationComparisonAndInvalidZeroToken(t *testing.T) {
+	var zero lockout.Generation
+	allZeros := strings.Repeat("0", 64)
+	parsed, err := lockout.ParseGeneration(allZeros)
+	if !errors.Is(err, fault.Invalid) || parsed != zero || zero.Token() != allZeros {
+		t.Fatal("an all-zero token must return the zero generation with an invalid-argument error")
+	}
+	generation, err := lockout.NewGeneration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err = lockout.ParseGeneration(generation.Token())
+	if err != nil || parsed != generation || parsed == zero {
+		t.Fatal("a valid token must compare equal across parses and differ from the zero generation")
+	}
+}
 
 func TestClientAwareLockoutCannotLockVictimOutFromOneSource(t *testing.T) {
 	b, _ := local(t)
@@ -129,6 +156,55 @@ func TestClientAwareCeilingsBoundDistributedAndSprayingAttempts(t *testing.T) {
 	}
 	if ok, err := th.Run(from(t, "192.0.2.51"), "own@example.test", right); !ok || err != nil {
 		t.Fatal("address ceiling leaked to another source", ok, err)
+	}
+}
+
+// An address ceiling that locks while an admitted correct password is being
+// verified refuses that attempt at completion, like the pair and account windows.
+func TestAddressCeilingLockedDuringVerificationRefusesSuccess(t *testing.T) {
+	b, now := local(t)
+	limits := lockout.Limits{
+		PerClient: lockout.Policy{MaxFailures: 2, Window: time.Minute, LockFor: time.Minute},
+		Account:   lockout.Policy{MaxFailures: 3, Window: time.Minute, LockFor: time.Minute},
+		Address:   value.Set(lockout.Policy{MaxFailures: 3, Window: time.Minute, LockFor: time.Second}),
+	}
+	th := login(t, store(t, b), limits)
+	client := from(t, "192.0.2.80")
+	if ok, err := th.Run(client, "member@example.test", wrong); ok || err != nil {
+		t.Fatal("fixture could not seed the pair and account windows", ok, err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	type result struct {
+		ok  bool
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		ok, err := th.Run(client, "member@example.test", func(context.Context) (bool, error) {
+			close(entered)
+			<-release
+			return true, nil
+		})
+		done <- result{ok, err}
+	}()
+	<-entered
+	// Other accounts behind the same address lock the address window meanwhile.
+	for _, account := range []email{"a@example.test", "b@example.test", "c@example.test"} {
+		_, _ = th.Run(client, account, wrong)
+	}
+	if ok, err := th.Run(client, "probe@example.test", right); ok || !errors.Is(err, lockout.Locked) {
+		t.Fatal("fixture did not lock the address window", ok, err)
+	}
+	close(release)
+	if got := <-done; got.ok || !errors.Is(got.err, lockout.Locked) {
+		t.Fatal("success returned although the address window locked during verification", got.ok, got.err)
+	}
+	now.Advance(time.Second)
+	if ok, err := th.Run(client, "member@example.test", wrong); ok || !errors.Is(err, lockout.Locked) {
+		t.Fatal("the address denial cleared the pair's prior failure", ok, err)
+	}
+	if ok, err := th.Run(from(t, "192.0.2.81"), "member@example.test", wrong); ok || !errors.Is(err, lockout.Locked) {
+		t.Fatal("the address denial cleared the account's prior failure", ok, err)
 	}
 }
 

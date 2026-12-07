@@ -2,7 +2,10 @@ package lease
 
 import (
 	"context"
+	"fmt"
 	"time"
+
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat"
 )
 
 // Proof is an opaque adapter capability for one live lease owner. An adapter
@@ -44,6 +47,9 @@ func (p Proof) String() string { return "[lease proof]" }
 
 // GoString returns a redacted description of the proof.
 func (p Proof) GoString() string { return p.String() }
+
+// Format writes the proof label without exposing its contents.
+func (p Proof) Format(s fmt.State, verb rune) { safeformat.Label(s, verb, p.String()) }
 
 // WithProof is With for feature/adaptor integration. The callback receives a live
 // proof that its backend must check atomically with any protected write. It shares

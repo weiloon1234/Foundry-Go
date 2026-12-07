@@ -21,17 +21,21 @@ type StoredCiphertext struct {
 	Ciphertext encryption.Ciphertext
 }
 
-// RotationBackend is the storage contract for password-free key rotation across
-// every address sharing the store. Implementations never load domain models.
+// RotationBackend is the required password-free rotation portion of Backend.
+// Implementations never load domain models. Both operations require nonempty
+// scope hashes from Address.Key and borrow the slice for the call.
 type RotationBackend interface {
-	// StaleCiphertexts returns at most limit factors whose envelope was not
-	// produced by the active key, ordered by Owner and strictly after the
-	// cursor (empty starts from the beginning).
-	StaleCiphertexts(ctx context.Context, active encryption.KeyID, after string, limit int) ([]StoredCiphertext, error)
-	// ReplaceCiphertext stores next only while the factor still has the same
-	// owner, generation and envelope. False means it changed concurrently.
-	ReplaceCiphertext(ctx context.Context, stored StoredCiphertext, next encryption.Ciphertext) (bool, error)
+	// StaleCiphertexts returns at most limit factors in scopes whose envelope
+	// was not produced by the active key, ordered by Owner and strictly after
+	// the cursor (empty starts from the beginning).
+	StaleCiphertexts(ctx context.Context, scopes []string, active encryption.KeyID, after string, limit int) ([]StoredCiphertext, error)
+	// ReplaceCiphertext stores next only while the factor is in scopes and
+	// still has the same owner, generation and envelope.
+	ReplaceCiphertext(ctx context.Context, scopes []string, stored StoredCiphertext, next encryption.Ciphertext) (bool, error)
 }
+
+// RotationBinding carries the address of a typed Factors binding for rotation.
+type RotationBinding interface{ rotationAddress() Address }
 
 // RotationCursor resumes rotation after the last examined factor. The zero
 // value starts from the beginning. It is opaque and not a model reference.
@@ -53,27 +57,28 @@ type Rotation struct {
 	Done        bool
 }
 
-// ReencryptStale re-encrypts up to limit stored factors under the keyring's
-// active key, for key rotation, without any user's password or domain model.
+// ReencryptStale re-encrypts up to limit stored factors of the supplied bindings
+// under the active key without any user's password or domain model. Supply the
+// complete set of bindings in the store's namespace and reuse it for every batch.
 // Each replacement is conditional on the factor's generation and envelope, so
 // it is safe alongside logins and management. The secret, generation, replay
 // step and recovery hashes are unchanged, and no credential is revoked.
 // Envelopes whose key is no longer retained are reported as Failed and skipped.
 // Counts committed before an error are returned with it.
-func (s *Store) ReencryptStale(ctx context.Context, after RotationCursor, limit int) (Rotation, error) {
+func (s *Store) ReencryptStale(ctx context.Context, after RotationCursor, limit int, bindings ...RotationBinding) (Rotation, error) {
 	if err := s.Validate(); err != nil {
 		return Rotation{}, err
 	}
 	if limit < 1 || limit > MaxRotationBatch {
 		return Rotation{}, safeerror.NewFault(fault.Invalid, "invalid MFA rotation batch size")
 	}
-	backend, ok := s.backend.(RotationBackend)
-	if !ok {
-		return Rotation{}, safeerror.NewFault(fault.Invalid, "MFA backend cannot rotate encryption keys")
+	scopes, err := s.rotationScopes(bindings)
+	if err != nil {
+		return Rotation{}, err
 	}
 	result := Rotation{Next: after}
-	err := s.gate.Execute(ctx, func(op context.Context) error {
-		stale, err := backend.StaleCiphertexts(op, s.keys.ActiveID(), after.owner, limit)
+	err = s.gate.Execute(ctx, func(op context.Context) error {
+		stale, err := s.backend.StaleCiphertexts(op, scopes, s.keys.ActiveID(), after.owner, limit)
 		if err != nil {
 			return err
 		}
@@ -97,7 +102,7 @@ func (s *Store) ReencryptStale(ctx context.Context, after RotationCursor, limit 
 				result.Failed++
 				continue
 			}
-			replaced, err := backend.ReplaceCiphertext(op, item, next)
+			replaced, err := s.backend.ReplaceCiphertext(op, scopes, item, next)
 			if err != nil {
 				return err
 			}
@@ -111,4 +116,26 @@ func (s *Store) ReencryptStale(ctx context.Context, after RotationCursor, limit 
 		return nil
 	})
 	return result, err
+}
+
+func (s *Store) rotationScopes(bindings []RotationBinding) ([]string, error) {
+	if len(bindings) == 0 {
+		return nil, safeerror.NewFault(fault.Invalid, "MFA rotation requires at least one factor binding")
+	}
+	scopes := make([]string, 0, len(bindings))
+	for _, binding := range bindings {
+		if binding == nil {
+			return nil, safeerror.NewFault(fault.Invalid, "MFA rotation requires initialized factor bindings")
+		}
+		address := binding.rotationAddress()
+		scope, err := address.Key()
+		if err != nil {
+			return nil, err
+		}
+		if address.Namespace != s.config.Namespace {
+			return nil, safeerror.NewFault(fault.Invalid, "MFA rotation binding belongs to a different namespace")
+		}
+		scopes = append(scopes, scope)
+	}
+	return scopes, nil
 }

@@ -2,6 +2,7 @@ package http
 
 import (
 	"encoding/base64"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +35,9 @@ func (s CookieSigner) String() string { return secret.Redacted }
 
 // GoString returns the redaction marker without exposing signing keys.
 func (s CookieSigner) GoString() string { return secret.Redacted }
+
+// Format writes the redaction marker without exposing signing keys.
+func (CookieSigner) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte(secret.Redacted)) }
 
 // NewCookieSigner validates and binds signing keys and a non-nil application clock.
 func NewCookieSigner(keys SigningKeys, applicationClock clock.Clock) (CookieSigner, error) {

@@ -3,8 +3,10 @@ package http
 import (
 	"context"
 	"errors"
+	"fmt"
 	stdhttp "net/http"
 
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -26,6 +28,9 @@ func (c EncryptedCookie[V]) String() string {
 
 // GoString returns the encrypted cookie's name label without exposing values.
 func (c EncryptedCookie[V]) GoString() string { return c.String() }
+
+// Format writes the encrypted cookie name label without exposing values.
+func (c EncryptedCookie[V]) Format(s fmt.State, verb rune) { safeformat.Label(s, verb, c.String()) }
 
 // Encrypted binds this cookie declaration to an encrypter.
 func (c Cookie[V]) Encrypted(encrypter CookieEncrypter) EncryptedCookie[V] {

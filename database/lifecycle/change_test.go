@@ -13,6 +13,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/lifecycle"
 	"github.com/weiloon1234/Foundry-Go/decimal"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat/formattest"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -128,6 +129,7 @@ func TestChangeDiagnosticsDoNotFormatSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	formattest.CheckLabel(t, change)
 	for _, formatted := range []string{fmt.Sprint(change), fmt.Sprintf("%+v", change), fmt.Sprintf("%#v", change)} {
 		if strings.Contains(formatted, "private-") {
 			t.Fatal("routine change formatting exposed field values")

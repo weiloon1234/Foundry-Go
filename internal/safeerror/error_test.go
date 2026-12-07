@@ -41,6 +41,11 @@ func TestWrapPreservesCauseWithoutClassificationOrFormatting(t *testing.T) {
 		if fmt.Sprintf("%v %+v %#v", err, err, err) != "safe safe safe" {
 			t.Fatal("unsafe formatting")
 		}
+		for _, format := range []string{"%d", "%f", "%t"} {
+			if fmt.Sprintf(format, err) != "safe" {
+				t.Errorf("%s did not render the safe error message", format)
+			}
+		}
 	}
 	if Wrap("safe", nil) != nil {
 		t.Fatal("nil became failure")

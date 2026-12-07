@@ -8,13 +8,17 @@ import (
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/application"
+	"github.com/weiloon1234/Foundry-Go/auth/mfa"
+	mfapg "github.com/weiloon1234/Foundry-Go/auth/mfa/postgres"
 	"github.com/weiloon1234/Foundry-Go/cli"
+	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/config"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/encryption"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
+	"github.com/weiloon1234/Foundry-Go/internal/mfatest"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	pgtest "github.com/weiloon1234/Foundry-Go/testkit/postgres"
 )
@@ -140,8 +144,23 @@ func TestConfiguredMFAStoreAndReencryptCommand(t *testing.T) {
 	s.Services.Database.Connections = infrastructure.DatabaseConnections{"default": connection}
 	s.Features.Auth.MFA.Enabled = true
 	s.Features.Auth.MFA.Schema = schema
-	s.Encryption.KeyID, s.Encryption.Key = "app_2026", generatedKey(t, "app_2026").Secret()
-	declaration, err := application.MFACommand()
+	s.Features.Auth.MFA.Config.Namespace = s.Services.Namespace
+	active := generatedKey(t, "app_2026")
+	s.Encryption.KeyID, s.Encryption.Key = active.ID(), active.Secret()
+	keys, err := encryption.NewKeyring(active.ID(), active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend, err := mfapg.New(migrationDB, mfapg.Config{Schema: schema, Clock: clock.System{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := mfa.NewStore(backend, keys, mfa.DefaultConfig(s.Features.Auth.MFA.Config.Namespace, "Fixture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	factors := mfatest.RotationBinding(t, store, mfa.Address{Namespace: s.Features.Auth.MFA.Config.Namespace, Provider: "members", Model: "rotation_members"})
+	declaration, err := application.MFACommand(factors)
 	if err != nil {
 		t.Fatal(err)
 	}

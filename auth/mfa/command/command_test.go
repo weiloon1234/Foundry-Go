@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/auth/mfa/command"
 	"github.com/weiloon1234/Foundry-Go/encryption"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/mfatest"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
@@ -39,7 +41,7 @@ func TestMFAReencryptParsingIsBoundedAndPure(t *testing.T) {
 	if err := (command.Command{}).Run(t.Context(), nil, &help); !errors.Is(err, fault.Invalid) {
 		t.Fatal("unparsed command ran", err)
 	}
-	if _, err := command.Declaration(nil); !errors.Is(err, fault.Invalid) {
+	if _, err := command.Declaration(nil, nil); !errors.Is(err, fault.Invalid) {
 		t.Fatal("declaration accepted a missing store constructor", err)
 	}
 }
@@ -47,21 +49,28 @@ func TestMFAReencryptParsingIsBoundedAndPure(t *testing.T) {
 // rotating stores factor envelopes in memory, ordered by owner.
 type rotating struct {
 	mfa.Backend
-	factors []mfa.StoredCiphertext
+	factors []scopedFactor
+	scans   int
 }
 
-func (b *rotating) StaleCiphertexts(_ context.Context, active encryption.KeyID, after string, limit int) ([]mfa.StoredCiphertext, error) {
+type scopedFactor struct {
+	mfa.StoredCiphertext
+	scope string
+}
+
+func (b *rotating) StaleCiphertexts(_ context.Context, scopes []string, active encryption.KeyID, after string, limit int) ([]mfa.StoredCiphertext, error) {
+	b.scans++
 	var result []mfa.StoredCiphertext
 	for _, item := range b.factors {
-		if item.Owner > after && item.Ciphertext.KeyID() != active && len(result) < limit {
-			result = append(result, item)
+		if slices.Contains(scopes, item.scope) && item.Owner > after && item.Ciphertext.KeyID() != active && len(result) < limit {
+			result = append(result, item.StoredCiphertext)
 		}
 	}
 	return result, nil
 }
-func (b *rotating) ReplaceCiphertext(_ context.Context, stored mfa.StoredCiphertext, next encryption.Ciphertext) (bool, error) {
+func (b *rotating) ReplaceCiphertext(_ context.Context, scopes []string, stored mfa.StoredCiphertext, next encryption.Ciphertext) (bool, error) {
 	for i, item := range b.factors {
-		if item.Owner == stored.Owner && item.Generation == stored.Generation && item.Ciphertext.Encoded() == stored.Ciphertext.Encoded() {
+		if slices.Contains(scopes, item.scope) && item.Owner == stored.Owner && item.Generation == stored.Generation && item.Ciphertext.Encoded() == stored.Ciphertext.Encoded() {
 			b.factors[i].Ciphertext = next
 			return true, nil
 		}
@@ -85,8 +94,20 @@ func TestMFAReencryptRunsBatchesAndReportsFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend := &rotating{}
-	for i, keys := range []encryption.Key{old, old, old, gone} {
-		ring, err := encryption.NewKeyring(keys.ID(), keys)
+	namespace := keyspace.Namespace{Application: "mfa-command", Environment: "test"}
+	accounts := mfa.Address{Namespace: namespace, Provider: "accounts", Model: "accounts"}
+	admins := mfa.Address{Namespace: namespace, Provider: "admins", Model: "admins"}
+	foreign := accounts
+	foreign.Namespace.Environment = "other"
+	for i, row := range []struct {
+		address mfa.Address
+		key     encryption.Key
+	}{{accounts, old}, {admins, old}, {accounts, old}, {admins, gone}, {foreign, old}} {
+		scope, err := row.address.Key()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ring, err := encryption.NewKeyring(row.key.ID(), row.key)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,22 +118,35 @@ func TestMFAReencryptRunsBatchesAndReportsFailures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		backend.factors = append(backend.factors, mfa.StoredCiphertext{Owner: owner, Generation: generation, Ciphertext: ciphertext})
+		backend.factors = append(backend.factors, scopedFactor{mfa.StoredCiphertext{Owner: owner, Generation: generation, Ciphertext: ciphertext}, scope})
 	}
 	keys, err := encryption.NewKeyring("mfa_new", old, next)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := mfa.NewStore(backend, keys, mfa.DefaultConfig(keyspace.Namespace{Application: "mfa-command", Environment: "test"}, "Command"))
+	store, err := mfa.NewStore(backend, keys, mfa.DefaultConfig(namespace, "Command"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	foreignStore, err := mfa.NewStore(backend, keys, mfa.DefaultConfig(foreign.Namespace, "Command"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	accountFactors := mfatest.RotationBinding(t, store, accounts)
+	adminFactors := mfatest.RotationBinding(t, store, admins)
+	foreignFactors := mfatest.RotationBinding(t, foreignStore, foreign)
+	for _, bindings := range [][]mfa.RotationBinding{nil, {accountFactors, foreignFactors}} {
+		result, err := store.ReencryptStale(t.Context(), mfa.RotationCursor{}, 1, bindings...)
+		if !errors.Is(err, fault.Invalid) || result != (mfa.Rotation{}) || backend.scans != 0 {
+			t.Fatal("invalid rotation inventory reached storage", result, err)
+		}
 	}
 	parsed, err := command.Parse([]string{"mfa", "reencrypt", "--batch", "1", "--format", "json"}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	if err := parsed.Run(t.Context(), store, &output); !errors.Is(err, fault.Invalid) {
+	if err := parsed.Run(t.Context(), store, &output, accountFactors, adminFactors); !errors.Is(err, fault.Invalid) {
 		t.Fatal("missing retired key did not fail the command", err)
 	}
 	var report struct {
@@ -129,5 +163,8 @@ func TestMFAReencryptRunsBatchesAndReportsFailures(t *testing.T) {
 		if item.Ciphertext.KeyID() != "mfa_new" {
 			t.Fatal("factor was not rotated")
 		}
+	}
+	if backend.factors[4].Ciphertext.KeyID() != old.ID() {
+		t.Fatal("rotation touched a factor outside the bindings")
 	}
 }

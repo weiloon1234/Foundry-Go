@@ -20,7 +20,22 @@ type Backend interface {
 	// LockoutFinish applies one admitted outcome after checking the current generation,
 	// revision and lock. A stale success cannot clear newer failures.
 	LockoutFinish(context.Context, Key, Policy, Snapshot, Outcome) (Decision, error)
+	// LockoutFinishWithCeiling checks three distinct windows at one authority time
+	// and completes a successful verification. Decisions are ordered pair, account,
+	// ceiling. A locked ceiling leaves all three windows unchanged. A missing or
+	// expired ceiling is allowed. The operation never counts a failure.
+	LockoutFinishWithCeiling(ctx context.Context, pair, account AdmittedWindow, ceiling Key, ceilingPolicy Policy) ([3]Decision, error)
 	// LockoutReset removes the key's state and invalidates outstanding snapshots,
 	// reporting whether state existed.
 	LockoutReset(context.Context, Key, Policy) (bool, error)
+}
+
+// AdmittedWindow identifies a window and the snapshot from its admission.
+type AdmittedWindow struct {
+	// Key is the window's adapter address.
+	Key Key
+	// Policy is the window's policy at admission.
+	Policy Policy
+	// Snapshot is the exact observation at admission.
+	Snapshot Snapshot
 }

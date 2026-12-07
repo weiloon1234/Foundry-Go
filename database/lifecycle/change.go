@@ -5,12 +5,14 @@ package lifecycle
 import (
 	"bytes"
 	"database/sql/driver"
+	"fmt"
 	"math"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/database/codec"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -57,6 +59,9 @@ func (FieldChange[V]) String() string { return "model field change" }
 
 // GoString returns a fixed label without exposing snapshot values.
 func (c FieldChange[V]) GoString() string { return c.String() }
+
+// Format writes the field change label without exposing snapshot values.
+func (c FieldChange[V]) Format(state fmt.State, verb rune) { safeformat.Label(state, verb, c.String()) }
 
 // CompareField constructs change data from stored snapshots, using the field's
 // codec for validation and canonical comparison. It never runs write mutators,

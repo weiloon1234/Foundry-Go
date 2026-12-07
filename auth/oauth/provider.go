@@ -52,7 +52,9 @@ type Provider struct {
 	AuthorizationURL string
 	TokenURL         string
 	Scopes           []string
-	// Issuers and JWKSURL are required for OpenIDConnect.
+	// Issuers and JWKSURL are required for OpenIDConnect. Every entry in Issuers
+	// must be a spelling of the same issuer, with one subject namespace. Use
+	// separate Provider declarations with distinct names for separate subject namespaces.
 	Issuers []string
 	JWKSURL string
 	// UserURL and EmailsURL are used by GitHubUser.

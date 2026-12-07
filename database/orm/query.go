@@ -3,8 +3,7 @@ package orm
 import (
 	"context"
 	"database/sql/driver"
-	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
-	"github.com/weiloon1234/Foundry-Go/model"
+	"fmt"
 	"reflect"
 	"slices"
 	"unsafe"
@@ -12,6 +11,9 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/internal/ormcore"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
+	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/safeformat"
+	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -442,6 +444,9 @@ func (s Statement) String() string { return "query statement (redacted)" }
 
 // GoString omits SQL and bindings from diagnostics. Example: fmt.Sprintf("%#v",statement).
 func (s Statement) GoString() string { return "query statement (redacted)" }
+
+// Format writes the statement label without exposing SQL and bindings.
+func (s Statement) Format(state fmt.State, verb rune) { safeformat.Label(state, verb, s.String()) }
 
 // Compile inspects a read without I/O. Example: Compile(Orders.Query()).
 func Compile[M any](q Query[M]) (Statement, error) {
