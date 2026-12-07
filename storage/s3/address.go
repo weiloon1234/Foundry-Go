@@ -1,10 +1,13 @@
 package s3
 
 import (
+	"net"
+	"net/netip"
 	"net/url"
 	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/storageaddress"
 	"github.com/weiloon1234/Foundry-Go/storage"
 )
 
@@ -19,7 +22,7 @@ func (b *Backend) Locate(key storage.ObjectKey) (storage.ObjectAddress, error) {
 	}
 	// AWS general-purpose bucket names identify stores globally; ignoring a
 	// custom endpoint is conservative for alternate endpoints of the same bucket.
-	store := "aws-s3:" + b.config.Bucket
+	service := "aws-s3"
 	if b.config.Provider == R2 || b.config.Provider == Compatible {
 		endpoint, err := url.Parse(b.config.Endpoint)
 		if err != nil {
@@ -27,11 +30,38 @@ func (b *Backend) Locate(key storage.ObjectKey) (storage.ObjectAddress, error) {
 		}
 		if b.config.Provider == R2 {
 			account, _, _ := strings.Cut(strings.ToLower(endpoint.Hostname()), ".")
-			store = "r2:" + account + ":" + b.config.Bucket
+			service = "r2:" + account
 		} else {
-			// A compatible service is identified by its complete endpoint host.
-			store = "s3-compatible:" + strings.ToLower(endpoint.Host) + ":" + b.config.Bucket
+			service = "s3-compatible:" + compatibleEndpointIdentity(endpoint)
 		}
 	}
-	return storage.NewObjectAddress(store, full)
+	return storage.NewObjectAddress(storageaddress.S3Store(b.config.Bucket, service), full)
+}
+
+// compatibleEndpointIdentity uses the scheme only to identify its default port.
+// HTTP and HTTPS endpoints can refer to the same store.
+func compatibleEndpointIdentity(endpoint *url.URL) string {
+	host := endpoint.Hostname()
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if ip.Zone() == "" {
+			ip = ip.Unmap()
+		}
+		host = ip.String()
+	} else {
+		host = strings.TrimSuffix(strings.ToLower(host), ".")
+	}
+	port := endpoint.Port()
+	if port != "" {
+		port = strings.TrimLeft(port, "0")
+		if port == "" {
+			port = "0"
+		}
+	}
+	if port != "" && !(endpoint.Scheme == "https" && port == "443" || endpoint.Scheme == "http" && port == "80") {
+		return net.JoinHostPort(host, port)
+	}
+	if strings.Contains(host, ":") {
+		return "[" + host + "]"
+	}
+	return host
 }

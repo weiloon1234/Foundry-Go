@@ -180,14 +180,30 @@ oversized move publishes and deletes nothing. A server copy writes the same
 metadata as a streamed copy: the destination content type (the source's by
 default), the source's recorded checksum and `Destination.Metadata`; S3 uses
 `MetadataDirective: REPLACE`, so source cache, disposition and custom headers are
-never inherited. `MoveTo` then conditionally deletes the original. It
-requires conditional-read/delete capabilities, preserves replacements whose
-validators change, and returns `MoveResult` with separate destination/source
-outcomes. This is not an atomic rename. Both adapters must expose `ObjectLocator`,
-which supplies their stable store and complete object identities. Aliases of one
-object are rejected even across different namespace/disk names; equal keys in
-distinct stores work normally. A failed deletion
-can leave two complete objects; no automatic rollback deletes the destination.
+never inherited. Local copies verify the staged bytes against the source's size
+and checksum before replacing the destination.
+
+`MoveTo` copies the object and then conditionally deletes the original. It
+requires conditional reads and deletes on the source. The source validator
+protects concurrent replacements whose validators change. `MoveResult` records
+the two outcomes separately. A failed deletion can leave two complete objects.
+
+Both adapters must expose `ObjectLocator` so `MoveTo` can refuse matching object
+addresses across namespaces or disk names. Local stores use the managed root's
+identity and the full key. For S3 addresses with different store identities,
+`MoveTo` checks destination metadata only when the bucket name and full key
+match. Matching ETags, sizes, and modification times at those reads cause the
+same refusal. A missing destination or differing metadata lets the move proceed.
+The preflight requires destination metadata read access. Moves between distinct
+buckets or keys skip the preflight, including retries after a failed delete.
+
+S3-compatible store identity uses the bucket, normalized host, and any port
+other than the scheme's default. HTTP and HTTPS endpoints on the same host and
+their default ports share an identity even if they serve distinct stores, because
+refusing a move preserves both objects. When provider routing hides a shared
+store, a concurrent rewrite can make the two metadata reads differ. A proxy
+can also route the metadata read and the write to different stores. Configure
+one disk per physical store.
 
 ## Errors and ownership
 
@@ -419,8 +435,9 @@ with path-style addressing. Nothing is inferred from the endpoint:
 `CompatibleCapabilities` declares conditional create/replace/delete, retained
 versions, single-request-only conditions, NFC key normalization, server-side
 copy and path-style listing decoding. Declare only what the service enforces;
-anything undeclared fails as `Unsupported` before provider I/O. Its store
-identity is the complete endpoint host and bucket. `AllowHTTP` opts this
+anything undeclared fails as `Unsupported` before provider I/O. Compatible store
+identity follows the [move alias rules](#conditions-listing-and-copies).
+`AllowHTTP` opts this
 profile into a plain-HTTP endpoint for local development only; AWS and R2 always
 require HTTPS. The `s3_compatible` disk driver exposes the same settings under
 `cloud.compatible` and `cloud.allow_http`.

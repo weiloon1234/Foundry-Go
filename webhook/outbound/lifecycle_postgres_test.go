@@ -12,7 +12,10 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/encryption"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/httpclient"
+	httpcapturemodule "github.com/weiloon1234/Foundry-Go/httpclient/capture"
+	"github.com/weiloon1234/Foundry-Go/internal/httpcapture"
 	"github.com/weiloon1234/Foundry-Go/jobs"
 	"github.com/weiloon1234/Foundry-Go/jobs/memory"
 	"github.com/weiloon1234/Foundry-Go/testkit"
@@ -232,5 +235,60 @@ func TestPostgresOutboundPruneRemovesOnlyOldFinishedDeliveries(t *testing.T) {
 		if _, err := h.service.PruneDeliveries(t.Context(), invalid.age, invalid.limit); err == nil {
 			t.Fatal("unbounded prune accepted", invalid)
 		}
+	}
+}
+
+// docs/guides/webhooks.md:439: the receiver's response body is "never stored". A delivery
+// through a capture-enabled client must leave no response body in the capture record.
+func TestPostgresOutboundCapturedClientNeverRecordsReceiverResponseBody(t *testing.T) {
+	recorder, err := httpcapturemodule.NewRecorder(httpcapturemodule.DefaultConfig(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := openWith(t, 3, func(t *testing.T, config httpclient.Config) *httpclient.Client {
+		contribution := foundation.Module{Name: "test.recorder", OnRegister: func(r *foundation.Registrar) error {
+			return foundation.Contribute(r, httpcapture.OutboundSinks, "recorder", func(foundation.Resolver) (*httpcapture.Outbound, error) { return recorder, nil })
+		}}
+		key := foundation.NewKey[*httpclient.Client]("test.webhook.client")
+		app, err := foundation.NewBuilder().Register(contribution, httpclient.Module("test.webhook.client", key, config, nil, nil)).Build(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		client, err := foundation.Resolve(app.Services(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = client.Close(context.Background()) })
+		return client
+	})
+	endpoint, signing, err := h.service.CreateEndpoint(t.Context(), outbound.EndpointOptions{URL: h.receiver.server.URL + "/hooks"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.receiver.trust(t, signing)
+	const marker = "receiver-marker-7f3a"
+	h.receiver.mu.Lock()
+	h.receiver.ack = `{"ack":"` + marker + `"}`
+	h.receiver.mu.Unlock()
+	h.receiver.script(200)
+	id := h.send(t, endpoint, "inv_captured")
+	h.deliver(t, id, 0)
+	if row := h.delivery(t, id); row.State != outbound.Succeeded || row.LastStatus != 200 {
+		t.Fatal("delivery did not succeed", row)
+	}
+	recorder.Recorder().Seal()
+	captured := 0
+	for record := recorder.Recorder().Drain(); record != nil; record = recorder.Recorder().Drain() {
+		exchange := record.Snapshot
+		if status, _ := exchange.Status.Get(); status == 200 {
+			captured++
+			if exchange.Response.Skip == httpcapture.Kept && len(exchange.Response.Bytes) > 0 || strings.Contains(string(exchange.Response.Bytes), marker) {
+				t.Error("capture retained the receiver's response body", string(exchange.Response.Bytes))
+			}
+		}
+		record.Release()
+	}
+	if captured != 1 {
+		t.Fatal("expected one captured delivery attempt", captured)
 	}
 }

@@ -437,8 +437,10 @@ grace)` takes an explicit overlap, and zero revokes previous secrets at once. At
 most `MaxSigningSecrets` sign at a time.
 
 **Delivery and retries.** The job sends one attempt with no client retries and
-records it. A 2xx status succeeds; the response body is drained up to 16 KiB and
-never stored, so an accepted delivery with a large response is not resent.
+records it. A 2xx status succeeds even when the receiver sends a large body.
+The client drains up to 16 KiB. Receiver response bodies are never stored, even
+with outbound capture enabled. Capture can still record the status and headers
+under its configured policy.
 Transport failures, timeouts, 408, 429, 5xx and failures before sending
 (`store_failed`, `signing_unavailable`) are retried with the job policy's
 backoff; each attempt is logged and the delivery stays `pending`. Other

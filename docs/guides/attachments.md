@@ -133,8 +133,10 @@ Detection alone is not a full content validator.
 > in the origin that serves them (stored XSS). Accepting `image/svg+xml` is not
 > the same as accepting a raster image. By default attachments never link such
 > files inline: `PublicURL`/`PublicURLOf` fail with `ActiveContentRefused`
-> (matches `fault.Invalid`), and signed links force `Content-Disposition:
-> attachment` (an explicit inline disposition is refused). Set
+> (matches `fault.Invalid`). Signed links set `Content-Disposition: attachment`
+> by default and require any explicit disposition to parse as `attachment`.
+> Signed links for originals and variants apply this rule if the stored media type or a
+> response content-type override can carry scripts. Set
 > `Policy.InlineActiveContent` only when those files are served from an isolated,
 > cookie-less origin. Serving `Open` streams yourself carries the same risk:
 > send them as downloads with `X-Content-Type-Options: nosniff`, or convert them

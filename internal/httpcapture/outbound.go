@@ -172,13 +172,21 @@ type Cause struct {
 	Route string
 }
 
+type declineResponseBodyKey struct{}
+
+// WithoutResponseBody excludes response bytes from capture for an outbound call.
+func WithoutResponseBody(ctx context.Context) context.Context {
+	return context.WithValue(ctx, declineResponseBodyKey{}, true)
+}
+
 // Operation is one Do, Stream or Download call. Methods on a nil operation
 // are no-ops, so httpclient needs no branches.
 type Operation struct {
-	lane    *ClientLane
-	id      [16]byte
-	cause   Cause
-	request RequestFacts
+	lane                 *ClientLane
+	id                   [16]byte
+	cause                Cause
+	request              RequestFacts
+	responseBodyDeclined bool
 }
 
 // Begin starts one operation, or returns nil when the client is not captured
@@ -203,7 +211,7 @@ func (l *ClientLane) Begin(ctx context.Context, request RequestFacts) *Operation
 	if route, ok := attribution.RouteFromContext(ctx); ok {
 		cause.Route = route.Name
 	}
-	return &Operation{lane: l, id: id.Bytes(), cause: cause, request: request}
+	return &Operation{lane: l, id: id.Bytes(), cause: cause, request: request, responseBodyDeclined: ctx.Value(declineResponseBodyKey{}) == true}
 }
 
 // Result is the closed per-attempt outcome; the public enum mirrors it.
@@ -233,7 +241,7 @@ const (
 	SkipMedia
 	// SkipEncoded: the body is content-encoded in redacted mode.
 	SkipEncoded
-	// SkipDeclined: Request.WithoutBodyCapture.
+	// SkipDeclined: the caller declined capture of this body.
 	SkipDeclined
 	// SkipMemory: the retained budget refused the body buffer.
 	SkipMemory
@@ -468,7 +476,8 @@ func (a *Attempt) Received(response *http.Response, expected int64) {
 	if expected >= 0 {
 		b.Declared = value.Of(expected)
 	}
-	a.response.start(a.reservation, a.limit, a.skip(a.operation.request.Declined, contentType, encoding), expected)
+	declined := a.operation.request.Declined || a.operation.responseBodyDeclined
+	a.response.start(a.reservation, a.limit, a.skip(declined, contentType, encoding), expected)
 }
 
 // ResponseTap is the tap Received prepared; nil before a valid response head.

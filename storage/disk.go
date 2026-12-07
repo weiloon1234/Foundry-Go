@@ -431,15 +431,20 @@ func (d *Disk) Stat(ctx context.Context, key ObjectKey, options ReadOptions) (Ob
 // Exists reports false without an error only when Stat classifies the object as not
 // found.
 func (d *Disk) Exists(ctx context.Context, key ObjectKey) (bool, error) {
-	_, err := d.Stat(ctx, key, ReadOptions{})
+	_, present, err := d.statIfPresent(ctx, key)
+	return present, err
+}
+
+func (d *Disk) statIfPresent(ctx context.Context, key ObjectKey) (ObjectInfo, bool, error) {
+	info, err := d.Stat(ctx, key, ReadOptions{})
 	if err == nil {
-		return true, nil
+		return info, true, nil
 	}
 	var missing *Error
 	if callback.ErrorAs(err, &missing) && missing.Code() == NotFound {
-		return false, nil
+		return ObjectInfo{}, false, nil
 	}
-	return false, err
+	return ObjectInfo{}, false, err
 }
 
 // Delete removes the selected object using validated provider conditions; failures

@@ -198,10 +198,9 @@ func (b *Backend) checkWrite(key storage.ObjectKey, condition storage.WriteCondi
 }
 
 // Copy implements storage.ServerCopier within one managed store. It writes a
-// new record (the header binds its key) and copies the payload file-to-file,
-// which uses kernel copy offload where the platform provides it, never the
-// disk's streaming read path. The source is pinned by its validator and the
-// destination publishes with the same condition checks as Put.
+// new record, hashing the source payload as it streams into staging. The source
+// is pinned by its validator and the destination publishes with the same size,
+// checksum and condition checks as Put.
 func (b *Backend) Copy(ctx context.Context, source, target storage.ObjectKey, options storage.CopyOptions, maximum int64) (storage.ObjectInfo, error) {
 	if err := b.ready(ctx, storage.CopyOperation); err != nil {
 		return storage.ObjectInfo{}, err
@@ -249,28 +248,8 @@ func (b *Backend) Copy(ctx context.Context, source, target storage.ObjectKey, op
 	}
 	write.Size, write.Checksum = value.Set(info.Size), value.Set(checksum)
 	return b.publish(ctx, target, contentType, write, storage.CopyOperation, func(staging *os.File) (int64, storage.SHA256, error) {
-		if _, err := file.Seek(offset, io.SeekStart); err != nil {
-			return 0, storage.SHA256{}, err
-		}
-		// Bounded chunks keep cancellation observable during a large copy.
-		var copied int64
-		for copied < info.Size {
-			if err := ctx.Err(); err != nil {
-				return copied, checksum, err
-			}
-			n, err := io.Copy(staging, &io.LimitedReader{R: file, N: min(info.Size-copied, copyChunkBytes)})
-			copied += n
-			if err != nil {
-				return copied, checksum, err
-			}
-			if n == 0 {
-				return copied, checksum, failure(storage.IntegrityFailed, storage.CopyOperation, storage.Unchanged, io.ErrUnexpectedEOF)
-			}
-		}
-		return copied, checksum, ctx.Err()
+		return storageio.Copy(ctx, staging, io.NewSectionReader(file, offset, info.Size), info.Size)
 	})
 }
-
-const copyChunkBytes = 8 << 20
 
 var _ storage.ServerCopier = (*Backend)(nil)

@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"io"
 	"strconv"
 	"strings"
@@ -20,7 +19,9 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/orm/rows"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/httpclient"
+	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
+	"github.com/weiloon1234/Foundry-Go/internal/httpcapture"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	store "github.com/weiloon1234/Foundry-Go/internal/webhookstore"
 	"github.com/weiloon1234/Foundry-Go/jobs"
@@ -404,7 +405,7 @@ func (s *Service) Deliver(ctx context.Context, id DeliveryID) error {
 			Header("Webhook-Signature", sign(keys, webhookID, stamp, delivery.Payload)).
 			WithRetry(httpclient.NoRetries())
 		status := 0
-		sendErr := s.client.Stream(ctx, request, func(_ context.Context, response *httpclient.StreamResponse) error {
+		sendErr := s.client.Stream(httpcapture.WithoutResponseBody(ctx), request, func(_ context.Context, response *httpclient.StreamResponse) error {
 			status = response.Status()
 			// The receiver's answer is its status; a bounded drain keeps the
 			// connection reusable and never buffers or stores the body.

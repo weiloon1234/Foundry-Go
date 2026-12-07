@@ -102,7 +102,7 @@ type CopyOptions struct {
 }
 
 // ServerCopier copies within one adapter without streaming bytes through this
-// process (for example S3 CopyObject or a local kernel-assisted file copy). It
+// process (for example S3 CopyObject or a managed local file copy). It
 // honors the same source pins, destination condition and declared
 // size/checksum as a streamed copy, and writes the metadata a streamed copy
 // writes: the destination's content type (the source's by default), the
@@ -254,9 +254,10 @@ type MoveResult struct {
 // MoveTo is copy-then-conditional-delete, not an atomic rename. It pins the
 // source with its ETag and preserves replacements with a different validator. Adapters
 // without conditional read/delete are rejected before writing the destination.
-// Both adapters must expose ObjectLocator. Physical aliases are rejected even
-// if their disk names, namespaces or logical keys differ. Distinct stores can
-// use the same logical key.
+// Both adapters must expose ObjectLocator. The move rejects matching object
+// addresses. Across different S3 store identities, the same bucket and physical
+// key require a destination read before writing. Matching ETags, sizes and
+// modification times also cause the move to be refused.
 func (d *Disk) MoveTo(ctx context.Context, source ObjectKey, destination *Disk, target ObjectKey, options CopyOptions) (MoveResult, error) {
 	result := MoveResult{DestinationOutcome: Unchanged, SourceOutcome: Unchanged}
 	if err := d.Validate(); err != nil {
@@ -288,6 +289,15 @@ func (d *Disk) MoveTo(ctx context.Context, source ObjectKey, destination *Disk, 
 	}
 	if info.ETag == "" {
 		return result, newFailure(Unsupported, MoveOperation, Unchanged, nil)
+	}
+	if sourceAddress.couldAlias(targetAddress) {
+		existing, present, err := destination.statIfPresent(ctx, target)
+		if err != nil {
+			return result, err
+		}
+		if present && existing.ETag == info.ETag && existing.Size == info.Size && existing.Modified.UTC().Equal(info.Modified.UTC()) {
+			return result, newFailure(Invalid, MoveOperation, Unchanged, nil)
+		}
 	}
 	options.Source.IfMatch = info.ETag
 	copied, err := d.CopyTo(ctx, source, destination, target, options)

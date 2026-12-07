@@ -216,11 +216,14 @@ variant APIs as image resizing and insertion. The executable example is
 ## Animation and capabilities
 
 Animation rejects by default. `Frames(imaging.FirstFrame)` explicitly takes one
-image; for APNG it retains the PNG default image, which may be a separate poster.
+image. For GIF, `FirstFrame` and still-image decoding draw the first frame on a
+transparent canvas. For APNG, `FirstFrame` retains the PNG default image, which
+may be a separate poster.
 `Frames(imaging.PreserveAnimation)` preserves GIF/APNG/WebP/AVIF frames, timing and looping,
 composites source frame rectangles with their disposal/blending rules, then applies
-the entire plan to each displayed canvas. Insertions, text and shapes work on every
-frame. Output must be GIF, PNG (APNG) or WebP; unsupported outputs reject instead of
+the entire plan to each displayed canvas. For GIF animation, the declared
+logical-screen background applies when the frame palette is opaque. Insertions,
+text and shapes work on every frame. Output must be GIF, PNG (APNG) or WebP; unsupported outputs reject instead of
 silently discarding animation. TIFF pages are not animations. Static inputs stay
 static even with the preserve policy.
 

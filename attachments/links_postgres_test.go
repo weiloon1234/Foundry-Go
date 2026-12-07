@@ -188,3 +188,84 @@ func TestPostgresAttachmentScriptCapableFilesAreNeverLinkedInlineByDefault(t *te
 		}
 	}
 }
+
+// Signed links to script-capable responses force a download (docs/guides/attachments.md:131-138);
+// a response content-type override must not bypass that for a passive stored type.
+func TestPostgresAttachmentSignedLinkWithActiveResponseTypeOverrideForcesDownload(t *testing.T) {
+	f := openAttachments(t)
+	m, _, links := linkedManager(t, f, testMultiple.Registration())
+	owner := member(t, 1)
+	if _, err := testMultiple.Add(t.Context(), m, owner, uploadText("benign note")); err != nil {
+		t.Fatal(err)
+	}
+	files, err := testMultiple.List(t.Context(), m, owner)
+	if err != nil || len(files) != 1 {
+		t.Fatal(err)
+	}
+	longOverride := storage.MediaType("text/html; charset=" + strings.Repeat("x", storage.MaxContentTypeBytes))
+	if _, err := testMultiple.TemporaryURLOf(t.Context(), m, files[0], storage.LinkOptions{
+		ExpiresIn: time.Minute, ResponseContentType: longOverride, ResponseContentDisposition: "inline",
+	}); !errors.Is(err, storage.Invalid) || errors.Is(err, ActiveContentRefused) {
+		t.Fatal("oversized override should fail storage validation before the active-content policy", err)
+	}
+	assertActiveResponseLinksDownload(t, links, func(options storage.LinkOptions) (storage.TemporaryURL, error) {
+		return testMultiple.TemporaryURLOf(t.Context(), m, files[0], options)
+	})
+}
+
+func TestPostgresAttachmentVariantSignedLinkWithActiveResponseTypeOverrideForcesDownload(t *testing.T) {
+	f := openAttachments(t)
+	m, _, links := linkedManager(t, f, testPhotos.Registration())
+	owner := member(t, 1)
+	if _, err := testPhotos.Add(t.Context(), m, owner, pngUpload(t, 16, 8)); err != nil {
+		t.Fatal(err)
+	}
+	files, err := testPhotos.List(t.Context(), m, owner)
+	if err != nil || len(files) != 1 {
+		t.Fatal("expected one ready attachment", err)
+	}
+	assertActiveResponseLinksDownload(t, links, func(options storage.LinkOptions) (storage.TemporaryURL, error) {
+		return testPhotos.VariantTemporaryURLOf(t.Context(), m, files[0], testThumbnail, options)
+	})
+}
+
+func assertActiveResponseLinksDownload(t *testing.T, links *linkingBackend, sign func(storage.LinkOptions) (storage.TemporaryURL, error)) {
+	t.Helper()
+	const explicitAttachment = `AtTaChMeNt; filename="download.txt"`
+	var expected []storage.LinkOptions
+	for _, media := range []storage.MediaType{
+		"text/html; charset=utf-8", "application/xhtml+xml", "application/xml", "text/xml", "image/svg+xml",
+		"application/x-javascript", "application/javascript", "text/javascript", "application/ecmascript", "text/ecmascript",
+	} {
+		t.Run(string(media), func(t *testing.T) {
+			options := storage.LinkOptions{ExpiresIn: time.Minute, ResponseContentType: media}
+			if _, err := sign(options); err != nil {
+				t.Fatal("missing disposition should force a download", err)
+			}
+			options.ResponseContentDisposition = "attachment"
+			expected = append(expected, options)
+			options.ResponseContentDisposition = explicitAttachment
+			if _, err := sign(options); err != nil {
+				t.Fatal("valid attachment disposition was refused", err)
+			}
+			expected = append(expected, options)
+			for _, rejected := range []string{"inline", "attachment/invalid", "attachment; broken"} {
+				options.ResponseContentDisposition = rejected
+				if _, err := sign(options); !errors.Is(err, ActiveContentRefused) {
+					t.Errorf("expected active content refusal for disposition %q, got %v", rejected, err)
+				}
+			}
+		})
+	}
+	links.mu.Lock()
+	defer links.mu.Unlock()
+	if len(links.signed) != len(expected) {
+		t.Fatal("unexpected number of signed links", len(links.signed), len(expected))
+	}
+	for i, want := range expected {
+		got := links.signed[i]
+		if got.ResponseContentType != want.ResponseContentType || got.ResponseContentDisposition != want.ResponseContentDisposition {
+			t.Errorf("response overrides were signed as %v, want %v", got, want)
+		}
+	}
+}

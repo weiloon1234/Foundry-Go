@@ -117,7 +117,7 @@ const (
 	OmittedRedactionLimit OutboundBodyOmission = "redaction_limit"
 	// OmittedCaptureMemory: the capture memory budget had no room for the body.
 	OmittedCaptureMemory OutboundBodyOmission = "capture_memory"
-	// OmittedDeclined: the request was declared with WithoutBodyCapture.
+	// OmittedDeclined: the caller declined capture of this body.
 	OmittedDeclined OutboundBodyOmission = "declined"
 )
 
