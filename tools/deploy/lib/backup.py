@@ -1341,12 +1341,6 @@ def _main(arguments):
     if len(arguments) == 3 and arguments[0] == "scheduled":
         require(os.geteuid() == 0, "root_required", "Backup control operations require root.")
         _scheduled(host, arguments[1], arguments[2])
-    elif arguments == ["rebind"]:
-        require(os.geteuid() == 0, "root_required", "Backup control operations require root.")
-        with _repository_lock(host):
-            registry = host.read_registry()
-            rebind(host, registry)
-            host.write_registry(registry)
     elif len(arguments) in (2, 3) and arguments[0] == "reconcile-scheduled":
         require(os.geteuid() == 0, "root_required", "Backup control operations require root.")
         reconcile_scheduled(host, arguments[1], arguments[2] if len(arguments) == 3 else None)

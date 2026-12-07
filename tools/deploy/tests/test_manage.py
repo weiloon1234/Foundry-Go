@@ -100,6 +100,38 @@ class ManagerTests(unittest.TestCase):
             manager.execute(self.host, "release-plan", {**self.request, "topology": {"schema": 1}})
         self.assertEqual("invalid_request", error.exception.code)
 
+    def test_standard_release_plan_refused_before_payload_lookup(self):
+        import release
+
+        request = {**self.request, "target": "20261101T000000Z-abcdef123456",
+                   "expected_current": "20261101T010000Z-abcdef123456", "operation_id": str(uuid.uuid4())}
+        before = {path: path.read_bytes() for path in self.host.paths.root.rglob("*") if path.is_file()}
+        with patch.object(self.host, "run") as run, patch.object(release, "release_path") as lookup:
+            with self.assertRaises(DeployError) as error:
+                manager.execute(self.host, "release-plan", request)
+            run.assert_not_called()
+            lookup.assert_not_called()
+        self.assertEqual("capability_unavailable", error.exception.code)
+        self.assertEqual("Release plans require a feature instance. Use ACTION=rollback for a standard instance.",
+                         error.exception.detail)
+        self.assertEqual(before, {path: path.read_bytes() for path in self.host.paths.root.rglob("*") if path.is_file()})
+
+    def test_standard_rollback_refuses_plan_token(self):
+        import release
+
+        request = {**self.request, "target": "20261101T000000Z-abcdef123456",
+                   "expected_current": "20261101T010000Z-abcdef123456", "operation_id": str(uuid.uuid4()),
+                   "plan_token": "a" * 64, "confirm": True}
+        before = {path: path.read_bytes() for path in self.host.paths.root.rglob("*") if path.is_file()}
+        with patch.object(self.host, "run") as run, patch.object(release, "release_path") as lookup:
+            with self.assertRaises(DeployError) as error:
+                manager.execute(self.host, "rollback", request)
+            run.assert_not_called()
+            lookup.assert_not_called()
+        self.assertEqual("invalid_request", error.exception.code)
+        self.assertEqual("Standard rollback takes no plan token. Use ACTION=rollback.", error.exception.detail)
+        self.assertEqual(before, {path: path.read_bytes() for path in self.host.paths.root.rglob("*") if path.is_file()})
+
     def test_rotation_requires_and_dispatches_stable_operation_id(self):
         import release
         with self.assertRaises(DeployError) as missing:

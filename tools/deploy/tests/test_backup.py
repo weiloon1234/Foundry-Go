@@ -855,6 +855,19 @@ class BackupTests(unittest.TestCase):
         self.assertFalse(backup._receipt_path(self.host, self.entry, operation).exists())
         self.assertEqual(self.commands, [])
 
+    def test_rebind_command_is_unknown_and_writes_nothing(self):
+        before = self.host.paths.registry.read_bytes()
+        with patch.object(backup, "Host", return_value=self.host), \
+                patch.object(self.host, "write_registry", wraps=self.host.write_registry) as write:
+            for arguments in (["rebind"], ["unknown"]):
+                with self.subTest(arguments=arguments), self.assertRaises(DeployError) as caught:
+                    backup._main(arguments)
+                self.assertEqual(caught.exception.code, "backup_command_invalid")
+                self.assertEqual(caught.exception.detail, "Unknown backup control operation.")
+            write.assert_not_called()
+        self.assertEqual(self.host.paths.registry.read_bytes(), before)
+        self.assertEqual(self.commands, [])
+
     def test_timer_rebinding_checks_loaded_commands_even_when_files_match(self):
         backup._install_timers(self.host, self.registry)
         def command(args, **kwargs):

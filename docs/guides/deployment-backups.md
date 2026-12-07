@@ -123,14 +123,14 @@ same pgBackRest configuration. Root-run rclone commands use temporary mode-0600
 configuration files. The encrypted off-host key archive includes the repository
 recovery material.
 
-A tool upgrade rebinds the owned backup services and timers and the live
-`archive_command`. When backups are configured, its plan lists a PostgreSQL reload
+The tool upgrade itself rebinds the owned backup services and timers and the
+live `archive_command`. When backups are configured, its plan lists a PostgreSQL reload
 if the archive command changes, the cluster lacks `archive_timeout`, the HBA
 policy changes, or its publication is unfinished. The plan and PostgreSQL
 preparation share these comparisons; the plan token binds this
-effect. It verifies systemd's loaded commands and PostgreSQL's live
-setting before clearing the upgrade operation. A failed rebind leaves the upgrade
-pending so a retry can complete it.
+effect. The upgrade verifies systemd's loaded commands and PostgreSQL's live
+setting before clearing the upgrade operation. If the rebind fails, the upgrade
+stays pending. Resume it with the original bundle.
 
 ### PITR and restore drills
 

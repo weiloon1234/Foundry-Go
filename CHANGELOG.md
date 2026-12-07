@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.65.3 — 2026-12-07
+
+- The `backup.py rebind` command is removed. It wrote the host registry without the host lock, so a root operator who ran it by hand could overwrite a newer registry. The tool upgrade now rebinds the backup commands and timers as one of its own steps, under the host lock and the backup repository lock. A failed rebind still leaves the upgrade pending: resume it with the original bundle. Run `ACTION=tools-plan` and then `ACTION=tools-apply` to install it.
+- The rollback review for a standard instance is removed. No shipped client requested it, and its confirm never compared the target digests it recorded. `release-plan` for a standard instance answers `capability_unavailable`, and a standard rollback that carries `plan_token` answers `invalid_request`. A standard instance rolls back by direct confirmation with `EXPECTED_CURRENT`, as before. Feature reviews are unchanged.
+
 ## v0.65.2 — 2026-12-06
 
 - A scheduled backup no longer refuses a reviewed deploy. Reviews of a feature activation, a feature rollback and a standard rollback bind `host_configuration_sha256` instead of the registry revision: a digest of the host registry without the journal revision, the update timestamps and the per-instance backup receipts. Any other registry change still answers `stale_plan` and names that key. A review made by the earlier tools answers `stale_plan` once: review again. Run `ACTION=tools-plan` and then `ACTION=tools-apply` to install it. See [Diagnose a stale release review](docs/guides/host-capabilities-troubleshooting.md#diagnose-a-stale-release-review).

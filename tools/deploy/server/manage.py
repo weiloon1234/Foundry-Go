@@ -128,10 +128,8 @@ def execute(host, action, request):
                 allow_start=action in ("status", "restart", "config-set", "keys-rotate"))
             _, entry = host.require_identity(project, profile)
     if action == "release-plan":
-        if not is_feature(entry):
-            require(request.get("target") is not None, "invalid_request", "Legacy release plans select an explicit rollback target.")
-            return release.legacy_rollback_plan(host, project, profile, request["target"], request.get("expected_current"),
-                                                request.get("operation_id"))
+        require(is_feature(entry), "capability_unavailable",
+                "Release plans require a feature instance. Use ACTION=rollback for a standard instance.")
         import feature_plan
         return feature_plan.plan(host, project, profile, request.get("archive"), request.get("archive_sha256"),
                                  request.get("operation_id"), changes, target=request.get("target"),
