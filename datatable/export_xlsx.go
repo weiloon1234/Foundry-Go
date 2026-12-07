@@ -205,7 +205,12 @@ func spreadsheetValue(cell exportCell, location *time.Location) (string, int, bo
 		}
 		return strconv.FormatFloat(f, 'g', -1, 64), generalStyle, true
 	case decimalCell:
-		if !exactSpreadsheetDecimal(cell.text) {
+		display, ok := spreadsheet.DisplayNumber(cell.text)
+		canonical := cell.text
+		if strings.Contains(canonical, ".") {
+			canonical = strings.TrimRight(strings.TrimRight(canonical, "0"), ".")
+		}
+		if !ok || display != canonical {
 			return "", 0, false
 		}
 		return cell.text, generalStyle, true
@@ -237,8 +242,7 @@ func serialCell(wall time.Time, style int) (string, int, bool) {
 	return serial, style, ok
 }
 
-// exactSpreadsheetDecimal accepts canonical decimal text with at most 15
-// significant digits, which a spreadsheet stores and displays without change.
+// exactSpreadsheetDecimal bounds the significant digits of integer cells.
 func exactSpreadsheetDecimal(text string) bool {
 	digits, leading, seenPoint, trailingZeros := 0, true, false, 0
 	body := strings.TrimPrefix(text, "-")

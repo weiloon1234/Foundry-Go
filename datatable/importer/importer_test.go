@@ -4,8 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"reflect"
 	"strings"
 	"testing"
@@ -636,6 +638,55 @@ func TestXLSXImportReportsOversizedCellsWithEscapes(t *testing.T) {
 	}
 	if !reflect.DeepEqual(paths, []string{"2/Name:length", "3/Name:length"}) || len(out.rows()) != 0 {
 		t.Fatalf("oversized escaped cells were accepted: issues %v, delivered %d", paths, len(out.rows()))
+	}
+}
+
+// zipWithDirectory hand-writes a stored ZIP whose end-of-central-directory
+// record declares a directory entry count different from the real one. The Go
+// reader only compares the counts modulo 65536.
+func zipWithDirectory(names []string, content map[string]string, declared uint16) []byte {
+	var out, directory bytes.Buffer
+	le := func(b *bytes.Buffer, values ...any) {
+		for _, v := range values {
+			_ = binary.Write(b, binary.LittleEndian, v)
+		}
+	}
+	for _, name := range names {
+		body := []byte(content[name])
+		crc := crc32.ChecksumIEEE(body)
+		offset := uint32(out.Len())
+		le(&out, uint32(0x04034b50), uint16(20), uint16(0), uint16(0), uint16(0), uint16(0x21), crc, uint32(len(body)), uint32(len(body)), uint16(len(name)), uint16(0))
+		out.WriteString(name)
+		out.Write(body)
+		le(&directory, uint32(0x02014b50), uint16(20), uint16(20), uint16(0), uint16(0), uint16(0), uint16(0x21), crc, uint32(len(body)), uint32(len(body)), uint16(len(name)), uint16(0), uint16(0), uint16(0), uint16(0), uint32(0), offset)
+		directory.WriteString(name)
+	}
+	start := uint32(out.Len())
+	out.Write(directory.Bytes())
+	le(&out, uint32(0x06054b50), uint16(0), uint16(0), declared, declared, uint32(directory.Len()), start, uint16(0))
+	return out.Bytes()
+}
+
+// Audit 4 claim 7. datatable.md:1147: "The ZIP central directory is checked (at
+// most 4096 parts) before it is read." A directory whose real count exceeds the
+// bound but whose declared count matches modulo 65536 must be refused.
+func TestXLSXImportRefusesDirectoryWhoseRealCountExceedsTheBound(t *testing.T) {
+	parts := workbookParts(map[string]string{"Members": memberHeadingRow()}, "")
+	names := make([]string, 0, 65536+8)
+	for name := range parts {
+		names = append(names, name)
+	}
+	for i := 0; len(names) < 65536+8; i++ {
+		names = append(names, fmt.Sprintf("p/%d", i))
+	}
+	data := zipWithDirectory(names, parts, 8)
+	if _, err := zip.NewReader(bytes.NewReader(data), int64(len(data))); err != nil {
+		t.Fatal("crafted archive is not readable by archive/zip", err)
+	}
+	var out collected
+	_, err := Define(memberSpec()).Run(t.Context(), XLSXSource(bytes.NewReader(data), int64(len(data))), out.handle)
+	if !errors.Is(err, fault.Invalid) || strings.Contains(fmt.Sprint(err), "heading") {
+		t.Fatalf("a directory of %d real entries was not refused as too many parts: %v", len(names), err)
 	}
 }
 

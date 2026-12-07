@@ -243,6 +243,24 @@ func TestEncodeJSONOmissionMatchesNativeOptionOrderAndPointerMethods(t *testing.
 	}
 }
 
+// Audit 4 claim 19. EncodeJSON (json_encoding.go:37): "ordinary Go field/tag
+// semantics". Native omitzero omits an interface field that holds a typed nil
+// pointer whose value-receiver IsZero is promoted; EncodeJSON must agree.
+func TestEncodeJSONOmitzeroInterfaceHoldingTypedNilPointer(t *testing.T) {
+	type Holder struct {
+		Field interface{ IsZero() bool } `json:"field,omitzero"`
+	}
+	input := Holder{Field: (*EncodingFalseZero)(nil)}
+	expected, err := json.Marshal(input)
+	if err != nil || string(expected) != "{}" {
+		t.Fatalf("native omission assumption is incorrect: %s %v", expected, err)
+	}
+	data, err := value.EncodeJSON(context.Background(), input, encodingLimits())
+	if err != nil || string(data) != "{}" {
+		t.Fatalf("EncodeJSON differs from native encoding: %s %v", data, err)
+	}
+}
+
 func TestEncodeJSONPreservesNilWrapperPointers(t *testing.T) {
 	var optional *value.Optional[string]
 	var nullable *value.Nullable[string]

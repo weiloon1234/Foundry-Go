@@ -99,8 +99,8 @@ func openXLSX(ctx context.Context, source Source, limits Limits) (reader *xlsxRe
 // checkArchiveDirectory reads the end-of-central-directory record before the
 // ZIP reader allocates one entry per directory record.
 func checkArchiveDirectory(at io.ReaderAt, size int64) error {
-	const record, comment = 22, 65535
-	window := min(size, record+comment)
+	const record = 22
+	window := min(size, 65*1024)
 	if window < record {
 		return invalid("import XLSX is not a valid workbook")
 	}
@@ -109,16 +109,49 @@ func checkArchiveDirectory(at io.ReaderAt, size int64) error {
 		return invalidWithCause("import XLSX could not be read", err)
 	}
 	for i := len(tail) - record; i >= 0; i-- {
-		if binary.LittleEndian.Uint32(tail[i:]) == 0x06054b50 {
-			// Entries on this disk; 0xFFFF defers to ZIP64, which a bounded
-			// workbook never needs.
-			if entries := binary.LittleEndian.Uint16(tail[i+10:]); entries == 0xffff || entries > maxArchiveEntries {
-				return invalid("import XLSX has too many parts")
-			}
-			return nil
+		end := tail[i:]
+		if binary.LittleEndian.Uint32(end) != 0x06054b50 {
+			continue
 		}
+		if int(binary.LittleEndian.Uint16(end[20:])) > len(end)-record {
+			break
+		}
+		if binary.LittleEndian.Uint16(end[8:]) > maxArchiveEntries || binary.LittleEndian.Uint16(end[10:]) > maxArchiveEntries {
+			return invalid("import XLSX has too many parts")
+		}
+		length, offset := binary.LittleEndian.Uint32(end[12:]), binary.LittleEndian.Uint32(end[16:])
+		start := size - window + int64(i) - int64(length)
+		if length == 0xffffffff || offset == 0xffffffff || start < 0 {
+			break
+		}
+		// archive/zip also tries the declared offset when a leading prefix
+		// would otherwise shift the directory. Bound either start it can use.
+		if int64(offset) < start {
+			if err := countArchiveEntries(at, size, int64(offset)); err != nil {
+				return err
+			}
+		}
+		return countArchiveEntries(at, size, start)
 	}
 	return invalid("import XLSX is not a valid workbook")
+}
+
+func countArchiveEntries(at io.ReaderAt, size, offset int64) error {
+	var header [46]byte
+	for entries := 0; offset <= size-int64(len(header)); entries++ {
+		if _, err := at.ReadAt(header[:], offset); err != nil {
+			return invalidWithCause("import XLSX could not be read", err)
+		}
+		if binary.LittleEndian.Uint32(header[:]) != 0x02014b50 {
+			break
+		}
+		if entries == maxArchiveEntries {
+			return invalid("import XLSX has too many parts")
+		}
+		offset += int64(len(header)) + int64(binary.LittleEndian.Uint16(header[28:])) +
+			int64(binary.LittleEndian.Uint16(header[30:])) + int64(binary.LittleEndian.Uint16(header[32:]))
+	}
+	return nil
 }
 
 func (r *xlsxReader) close() {

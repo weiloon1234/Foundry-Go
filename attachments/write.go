@@ -13,6 +13,7 @@ import (
 	store "github.com/weiloon1234/Foundry-Go/internal/attachmentstore"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
+	"github.com/weiloon1234/Foundry-Go/internal/extensionstore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/storage"
@@ -276,12 +277,8 @@ func (c Collection[M, K]) publishPrepared(ctx context.Context, tx *database.Tx, 
 			return attachmentFailure(fault.Invalid, "prepared upload belongs to another collection")
 		}
 		if c.definition.policy.Cardinality == Multiple && c.definition.policy.MaxFiles > 0 {
-			var isolation string
-			if err := database.ScanOne(ctx, tx, "SHOW transaction_isolation", nil, &isolation); err != nil {
+			if err := extensionstore.RequireReadCommitted(ctx, tx, "publish into a capped attachment collection in a READ COMMITTED transaction"); err != nil {
 				return err
-			}
-			if isolation != "read committed" && isolation != "read uncommitted" {
-				return attachmentFailure(fault.Invalid, "publish into a capped attachment collection in a READ COMMITTED transaction")
 			}
 		}
 		id := model.IDFromBytes[store.File](prepared.operation.Bytes())

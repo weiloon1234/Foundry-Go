@@ -272,7 +272,7 @@ func TestTypeScriptClientAgainstRealHTTPAndWebSocket(t *testing.T) {
 			t.Fatalf("invalid TypeScript compiler input %q", name)
 		}
 	}
-	for _, name := range append(compilerInputs, "request-headers.mjs", "error-details.mjs", "error-shape.mjs", "runtime.mjs", "quoted-number-cases.json", "surfaces.mjs", "messages.mjs", "portal-session.mjs", "token-session.mjs", "browser-storage.mjs", "cookie-refresh.mjs", "authenticated-transport.mjs", "fetch-transport.mjs") {
+	for _, name := range append(compilerInputs, "request-headers.mjs", "error-details.mjs", "error-shape.mjs", "runtime.mjs", "quoted-number-cases.json", "surfaces.mjs", "messages.mjs", "portal-session.mjs", "token-session.mjs", "browser-storage.mjs", "cookie-refresh.mjs", "authenticated-transport.mjs", "fetch-transport.mjs", "audit4-claims.mjs") {
 		data, err := os.ReadFile(filepath.Join("testdata", name))
 		if err != nil {
 			t.Fatal(err)
@@ -309,6 +309,18 @@ func TestTypeScriptClientAgainstRealHTTPAndWebSocket(t *testing.T) {
 	for _, name := range []string{"token-session", "cookie-refresh", "authenticated-transport", "portal-session"} {
 		run(name+" runtime behavior", filepath.Join(dir, name+".mjs"), filepath.Join(dir, "dist", "contracts_runtime_auth_foundry.gen.js"), filepath.Join(dir, "dist", "contracts_foundry.gen.js"), filepath.Join(dir, "dist", "contracts_browser_foundry.gen.js"))
 	}
+	// Audit 4 regression claims run last and report independently: each failing
+	// claim is an error, not a reason to skip the rest of this acceptance.
+	t.Run("audit4_client_claims", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+		defer cancel()
+		command := exec.CommandContext(ctx, node, filepath.Join(dir, "audit4-claims.mjs"), filepath.Join(dir, "dist", "contracts_runtime_auth_foundry.gen.js"), filepath.Join(dir, "dist", "contracts_foundry.gen.js"))
+		command.Dir = dir
+		command.WaitDelay = time.Second
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Errorf("audit 4 client claims: %v\n%s", err, output)
+		}
+	})
 	hub, err := websocket.New(f.Registry, f.Authentication, f.Config)
 	if err != nil {
 		t.Fatal(err)

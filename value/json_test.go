@@ -158,6 +158,18 @@ func TestJSONPromotionAndCustomScalar(t *testing.T) {
 	}
 }
 
+// Audit 4 claim 4. NewJSON's rule (json.go:25 area and the case list below):
+// lossy input is rejected, never silently replaced. A value.List holding
+// invalid UTF-8 must be refused like a native slice, not snapshotted with U+FFFD.
+func TestNewJSONRejectsInvalidUTF8InsideListWrapper(t *testing.T) {
+	bad := string([]byte{0xff})
+	snapshot, err := value.NewJSON(value.List[string]{bad})
+	if err == nil {
+		got, _ := snapshot.Decode()
+		t.Fatalf("invalid UTF-8 inside value.List was accepted and retained as %q", got)
+	}
+}
+
 func TestJSONQuotedFieldsCannotBypassShape(t *testing.T) {
 	type invalid struct {
 		Nested struct{ Name string } `json:"nested,string"`

@@ -55,9 +55,12 @@ func DiscoverDefinitions(ctx context.Context, source fs.FS, locales LocaleCatalo
 					return nil, catalogError(locale, sources[locale][key], string(key), string(problem))
 				}
 				data.isPlural = true
-				for _, formText := range tmpl.Forms {
+				for form, formText := range tmpl.Forms {
 					if err := ctx.Err(); err != nil {
 						return nil, err
+					}
+					if problem := checkPluralForm(form); problem != "" {
+						return nil, catalogError(locale, sources[locale][key], string(key), string(problem))
 					}
 					parts, problem := parseTemplate(formText, nil)
 					if problem != "" {

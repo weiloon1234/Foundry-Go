@@ -915,8 +915,9 @@ spreadsheet's interpretation; consumers must retain a safe import policy.
 spreadsheet programs that otherwise guess a legacy encoding; XLSX rejects it.
 
 XLSX uses one worksheet and a fixed style sheet. `ScalarCell`/`NullableCell`
-columns become typed cells when exactly representable: integers and decimals
-with at most 15 significant digits (integers use format `0`), finite floats,
+columns become typed cells when exactly representable: integers with at most
+15 significant digits (format `0`), decimals that round-trip through a
+spreadsheet number, finite floats,
 booleans, dates (`yyyy-mm-dd`) and date-times (`yyyy-mm-dd hh:mm:ss`) from
 1900-03-01 to 9999-12-31. Date-times are written as wall time in the export's
 presentation time zone, since spreadsheets store no zone. Longer integers (such
@@ -1146,8 +1147,10 @@ relationships are never opened.
 
 `DefaultLimits` bounds 100,000 data rows, 1024 columns, 32 KiB cells, 1 MiB CSV
 records, 64 MiB of input, 128 MiB of decompressed XML, one million shared
-strings totalling 64 MiB, 1000 retained failures and 500-row chunks. The ZIP
-central directory is checked (at most 4096 parts) before it is read, every
+strings totalling 64 MiB, 1000 retained failures and 500-row chunks. The importer
+counts the actual ZIP directory entries before opening the archive and allows at
+most 4096 parts. The XLSX cell byte limit applies to the stored text, including
+OOXML escape sequences. Clipping the stored text produces a `length` issue. Every
 decompressed byte counts against the XML budget, and every XML token (text,
 tag, attribute value, comment, CDATA section or processing instruction) is
 bounded to eight times the cell limit plus 4 KiB whatever `<` or `>` it

@@ -84,6 +84,40 @@ func TestImported(t *testing.T){
 	}
 }
 
+// Audit 4 claim 16. Guide (docs/guides/tagged-unions.md:51): Match requires one
+// typed callback per variant that receives that variant's concrete payload. A
+// same-package payload named R must not be shadowed by Match's result type.
+func TestUnionMatchKeepsPayloadTypeNamedLikeTheResultParameter(t *testing.T) {
+	source := `package sample
+//foundry:dto
+type R struct{Token string ` + "`json:\"token\"`" + `}
+//foundry:dto
+type Bank struct{Reference string ` + "`json:\"reference\"`" + `}
+//foundry:union name=Payment discriminator=kind
+type PaymentVariants struct{
+ Card R ` + "`union:\"card\"`" + `
+ Bank Bank ` + "`union:\"bank\"`" + `
+}
+`
+	dir := fixture(t, source)
+	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "match_test.go", `package sample
+import "testing"
+func TestMatch(t *testing.T){
+ p,err:=PaymentFromCard(R{Token:"test"});if err!=nil{t.Fatal(err)}
+ got,err:=MatchPayment(p,func(r R)(string,error){return r.Token,nil},func(b Bank)(string,error){return b.Reference,nil})
+ if err!=nil||got!="test"{t.Fatal(got,err)}
+}
+`)
+	command := exec.CommandContext(t.Context(), "go", "test", ".")
+	command.Dir = dir
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("generated Match does not accept a callback taking the payload type R: %v\n%s", err, output)
+	}
+}
+
 const unionRuntime = `package sample
 import("encoding/json";"testing";"github.com/weiloon1234/Foundry-Go/contract")
 func TestRoundtrip(t *testing.T){

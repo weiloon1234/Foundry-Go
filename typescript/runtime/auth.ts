@@ -1,5 +1,5 @@
 import { APIError } from "./runtime.js";
-import type { HTTPRequest, HTTPTransport } from "./runtime.js";
+import type { HTTPRequest, HTTPResponse, HTTPTransport } from "./runtime.js";
 
 /** A bearer access token held in memory only. */
 export interface AccessToken {
@@ -515,12 +515,10 @@ export async function cookieRefresh(
 }
 
 /**
- * Wraps the generated client's transport with the portal's bearer token. A 401
- * renews the token once and resends the request once: Foundry authenticates
- * before it reads a request, so a rejected request had no effect. This is the
- * only automatic retry of a mutation, and only for bodies that can be sent
- * again (never a stream). A request carrying its own Authorization header
- * passes through untouched. Sign-in and refresh calls use the plain transport.
+ * Wraps the generated client's transport with the portal's bearer token. A
+ * 401 with the guard's Bearer challenge can renew the token and resend the
+ * request once if its body is replayable. A request carrying its own Authorization
+ * header passes through untouched. Sign-in and refresh use the plain transport.
  */
 export function authenticatedTransport(
   base: HTTPTransport,
@@ -535,7 +533,8 @@ export function authenticatedTransport(
       response.status !== 401 ||
       token === null ||
       !replayable(request) ||
-      session.version() !== version
+      session.version() !== version ||
+      !hasBearerChallenge(response.headers)
     ) {
       return response;
     }
@@ -552,6 +551,32 @@ export function authenticatedTransport(
     await response.close();
     return base(withBearer(request, renewed));
   };
+}
+
+function hasBearerChallenge(headers: HTTPResponse["headers"]): boolean {
+  return Object.entries(headers).some(
+    ([name, value]) => name.toLowerCase() === "www-authenticate" && hasBareBearer(value),
+  );
+}
+
+function hasBareBearer(value: string): boolean {
+  // Commas separate both challenges and parameters. A token followed by
+  // "=" continues the previous challenge, and quoted commas separate neither.
+  const parameter = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+[ \t]*=/;
+  let quoted = false, start = 0, bareBearer = false;
+  for (let index = 0; index <= value.length; index++) {
+    const char = value[index];
+    if (char === '"') quoted = !quoted;
+    else if (quoted && char === "\\") index++;
+    else if (!quoted && (char === "," || index === value.length)) {
+      const part = value.slice(start, index).trim();
+      start = index + 1;
+      if (part === "") continue;
+      if (bareBearer && !parameter.test(part)) return true;
+      bareBearer = part.toLowerCase() === "bearer";
+    }
+  }
+  return bareBearer && !quoted;
 }
 
 function withBearer(request: HTTPRequest, token: string | null): HTTPRequest {

@@ -326,9 +326,9 @@ func writeError(w stdhttp.ResponseWriter, r *stdhttp.Request, err error, challen
 		if payload.Status != stdhttp.StatusMethodNotAllowed {
 			header.Del("Allow")
 		}
-		header.Del("WWW-Authenticate")
+		header.Del(wwwAuthenticateHeader)
 		if challenge != "" && payload.Code == Unauthenticated {
-			header.Set("WWW-Authenticate", challenge)
+			header.Set(wwwAuthenticateHeader, challenge)
 		}
 		if payload.Status == stdhttp.StatusInternalServerError {
 			header.Del("Retry-After")

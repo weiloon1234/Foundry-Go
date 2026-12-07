@@ -79,7 +79,7 @@ func TestGlobalCORSWithGeneratedEndpointOverHTTP(t *testing.T) {
 	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
 		t.Fatal(err)
 	}
-	if response.StatusCode != 200 || svc.calls.Load() != 1 || result.ID != id || result.Email != "member@example.test" || response.Header.Get("Access-Control-Expose-Headers") != "X-Matched-Route" || response.Header.Get("X-Matched-Route") != "api.users.update" {
+	if response.StatusCode != 200 || svc.calls.Load() != 1 || result.ID != id || result.Email != "member@example.test" || response.Header.Get("Access-Control-Expose-Headers") != "X-Matched-Route, WWW-Authenticate" || response.Header.Get("X-Matched-Route") != "api.users.update" {
 		t.Fatalf("typed response: status=%d value=%+v headers=%v", response.StatusCode, result, response.Header)
 	}
 	missing, err := http.NewRequestWithContext(t.Context(), "GET", server.URL+"/missing", nil)

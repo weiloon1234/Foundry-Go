@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
 	"go/build"
+	"go/build/constraint"
 	"go/importer"
 	"go/parser"
 	"go/token"
@@ -324,9 +326,7 @@ func (g *packageGraph) selectPackage(pkg listedPackage) (bool, error) {
 	}
 	// Match filenames with neither a target OS nor architecture. Go owns
 	// the suffix list, including historical ports and OS aliases.
-	portable := build.Context{OpenFile: func(string) (io.ReadCloser, error) {
-		return io.NopCloser(strings.NewReader("package portable\n")), nil
-	}}
+	portable := build.Context{}
 	for _, name := range pkg.GoFiles {
 		match, err := portable.MatchFile(pkg.Dir, name)
 		if err != nil {
@@ -334,6 +334,20 @@ func (g *packageGraph) selectPackage(pkg listedPackage) (bool, error) {
 		}
 		if !match {
 			constrained = append(constrained, name)
+			continue
+		}
+		// An expression such as !windows can also match the empty target.
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(pkg.Dir, name), nil, parser.PackageClauseOnly|parser.ParseComments)
+		if err != nil {
+			return false, err
+		}
+		for _, group := range file.Comments {
+			if slices.ContainsFunc(group.List, func(comment *ast.Comment) bool {
+				return constraint.IsGoBuild(comment.Text) || constraint.IsPlusBuild(comment.Text)
+			}) {
+				constrained = append(constrained, name)
+				break
+			}
 		}
 	}
 	file, err := declarationFile(pkg.Dir, constrained)

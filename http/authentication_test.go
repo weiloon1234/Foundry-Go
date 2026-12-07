@@ -423,6 +423,33 @@ func TestAuthenticationPreservesExplicitDomainError(t *testing.T) {
 	}
 }
 
+func TestBearerChallengeBelongsToGuardRejection(t *testing.T) {
+	var loads atomic.Int32
+	registry, guard, _ := authSetup(t, "bearer", &loads)
+	transport, err := foundryhttp.NewAuthentication(registry, foundryhttp.BearerCredential("bearer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := authBinding(t, transport, guard)
+	declared := foundryhttp.DefineError("account.locked", 401, "Account locked")
+	endpoint := foundryhttp.ConfigureEndpoint(authEndpoint(foundryhttp.Guarded), foundryhttp.Errors(declared))
+	for _, failure := range []error{declared, auth.Unauthenticated} {
+		handled := 0
+		router := newAuthRouter(t, foundryhttp.Authenticated(endpoint, binding, binding.AnyActor()).Handle(func(context.Context, authAccount, authInput) (foundryhttp.NoContent, error) {
+			handled++
+			return foundryhttp.NoContent{}, failure
+		}))
+		rejected := authServe(router, []string{"Bearer expired"})
+		if rejected.Code != 401 || rejected.Header().Get("WWW-Authenticate") != "Bearer" || handled != 0 {
+			t.Fatal("guard rejection lost its challenge or reached the handler", rejected.Code, handled)
+		}
+		returned := authServe(router, []string{"Bearer valid"})
+		if returned.Code != 401 || returned.Header().Get("WWW-Authenticate") != "" || handled != 1 {
+			t.Fatal("handler 401 acquired a guard challenge or was not handled once", returned.Code, handled)
+		}
+	}
+}
+
 type cyclicAuthLookupError struct{ visits atomic.Int32 }
 
 func (*cyclicAuthLookupError) Error() string { panic("private auth error must not be formatted") }

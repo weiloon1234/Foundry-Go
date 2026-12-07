@@ -231,3 +231,15 @@ func TestStringMapKeyEncodingPrecedence(t *testing.T) {
 		t.Fatal("typed key changed")
 	}
 }
+
+// Pin the Go decoder's work budget for visiting an integer map key.
+func TestTypedRootMapStepCharge(t *testing.T) {
+	descriptor := integerKeyDTO()
+	for steps, want := range map[int]bool{6: false, 7: true} {
+		limits := JSONLimits{Bytes: 4096, Depth: 8, Nodes: 100, Steps: steps, Issues: 8}
+		_, err := descriptor.Decode(t.Context(), []byte(`{"Values":{"1":"x"}}`), limits)
+		if (err == nil) != want {
+			t.Fatalf("Go with %d steps: accepted=%v, want %v (%v)", steps, err == nil, want, err)
+		}
+	}
+}

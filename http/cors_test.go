@@ -47,6 +47,7 @@ func TestCORSPreflightAndActualResponse(t *testing.T) {
 	for key, expected := range map[string]string{
 		"Access-Control-Allow-Origin": "https://client.test", "Access-Control-Allow-Credentials": "true",
 		"Access-Control-Allow-Methods": "PATCH", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Max-Age": "600",
+		"Access-Control-Expose-Headers": "X-Request-Id, WWW-Authenticate",
 	} {
 		if response.Header().Get(key) != expected {
 			t.Errorf("%s = %q; want %q", key, response.Header().Get(key), expected)
@@ -56,11 +57,47 @@ func TestCORSPreflightAndActualResponse(t *testing.T) {
 	actual := httptest.NewRequest("PATCH", "/resource", nil)
 	actual.Header.Set("Origin", "https://client.test")
 	handler.ServeHTTP(original, actual)
-	if original.Code != 201 || called != 1 || original.Header().Get("Access-Control-Expose-Headers") != "X-Request-Id" || original.Header().Get("Access-Control-Allow-Origin") != "https://client.test" {
+	if original.Code != 201 || called != 1 || original.Header().Get("Access-Control-Expose-Headers") != "X-Request-Id, WWW-Authenticate" || original.Header().Get("Access-Control-Allow-Origin") != "https://client.test" {
 		t.Fatal("actual sharing failed")
 	}
 	if original.Header().Get("Access-Control-Allow-Methods") != "" || original.Header().Get("Access-Control-Max-Age") != "" {
 		t.Fatal("preflight-only headers on ordinary response")
+	}
+}
+
+func TestCORSExposesBearerChallengeOnce(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		expose []HeaderName
+		want   string
+	}{
+		{name: "default", want: "www-authenticate"},
+		{name: "already listed", expose: []HeaderName{"X-Request-Id", "wWw-AuThEnTiCaTe"}, want: "x-request-id, www-authenticate"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			handler, err := ApplyMiddleware(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, _ *stdhttp.Request) {
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				w.WriteHeader(stdhttp.StatusUnauthorized)
+			}), CORS(CORSConfig{Origins: []Origin{"https://client.test"}, Methods: []Method{GET}, ExposeHeaders: test.expose}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, method := range []string{stdhttp.MethodGet, stdhttp.MethodOptions, stdhttp.MethodGet} {
+				request := httptest.NewRequest(method, "/profile", nil)
+				request.Header.Set("Origin", "https://client.test")
+				status := stdhttp.StatusUnauthorized
+				if method == stdhttp.MethodOptions {
+					request.Header.Set("Access-Control-Request-Method", stdhttp.MethodGet)
+					status = stdhttp.StatusNoContent
+				}
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, request)
+				got := strings.ToLower(response.Header().Get("Access-Control-Expose-Headers"))
+				if response.Code != status || got != test.want || len(response.Header().Values("Access-Control-Expose-Headers")) != 1 {
+					t.Fatalf("%s response status=%d, exposed headers=%q; want %d and %q", method, response.Code, got, status, test.want)
+				}
+			}
+		})
 	}
 }
 
@@ -105,6 +142,9 @@ func TestCORSRequestDecisions(t *testing.T) {
 			handler.ServeHTTP(response, request)
 			if response.Code != test.status || calls != test.calls || response.Header().Get("Access-Control-Allow-Origin") != test.shared {
 				t.Fatalf("decision: status=%d calls=%d headers=%v", response.Code, calls, response.Header())
+			}
+			if test.shared == "" && response.Header().Get("Access-Control-Expose-Headers") != "" {
+				t.Fatal("a response that did not share the origin exposed headers")
 			}
 			if test.method == "OPTIONS" {
 				assertCORSVary(t, response.Header(), "origin", "access-control-request-method", "access-control-request-headers")
@@ -151,7 +191,7 @@ func TestCORSWildcardAndOwnedConfiguration(t *testing.T) {
 	request.Header.Set("Origin", "https://client.test")
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	if response.Header().Get("Access-Control-Expose-Headers") != "X-Version" {
+	if response.Header().Get("Access-Control-Expose-Headers") != "X-Version, WWW-Authenticate" {
 		t.Fatal("caller mutated exposed headers")
 	}
 	wildcard, err := ApplyMiddleware(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, _ *stdhttp.Request) { w.WriteHeader(200) }), CORS(CORSConfig{AnyOrigin: true, AnyMethod: true, AnyHeaders: true}))

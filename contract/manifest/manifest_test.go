@@ -407,3 +407,24 @@ func TestManifestBuildRejectsFrontendPluralWithoutOther(t *testing.T) {
 		t.Fatalf("a plural without other was exported: %v", err)
 	}
 }
+
+// Audit 4 claim 9. Guide (docs/guides/client-contracts.md:1605): leaves are
+// "string or `$plural` leaves with known forms including `other`" "under the Go
+// rules". A misspelled form beside a valid `other` passes Go discovery but the
+// browser loader rejects it, so the export must reject it with the key named.
+func TestManifestBuildRejectsFrontendPluralWithUnknownForm(t *testing.T) {
+	locales, err := i18n.NewLocaleSet("en", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := i18n.NewCatalog(t.Context(), locales, i18n.CatalogOptions{}, []i18n.MessageDefinition{{Key: "app.shared"}}, map[i18n.LocaleID]map[i18n.MessageKey]i18n.Template{"en": {"app.shared": {Text: "Shared"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frontend := fstest.MapFS{
+		"frontend/en/auth.json": {Data: []byte(`{"auth.locked": {"$plural": {"ones": "{{count}} item", "other": "{{count}} items"}}}`)},
+	}
+	if _, err := manifest.Build(t.Context(), manifest.Sources{Catalog: catalog, Frontend: frontend}); err == nil || !strings.Contains(err.Error(), "auth.locked") {
+		t.Fatalf("a plural with the unknown form %q was exported: %v", "ones", err)
+	}
+}

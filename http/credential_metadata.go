@@ -11,6 +11,7 @@ import (
 type CredentialKind string
 
 const authorizationHeader = "Authorization"
+const wwwAuthenticateHeader = "WWW-Authenticate"
 
 const (
 	BearerCredentialKind CredentialKind = "bearer"

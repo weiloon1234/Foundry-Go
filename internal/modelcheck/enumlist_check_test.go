@@ -102,6 +102,36 @@ func TestReplayNewestListWins(t *testing.T) {
 	}
 }
 
+// Audit 4 claim 14. migrations-and-seeding.md:68: the check finds the CHECK
+// constraints "that are live on that table and column after the last migration".
+// PostgreSQL skips ADD COLUMN IF NOT EXISTS (constraint included) for a column
+// that already exists, so no constraint is live.
+func TestReplayAddColumnIfNotExistsOfAnExistingColumnAddsNoCheck(t *testing.T) {
+	watch := map[string]map[string]bool{"t": {"status": true}}
+	h, problems := replay(watch, []string{`CREATE TABLE t (id int, status text)`}, []string{`ALTER TABLE t ADD COLUMN IF NOT EXISTS status text NOT NULL CHECK (status IN ('a'))`})
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	if got := lists(h, "t", "status"); len(got) != 0 {
+		t.Fatalf("a CHECK PostgreSQL skipped was recorded as live: %q", got)
+	}
+}
+
+func TestReplayAlterTableIfExistsSkipsMissingTable(t *testing.T) {
+	watch := map[string]map[string]bool{"t": {"status": true}}
+	h, problems := replay(watch,
+		[]string{`ALTER TABLE IF EXISTS t ADD COLUMN IF NOT EXISTS status text`},
+		[]string{`CREATE TABLE IF NOT EXISTS t (id int)`},
+		[]string{`ALTER TABLE t ADD COLUMN IF NOT EXISTS status text CHECK (status IN ('a'))`},
+	)
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	if got, want := lists(h, "t", "status"), []string{"unnamed=a"}; !slices.Equal(got, want) {
+		t.Fatalf("replayed CHECKs = %q, want %q", got, want)
+	}
+}
+
 func TestReplayStatementsItCannotReadAreRemembered(t *testing.T) {
 	watch := map[string]map[string]bool{"admins": {"permissions": true}, "pages": {"kind": true}}
 	create := `CREATE TABLE admins (permissions jsonb CONSTRAINT admins_permissions_check CHECK (permissions <@ '["a"]'::jsonb))`
