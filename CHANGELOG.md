@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Concurrent webhook registrations could exceed `MaxEndpoints` and cause `Publish` to fail with a fan-out conflict. Registrations now take a transaction advisory lock scoped to the schema before counting.
+- `Inbox.MarkAllRead` could leave later batches unread when a concurrent call marked some selected rows read. It now continues until a batch finds no unread records.
+- Outbound capture could record excluded calls whose URLs used a trailing host dot, dot segments, or duplicate slashes. Exclusions now match either the decoded path or its normalized wire segments.
+- `Request.QueryPair` could reorder and re-encode existing query parameters, changing signed or order-sensitive URLs. It now preserves the existing bytes, reuses a trailing separator, and validates the resulting URL.
+- Idempotent endpoint validation could report a missing response codec for a multi-status JSON response. It now reports the single-status requirement.
+
 ## v0.67.0 — 2026-12-07
 
 - **Security fix.** Impersonation resume could restore actor access after the actor rotated their credential. Competing resumes could also invalidate a credential already returned to the actor. Resume now requires the credential generation verified at Start, and only the request that removes the impersonation can issue a replacement. Apply the PostgreSQL session migration `000005_bind_session_impersonator` (adds the digest column and a check constraint, then validates it) before upgrading. Custom session adapters must persist and return the actor digest and implement the new `Backend.ConsumeID(ctx, address, identity, id, digest)`, which removes the identified session only while it still carries the presented digest and is live, and reports whether this call removed it. Ending an impersonation (`Resume` and `Stop`) uses it, so a request admitted before the impersonation credential rotated or expired no longer ends it or issues an actor credential.

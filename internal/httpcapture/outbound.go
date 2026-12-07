@@ -6,6 +6,7 @@ import (
 	"net/http/httptrace"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -43,21 +44,25 @@ type Rule struct {
 	// Host is lowercase; "*.x" matches any subdomain of x, not x itself.
 	Host   string
 	Method string
-	// PathPrefix is a normalized decoded prefix without a trailing slash; it
-	// matches segment by segment.
+	// PathPrefix is a literal prefix matched segment by segment.
 	PathPrefix string
 }
 
-func (r Rule) clientOnly() bool {
+type outboundRule struct {
+	Rule
+	prefix []string
+}
+
+func (r outboundRule) clientOnly() bool {
 	return r.Client != "" && r.Host == "" && r.Method == "" && r.PathPrefix == ""
 }
 
-func (r Rule) matches(method string, u *url.URL) bool {
+func (r outboundRule) matches(method string, u *url.URL, pathSegments func() []string) bool {
 	if r.Method != "" && r.Method != method {
 		return false
 	}
 	if r.Host != "" {
-		host := strings.ToLower(u.Hostname())
+		host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 		if suffix, wildcard := strings.CutPrefix(r.Host, "*"); wildcard {
 			if !strings.HasSuffix(host, suffix) || len(host) == len(suffix) {
 				return false
@@ -66,7 +71,30 @@ func (r Rule) matches(method string, u *url.URL) bool {
 			return false
 		}
 	}
-	return r.PathPrefix == "" || u.Path == r.PathPrefix || strings.HasPrefix(u.Path, r.PathPrefix+"/")
+	if len(r.prefix) == 0 || u.Path == r.PathPrefix || strings.HasPrefix(u.Path, r.PathPrefix+"/") {
+		return true
+	}
+	segments := pathSegments()
+	return len(segments) >= len(r.prefix) && slices.Equal(segments[:len(r.prefix)], r.prefix)
+}
+
+func normalizedPathSegments(escapedPath string) []string {
+	segments := make([]string, 0)
+	for raw := range strings.SplitSeq(escapedPath, "/") {
+		// EscapedPath supplies valid escapes. Decode after splitting so an
+		// encoded slash stays inside its original segment.
+		segment, _ := url.PathUnescape(raw)
+		switch segment {
+		case "", ".":
+		case "..":
+			if len(segments) != 0 {
+				segments = segments[:len(segments)-1]
+			}
+		default:
+			segments = append(segments, segment)
+		}
+	}
+	return segments
 }
 
 // OutboundConfig is the validated policy one application's recorder applies.
@@ -86,7 +114,7 @@ type Outbound struct {
 	recorder *Recorder[Exchange]
 	limit    int
 	full     map[string]bool
-	rules    []Rule
+	rules    []outboundRule
 	inspect  func(contentType, contentEncoding string) Skip
 	mu       sync.Mutex
 	lanes    map[string]*ClientLane
@@ -101,9 +129,13 @@ func NewOutbound(c OutboundConfig) (*Outbound, error) {
 	if err != nil {
 		return nil, err
 	}
-	o := &Outbound{recorder: recorder, limit: c.Limits.BodyBytes, full: make(map[string]bool, len(c.Full)), rules: append([]Rule(nil), c.Rules...), inspect: c.Inspect, lanes: make(map[string]*ClientLane), claimed: make(map[string]bool)}
+	o := &Outbound{recorder: recorder, limit: c.Limits.BodyBytes, full: make(map[string]bool, len(c.Full)), rules: make([]outboundRule, len(c.Rules)), inspect: c.Inspect, lanes: make(map[string]*ClientLane), claimed: make(map[string]bool)}
 	for _, name := range c.Full {
 		o.full[name] = true
+	}
+	for i, rule := range c.Rules {
+		prefix := url.URL{Path: rule.PathPrefix}
+		o.rules[i] = outboundRule{Rule: rule, prefix: normalizedPathSegments(prefix.EscapedPath())}
 	}
 	return o, nil
 }
@@ -120,7 +152,7 @@ func (o *Outbound) Lane(name string) *ClientLane {
 	if lane, ok := o.lanes[name]; ok {
 		return lane
 	}
-	var rules []Rule
+	var rules []outboundRule
 	for _, rule := range o.rules {
 		if rule.Client != "" && rule.Client != name {
 			continue
@@ -148,7 +180,7 @@ type ClientLane struct {
 	outbound *Outbound
 	name     string
 	full     bool
-	rules    []Rule
+	rules    []outboundRule
 	admit    *Lane[Exchange]
 }
 
@@ -195,8 +227,15 @@ func (l *ClientLane) Begin(ctx context.Context, request RequestFacts) *Operation
 	if l == nil || request.URL == nil {
 		return nil
 	}
+	var segments []string
+	pathSegments := func() []string {
+		if segments == nil {
+			segments = normalizedPathSegments(request.URL.EscapedPath())
+		}
+		return segments
+	}
 	for _, rule := range l.rules {
-		if rule.matches(request.Method, request.URL) {
+		if rule.matches(request.Method, request.URL, pathSegments) {
 			return nil
 		}
 	}

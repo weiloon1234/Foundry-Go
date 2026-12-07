@@ -149,3 +149,43 @@ func TestOutboundCaptureDeclinesOnlyResponseBody(t *testing.T) {
 		})
 	}
 }
+
+func TestDenyListRulesSeeTheSameHostAndPathForEquivalentSpellings(t *testing.T) {
+	c := outboundConfig()
+	c.Rules = []Rule{
+		{Host: "hooks.slack.com", PathPrefix: "/services"},
+		{Host: "*.ingest.sentry.io"},
+		{Host: "example.test", PathPrefix: "/a"},
+	}
+	o, err := NewOutbound(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lane := o.Lane("stripe")
+	for _, test := range []struct {
+		url      string
+		excluded bool
+	}{
+		{"https://hooks.slack.com./services/T/B/X", true},
+		{"https://hooks.slack.com/services//T/B/X", true},
+		{"https://hooks.slack.com//services/T", true},
+		{"https://hooks.slack.com/other/../services/T", true},
+		{"https://hooks.slack.com/./services/T", true},
+		{"https://hooks.slack.com/%2e%2e//other/%2E%2E/services/T", true},
+		{"https://o1.ingest.sentry.io./api/1/envelope", true},
+		{"https://example.test/a", true},
+		{"https://example.test/a%2Fprivate", true},
+		{"https://example.test/a/%2e%2e/private", true},
+		{"https://example.test/a/file%2F..%2F..%2Freport", true},
+		{"https://example.test//a/x", true},
+		{"https://example.test/other/../a/x", true},
+		{"https://example.test/./a/x", true},
+		{"https://example.test/outside%2F..%2Fa/report", false},
+		{"https://example.test/private", false},
+		{"https://example.test/ab", false},
+	} {
+		if excluded := lane.Begin(t.Context(), facts(t, "POST", test.url)) == nil; excluded != test.excluded {
+			t.Errorf("%s excluded=%v, want %v", test.url, excluded, test.excluded)
+		}
+	}
+}

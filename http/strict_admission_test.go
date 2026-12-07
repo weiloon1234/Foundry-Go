@@ -23,6 +23,40 @@ func admissionScope(t *testing.T) Scope {
 	return DefineScope("/strict", "strict").WithErrorPolicy(serviceErrorPolicy(t, DefineError("temporarily_unavailable", 429, "Try later."))).WithNoStore()
 }
 
+func TestMaintenancePrefixExemptionRedirectsBeforeDispatch(t *testing.T) {
+	gate, err := maintenance.New(maintenance.Policy{Exempt: []maintenance.Rule{{Path: "/health", Prefix: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gate.Set(true); err != nil {
+		t.Fatal(err)
+	}
+	route := DefineRoute(RouteSpec{ID: "admin", Method: GET, Access: Public}, StaticPath("/admin"))
+	handled := false
+	router, err := NewRouter(HandleRaw(route, func(stdhttp.ResponseWriter, *stdhttp.Request, NoPath) {
+		handled = true
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newHandlerLifetime().wrap(router, nil, DefaultServerConfig())
+	for _, test := range []struct {
+		path     string
+		status   int
+		location string
+	}{
+		{"/health/../admin", stdhttp.StatusTemporaryRedirect, "/admin"},
+		{"/admin", stdhttp.StatusServiceUnavailable, ""},
+	} {
+		req := httptest.NewRequestWithContext(maintenance.WithContext(t.Context(), gate), "GET", test.path, nil)
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != test.status || res.Header().Get("Location") != test.location || handled {
+			t.Errorf("GET %s returned %d, location %q, handler ran %v", test.path, res.Code, res.Header().Get("Location"), handled)
+		}
+	}
+}
+
 // A native write is owned until it returns, even if its route has finished.
 type heldHeaderWriter struct {
 	*httptest.ResponseRecorder

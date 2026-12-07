@@ -33,11 +33,16 @@ func (i Inbox[M, K]) MarkAllRead(ctx context.Context) (int, error) {
 	f := store.Inboxes
 	total := 0
 	for {
+		empty := false
 		changed := 0
 		err := i.manager.within(ctx, func(tx *database.Tx) error {
 			rows, err := orm.All(ctx, tx, i.rows(subject).Where(orm.IsNull(f.ReadAt)).OrderBy(orm.Asc(f.CreatedAt), orm.Asc(f.ID)).Limit(inboxBatch))
-			if err != nil || len(rows) == 0 {
+			if err != nil {
 				return err
+			}
+			empty = len(rows) == 0
+			if empty {
+				return nil
 			}
 			ids := make([]model.ID[store.Inbox], len(rows))
 			for index, row := range rows {
@@ -57,7 +62,7 @@ func (i Inbox[M, K]) MarkAllRead(ctx context.Context) (int, error) {
 			return total, err
 		}
 		total += changed
-		if changed < inboxBatch {
+		if empty {
 			return total, nil
 		}
 	}

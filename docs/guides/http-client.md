@@ -97,9 +97,12 @@ before sending and uses the request byte limit.
 
 `Request(method, path)`, `Get` and `Post` construct immutable client-bound values.
 `Header`, `Bearer(secret.String)`, `QueryPair`, `WithBody` and `WithRetry` return
-copies. Invalid builders retain an error and fail before opening a body or invoking
-a transport. Requests cannot cross client instances. `URL()` explicitly exposes the
-complete URL; ordinary formatting omits it and all header/body values.
+copies. `QueryPair` appends the encoded pair and preserves the existing query
+bytes exactly. It reuses an existing trailing `&` and validates the resulting
+URL with the same rules as `Get`. Invalid builders retain an error and fail
+before opening a body or invoking a transport. Requests cannot cross client
+instances. `URL()` explicitly exposes the complete URL. Ordinary formatting
+omits it and all header and body values.
 
 `Form(url.Values)` sends an `application/x-www-form-urlencoded` replayable body.
 `Multipart(httpclient.Field(name, value), httpclient.File(name, filename,
@@ -416,8 +419,15 @@ Runtime settings live under `features.outbound_capture`.
 | `config.retention` | 30 days (1 hour to 365 days) | age after which rows are deleted and hidden |
 | `config.max_rows` | 20,000 (1,000 to 10,000,000) | newest rows kept per client |
 
-`config.exclude` is a deny-list. A rule matches when every field it sets
-matches, and a matching call is not captured; rules see only the request.
+`config.exclude` is a deny-list. A rule excludes a call when every field it sets
+matches the request. Host matching ignores case and one trailing dot. For an
+internationalised hostname, use the configured ASCII spelling in the request
+URL. The path prefix matches the decoded path at a segment boundary or matches
+the path's normalised wire segments. Wire normalisation splits on literal
+slashes before decoding. It skips empty and `.` segments, and each `..`
+removes the preceding segment up to the root. An encoded slash stays inside
+its original wire segment. If either reading matches, the exclusion keeps the
+call out of capture even when the other reading differs.
 
 ```toml
 [[features.outbound_capture.config.exclude]]
@@ -429,7 +439,7 @@ host = "*.ingest.sentry.io"        # exact host, or "*." for any subdomain (not 
 [[features.outbound_capture.config.exclude]]
 client = "visibility"
 method = "GET"
-path_prefix = "/api/v1/models"     # decoded path, segment by segment
+path_prefix = "/api/v1/models"     # decoded or normalised path prefix
 ```
 
 An empty rule, a duplicate, a host with a scheme, port or path, a bare `*`, a

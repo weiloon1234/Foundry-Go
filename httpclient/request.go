@@ -80,6 +80,7 @@ func (r Request) Bearer(token secret.String) Request {
 
 // QueryPair returns a request with an additional encoded query value, retaining
 // validation errors on the result.
+// It appends the encoded pair and preserves the existing query bytes exactly.
 func (r Request) QueryPair(name, value string) Request {
 	if err := r.Validate(); err != nil {
 		r.err = err
@@ -90,15 +91,12 @@ func (r Request) QueryPair(name, value string) Request {
 		return r
 	}
 	u := *r.url
-	values, err := url.ParseQuery(u.RawQuery)
-	if err != nil {
-		r.err = invalid()
-		return r
+	if u.RawQuery != "" && !strings.HasSuffix(u.RawQuery, "&") {
+		u.RawQuery += "&"
 	}
-	values.Add(name, value)
-	u.RawQuery = values.Encode()
-	if len(u.String()) > maxURLBytes {
-		r.err = invalid()
+	u.RawQuery += url.QueryEscape(name) + "=" + url.QueryEscape(value)
+	if _, err := parseURL(u.String()); err != nil {
+		r.err = err
 		return r
 	}
 	r.url = &u

@@ -20,6 +20,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/migrate"
+	"github.com/weiloon1234/Foundry-Go/database/postgres"
 	"github.com/weiloon1234/Foundry-Go/encryption"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/httpclient"
@@ -126,22 +127,38 @@ type harness struct {
 
 func open(t *testing.T, attempts uint32) harness {
 	t.Helper()
-	return openWith(t, attempts, func(t *testing.T, config httpclient.Config) *httpclient.Client {
-		client, err := httpclient.New(config, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = client.Close(context.Background()) })
-		return client
-	})
+	return openWith(t, attempts, newRestrictedClient)
+}
+
+func newRestrictedClient(t *testing.T, config httpclient.Config) *httpclient.Client {
+	t.Helper()
+	client, err := httpclient.New(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
+	return client
 }
 
 // openWith builds the harness around the client that newClient constructs
 // from the destination-restricted test configuration.
 func openWith(t *testing.T, attempts uint32, newClient func(*testing.T, httpclient.Config) *httpclient.Client) harness {
 	t.Helper()
+	return openConfigured(t, attempts, newClient, 0, nil)
+}
+
+func openConfigured(t *testing.T, attempts uint32, newClient func(*testing.T, httpclient.Config) *httpclient.Client, poolSize int, adjust func(*outbound.Config)) harness {
+	t.Helper()
 	scope := pgtest.Isolate(t)
-	db := scope.Open(t)
+	var db *database.DB
+	if poolSize == 0 {
+		db = scope.Open(t)
+	} else {
+		db = pgtest.Open(t, func(c *postgres.Config) {
+			*c = scope.Config()
+			c.Pool.MaxOpen, c.Pool.MaxIdle = poolSize, poolSize
+		})
+	}
 	registry, err := migrate.New(append(outbound.Migrations(), outbox.Migrations()...)...)
 	if err != nil {
 		t.Fatal(err)
@@ -173,6 +190,9 @@ func openWith(t *testing.T, attempts uint32, newClient func(*testing.T, httpclie
 	}
 	config := outbound.DefaultConfig()
 	config.Schema = scope.Schema()
+	if adjust != nil {
+		adjust(&config)
+	}
 	h.service, err = outbound.New(outbound.Dependencies{DB: db, Keys: keys, Client: client, Clock: clock.System{}}, config)
 	if err != nil {
 		t.Fatal(err)

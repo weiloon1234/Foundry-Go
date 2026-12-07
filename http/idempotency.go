@@ -85,6 +85,9 @@ func ValidateIdempotent[P, Q, B, R any](e IdempotentEndpoint[P, Q, B, R]) error 
 	if e.endpoint.response.credentials || e.endpoint.response.kind != payloadJSON && e.endpoint.response.kind != payloadEmpty {
 		return safeerror.NewFault(fault.Invalid, "idempotent endpoints require a non-credential JSON or empty response")
 	}
+	if len(e.endpoint.response.statuses) > 1 {
+		return safeerror.NewFault(fault.Invalid, "idempotent endpoints require a single success status")
+	}
 	switch EndpointMethod(e.endpoint) {
 	case POST, PUT, PATCH, DELETE:
 	default:
