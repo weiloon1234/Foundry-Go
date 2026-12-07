@@ -205,11 +205,20 @@ def write_runtime_descriptor(host, entry, release_path):
 
 
 def unpack_archive(host, archive, destination, entry, checksum, *, expansion_budget=None, manifest_check=None, reviewed=False):
+    archive = check_path(archive, "file")
+    fd = os.open(archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(source.fileno())
+        require(stat.S_ISREG(info.st_mode), "unsafe_path", "Deployment path has an unexpected file type.")
+        require(info.st_size <= MAX_ARCHIVE_BYTES and isinstance(checksum, str)
+                and re.fullmatch(r"[a-f0-9]{64}", checksum) and hashlib.file_digest(source, "sha256").hexdigest() == checksum,
+                "archive_checksum", "Upload is incomplete or differs from its expected checksum.")
+        source.seek(0)
+        return _unpack_tar(host, source, info.st_size, destination, entry, expansion_budget, manifest_check, reviewed)
+
+
+def _unpack_tar(host, stream, archive_size, destination, entry, expansion_budget, manifest_check, reviewed):
     """Inspect every header before writing; no links, devices or extraction API."""
-    check_path(archive, "file")
-    require(archive.stat().st_size <= MAX_ARCHIVE_BYTES and isinstance(checksum, str)
-            and re.fullmatch(r"[a-f0-9]{64}", checksum) and digest(archive) == checksum,
-            "archive_checksum", "Upload is incomplete or differs from its expected checksum.")
     if destination is not None:
         check_path(destination, "directory")
         require(not destination.exists(), "release_conflict", "Release staging path already exists.")
@@ -217,9 +226,9 @@ def unpack_archive(host, archive, destination, entry, checksum, *, expansion_bud
     if feature:
         from artifacts import ExpansionBudget
         expansion_budget = expansion_budget or ExpansionBudget()
-        expansion_budget.retain_archive(archive.stat().st_size)
+        expansion_budget.retain_archive(archive_size)
     try:
-        with tarfile.open(archive, "r:gz") as bundle:
+        with tarfile.open(fileobj=stream, mode="r:gz") as bundle:
             members, names, total = [], set(), 0
             manifest = None
             for item in bundle:

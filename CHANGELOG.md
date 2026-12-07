@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The host-side release reader hashes and reads each uploaded archive through one open file. Fresh feature publication compares the inspected and extracted manifests by canonical digest.
+
 ## v0.65.3 — 2026-12-07
 
 - The `backup.py rebind` command is removed. It wrote the host registry without the host lock, so a root operator who ran it by hand could overwrite a newer registry. The tool upgrade now rebinds the backup commands and timers as one of its own steps, under the host lock and the backup repository lock. A failed rebind still leaves the upgrade pending: resume it with the original bundle. Run `ACTION=tools-plan` and then `ACTION=tools-apply` to install it.

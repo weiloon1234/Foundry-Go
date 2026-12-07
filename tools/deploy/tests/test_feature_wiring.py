@@ -616,6 +616,33 @@ class FeatureWiringFixture(unittest.TestCase):
 
 
 class FeatureWiringTests(FeatureWiringFixture):
+    def test_release_review_refuses_an_extracted_manifest_with_a_different_digest(self):
+        bootstrap = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(),
+                     plan_token=bootstrap["plan_token"], confirm=True)
+        operation = str(uuid.uuid4())
+        manifests = []
+        validate_manifest = release.validate_manifest
+
+        def validate_with_build_number(*args, **kwargs):
+            manifest = validate_manifest(*args, **kwargs)
+            manifest["build_number"] = 1 if not manifests else 1.0
+            manifests.append(manifest)
+            return manifest
+
+        with patch.object(release, "validate_manifest", side_effect=validate_with_build_number), \
+                self.assertRaises(c.DeployError) as failure:
+            self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
+                         operation_id=operation)
+
+        inspected, extracted = manifests
+        self.assertEqual(inspected, extracted)
+        self.assertNotEqual(c.canonical_digest(inspected), c.canonical_digest(extracted))
+        self.assertEqual(failure.exception.code, "release_identity")
+        self.assertEqual(failure.exception.detail, "Extracted release differs from the inspected archive.")
+        _, entry = self.host.require_identity(self.project, self.profile)
+        self.assertFalse(release.release_path(self.host, entry, self.version).exists())
+
     def review_candidate(self, version):
         self.build_archive(version=version)
         arguments = {"archive": str(self.archive), "archive_sha256": c.digest(self.archive),

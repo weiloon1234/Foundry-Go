@@ -933,14 +933,18 @@ def configuration_candidate(host, entry, state, request):
 
 def prepare_release(host, entry, request, manifest, declaration, topology, profile_record):
     import release
-    archive = check_path(Path(request["archive"]), "file")
+    archive = Path(request["archive"])
     stage_root = operations.staging(host, entry, request["operation_id"])
     admission.protected_directory(host, stage_root, 0o700)
     staging = stage_root / "release"
     budget = artifacts.ExpansionBudget()
-    extracted = release.unpack_archive(host, archive, staging, entry, request["archive_sha256"],
-                                       expansion_budget=budget, reviewed=True)
-    require(extracted == manifest, "release_identity", "Extracted release differs from the inspected archive.")
+
+    def check_manifest(extracted):
+        require(canonical_digest(extracted) == canonical_digest(manifest),
+                "release_identity", "Extracted release differs from the inspected archive.")
+
+    release.unpack_archive(host, archive, staging, entry, request["archive_sha256"],
+                           expansion_budget=budget, manifest_check=check_manifest, reviewed=True)
     feature_maintenance.stopped_roles(topology)
     require(release.legacy_profile(profile_record.projection()) == release.legacy_profile(entry["profile"]),
             "release_identity", "Reviewed releases cannot change the instance host or infrastructure profile.")

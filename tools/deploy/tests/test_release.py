@@ -1308,6 +1308,35 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual("unsafe_archive", result.exception.code)
         self.assertFalse(destination.exists())
 
+    def test_archive_replacement_after_checksum_keeps_the_hashed_payload(self):
+        archive, manifest = self.bundle()
+        replacement, _ = self.bundle(sequence=2)
+        checksum = digest(archive)
+        destination = self.root / "extract"
+        open_tar = tarfile.open
+
+        def replace_before_tar_read(*args, **kwargs):
+            replacement.replace(archive)
+            return open_tar(*args, **kwargs)
+
+        with patch.object(release.tarfile, "open", side_effect=replace_before_tar_read) as opened:
+            extracted = release.unpack_archive(self.host, archive, destination, self.entry, checksum)
+        opened.assert_called_once()
+        self.assertNotEqual(digest(archive), checksum)
+        self.assertEqual(extracted, manifest)
+        for name, expected in manifest["files"].items():
+            self.assertEqual(digest(destination / name), expected)
+
+    def test_archive_reader_accepts_parent_traversal_in_the_upload_path(self):
+        archive, manifest = self.bundle()
+        subdirectory = archive.parent / "staging"
+        subdirectory.mkdir()
+        upload = subdirectory / ".." / archive.name
+
+        extracted = release.unpack_archive(self.host, upload, self.root / "extract", self.entry, digest(archive))
+
+        self.assertEqual(extracted, manifest)
+
     def test_archive_preflight_and_manifest_refusal_do_not_extract(self):
         archive, manifest = self.bundle()
         before = set(self.root.rglob("*"))
