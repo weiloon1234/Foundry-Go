@@ -62,8 +62,8 @@ func (b *BrowserSessions[M, K]) Impersonate(ctx context.Context, impersonation *
 // StopImpersonating ends the impersonation behind the current cookie and stages
 // the original actor's session again under a fresh secret, keeping its original
 // expiry (Impersonation.Resume). When the actor's session ended meanwhile, the
-// impersonation still ends, the cookie is cleared and auth.Unauthenticated is
-// returned.
+// impersonation still ends, auth.Unauthenticated is returned, and the cookie
+// removal is sent with the response whatever status the handler then answers.
 func (b *BrowserSessions[M, K]) StopImpersonating(ctx context.Context, impersonation *session.Impersonation[M, K, M, K]) (session.Info[M, K], error) {
 	state, err := b.state(ctx)
 	if err != nil {
@@ -94,6 +94,9 @@ func (b *BrowserSessions[M, K]) StopImpersonating(ctx context.Context, impersona
 	})
 	if err != nil {
 		return session.Info[M, K]{}, err
+	}
+	if resumeErr != nil {
+		state.markRemoval()
 	}
 	return info, resumeErr
 }

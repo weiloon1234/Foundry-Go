@@ -96,8 +96,14 @@ func readEnvFile(input EnvFile) (envDocument, error) {
 		return fail("input must contain UTF-8 text without NUL bytes", nil)
 	}
 	values := make(map[string]envFileValue)
-	for index, raw := range strings.Split(string(data), "\n") {
-		line := strings.Trim(strings.TrimSuffix(raw, "\r"), " \t")
+	lines := strings.Split(string(data), "\n")
+	for index, raw := range lines {
+		// A carriage return ends a line only before a line feed; a lone one at the
+		// end of the file stays in the value and is refused there.
+		if index < len(lines)-1 {
+			raw = strings.TrimSuffix(raw, "\r")
+		}
+		line := strings.Trim(raw, " \t")
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}

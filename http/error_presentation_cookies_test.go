@@ -59,3 +59,33 @@ func TestStrictSessionExpiryAtCommit(t *testing.T) {
 		}
 	}
 }
+
+// A removal staged for an ended impersonation session accompanies any error
+// status the strict response commits; a staged ordinary cookie accompanies none.
+func TestStrictSessionRemovalAccompaniesAnyErrorStatus(t *testing.T) {
+	for _, status := range []int{401, 403, 406, 500} {
+		for _, clearing := range []bool{true, false} {
+			ctx, state := sessionState(t)
+			if err := state.operation(ctx, func(context.Context) (string, time.Time, error) {
+				return "session=; Max-Age=0", time.Time{}, nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if clearing {
+				state.markRemoval()
+			}
+			if state.clearingStaged() != clearing {
+				t.Fatal("staged removal not reported", clearing)
+			}
+			cookies := strictCredentials{request: httptest.NewRequestWithContext(ctx, "POST", "/stop", nil)}
+			cookies.stageRemoval(ctx)
+			response := httptest.NewRecorder()
+			if err := cookies.publish(response.Header(), status); err != nil {
+				t.Fatal(err)
+			}
+			if got := response.Header().Values("Set-Cookie"); (len(got) == 1) != clearing || len(got) > 1 {
+				t.Fatal("error status carried the wrong session cookies", status, clearing, got)
+			}
+		}
+	}
+}

@@ -103,3 +103,17 @@ func TestEnvFileBoundsAndExplicitPaths(t *testing.T) {
 		t.Fatal("file at the documented size bound rejected:", err)
 	}
 }
+
+func TestEnvFileRejectsBareCarriageReturnAtEndOfFile(t *testing.T) {
+	for name, input := range map[string]string{
+		"value then lone carriage return":        "KEY=secret-canary\r",
+		"quoted value then lone carriage return": "KEY='secret-canary'\r",
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := readEnvFile(EnvFile{Path: writeConfigFile(t, "local.env", input), Name: "local.env"})
+			if !errors.Is(err, fault.Invalid) || got.values != nil {
+				t.Fatal("a carriage return that does not end a CRLF line was accepted at the end of the file")
+			}
+		})
+	}
+}

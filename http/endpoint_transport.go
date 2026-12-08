@@ -77,6 +77,15 @@ func (t endpointTransport) publish(w stdhttp.ResponseWriter, r *stdhttp.Request,
 	// cancellation must not mask a panic already contained by that boundary.
 	// A returned error is authoritative: a later deadline never replaces it.
 	if returned != nil {
+		// A removal staged by StopImpersonating accompanies the response whatever
+		// its status; every other staged cookie is dropped with an error.
+		if browserState(ctx).clearingStaged() {
+			if strict != nil {
+				strict.credentials.stageRemoval(ctx)
+			} else if err := publishBrowserSession(ctx, w, 0); err != nil {
+				logRouteFailure(r, "HTTP session cookie removal failed", err)
+			}
+		}
 		writeRoutingError(w, r, returned)
 		return
 	}

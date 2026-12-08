@@ -612,3 +612,51 @@ func TestPostgresAttachmentVariantNameChangesKeepAttachmentReadable(t *testing.T
 		t.Errorf("attachment unreadable after variant names changed: %d files, err %v", len(files), err)
 	}
 }
+
+// Retired declarations leave ready variants of other names on the file. A
+// missing-only run must still see the ready rows of the names declared now.
+func TestPostgresAttachmentMissingOnlySelectionIgnoresReadyVariantsOfUndeclaredNames(t *testing.T) {
+	f := openAttachments(t)
+	policyOf := func(prefix string, count int) Collection[extensiontest.Member, int64] {
+		variants := make([]Variant, 0, count)
+		for i := range count {
+			variants = append(variants, DefineVariant(VariantName(prefix+string(rune('a'+i))), imaging.NewPlan().Fit(4, 4, false).Format(imaging.PNG)))
+		}
+		return Define(extensiontest.Members, "photos", Policy{Disk: testDisk, Cardinality: Single, Accepted: []storage.MediaType{"image/png"}, Variants: variants})
+	}
+	managerOf := func(collection Collection[extensiontest.Member, int64]) *Manager {
+		m, err := New(Dependencies{Store: f.Store, Disks: f.registry, Image: f.image, Locales: f.locales}, DefaultConfig(), collection.Registration())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := m.Close(ctx); err != nil {
+				t.Error(err)
+			}
+		})
+		return m
+	}
+	owner := member(t, 1)
+	first, second, third := policyOf("first", 8), policyOf("second", 8), policyOf("third", 1)
+	added, err := first.Add(t.Context(), managerOf(first), owner, pngUpload(t, 10, 10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, collection := range []Collection[extensiontest.Member, int64]{second, third} {
+		page, err := collection.RegenerateVariants(t.Context(), managerOf(collection), RegenerationOptions{Limit: 10})
+		if err != nil || len(page.Failed) != 0 {
+			t.Fatal("regeneration failed", err, page.Failed)
+		}
+	}
+	// Seventeen ready rows: sixteen retained first, the declared "thirda" inserted last and
+	// sorting last, so an insertion-order or ascending-name scan puts it outside a LIMIT 16.
+	_, selected, err := managerOf(third).variantSource(t.Context(), fileID(added.Operation), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(selected) != 0 {
+		t.Fatalf("missing-only generation selected %d variants although every declared variant is ready", len(selected))
+	}
+}
