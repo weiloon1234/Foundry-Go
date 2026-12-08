@@ -170,7 +170,11 @@ func deletePage(ctx context.Context, disk *storage.Disk, prefix storage.Prefix, 
 ```
 
 `source.CopyTo(ctx, sourceKey, destination, targetKey, options)` copies a complete
-source to another key/disk. A copy of an object onto itself fails with `Invalid` and `Unchanged` before any I/O: the same disk and key, or two disks whose adapters report the same object address (for example one managed local directory opened through a symlink). Two S3 disks that name one bucket through differently configured providers or endpoints report different addresses, so `CopyTo` does not detect them; `MoveTo` checks them with a destination read. When both disks share one adapter implementing
+source to another key or disk. It fails with `Invalid` and `Unchanged` before
+provider I/O if the disk and key are the same or both adapters report the same
+object address, such as one managed local directory opened through a symlink.
+When two S3 adapters report different store identities for the same bucket and
+full key, `MoveTo` also checks the destination metadata. When both disks share one adapter implementing
 `storage.ServerCopier`, the copy runs inside the provider (S3 `CopyObject`
 pinned to the source ETag/version, up to 5 GiB; the local store copies
 file-to-file) and holds one operation slot on each disk. An adapter declines
@@ -263,9 +267,9 @@ waits for actual callback exit rather than closing infrastructure beneath it.
 
 `local.Config.Staging` bounds large-write slots and payload reservations for the
 **managed root across processes**, including HTTP and worker roles. All processes
-sharing a root must use the same staging limits. `SmallObjectBytes` reserves
-admission for known small inputs; unknown lengths reserve `MaxObjectBytes`. Both
-puts and server-side copies publish the reserved byte count in their staging
+sharing a root must use the same staging limits. Known sizes at most
+`SmallObjectBytes` bypass the large-write budget. Unknown lengths reserve
+`MaxObjectBytes`. Both puts and server-side copies publish the reserved byte count in their staging
 entry name and hold the existing writer lock before reading input. Entries live
 in the private `.foundry-staging` directory inside the managed root. A short
 cross-process `flock` on its admission lock file serializes scanning reservations,
@@ -285,7 +289,7 @@ staging limits disabled, writes still use this directory but omit the reservatio
 suffix from their filenames. If limits are later enabled, abandoned unreserved
 files count at their actual size; live unreserved writers charge at least the full `MaxBytes` budget.
 Keep each disk's `MaxActive` greater than the root's staging slot cap.
-Zero staging limits preserve existing behavior. Named disks expose the same
+Zero staging limits disable the shared staging budget. Named disks expose the same
 policy as `infrastructure.LocalDiskSettings.Staging`.
 
 Staging and atomic publication stay on the same managed filesystem. Provision

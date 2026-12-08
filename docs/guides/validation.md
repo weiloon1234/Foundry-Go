@@ -233,7 +233,7 @@ string or integer keys and reject key types with custom codecs. Configure
 traversal, depth, issue and text limits through `validation.Limits`; HTTP uses
 `EndpointLimits.Validation`.
 
-A tree of framework rules runs inline in the caller's goroutine. Valid input
+A sequential tree of framework rules runs inline in the caller's goroutine. Valid input
 allocates no issue storage and no JSON Pointer path strings; paths are built only
 for rejected values. A tree containing an application callback (`Custom`,
 `Dynamic`, `Hook`, a lookup, `Provide` or image measurement) runs in one owned
@@ -291,9 +291,9 @@ checks format; account existence belongs to the credential verifier.
 `(false, nil)` to reject input and an error when execution fails. Callbacks must
 finish their work and observe cancellation; Foundry waits for their resource
 ownership to end. Panics and `runtime.Goexit` become internal failures. Panics
-in selectors and value methods are also internal failures. In a tree without
-application callbacks those run inline, so `runtime.Goexit` there ends the
-calling goroutine like any other Go function.
+in selectors and value methods are also internal failures. In a sequential tree
+without application callbacks they run inline, so `runtime.Goexit` there ends
+the caller's goroutine. Parallel workers contain an abnormal exit in their branch.
 
 `Dynamic[T]` chooses the rejection message at check time. Its callback returns
 the zero `Rejection` to accept, `validation.Reject(text)` for literal public
@@ -313,9 +313,9 @@ Different definitions with one ID are rejected. Built-in `foundry.*` IDs are
 reserved. `WithMessage` overrides a leaf's public text while retaining its rule
 behavior and definition identity.
 
-`Description()` returns owned metadata from the same rule tree used by `Check`.
-Endpoints include this tree in `EndpointInfo.Validation`. Custom rules and Go
-regular expressions are marked server-only. A rule whose Go value differs from
+`validation.DescribeRule(rule)` returns owned metadata from the same rule tree
+used by `Check`. Endpoints include this tree in `EndpointInfo.Validation`.
+Custom rules and Go regular expressions are marked server-only. A rule whose Go value differs from
 its wire form (a named type with its own codec, `json.Number`, `[]byte`) is also
 marked `Transformed`: its bounds count the decoded value, so clients do not apply
 them to the wire text. A rule on a carrier of that value (`Required`,
@@ -501,9 +501,9 @@ explicit wrappers and value-level bound rules.
 
 Instants compare in UTC without monotonic readings; calendar/local values compare
 in their own calendar order without choosing an application timezone. Native
-`time.Time` is also supported within the framework's year range. Nanoseconds are
-retained in comparisons and metadata; clients must not reduce these
-checks to JavaScript Date's millisecond precision. Bound rules capture a declared
+`time.Time` retains nanosecond precision within the framework's year range.
+Foundry's temporal values retain their microsecond precision. Clients must
+preserve the precision of the declared value. Bound rules capture a declared
 value and do not read the current clock.
 
 Inputs: `services application.Services`.
@@ -597,7 +597,7 @@ provided.
 ### Non-empty wire codecs
 
 String types whose Go wire contract declares `NonEmpty: true` on
-`contract.Type` (emitted as `"non_empty": true` in manifest version 12) are
+`contract.Type` (emitted as `"non_empty": true` in the manifest) are
 enforced by the framework itself at every decoding boundary:
 
 - **JSON body decoding** (`contract.JSON.Decode`), **query parameter decoding**
@@ -643,7 +643,7 @@ through the public `contract.DefineJSONValue` or `contract.DefineScalar`
 boundary (and `http.TextPath` / `http.TextQuery` / `http.TextPart` propagate it
 automatically from `JSONContract()` when the type also implements
 `encoding.TextMarshaler` and `encoding.TextUnmarshaler`). Declaring
-`NonEmpty: true` means the framework will reject `""` on every JSON, query,
+`NonEmpty: true` means the framework rejects `""` on every JSON, query,
 path, multipart text and header boundary before calling the application's codec.
 
 The application scalar and its text/JSON codec are:
@@ -895,7 +895,7 @@ func updateRules(db database.Executor) validation.Rule[EmailChange] {
 here the trusted `EmailChange.ID`, and makes it available to the rules below it. A derive
 error is an execution failure. `slot.Value(ctx)` returns an error, never a zero
 value, outside its `Provide`. `UniqueIgnoring` and `validation.Requires` record
-that a rule reads a slot; `Validate`, and therefore endpoint registration,
+that a rule reads a slot; `ValidateRule`, and therefore endpoint registration,
 rejects the tree until an enclosing `Provide` supplies it. Derive exclusions
 from trusted route or actor data, never from an untrusted body field alone.
 
@@ -918,7 +918,7 @@ scope or scope error fails execution and is never treated as a missing or
 available value. A scoped lookup also serves `ExistsAll`, `UniqueAll`,
 `ExistsEach` and `UniqueEach`.
 
-## Transport and later integrations
+## Transport and integrations
 
 [JSON/query presence](http-presence.md), typed collection rules and
 [multipart upload validation](http-uploads.md) are delivered. Their runtime

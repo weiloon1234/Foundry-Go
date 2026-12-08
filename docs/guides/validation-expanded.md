@@ -123,11 +123,11 @@ The validation adapter charges every item against its work limit before I/O.
 
 Each missing value is reported at its own index path, such as `/user_ids/3`,
 with the collection's label. Valid lists cost only the batched observation
-above. When it rejects, the rule bisects the list with further batched
-observations: a half that passes proves the other half holds the missing value,
-so k missing values among n cost about 2k·log2(n/k) extra statements, bounded by
-the issue cap and work budget. The issue does not distinguish a nonexistent
-value from one outside the caller's scope.
+above. When it rejects, the rule checks each half and recurses into the halves
+that fail. It reports a missing value only when that value's own observation
+fails. A list of n values takes at most 2n−1 observations, subject to the issue cap
+and work budget. The issue does not distinguish a nonexistent value from one
+outside the caller's scope.
 
 For lists of objects, select one field per element:
 
@@ -159,9 +159,8 @@ observe changes unless the supplied transaction provides the desired snapshot.
 
 ## Metadata and deliberate boundaries
 
-New leaf rules are marked server-only until equivalent browser behavior is
-implemented and tested. Existing range/length compositions reuse existing client
-rules. Parallel metadata remains logical `All`; scheduling is not a wire contract.
+Rules without browser support carry server-only metadata. Range and length
+compositions reuse client rules. Parallel metadata remains logical `All`; scheduling is not a wire contract.
 Generated clients validate supported children and report `complete: false` with
 skipped rule IDs for server-only checks. The server always applies the full tree.
 
@@ -169,8 +168,8 @@ Automatic DNS/reachability checks, password-breach services, file-content decodi
 and current-password authentication are not implicit effects of format rules.
 Use the relevant injected service/custom rule for those application requirements.
 Rules do not implement Laravel's dynamic string coercions or field exclusion.
-Request-locale message translation and replacement of static built-in messages
-are delivered in the separate [message follow-up](validation-messages.md).
+[Request-aware validation messages](validation-messages.md) describes
+translation and built-in message overrides.
 
 
 The ORM examples are checked against the [compiled guide examples](../../tests/fixtures/goway/guideadapters) and the linked consumer sources.

@@ -137,9 +137,9 @@ including history and deduplication budgets.
 ## Publication, replay and acknowledgements
 
 `Channel.WithReplay(websocket.ReplayConfig{Messages: 8, Bytes: 32768, TTL: time.Minute})`
-retains a bounded recent history **per scope**: each room, and the whole channel as
-a scope of its own, keeps its events apart, so traffic in one room cannot evict
-another room's events. Zero configuration disables history. Subscribe's optional
+retains a bounded recent history **per scope**. Each room and the whole channel
+have their own message, byte and TTL limits. The channel's scope cap can evict a
+room's entire history. Zero configuration disables history. Subscribe's optional
 `replay` integer requests at most the configured count; zero requests none, and
 omission uses the channel count. A reconnecting client can instead send
 `resume` with the id of the last event it processed; the
@@ -262,57 +262,29 @@ Operators can expect this:
 
 ## Rolling deploys and cutover
 
-Two changes meet an operator. The client protocol is version 2 for every
-application, and the Redis layout changes only for an application with a channel that
-declares history.
+Hubs accept `foundry.v2` and reject an upgrade without it with 400. A fan-out
+envelope that carries an event from another protocol version is dropped and
+counted in `DroppedEnvelopes`. See the
+[compatibility policy](../compatibility.md#resumable-realtime-subscriptions--protocol-2-manifest-14)
+for protocol and layout upgrades.
 
-**Every application.** A hub accepts only `foundry.v2`: an upgrade that does not
-offer it gets 400. A browser tab that holds a bundle generated for protocol 1 cannot
-connect until it reloads; a new bundle against a hub of the previous release fails
-the same way, so a rolling replacement briefly refuses some connections and the
-client's backoff retries. The envelope version of the fan-out topic is unchanged,
-but the event frame inside an envelope carries the protocol version, so a process
-drops the event publications of a process of the other release and counts them in
-`DroppedEnvelopes`. Events are hints, so cross-release fan-out is lost for the
-length of the roll while each hub still serves its own connections. Envelopes with
-no event frame (disconnects, presence changes) are not affected by the protocol
-version.
+Redis namespaces that store history use layout 2, with a layout field and an
+epoch key. Namespaces without history have four metadata fields and no epoch key.
+Adding the first channel with history changes the layout and the namespace policy
+fingerprint. Check Redis 7, the `PUBLISH` grant and the
+[history limits](websocket.md#history-limits) before deploying it.
 
-**An application without a channel that declares history.** Its Redis state is
-unchanged: the same four metadata fields, the same keys and no epoch key. Its
-script text is new, so it loads once, but a gate argument keeps every history step
-off and the commands it runs are the previous ones. Releases can share the namespace during the roll, and a rollback
-needs nothing in Redis. It needs no new Redis feature or permission.
-
-**An application with a channel that declares history.** Its namespace metadata
-carries layout 2. A hub or publisher that meets layout-1 metadata (written by the
-previous release) fails with `websocket.PolicyConflict` whose message names the
-layout, and writes nothing; `Hub.Start` is terminal. A process of the previous
-release that meets layout-2 metadata fails its calls with `fault.Invalid`, message
-`stored Redis WebSocket state is corrupt`, and writes nothing. Nothing is corrupt:
-do not repair or delete that state. So the two releases cannot be mixed in one namespace, and a
-rollback needs a fresh namespace or the layout-2 metadata to expire. Deploy under a
-new realtime namespace, switching the publishers (workers, schedulers, command-line
-tools) together with the hubs, or stop every hub and publisher of the previous
-release, wait for the old metadata to expire and start the new release. The old
-metadata lives for the previous release's retention after its last process stops:
-the larger of twice the connection TTL (60 seconds at the default 30 seconds) and
-the longest replay TTL of its registry. A running process refreshes it on its calls,
-so the wait begins when the last one is gone.
-
-**An application that adds its first channel with history.** Its channel
-declarations are part of the namespace policy fingerprint, so the new release meets
-the same cutover as any registry change: its policy differs and its metadata is
-layout 1. Before the deploy, check Redis 7 and the `PUBLISH` grant on the Redis
-the release will use and set the history limits if the sizing in the
-[channel guide](websocket.md#history-limits) requires it; then deploy under a new
-namespace or stop the previous release and wait for its metadata to expire. Until
-then a new hub fails to start with `PolicyConflict`, and running processes of the
-previous release keep refreshing the old metadata. The same cutover applies when a
-later release changes a channel's `ReplayConfig`, for example to fit the limits
-after the construction error; changing only `MaxHistoryScopes` or `MaxHistoryBytes`
-needs none. A publisher-only process learns of the layout at its first
-publication.
+When changing the layout, channel declarations or a channel's `ReplayConfig`,
+deploy under a new realtime namespace and switch publishers together with hubs.
+To reuse the namespace, stop every hub and publisher using the stored policy
+and wait for its metadata to expire before starting the updated processes.
+The metadata TTL is the larger of twice the connection TTL (60 seconds at the
+default) and the longest replay TTL. Operations can refresh it while the old
+processes are running. A hub meeting incompatible metadata fails startup.
+In a history namespace, the adapter reports a layout or policy mismatch as
+`websocket.PolicyConflict`. A publisher checks the namespace when it publishes
+to a channel with history.
+Changing only `MaxHistoryScopes` or `MaxHistoryBytes` leaves the fingerprint intact.
 
 ## History settings and counters
 
@@ -396,10 +368,10 @@ stream is recorded as lost and supervision continues on a new goroutine. `Snapsh
 `Streaming`, `Gaps` and `Resubscriptions`; `Hub.Probe` fails while the stream is
 down.
 
-Only a policy conflict (`websocket.PolicyConflict`: live state written under a
-different registry or authority limits in the namespace) or a failed initial
-subscription in `Start` is terminal: the hub stops, and its kernel reports the
-error. Invalid or foreign-policy envelopes, including envelopes with members this
+A policy conflict (`websocket.PolicyConflict`) or a failure establishing the
+initial cluster subscription in `Start` stops the hub, and its kernel reports
+the error. Stream cleanup can also report a terminal failure when the receive
+loop exits. Invalid or foreign-policy envelopes, including envelopes with members this
 release does not know, are dropped alone and counted (`DroppedEnvelopes`, the first
 one logged) instead of stopping the hub.
 

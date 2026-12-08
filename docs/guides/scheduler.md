@@ -11,8 +11,8 @@
 In configured applications, use `s.Calendar().DailyAt(id, "09:00", handler)` or
 its `Cron`, `Hourly`, `Daily`, `Weekly` and `Monthly` helpers to inherit
 `Settings.TimeZone`. `s.Calendar().In(zone)` returns an explicit override.
-See [application timezones](application-timezone.md). Existing package functions
-continue to accept an explicit location, and interval schedules measure elapsed time.
+See [application timezones](application-timezone.md). The package-level calendar
+functions accept an explicit location, and interval schedules measure elapsed time.
 
 The [independent consumer](../../tests/fixtures/consumer/scheduling/)
 demonstrates declarations, injected domain services and kernel assembly.
@@ -99,9 +99,9 @@ Use the existing Redis client as lease backend for multiple processes, or explic
 `lease/memory` for local tests. There is no automatic memory fallback. Acquisition,
 renewal and owner-conditional release reuse the shared lease layer.
 
-`Run(ctx)` is single-use and drops caller context values. Invocations receive
-system attribution from the schedule ID, intended UTC time and a stable typed
-occurrence ID. `schedule.Current(ctx)` only represents live owned callbacks;
+`Run(ctx)` is single-use. It carries the caller's observability recorder and
+maintenance gate into a fresh context. Invocations receive system attribution
+from the schedule ID, intended UTC time and a stable typed occurrence ID. `schedule.Current(ctx)` only represents live owned callbacks;
 saved contexts stop representing execution after callbacks exit.
 
 Cancelling `Run`'s context (the kernel shutdown path) or calling `Drain(ctx)`
@@ -144,23 +144,22 @@ Startup and leadership acquisition skip missed occurrences by default, including
 one exactly at the initial cursor. During operation, `Config.Grace` bounds lateness;
 older occurrences are skipped with history. Match polling/grace to required precision.
 
-Opt into `Options.CatchUp` with both `Window` and `Max`: at most seven days and
-1,000 considered occurrences per schedule per tick. When the backlog exceeds
-`Max`, the most recent occurrences that pass the calendar filters run even
-after a dense burst followed by a quiet period. Older eligible occurrences are recorded as one
+Opt into `Options.CatchUp` with a `Window` of at most seven days and a
+`Max` of at most 1,000 occurrences per schedule per tick. When more eligible
+occurrences are due, the scheduler selects the most recent ones that pass the
+calendar filters. Older eligible occurrences are recorded as one
 `backlog_limited` skip. Catch-up resumes after a per-schedule cursor of the last
 completed or deliberately skipped occurrence. When the lease backend implements
-`schedule.CursorBackend` (the Redis coordination client does), the cursor is
-persisted in the coordination store, so a restart or leadership change does not
-replay occurrences another process already completed; otherwise it lives only in
-the scheduler process. A cancelled occurrence (shutdown, leadership loss) is not
-recorded, so catch-up may replay it. The cursor is one timestamp per schedule:
+`schedule.CursorBackend` (the Redis coordination client does), the scheduler
+also saves the cursor to the coordination store for restart or failover.
+Cursor reads and writes are best effort. A cancelled occurrence (shutdown,
+leadership loss) does not advance the cursor, so catch-up may replay it. The cursor is one timestamp per schedule:
 once a later occurrence of the same schedule completes or is skipped, catch-up
 resumes after it and does not return to an earlier occurrence that was cancelled
 or still running, even inside the catch-up window.
 
-`MaxPerTick` bounds total admissions/skip decisions; a rotating schedule cursor
-gives due schedules turns. When all `Concurrency` slots (default 16) are busy, a
+`MaxPerTick` bounds admissions and per-occurrence skip decisions. Backlog summaries
+use no slot in that budget. A rotating schedule cursor gives due schedules turns. When all `Concurrency` slots (default 16) are busy, a
 due occurrence waits up to `Config.CapacityWait` (default 5s) for a slot and is
 then skipped as `capacity_reached`, advancing its cursor. Scheduling is best
 effort, not durable replay; use a domain ledger if every occurrence must

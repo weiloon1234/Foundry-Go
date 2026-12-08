@@ -189,8 +189,9 @@ request, so the older callback is rejected.
 
 Applications that keep state server-side use `client.Begin(ctx)`, store
 `Authorization.Pending` (it redacts itself), and later call
-`client.Complete(ctx, pending, callback)` with `oauth.ParseCallback(query)`. A
-pending request is single use.
+`client.Complete(ctx, pending, callback)` with the result of
+`oauth.ParseCallback(query)`. Consume the stored pending request once, even if
+`Complete` fails.
 
 ## Verification and failures
 
@@ -203,8 +204,12 @@ one minute of skew, the nonce must match the pending request and `sub` must be
 present. Keys are cached for an hour. A lookup that needs a fresh JWKS can
 trigger a fetch at most once a minute, including provider failures. During that
 minute, the client can still use matching keys within their original cache
-lifetime. Lookups that need new keys receive the recorded fetch failure. A
-fetch cancelled by its caller leaves the next sign-in free to fetch keys.
+lifetime. Lookups that need new keys receive any recorded fetch failure.
+The fetch keeps the starting caller's context values and runs with its own
+10-second deadline. If the starting caller cancels, it receives its context
+error after the fetch ends. Other callers can cancel their own wait. A fetch
+that fails at its own deadline with a deadline error records a provider
+`fault.Timeout`, which counts toward the refresh floor.
 
 Every rejected callback (missing, expired or tampered pending cookie, state
 mismatch, a provider `error` such as `access_denied` (cause `oauth.Denied`), a

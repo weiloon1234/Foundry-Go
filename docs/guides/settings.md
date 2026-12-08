@@ -157,11 +157,12 @@ widget does not replace the value codec's validation. `Parameters` is an
 explicitly dynamic JSON object of at most 16 KiB. The password widget masks
 presentation only; this table does not encrypt values.
 
-A presentation written from a declaration follows later declaration changes:
-`Ensure` and `Reconcile` refresh it without touching the value. `Configure`
-explicitly takes ownership of the persisted presentation, which declarations then
-no longer replace (`Record.Configured()` reports this); `ResetPresentation`
-restores the declared presentation and hands ownership back. Rows created before
+A presentation written from a declaration follows changes to that declaration.
+`Ensure` refreshes the presentation and preserves the value. `Reconcile` can
+also upgrade the value. `Configure` sets a persisted override that takes
+precedence over the declaration.
+`Record.Configured()` reports the override, and `ResetPresentation` restores the
+declared presentation. Rows created before
 the `000002_add_presentation_ownership` migration are treated as configured and
 keep their stored presentation until `ResetPresentation` is called.
 

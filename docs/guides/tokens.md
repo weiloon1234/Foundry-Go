@@ -430,10 +430,10 @@ including families whose access token expired while refresh remains live, in one
 statement without taking the subject lock. Authorize inspection of another subject
 with an ordinary model policy. `RevokeID` requires both its model-owned family ID
 and the matching subject; `RevokeAll` serializes with issuance and deletes in one
-statement. `Revoke` accepts the current access secret, or the previous
-generation's access secret while it is still valid within `AccessGrace` (a logout
-right after a refresh), and removes its family; `Logout` does the same and reports
-`auth.EventLogout`. `LogoutRefresh` revokes by a refresh secret instead, for the
+statement. `Revoke` removes a family by the access secret of either retained
+generation, including a previous generation outside `AccessGrace`.
+`Logout` does the same and reports `auth.EventLogout`. `LogoutRefresh` revokes by
+a refresh secret instead, for the
 [browser cookie logout](#browser-refresh-cookies). A committed revocation always reports its count; it never
 turns into an error.
 
@@ -449,7 +449,7 @@ grants, so a token minted from it can only narrow them, unlike `auth.NewProof`.
 
 `api.WithObserver(observer)` returns a binding sharing the same guard that reports
 `auth.EventLogin` after full issuance or MFA completion, `auth.EventLogout` and
-`auth.EventOtherDevicesLoggedOut` (with `auth.EventOtherDevicesLoggedOut.Count`). Observers run after the backend
+`auth.EventOtherDevicesLoggedOut` (with `auth.Event.Count`). Observers run after the backend
 returned, in process, and cannot undo the change; see
 [authentication events](authentication.md#lifecycle-events).
 

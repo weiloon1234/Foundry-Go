@@ -165,8 +165,9 @@ other zero-decimal currencies use 0, BHD/IQD/JOD/KWD/LYD/OMR/TND use 3, CLF/UYW 
 4 and other currencies use 2.
 
 `money.New(amount, currency)` rejects amounts with more fractional digits than the
-currency allows; `NewRounded` rounds with an explicit mode and `FromMinor(units,
-currency)` converts integer minor units. `Add`, `Sub` and `Cmp` require the same
+currency allows or whose fixed-scale digits exceed `decimal.MaxDigits`.
+`NewRounded` rounds with an explicit mode and `FromMinor(units, currency)`
+converts integer minor units. `Add`, `Sub` and `Cmp` require the same
 currency. `Multiply(factor, mode)` rounds a tax, discount or quantity product back
 to minor units. `Allocate(ratios...)` and `Split(parts)` never create or lose a
 minor unit: each part receives the floor of its share and leftover units go to the

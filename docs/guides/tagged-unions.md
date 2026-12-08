@@ -34,7 +34,7 @@ code use the generated `PaymentMethod`. Payload fields and tags come from the DT
 there is no separately maintained JSON or TypeScript schema. Generation rejects
 duplicate tags, payload fields named `kind`, invalid payloads and symbol collisions.
 Payloads may be concrete instances of generic DTOs. Ordinary scalar enums remain
-separate. The first union representation is an internally tagged JSON object.
+separate. The union is an internally tagged JSON object.
 
 Inputs: `useToken func(string)`.
 
@@ -83,17 +83,14 @@ Generated native codecs also enforce the shared maximum bounds for direct
 OpenAPI uses `oneOf`, required literal discriminators and explicit mappings to
 derived tagged components. TypeScript emits a closed discriminated union, preserves
 wide numbers and exact optional properties, and validates both requests and responses.
-Tagged unions were introduced in manifest format **2**. The current version is owned
-by [`contract/manifest/document.go`](../../contract/manifest/document.go).
-Normalization accepts only that version. Regenerate manifests, OpenAPI and TypeScript
-together with the matching framework/tool revision. Existing wire routes need not
-change merely because their generated manifest is updated.
+Manifest normalization accepts only the version declared in
+[`contract/manifest/document.go`](../../contract/manifest/document.go).
+Regenerate manifests, OpenAPI and TypeScript together with the matching framework
+version.
 
 A new variant is a compatibility event for exhaustive clients. Release consumers
 that understand the new tag before producing it for those clients, or version the
-operation. Older generated clients reject unknown tags rather than dropping data
-or interpreting an arbitrary shape. The acceptance harness generates a prior
-contract without one variant to exercise that rejection explicitly.
+operation. A client generated without the variant rejects its unknown tag.
 
 `BenchmarkUnionDispatch` (`contract/json_union_test.go`) and `BenchmarkUnionLifecycle`
 (`tests/fixtures/consumer/unions/payment_test.go`) measure strict dispatch and the

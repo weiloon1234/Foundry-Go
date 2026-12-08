@@ -20,7 +20,7 @@ func YearlySummary() rows.Query[Sample, CalendarSummary] {
 }
 ```
 
-`YearlySummary` is a grouped rows projection over the handwritten `Samples` declaration. Extraction and ordering run in PostgreSQL; sorting an already-loaded slice is a separate Go operation.
+`YearlySummary` is a grouped rows projection over the generated `Samples` table. Extraction and ordering run in PostgreSQL; sorting an already-loaded slice is a separate Go operation.
 
 Calendar functions include `Year`, `Month`, `Day`, `DayOfWeek`, `ISODayOfWeek`, `DayOfYear`, `ISOWeek`, `ISOYear`, `Quarter`, `Century`, `Decade`, `Millennium` and `JulianDay`. Clock functions include `Hour`, `Minute`, `Second`, `Milliseconds` and `Microseconds`. Weekdays use Sunday = 0 for `DayOfWeek` and Monday = 1 for `ISODayOfWeek`; ISO week-years can differ from calendar years.
 
@@ -64,7 +64,7 @@ Calendar months clip to the destination month's final day. A calendar day across
 
 ## NULL, phases and failures
 
-Each temporal operation has a nullable counterpart, such as `YearNullable` and `AddInstantIntervalNullable`. SQL NULL propagates. Binary nullable operations require explicit widening of any non-null input using `NullableRow`. Use `Coalesce` for a declared fallback.
+Temporal operations on row values have nullable counterparts, such as `YearNullable` and `AddInstantIntervalNullable`. SQL NULL propagates. Binary nullable operations require explicit widening of any non-null input using `NullableRow`. Use `Coalesce` for a declared fallback.
 
 The `Value` forms accept selected expressions, including aggregates and windows. For example, `expr.YearNullableValue(expr.AsSelected(expr.Max(f.Date)))` retains aggregate semantics, while `UnixMillisecondsValue(FromUnixMillisValue(expr.RowNumber(window)))` retains window semantics. Row constructors cannot accept selected expressions. Existing grouping, HAVING and nested SELECT checks still apply.
 
