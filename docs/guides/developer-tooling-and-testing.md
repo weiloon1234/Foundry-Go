@@ -173,7 +173,9 @@ valid JSON of the entry schema or an entry with neither or both of `replacement`
 the previous release with no entry (fix: add the entry the message names to
 `denied.json`); `removal-on-stable-line` for an identifier removed or changed kind on
 a stable line, ledgered or not (fix: restore it; the removal belongs to the next
-major line); `ledger-entry-lost` for an entry the previous release held and the
+major line); `signature-change-on-stable-line` for an identifier whose recorded
+signature changed on a stable line (fix: restore the signature; the change belongs
+to the next major line); `ledger-entry-lost` for an entry the previous release held and the
 ledger dropped (fix: restore it); and `surface-stale` for a recorded inventory that no
 longer matches the source (fix: run `go run ./internal/cmd/exportsurface`, review the
 diff). Each names the file it is about and has no line.
@@ -181,17 +183,32 @@ diff). Each names the file it is about and has no line.
 A stable line keeps every exported identifier
 ([release lines](../compatibility.md#release-lines)): while the module path in
 `go.mod` serves the major of the recorded release, v1 or later, a removal fails
-whatever the ledger says. Otherwise (the recorded release is v0, or the module path
+whatever the ledger says, and so does a changed signature of a name that still
+exists. Otherwise (the recorded release is v0, or the module path
 no longer serves its major) removing an exported identifier of the framework requires
 its ledger entry in the same change. `make generate` records the exported API of the importable packages in
 `internal/retirement/exported-surface.txt`; `make generate-check` refuses a stale
 record and any identifier present in the previous release's record
 (`internal/retirement/release/`) that is gone, or changed kind (function to constant),
 and not in the ledger, and the ledger test refuses a lost entry. An alias records the
-members of its target, so turning a type into an alias drops nothing. The inventory
-covers the importable packages: it skips the root `tests`, `tools` and `cmd`
-directories, every `testdata`, `internal` and nested-module directory; a public
-package such as `a/tools` is recorded. A package that does not type-check, or a cgo
+members of its target, so a type that becomes an alias drops no member row; the
+declaration's own kind and signature change, and a stable line refuses that. Each
+row ends with the declaration's signature: parameter, result and type parameter
+names are left out, an alias that spells a type inside a signature is resolved and
+named types carry their package path, so a rename or such a respelling is not a
+change, while a parameter, result, field type, field tag, constraint or interface
+method is. A struct row says only `struct`: its fields are rows, and every
+embedded field is a row, exported or not. A type of the module that a recorded
+signature names, but that no importable package exports (an unexported type or a
+type of an `internal` package), is recorded too, found through the signatures of
+its own rows, with its exported methods and fields under its own directory:
+callers use those members, so removing or changing one is refused like any other
+row. The header of the file describes the grammar and how such rows are told
+apart. The inventory covers the importable packages: it skips the root `tests`,
+`tools` and `cmd` directories, every `testdata` and nested-module directory, and
+the declarations of `internal` directories (except the reachable types above); a
+public package such as `a/tools` is recorded. The ledger path (before v1) does not
+ask for entries about reachable rows. A package that does not type-check, or a cgo
 file with exported declarations, fails the generator with its location instead of
 producing a partial record. The message names the identifier and the file to add it to.
 `go run ./internal/cmd/exportsurface --release vX.Y.Z` replaces the baseline only
@@ -199,8 +216,11 @@ when the removal check passes, in the release commit that renames the changelog
 heading to X.Y.Z; a test ties the baseline's version to the newest released heading
 of `CHANGELOG.md`, so a heading without the baseline, or the baseline without the
 heading, fails. `database/orm/testdata/public-methods.txt` stays
-a separate record: it pins method and field signatures and promoted members, which the
-name-and-kind inventory does not hold.
+a separate record for `database/orm`, written by its method-surface test for the host
+platform: it pins the complete value and pointer method sets with promoted members,
+the parameter names of each method and the `orm.operation` shapes. The inventory
+now also records method, field and embedded-field signatures, but not parameter
+names or computed method sets.
 
 <a id="api-comments"></a>
 ## Comment the framework's caller inputs
@@ -976,6 +996,7 @@ mismatch:
 | `ledger-shape` | `developer-tooling-and-testing#retired-names` |  |
 | `removal-unledgered` | `developer-tooling-and-testing#retired-names` |  |
 | `removal-on-stable-line` | `developer-tooling-and-testing#retired-names` |  |
+| `signature-change-on-stable-line` | `developer-tooling-and-testing#retired-names` |  |
 | `ledger-entry-lost` | `developer-tooling-and-testing#retired-names` |  |
 | `surface-stale` | `developer-tooling-and-testing#retired-names` |  |
 | `doc-limit` | `developer-tooling-and-testing#document-limits` |  |

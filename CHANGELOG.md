@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The retired-names check refuses a changed signature of an exported name on a stable line, as it refuses a removal: a function that gains a parameter, a field that changes type or tag, an interface that gains a method or a changed constraint fails `signature-change-on-stable-line`, and there is no ledger entry for it. `internal/retirement/exported-surface.txt` and its release baseline now record a signature column, and also the members of the types an exported signature names without exporting them (unexported types and types of `internal` packages) and every embedded field, so removing or changing one is refused; parameter names, type parameter names, the spelling of a constraint and an alias used inside a signature do not count as changes, while a type that becomes an alias does. No public API or runtime behaviour changes.
+
 ## v1.0.1 — 2026-12-08
 
 - **Behaviour change.** A JWKS fetch for OpenID Connect ID-token verification is no longer ended by the caller that started it. It runs on a context that keeps request values but not the caller's cancellation, bounded by a 10-second fetch deadline, and every fetch records its provider outcome so the one-minute refresh floor applies to it. Before, a provider slower than the callers' deadlines never completed a fetch: every sign-in failed and each one sent another request to the provider. The starting caller still returns its own context error, but only when the fetch ends, at most 10 seconds after it started; a fetch that reaches the deadline is reported as a provider failure (`fault.Timeout`, not a context error) and the refresh floor applies to it.

@@ -30,6 +30,25 @@ A v1 release does not:
   (`minimum_host_generation` and `minimum_client_generation` in
   `tools/deploy/protocol.json`).
 
+The tooling refuses a removed, renamed or re-signatured exported declaration
+(`removal-on-stable-line`, `signature-change-on-stable-line`; see
+[retired names](guides/developer-tooling-and-testing.md#retired-names)). A
+signature covers the types of parameters and results (variadic included), type
+parameters with their constraints, the type and tag of a field, the type of a
+variable or constant, the receiver form of a method (value or pointer), the
+complete method set of an interface and the underlying type of a defined type. The
+tooling records those members also for the types of this module that an exported
+signature names without exporting them (an unexported type, or a type of an
+`internal` package), and every embedded field. An alias used to spell a type
+inside a signature is not part of it. Changing a declaration from a type to an
+alias, or moving a type that a signature names to another package (internal ones
+included), changes the recorded text and is refused on a stable line. Parameter
+names and type parameter names are not part of a signature. It does not cover
+constant values, the order of struct fields or whether a struct stays comparable,
+a declaration that exists on only some of the three platforms and is dropped from
+one of them (the inventory is the union), behaviour, or wire shapes that Go types
+do not express; those stay with review and the rules above.
+
 A minor release may add an exported declaration, an optional configuration key,
 a forward migration or a higher deploy tools generation. Its changelog entry
 states the rollout step. A patch release adds none of these unless the
@@ -65,9 +84,11 @@ correction never removes a declaration.
 
 The retired-names check enforces the rule for removals and renames: while the
 module path serves the major of the last recorded release, a removed exported
-name fails the check whether or not the ledger names it. A signature change is
-not checked by that tool; the independent consumer fixtures compile against the
-public API, and a change that makes them edit a call is a breaking change.
+name fails the check whether or not the ledger names it, and so does a changed
+recorded signature of a name that remains. What the signature leaves out (see
+above) is not checked by that tool; the independent consumer fixtures compile
+against the public API, and a change that makes them edit a call is a breaking
+change.
 
 ## Strict HTTP error presentation
 
