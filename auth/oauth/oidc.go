@@ -10,6 +10,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math"
 	"math/big"
 	"slices"
@@ -29,6 +30,11 @@ const (
 	// keyRefreshFloor bounds refetches for unknown key IDs (key rotation) so
 	// forged kid values cannot turn every callback into a provider request.
 	keyRefreshFloor = time.Minute
+	// keyFetchTimeout bounds one JWKS fetch. The fetch ignores its caller's
+	// cancellation, so a provider slower than the callers' deadlines still
+	// completes (or fails) and records an outcome; a fetch that reaches this
+	// deadline is a provider failure and the refresh floor applies to it.
+	keyFetchTimeout = 10 * time.Second
 	maxKeys         = 64
 	clockSkew       = time.Minute
 	maxIDTokenBytes = 16 << 10
@@ -42,17 +48,19 @@ type publicKey struct {
 }
 
 // keySet caches the provider's JWKS. One fetch runs at a time; concurrent
-// verifications wait for it or their own context.
+// verifications wait for it or their own context. The fetch is not ended by the
+// caller that started it, so every fetch records a provider outcome.
 type keySet struct {
-	mu         sync.Mutex
-	keys       map[string]publicKey
-	fetched    time.Time
-	attempted  time.Time
-	refreshErr error
-	loading    chan struct{}
+	fetchTimeout time.Duration
+	mu           sync.Mutex
+	keys         map[string]publicKey
+	fetched      time.Time
+	attempted    time.Time
+	refreshErr   error
+	loading      chan struct{}
 }
 
-func newKeySet() *keySet { return &keySet{} }
+func newKeySet() *keySet { return &keySet{fetchTimeout: keyFetchTimeout} }
 
 func (s *keySet) find(kid, alg string) (publicKey, bool) {
 	if kid != "" {
@@ -69,8 +77,9 @@ func (s *keySet) find(kid, alg string) (publicKey, bool) {
 	return match, count == 1
 }
 
-// lookup returns a fresh cached key or fetches the JWKS. The refresh floor
-// applies to provider responses and failures, excluding caller cancellation.
+// lookup returns a fresh cached key or fetches the JWKS. The fetch runs on the
+// starting caller's goroutine but is bounded by keyFetchTimeout, not by that
+// caller's context, so the refresh floor applies to every fetch outcome.
 func (s *keySet) lookup(ctx context.Context, c *Client, kid, alg string) (publicKey, error) {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -105,24 +114,45 @@ func (s *keySet) lookup(ctx context.Context, c *Client, kid, alg string) (public
 		loading := make(chan struct{})
 		s.loading = loading
 		s.mu.Unlock()
-		keys, err := c.fetchKeys(ctx)
-		ctxErr := ctx.Err()
-		// The outbound client returns the operation's context error directly.
-		callerCanceled := ctxErr != nil && err == ctxErr
-		s.mu.Lock()
-		if !callerCanceled {
-			s.attempted, s.refreshErr = c.clock.Now(), err
+		err := s.fetch(ctx, c, loading)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return publicKey{}, ctxErr
 		}
+		if err != nil {
+			return publicKey{}, err
+		}
+	}
+}
+
+// fetch runs one JWKS fetch and records its outcome whatever happens: success,
+// provider failure, the fetch deadline or a panic, which keeps propagating. It
+// clears and closes loading exactly once, and never holds s.mu across the fetch.
+func (s *keySet) fetch(ctx context.Context, c *Client, loading chan struct{}) (err error) {
+	var keys map[string]publicKey
+	finished := false
+	defer func() {
+		if !finished {
+			err = safeerror.NewFault(fault.Internal, "identity provider key fetch failed")
+		}
+		s.mu.Lock()
+		s.attempted, s.refreshErr = c.clock.Now(), err
 		if err == nil {
 			s.keys, s.fetched = keys, s.attempted
 		}
 		s.loading = nil
 		close(loading)
 		s.mu.Unlock()
-		if err != nil {
-			return publicKey{}, err
-		}
+	}()
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.fetchTimeout)
+	defer cancel()
+	keys, err = c.fetchKeys(fetchCtx)
+	// A fetch that ended at its own deadline is a provider failure, not the
+	// caller's timeout: report a fresh fault no deadline matcher can mistake.
+	if err != nil && fetchCtx.Err() == context.DeadlineExceeded && errors.Is(err, context.DeadlineExceeded) {
+		err = safeerror.NewFault(fault.Timeout, "identity provider did not return its signing keys in time")
 	}
+	finished = true
+	return err
 }
 
 type jsonWebKey struct {

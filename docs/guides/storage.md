@@ -170,7 +170,7 @@ func deletePage(ctx context.Context, disk *storage.Disk, prefix storage.Prefix, 
 ```
 
 `source.CopyTo(ctx, sourceKey, destination, targetKey, options)` copies a complete
-source to another key/disk. When both disks share one adapter implementing
+source to another key/disk. A copy of an object onto itself fails with `Invalid` and `Unchanged` before any I/O: the same disk and key, or two disks whose adapters report the same object address (for example one managed local directory opened through a symlink). Two S3 disks that name one bucket through differently configured providers or endpoints report different addresses, so `CopyTo` does not detect them; `MoveTo` checks them with a destination read. When both disks share one adapter implementing
 `storage.ServerCopier`, the copy runs inside the provider (S3 `CopyObject`
 pinned to the source ETag/version, up to 5 GiB; the local store copies
 file-to-file) and holds one operation slot on each disk. An adapter declines

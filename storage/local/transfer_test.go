@@ -158,3 +158,39 @@ func TestMoveSupportsEqualKeysAcrossDistinctStoresAndRejectsAliases(t *testing.T
 		t.Fatal("destination disappeared", err)
 	}
 }
+
+func TestCopyRejectsSelfCopyThroughAliasedDisks(t *testing.T) {
+	root := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	source, _ := openLocal(t, root)
+	alias, _ := openLocal(t, link)
+	object := key(t, "same/key")
+	if _, err := source.PutBytes(t.Context(), object, []byte("payload"), storage.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := source.Stat(t.Context(), object, storage.ReadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.CopyTo(t.Context(), object, source, object, storage.CopyOptions{}); !errors.Is(err, storage.Invalid) {
+		t.Fatal("same-disk self copy accepted", err)
+	}
+	if _, err := source.CopyTo(t.Context(), object, alias, object, storage.CopyOptions{}); !errors.Is(err, storage.Invalid) {
+		t.Fatal("self copy through an aliased disk accepted", err)
+	}
+	after, err := source.Stat(t.Context(), object, storage.ReadOptions{})
+	if err != nil || after.ETag != before.ETag || after.Modified != before.Modified {
+		t.Fatal("refused self copy changed the object", err)
+	}
+	other := key(t, "other/key")
+	if _, err := source.CopyTo(t.Context(), object, alias, other, storage.CopyOptions{}); err != nil {
+		t.Fatal("copy to a different key through an aliased disk rejected", err)
+	}
+	data, _, err := alias.ReadBytes(t.Context(), other, 32, storage.ReadOptions{})
+	if err != nil || string(data) != "payload" {
+		t.Fatal("copied object missing", err)
+	}
+}

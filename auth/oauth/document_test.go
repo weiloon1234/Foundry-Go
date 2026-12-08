@@ -33,7 +33,8 @@ type jwksRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f jwksRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestJWKSWaiterFetchesAfterCallerCancellation(t *testing.T) {
+// A waiter is served by the fetch its starter began, even after the starter gave up.
+func TestJWKSWaiterIsServedByFetchAfterCallerCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		base := elliptic.P256().Params()
 		coordinate := base64.RawURLEncoding.EncodeToString
@@ -45,12 +46,16 @@ func TestJWKSWaiterFetchesAfterCallerCancellation(t *testing.T) {
 			t.Fatal(err)
 		}
 		started := make(chan struct{})
+		release := make(chan struct{})
 		var requests atomic.Int32
 		transport := jwksRoundTripper(func(r *http.Request) (*http.Response, error) {
 			if requests.Add(1) == 1 {
 				close(started)
-				<-r.Context().Done()
-				return nil, r.Context().Err()
+				select {
+				case <-release:
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				}
 			}
 			w := httptest.NewRecorder()
 			_, _ = w.Write(document)
@@ -86,11 +91,12 @@ func TestJWKSWaiterFetchesAfterCallerCancellation(t *testing.T) {
 			t.Fatal("lookup did not wait for the in-flight fetch")
 		}
 		cancel()
+		close(release)
 		if err := <-first; !errors.Is(err, context.Canceled) {
 			t.Fatal("fetcher lost its own context error", err)
 		}
-		if err := <-waiter; err != nil || requests.Load() != 2 {
-			t.Fatal("waiter did not fetch with its own context", err, requests.Load())
+		if err := <-waiter; err != nil || requests.Load() != 1 {
+			t.Fatal("waiter was not served by the completed fetch", err, requests.Load())
 		}
 	})
 }
