@@ -27,6 +27,19 @@ type Payload struct {
 
 func Run(t *testing.T, fixtureWithRetention func(*testing.T, int) Fixture) {
 	t.Helper()
+	run(t, fixtureWithRetention, true)
+}
+
+// RunWithoutExpiredLeaseFailureReport runs the shared contract except
+// failure-sink-after-lease-expiry, which tests the v1.0.1 retained-owner
+// finish report not implemented by v1.0.0.
+func RunWithoutExpiredLeaseFailureReport(t *testing.T, fixtureWithRetention func(*testing.T, int) Fixture) {
+	t.Helper()
+	run(t, fixtureWithRetention, false)
+}
+
+func run(t *testing.T, fixtureWithRetention func(*testing.T, int) Fixture, expiredLeaseFailureReport bool) {
+	t.Helper()
 	makeFixture := func(t *testing.T) Fixture { return fixtureWithRetention(t, jobs.DefaultQueueConfig().MaxRetained) }
 	t.Run("retention-evicts-independent-before-workflows", func(t *testing.T) {
 		independentRetention(t, fixtureWithRetention(t, 1))
@@ -37,7 +50,9 @@ func Run(t *testing.T, fixtureWithRetention func(*testing.T, int) Fixture) {
 	t.Run("workflow-completion-failure", func(t *testing.T) { completionFailure(t, makeFixture) })
 	t.Run("workflow-limits", func(t *testing.T) { workflowLimits(t, makeFixture) })
 	t.Run("operations", func(t *testing.T) { operations(t, makeFixture) })
-	t.Run("failure-sink-after-lease-expiry", func(t *testing.T) { failureSinkAfterLeaseExpiry(t, makeFixture) })
+	if expiredLeaseFailureReport {
+		t.Run("failure-sink-after-lease-expiry", func(t *testing.T) { failureSinkAfterLeaseExpiry(t, makeFixture) })
+	}
 	t.Run("ownership-and-identity", func(t *testing.T) {
 		f := makeFixture(t)
 		ctx := t.Context()

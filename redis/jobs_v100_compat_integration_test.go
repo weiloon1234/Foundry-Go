@@ -15,6 +15,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/jobtest"
 	"github.com/weiloon1234/Foundry-Go/jobs"
+	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/lease"
 )
 
@@ -23,7 +24,9 @@ const (
 	frozenJobsV100ScriptSHA256 = "cdebd41fc115dc2400de2de27e5b368c2e1fbfe6062a4a7160a0edacf3e66cc6"
 	compatJobName              = jobs.Name("compat.v100.work")
 	compatJobVersion           = jobs.Version(1)
-	compatLeaseTTL             = time.Minute
+	compatLeaseTTL             = time.Hour
+	compatDelay                = time.Hour
+	compatRetention            = time.Hour
 )
 
 func loadFrozenJobsV100Script(t *testing.T) string {
@@ -43,6 +46,31 @@ func loadFrozenJobsV100Script(t *testing.T) string {
 func TestRedisJobsV100ScriptDigest(t *testing.T) {
 	if loadFrozenJobsV100Script(t) == "" {
 		t.Fatal("frozen v1.0.0 script is empty")
+	}
+}
+
+func TestRedisJobsV100KeyLayout(t *testing.T) {
+	key, err := jobs.NewKey(keyspace.Namespace{Application: "app", Environment: "prod"}, "emails")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const base = "foundry:jobs:v1:app:prod:queue:cedbe818746cb0d6beb678b52fa4e4457afa73332ec395b7407ea21cbc5b5d23"
+	want := []string{
+		base + ":records",
+		base + ":ready",
+		base + ":leases",
+		base + ":finished",
+		base + ":metadata",
+		base + ":unique",
+		base + ":workflows",
+		base + ":workflow_finished",
+		base + ":index",
+		base + ":envelopes",
+		base + ":quarantine",
+	}
+	got := jobKeys(key)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("jobKeys(key) drifted from v1.0.0 layout:\ngot:  %q\nwant: %q", got, want)
 	}
 }
 
@@ -418,7 +446,7 @@ func TestRedisJobsV100Compatibility(t *testing.T) {
 		}
 		j1 := f.enqueue(t, f.current, 1, jobs.Options[jobtest.Payload]{})
 		j2 := f.enqueue(t, f.current, 1, jobs.Options[jobtest.Payload]{})
-		j3 := f.enqueue(t, f.current, 1, jobs.Options[jobtest.Payload]{At: redisNow.Add(5 * time.Minute)})
+		j3 := f.enqueue(t, f.current, 1, jobs.Options[jobtest.Payload]{At: redisNow.Add(compatDelay)})
 
 		f.assertRecordUnchanged(t, j1.ID(), func() {
 			stats := f.stats(t, f.frozen)
@@ -821,7 +849,7 @@ func TestRedisJobsV100Compatibility(t *testing.T) {
 		f.enqueue(t, f.current, 3, jobs.Options[jobtest.Payload]{})
 		r1 := f.reserve(t, f.current, compatLeaseTTL)
 		f.start(t, f.current, r1.Ownership, 1)
-		f.finish(t, f.current, r1.Ownership, jobs.Result{State: jobs.Waiting, Reason: jobs.HandlerFailed, Delay: 10 * time.Second}, jobs.Waiting, jobs.HandlerFailed)
+		f.finish(t, f.current, r1.Ownership, jobs.Result{State: jobs.Waiting, Reason: jobs.HandlerFailed, Delay: compatDelay}, jobs.Waiting, jobs.HandlerFailed)
 
 		f.enqueue(t, f.current, 2, jobs.Options[jobtest.Payload]{})
 		r2 := f.reserve(t, f.current, compatLeaseTTL)
@@ -863,7 +891,7 @@ func TestRedisJobsV100Compatibility(t *testing.T) {
 		f.finish(t, f.frozen, claim2.Ownership, jobs.Result{State: jobs.Succeeded}, jobs.Succeeded, jobs.NoReason)
 
 		f.reserveNone(t, f.frozen)
-		f.advance(t, 10*time.Second)
+		f.advance(t, compatDelay)
 		if stats := f.stats(t, f.frozen); stats.Waiting != 1 || stats.Delayed != 0 {
 			t.Fatalf("stats after delay: %+v", stats)
 		}
@@ -930,7 +958,7 @@ func TestRedisJobsV100Compatibility(t *testing.T) {
 
 	t.Run("workflow_failed_and_cancelled", func(t *testing.T) {
 		config := jobs.DefaultQueueConfig()
-		config.Retention = 10 * time.Second
+		config.Retention = compatRetention
 		f := newV100CompatFixtureWithConfig(t, config)
 		chain, headEnv, childEnv := f.enqueueChain(t, f.current)
 		headRes := f.reserve(t, f.current, compatLeaseTTL)
@@ -1051,7 +1079,7 @@ func TestRedisJobsV100Compatibility(t *testing.T) {
 
 	t.Run("at_retention_deadline", func(t *testing.T) {
 		config := jobs.DefaultQueueConfig()
-		config.Retention = 10 * time.Second
+		config.Retention = compatRetention
 		f := newV100CompatFixtureWithConfig(t, config)
 
 		// Failed owner-kept record removed by frozen maintenance at its retention deadline.
@@ -1146,7 +1174,7 @@ func TestRedisJobsV100Compatibility(t *testing.T) {
 
 		t.Run("workflow_reap", func(t *testing.T) {
 			config := jobs.DefaultQueueConfig()
-			config.Retention = 10 * time.Second
+			config.Retention = compatRetention
 			f := newV100CompatFixtureWithConfig(t, config)
 			chain, headEnv, childEnv := f.enqueueChain(t, f.frozen)
 			headRes := f.reserve(t, f.frozen, compatLeaseTTL)
