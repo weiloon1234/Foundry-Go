@@ -35,19 +35,15 @@ Bound attachment memory and total message size. Template failures occur before t
 
 Test template escaping, invalid addresses, MIME/header injection, attachment lifetime, storage failure, provider status/error mapping, retry classification, queued serialization, after-commit suppression on rollback and fake assertions. Run provider contract fixtures separately from real-account smoke tests; missing credentials remain a verification gap. Apply the [common gate](README.md#common-completion-gate).
 
-
 ## Implementation status
 
-Milestone 16 passed native verification and consumer review. [The email guide](../docs/guides/email.md) owns concrete API examples and transport/ownership limits. `email.Template[T]`, `Message`, `Mailer`, storage attachment references and six provider adapters implement this blueprint. `email.JobHandler[P]` composes existing typed jobs and the shared transactional outbox instead of introducing another queue. `jobs.Permanent` makes construction/permanent/ambiguous failures terminal while transient rejection uses the existing retry policy. Provider acceptance is distinct from inbox delivery.
+[The email guide](../docs/guides/email.md) owns concrete API examples and transport/ownership limits. `email.Template[T]`, `Message`, `Mailer`, storage attachment references and six provider adapters implement this blueprint. `email.JobHandler[P]` composes existing typed jobs and the shared transactional outbox instead of introducing another queue. `jobs.Permanent` makes construction/permanent/ambiguous failures terminal while transient rejection uses the existing retry policy. Provider acceptance is distinct from inbox delivery.
 
-No dependency was added: MIME/SMTP/templates use the standard library, SES reuses the existing AWS SDK signer and credential interface. Rust's transport coverage is preserved with Postmark header arrays and SES raw MIME attachment support. External account smoke sends remain an explicit verification gap until approved credentials, sender and recipient are available.
+MIME/SMTP/templates use the standard library, SES reuses the existing AWS SDK signer and credential interface. Rust's transport coverage is preserved with Postmark header arrays and SES raw MIME attachment support. External account smoke sends remain an explicit verification gap until approved credentials, sender and recipient are available.
 
-The [master evidence](00-master-architecture-and-parity.md#milestone-16-verification-and-consumer-review) records acceptance, review corrections and the real-provider smoke gap.
-
-The October 2026 extension adds Cloudflare Email Service as the sixth provider,
+Cloudflare Email Service is the sixth provider,
 using the same named mailer configuration and MIME/attachment preparation.
 `Message.AttachUpload` captures a browser upload for immediate mail, and
 `Message.AttachStored` accepts a loaded model attachment with a pinned storage
 reference. The [email guide](../docs/guides/email.md) owns these concrete APIs and
-their queue lifetime rules. Full verification, PostgreSQL/races, typed consumer rejection and real
-editor checks passed. Real-account delivery remains separately unverified.
+their queue lifetime rules.

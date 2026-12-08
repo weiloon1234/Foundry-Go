@@ -52,19 +52,15 @@ The [distributed guide](../docs/guides/websocket-distributed.md) and the [channe
 
 Run two server instances with real Redis. Test cross-instance room isolation, live fan-out, replay bounds, duplicate handling, overlapping subscriptions, acknowledgements after success/failure, stale heartbeat, slow consumers, reconnects, process loss, TTL cleanup, multi-tab presence, distributed limits and revocation. Use race tests and frame fuzzing; measure goroutine/queue/memory bounds under churn. Apply the [common gate](README.md#common-completion-gate).
 
-## Implementation and parity review
+## Implementation and recovery policy
 
-Milestone 15 passed native verification and consumer review.
 The [distributed guide](../docs/guides/websocket-distributed.md) owns concrete APIs,
-defaults and failure semantics. No compilation or tests ran between implementation
-slices; the complete code, test sources and docs entered the milestone verification/fix cycle.
+defaults and failure semantics.
 
-Rust channel publication, heartbeat, presence TTL, subject limits, forced disconnect,
-replay and observability were reviewed against `src/websocket/mod.rs` and
-`src/kernel/websocket.rs`. Go reuses the accepted auth, typed room/DTO, Redis pub/sub,
-rate limiter, native HTTP, lifecycle and callback-ownership components. Redis authority
-operations live in one bounded script; no namespace reset or automatic mutation retry
-is exposed. Deliberate recovery policy: only a policy conflict or a failed initial
+Go reuses the auth, typed room/DTO, Redis pub/sub, rate limiter, native HTTP,
+lifecycle and callback-ownership components. Redis authority operations live in
+one bounded script; no namespace reset or automatic mutation retry is exposed.
+Deliberate recovery policy: only a policy conflict or a failed initial
 subscription terminates the hub; a later loss of the fan-out stream marks it
 degraded and resubscribes, and the hub never claims continuous fan-out across the
 gap (it closes local connections with 1013, or with `RetainConnectionsOnGap` keeps
@@ -72,5 +68,3 @@ them and pushes `resync` on channels with history). Safe presence DTOs refresh o
 joins, with authorization refreshed independently. Resumable subscriptions are
 bounded by retention. The event log across arbitrary downtime remains deferred
 to milestone 25.
-
-The [master evidence](00-master-architecture-and-parity.md#milestone-15-verification-and-consumer-review) records the completed gate, review corrections and deliberate delivery limits.

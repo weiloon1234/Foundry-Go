@@ -47,15 +47,10 @@ Use real AWS/R2 test namespaces for provider certification; an emulator does not
 
 References: [AWS SDK S3 utilities](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/sdk-utilities-s3.html), [R2 S3 compatibility](https://developers.cloudflare.com/r2/api/s3/api/). Apply the [common gate](README.md#common-completion-gate).
 
+## Current implementation
 
-## Current implementation and verification
-
-Milestone 11 is complete: implementation, native acceptance and separate live
-AWS S3/R2 checks passed; the independent consumer experience was reviewed.
 The [storage guide](../docs/guides/storage.md) owns public contracts,
 provider differences, operational limits and test configuration.
-
-Delivered code and reviewed consumer experience:
 
 - Shared typed keys, disks, options, metadata, errors and mutation outcomes;
   bounded operations/readers, registries, lifecycle, file/byte/copy/move helpers,
@@ -67,48 +62,13 @@ Delivered code and reviewed consumer experience:
   buffers, upload admission, replayable-part retries, abort confirmation, scoped
   recovery and presigned reads. Root and consumer dependency graphs are aligned.
 - Existing HTTP upload/download composition, shared adapter testkit and independent
-  consumer lifecycle/upload examples. No starter project was introduced.
+  consumer lifecycle/upload examples.
 - R2 conditional single-request writes have a declared size limit. Helpers infer
   known sizes before capability checks; unsupported multipart/delete/version
   combinations fail explicitly. Physical object identity protects moves through
   different names/namespaces that alias one object.
 
-Native verification on macOS (Go 1.27.1, default compiler/GC/CPU settings):
-
-- The first complete `make verify` passed in 760.1 seconds with existing local
-  PostgreSQL/Redis required, format/vet, root and consumer behavior, current
-  generation and documentation checks. All 810 invalid API cases, 310 actual
-  gopls probes and six automatic getter/setter field notices passed.
-- Storage and consumer race suites passed. After source review, regression tests
-  additionally verified inferred sizes for conditional file/copy helpers,
-  malformed provider metadata classification and preservation of an already
-  applied write when a later metadata request reports a missing bucket.
-- A subsequent full regression exposed a reader-shutdown ordering race. Reader
-  close now cancels the backend context synchronously before interrupting the
-  body. The deterministic reader/disk regression passed 100 race-enabled
-  repetitions, followed by complete storage/consumer races and live R2 checks.
-- Both storage editor probes passed again after those fixes. Targeted key/range
-  fuzzing passed 217,434 and 422,734 inputs respectively.
-- On this Apple M4 Max, local 1 MiB/16 MiB streaming uploads allocated about
-  38 KB/op in both cases (91 allocations); measured throughput was approximately
-  69/511 MB/s with file/directory sync enabled. Measurements ran alongside other
-  checks, are not deployment guarantees and do not measure peak retained memory.
-
-Private run evidence is under `.cache/milestone11-storage/`. The final repository
-check records an unchanged source fingerprint after the reviewed fixes and
-documentation update.
-
-### Live R2 findings
-
-Live Cloudflare R2 verification passed with a user-supplied temporary credential
-on 2026-09-16. The final race-enabled provider run took 31.1 seconds and verified ordinary,
-empty and Unicode objects; conditional writes; ranges; pagination; multipart
-publication and abort cleanup; signed reads; and public development URL reads.
-Payload length and SHA-256 matched through both URL paths. Every test-created
-object/upload was confined to a random namespace and cleaned up. Conditional
-delete remained an explicit unsupported-capability skip.
-
-Live tests exposed two provider differences now covered by regressions:
+### R2 provider differences
 
 - R2 returns an upload-generation header on writes without retaining addressable
   historical versions. Follow-up reads use ETags; `ObjectInfo.Version` stays empty
@@ -116,37 +76,15 @@ Live tests exposed two provider differences now covered by regressions:
 - R2 [normalizes Unicode names](https://developers.cloudflare.com/r2/reference/unicode-interoperability/).
   The profile declares `RequiresNFCKeys` and rejects other spellings in keys,
   namespaces, prefixes, reads, deletes, signing and maintenance before I/O.
-  Tests prove rejected aliases preserve the canonical object. Local/AWS key
-  identity remains byte-exact; no physical-key encoding or silent normalization
-  is introduced. Existing `golang.org/x/text` supplies NFC validation.
+  Local/AWS key identity remains byte-exact; no physical-key encoding or silent
+  normalization is introduced. Existing `golang.org/x/text` supplies NFC validation.
 
-### Live AWS findings and acceptance
+### AWS key encoding
 
-The race-enabled AWS S3 suite passed in 10.1 seconds against a dedicated private,
-versioned general-purpose bucket. It verified ordinary/empty/Unicode objects,
-conditional writes/reads/deletes, ranges, paginated listing, multipart publication,
-interrupted-source aborts, signed download length/SHA-256, historical version reads,
-and encoded-key object/multipart pagination. The configured-public-read case
-skipped explicitly because this bucket blocks public access; no policy was weakened
-for the test. Public URL identity was exercised against R2 and SDK wire peers.
-
-The first AWS run found that listing responses encode spaces as `+` and literal
-plus signs as `%2B`. Path-style decoding changed object identity in listing and
-left four test versions behind during cleanup. AWS object/upload/version keys and
-key markers now share one form-style decoder; opaque continuation/upload/version
-IDs remain unchanged. R2's existing path-style decoder remains intact. Native
-regressions cover both profiles, percent sequences, Unicode, multipart cursors and
-version cleanup. The four exact journaled versions were removed and the successful
-rerun cleaned all its own data. A final read-only inventory verified no objects,
-versions, delete markers or uploads remained in the dedicated test prefix.
-
-No new dependencies, bucket provisioning, public access changes or application
-boilerplate were needed. The scoped IAM policy correction was explicitly approved
-and saved before testing. Private credential copies are removed after verification;
-credentials are never placed in framework sources or evidence logs. Native final
-acceptance is recorded against an unchanged source fingerprint in private evidence.
-Milestones 12–24 and the final framework-wide audit remain open; 25 stays deferred.
-
+AWS listing responses encode spaces as `+` and literal plus signs as `%2B`.
+AWS object/upload/version keys and key markers share one form-style decoder;
+opaque continuation/upload/version IDs remain unchanged. R2's path-style decoder
+remains separate.
 
 ## Rust storage parity review
 
@@ -161,7 +99,3 @@ Milestones 12–24 and the final framework-wide audit remain open; 25 stays defe
 | Prefix listing and continuation | Typed bounded pages/cursors with exact prefix/provider scope; no unbounded recursive materialization. |
 | Upload/download consumer use | Existing typed multipart capture/validation and file responses remain the transport implementation; `StoreUpload`, `Download`, `Stream` compose them. |
 | R2 through S3 compatibility | Explicit R2 region/endpoint/credentials, supported single-request preconditions, and declared multipart/delete/version limits. No blanket compatibility claim. |
-
-Backend operations preserve context and ordinary Go errors. Process locking,
-callback failures, SDK transport effects and consumer/editor use passed native
-checks. Separate live AWS S3 and R2 verification also passed.

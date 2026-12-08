@@ -3,8 +3,7 @@
 ## Purpose and prerequisites
 
 Prerequisite: [04](04-database-runtime-and-migrations.md). Model fields, keys,
-queries, assignments and results retain their concrete Go types. Historical milestone evidence stays in
-the [master](00-master-architecture-and-parity.md#milestone-05-pagination-and-completion-evidence).
+queries, assignments and results retain their concrete Go types.
 
 ## Public type design
 

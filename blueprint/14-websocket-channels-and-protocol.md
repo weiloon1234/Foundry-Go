@@ -50,12 +50,10 @@ One reader and a serialized writer own each connection; message handlers enqueue
 
 Compile-test wrong room/event/payload types. Protocol-test malformed frames, unsupported versions, unknown events, direction violations, unauthorized room access, cross-guard ID collisions, duplicate subscriptions, unsubscribe/disconnect races, origin restrictions and safe presence DTOs. Every built-in notification/private-channel helper must have ownership tests. Apply the [common gate](README.md#common-completion-gate).
 
-## Current implementation and source review
+## Current implementation
 
 The [guide](../docs/guides/websocket.md) documents the concrete typed API and
-protocol (frames use version 2). Milestone 14 implementation, test sources, independent
-consumer examples and documentation preceded compilation/testing. Native
-acceptance and final-source verification passed on 2026-09-16.
+protocol (frames use version 2).
 
 `websocket` owns nominal `Channel[Owner,Room,Subject]` declarations, typed incoming
 and outgoing events, frozen registries, room routing, fresh authentication scopes,
@@ -65,11 +63,6 @@ JSON contracts and HTTP scalar codecs. The WebSocket kernel reuses the native HT
 server/router/middleware and foundation ownership instead of adding a second
 application lifecycle. HTTP credential capture reuses the existing bearer/cookie
 and browser-session input validation.
-
-Inspected Rust `src/websocket/mod.rs`, `src/kernel/websocket.rs`, the WebSocket
-guide and Starter's read-only `src/realtime/mod.rs`. Starter application guards and
-notification registrations were treated as consumption examples, not copied as
-framework access policy. Distributed behavior remains in milestone 15.
 
 | Rust capability | Go implementation |
 | --- | --- |
@@ -82,36 +75,16 @@ framework access policy. Distributed behavior remains in milestone 15.
 | WebSocket kernel | Standard HTTP upgrade handler, exact router path/middleware, foundation kernel and real listener readiness |
 | Failure isolation and limits | Bounded frames/queues/connections/subscriptions/DTOs, owned deadlines and panic/Goexit isolation |
 
-The transport dependency is `github.com/coder/websocket` v1.8.15, confirmed against
-its published module versions and official API documentation. It fills a previously
-absent dependency role and has no module dependencies. Root/consumer requirements
-and checksums align. Foundry owns protocol and feature behavior.
+The transport dependency is `github.com/coder/websocket` (pinned in `go.mod`),
+which has no transitive module dependencies. Root/consumer requirements and
+checksums align. Foundry owns protocol and feature behavior.
 
 Deliberate boundaries: there is no Rust wire compatibility, query credential flow,
 implicit authorization from attribution, persistence-model payload exposure,
 exactly-once delivery or an event log that survives arbitrary downtime (resumable subscriptions are bounded by retention, see 15). Live Redis distribution,
 heartbeat/rate enforcement, proactive revocation, replay and graceful bounded
-write drain remain milestone 15; notification delivery integration belongs to 17.
-
-## Verification and consumer review
-
-Native macOS Go 1.27.1 `make verify` passed with required existing PostgreSQL/Redis,
-827 compiler-rejection cases, 319 real-gopls probes and six field-behavior notices.
-Root/consumer vet/tests, eight current-generation checks and documentation passed.
-Focused WebSocket/HTTP and consumer kernel races passed. Bounded protocol fuzzing
-completed 42,636 executions with two workers.
-
-The source/consumer review confirmed generated DTO/scalar reuse, exact declaration
-identity, fresh auth, room isolation, safe member data and explicit lifetime bounds.
-It added regressions for concurrent unsubscribe/disconnect cleanup and publication
-codecs that ignore cancellation; both passed under the race detector. It also
-corrected obsolete acceptance wording for earlier milestones in the READMEs.
-No runtime fixes were needed after initial compilation. The full first gate took
-787.4 seconds; final-source `make verify` passed in 12.1 seconds using accepted
-unchanged caches. All 2,673 recorded source/build/fixture hashes matched. Private
-evidence is in `.cache/milestone14-websocket/`.
+write drain belong to [milestone 15](15-websocket-distributed-behavior.md); notification delivery integration belongs to 17.
 
 The independent consumer owns typed declarations and an injected order service.
 It runs through the real foundation WebSocket kernel and native HTTP middleware,
 stays usable after the HTTP request deadline, and drains on application shutdown.
-Distributed behavior is covered by [milestone 15](15-websocket-distributed-behavior.md).

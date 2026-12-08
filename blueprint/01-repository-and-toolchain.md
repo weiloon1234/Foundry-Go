@@ -43,15 +43,12 @@ The milestone 01 fixture imports `github.com/weiloon1234/Foundry-Go` from a sepa
 
 ## Failure and environment behavior
 
-The user changed this workspace to native macOS Go execution on 2026-09-15. Run Go, formatting, generation, build/test and language tools on the host from the existing repository, without a VM or SSH bridge. Completed VM checks remain historical evidence. Go toolchain auto-selection may fetch the version required by go.mod; report download or environment failures honestly. Reuse the framework's existing isolated database credentials and documented Mac loopback endpoint.
+Run Go, formatting, generation, build/test and language tools natively on the host from the existing repository. Go toolchain auto-selection may fetch the version required by go.mod; report download or environment failures honestly. Reuse the framework's existing isolated database credentials and documented Mac loopback endpoint.
 
 No database or Redis state is needed for this milestone. No third-party Go modules are required. Do not add dependency placeholders for future milestones.
 
 ## Acceptance checklist
 
-- [x] The root package resolves and the independent consumer imports it.
-- [x] Initial make verify passed in the VM with the required Go toolchain; current development uses the native host workflow above.
-- [x] `make race` passes for current packages; this is not runtime concurrency validation yet.
-- [x] Repository checks catch missing local Markdown targets and mismatched fixture Go versions.
-- [x] No Go-Starter project, application runtime, generated placeholder APIs, or empty feature packages exist.
-- [x] Actual verification evidence is recorded in the master roadmap.
+- The root package resolves and the independent consumer imports it.
+- Repository checks catch missing local Markdown targets and mismatched fixture Go versions.
+- No Go-Starter project, application runtime, generated placeholder APIs, or empty feature packages exist.

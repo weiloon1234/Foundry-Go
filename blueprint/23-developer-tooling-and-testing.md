@@ -44,30 +44,16 @@ CLI generation and doctor must not read/log secrets unnecessarily or silently in
 
 Test scaffold collisions/path traversal, fresh-project generation, installed-version compatibility, real gopls completion, fake assertions, clock isolation, test cleanup after failure, policy-aware authentication and user-facing command errors. Compile all guide examples and keep consumer/plugin fixtures green. Apply the [common gate](README.md#common-completion-gate).
 
-## Delivered implementation and acceptance
+## Delivered implementation
 
 The [tooling guide](../docs/guides/developer-tooling-and-testing.md) and
-[query-plan guide](../docs/guides/query-plans.md) document the delivered APIs.
-Typed command/bootstrap and pure inspection, create-only artifact scaffolds,
+[query-plan guide](../docs/guides/query-plans.md) document the delivered APIs:
+typed command/bootstrap and pure inspection, create-only artifact scaffolds,
 offline doctor, owned test clients/fakes, ORM table factories, typed
-PostgreSQL plans, and the `devserver` development supervision loop (`devserver.Run`)
-passed native verification and independent consumer review.
-All implementation, test sources and documentation preceded compilation/tests.
-
-Final `make verify` passed in 430.4s with existing PostgreSQL/Redis required,
-actual gopls and Node/TypeScript, both plugin modules and the application consumer.
-The gate passed all 915 compiler cases and 365 editor scenarios (12 and eight
-additions), complete generation/freshness, vet, formatting and docs. Relevant
-root/consumer races, failed-test cleanup, normal auth/policy behavior and bounded
-plan fuzzing passed; the 15-second fuzz campaign covered 108,861 inputs.
+PostgreSQL plans, and the `devserver` development supervision loop (`devserver.Run`).
 
 Compiler cases share bounded native Go invocations while retaining individual
 source diagnostics. Each editor scenario shares one fresh process for its three
 operations with independent deadlines/overlays. Make fingerprints sources/tools
 for child compiler, editor, TypeScript, generator and prerequisite checks while
-preserving ordinary caching. Actual cache-invalidation/reuse tests passed.
-Verification fixed a compiler diagnostic expectation and a race helper timeout;
-source review corrected agent group help and completed cache-input coverage.
-Failed logs were retained and resolved checks rerun before acceptance.
-
-Milestone 25 stays deferred.
+preserving ordinary caching.

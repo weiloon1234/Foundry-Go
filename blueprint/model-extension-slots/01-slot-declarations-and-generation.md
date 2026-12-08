@@ -2,7 +2,7 @@
 
 The filename retains the original milestone identity. The current model directive generates slot bindings; handwritten
 policies retain the same storage and loading contracts. The [master](../00-master-architecture-and-parity.md#model-extension-slot-delivery)
-records historical acceptance; the [current guide](../../docs/guides/model-extensions.md)
+owns status; the [current guide](../../docs/guides/model-extensions.md)
 and [articles consumer](../../tests/fixtures/consumer/articles/tables.go) define the
 supported API.
 

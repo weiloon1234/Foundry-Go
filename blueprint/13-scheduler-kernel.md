@@ -40,21 +40,14 @@ Test cron validation, intervals, DST gaps/repeated times, timezone configuration
 ## Current implementation
 
 The [scheduler guide](../docs/guides/scheduler.md) owns the concrete public contract.
-Implementation, tests and documentation preceded the verification/fix cycle,
-following the user's milestone cadence. Native acceptance and consumer review
-passed against the final sources on 2026-09-16.
 
 The `schedule` package reuses `temporal` timezone parsing, `lease.Manager`
-coordination and typed `jobs` dispatch. `robfig/cron/v3` only supplies parsing and
-next-time calculation; existing dependencies had no cron parser. Root/consumer
+coordination and typed `jobs` dispatch. `robfig/cron/v3` supplies only parsing
+and next-time calculation. Root/consumer
 versions/checksums align. Foundry owns execution, lifecycle, bounded history,
 environment filters, catch-up and deterministic occurrence identities.
 
-### Rust source parity review
-
-Inspected `src/scheduler/mod.rs`, `src/scheduler/leadership.rs` and
-`src/kernel/scheduler.rs`, including due cursors, leadership renewal, overlap
-leases, hooks, environment filtering and shutdown.
+### Rust source parity
 
 | Rust behavior | Go contract |
 | --- | --- |
@@ -72,23 +65,3 @@ durable scheduler history or exactly-once claim. Repeated DST times are distinct
 UTC occurrences; nonexistent wall times do not run. Capacity/backlog skips remain
 visible. Job publication uncertainty retains occurrence identity. Operational CLI
 assembly belongs to milestone 23.
-
-### Verification evidence
-
-Native macOS Go 1.27.1 acceptance passed with required existing PostgreSQL/Redis:
-`make verify`, root/consumer vet and tests, 821 compiler-rejection cases,
-316 real-gopls completion/hover/definition probes, six behavior-notice probes,
-current deterministic generation and documentation checks. The complete gate
-passed again after the batched review fix; source hashes matched its snapshot.
-
-Race checks passed for scheduler, Redis, lease manager/memory and the independent
-Scheduler kernel consumer. Shared memory/real-Redis tests cover expired owners,
-injected coordination failure, leader takeover and overlap renewal while a canceled
-callback remains live. Calendar/clock tests cover DST gaps/repetition, missed ticks,
-bounded catch-up, clock reversal and capacity/history. Failure tests cover hooks,
-timeout/shutdown and panic/Goexit in handlers and custom error inspection.
-
-Consumer review confirms typed IDs/job payloads, explicit business timezone and
-injected domain service; no application scheduling loop or lease machinery is
-required. Milestone 13 is complete; later milestones and the final whole-framework
-audit remain outstanding.

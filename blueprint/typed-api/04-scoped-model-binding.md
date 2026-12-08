@@ -73,7 +73,7 @@ through the parent's declared relation and stored key. `ThroughSelectedRelation`
 selects a concrete parent from an earlier `Models[Parent,Child]` bundle. `Then`
 provides typed custom composition. Native lookup validation rejects duplicate rows
 and preserves scopes, eager loading and retrieval hooks; pivot resolution remains
-explicit. These are the current replacements for the original T04 adapters.
+explicit.
 
 `modelbinding.AuthorizeResource` and `modelbinding.AuthorizeAuthenticatedResource`
 own post-binding resource policy for plain and authenticated endpoints. Transport request authorization remains the earlier T03 stage.

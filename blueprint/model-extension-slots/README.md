@@ -7,8 +7,8 @@ remain [translations](../../docs/guides/model-extensions.md#translated-model-fie
 [metadata](../../docs/guides/model-extensions.md#typed-metadata).
 
 The [master](../00-master-architecture-and-parity.md#model-extension-slot-delivery)
-owns status. Earlier E01–E05 documents preserve the original design and acceptance
-history; use the [current guide](../../docs/guides/model-extensions.md) and
+owns status. E01–E05 own the design and acceptance contracts; use the
+[current guide](../../docs/guides/model-extensions.md) and
 [articles consumer](../../tests/fixtures/consumer/articles/tables.go) for native APIs.
 
 ## Current consumer shape
@@ -64,7 +64,3 @@ integration and races, deterministic generation, public consumer acceptance and
 the applicable compiler/TypeScript/gopls checks. Review consumer ergonomics before
 proceeding. E05 additionally requires one complete re-audit of the series,
 fixes and final-source verification.
-
-This blueprint delivery itself uses documentation/link checks and source review
-only. Implementation gates must not be reported as run merely because the plan
-names them.

@@ -145,5 +145,5 @@ integration services. Consumer projects should use the
 See [all guides](docs/guides), [compatibility](docs/compatibility.md),
 [release checks](docs/release-checklist.md), [production operations](docs/guides/production-operations.md),
 [security reporting](SECURITY.md) and the [changelog](CHANGELOG.md).
-Design history and deferred scope live in the [blueprint index](blueprint/README.md);
-planned blueprint examples are not shipped APIs.
+Design and deferred scope live in the [blueprint index](blueprint/README.md),
+while history lives in the changelog; planned blueprint examples are not shipped APIs.

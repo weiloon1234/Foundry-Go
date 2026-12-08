@@ -51,7 +51,7 @@ source. Mark the goal achieved only when every row above has direct evidence.
    through real SDK signing with inert credentials. Retain the explicitly scoped
    historical live-provider certification and current protocol tests; do not claim
    a new cloud account run from signing-only proof.
-3. Correct the constructor-lifetime audit finding with `audit.Scope`: resolve
+3. Use `audit.Scope` for constructor-lifetime audit scoping: resolve
    `services.AuditScope()` in a constructor, retain the concrete handle, and call
    `scope.Within` from a handler. Reuse `internal/sqlscope`; preserve exact-pool
    checks, savepoint rollback and restoration. Prove a constructed HTTP handler

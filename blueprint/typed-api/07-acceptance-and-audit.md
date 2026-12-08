@@ -74,15 +74,15 @@ source/import/build/editor cost. Explain material regressions; do not promise a
 performance percentage without comparable measurements. No compile/test workload
 runs concurrently with controlled performance measurements.
 
-Update delivered guides, CHANGELOG, exported API documentation and the master with
-actual evidence. Replace stale pending statements in touched guides without
-rewriting historical acceptance records. Leave unexecuted checks explicit. Mark
+Update delivered guides, CHANGELOG, exported API documentation and the master
+status table; evidence of a run belongs to the changelog entry and the CI run,
+not to the blueprint tree. Replace stale pending statements in touched guides.
+Leave unexecuted checks explicit. Mark
 this continuation complete only after all rows have direct evidence and the final
 re-audit fixes are verified. No publishing, git commit/push/merge or destructive
 database operation is part of this continuation.
 
-
-## Delivered implementation and acceptance
+## Delivered implementation
 
 The [team/project fixture](../../tests/fixtures/consumer/teamworkflow/application.go)
 uses default `main` and named `receiver` pools, handwritten models with generated
@@ -91,8 +91,4 @@ team/project binding, concrete actor callbacks, existing presence wrappers,
 `genericdto.Envelope[Action]`, existing numbered pagination and the T06 operation
 runner. The named receiver uses a unique existing message-ID receipt and its local
 effect in one actual transaction. The [guide](../../docs/guides/typed-api-workflow.md)
-describes the source contract. Native acceptance and the complete implementation
-audit passed, including five confirmed
-fixes/improvements, final full verification, independent packaged consumers,
-PostgreSQL/races, strict clients, compiler/editor checks, eight fuzz targets and
-controlled native cost measurements. No release was published.
+describes the source contract.

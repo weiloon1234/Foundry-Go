@@ -5,10 +5,10 @@ Prerequisite: T01. Status belongs to the
 
 ## Problem and wire contract
 
-Before T02, [schema kinds](../../contract/schema.go) represented objects and scalar
-enums without payload unions. A custom decoder alone cannot give runtime validation, OpenAPI and
-TypeScript a shared closed set of payload shapes. Add a first-class tagged union
-for requests, responses and nested DTO fields.
+[Schema kinds](../../contract/schema.go) include closed payload unions alongside
+objects and scalar enums. A custom decoder alone cannot give runtime validation,
+OpenAPI and TypeScript a shared closed set of payload shapes. Tagged unions are
+first-class for requests, responses and nested DTO fields.
 
 The initial representation is an internally tagged JSON object with an explicit
 string discriminator. Example wire values for one proposed `PaymentMethod`:

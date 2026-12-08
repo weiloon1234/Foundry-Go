@@ -68,4 +68,4 @@ consumer; runtime-disabled features still have an import-time compilation cost.
 - Completion observes the existing transport writer and shared outcome classifier.
   It does not create a second request lifecycle or retain request payloads.
 - `tests/fixtures/consumer/bootstrap` owns the executable proof and generated models,
-  DTOs, multipart input and configuration. The master records native acceptance.
+  DTOs, multipart input and configuration.
