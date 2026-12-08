@@ -132,8 +132,8 @@ for GET, HEAD and OPTIONS, with replayable bodies. Retryable statuses are 408, 4
 500, 502, 503 and 504; a nonempty `RetryPolicy.Statuses` replaces that set (4xx/5xx
 only). Transport failures before response consumption may retry;
 body/consumer failures do not. Backoff starts at 100 ms and is capped at 2 seconds;
-with `Jitter` (the default) each wait is drawn uniformly between zero and that
-cap ("full jitter") so synchronized clients spread out. A `Retry-After` header
+with `Jitter` (the default) the wait is drawn uniformly from zero through that
+attempt's backoff ("full jitter") so synchronized clients spread out. A `Retry-After` header
 (seconds or HTTP date) on a retryable response sets the wait instead; a value
 beyond `MaxBackoff` ends retrying and returns that response to the caller.
 `NoRetries()` permits one attempt. `RetryPolicy.Mode = IdempotentOperation` is an
@@ -286,7 +286,9 @@ effort and off the hot path, so developers can see what the application sent
 and what came back. No call site changes: settings-named clients
 (`services.http_clients`), modules an application registers itself and the
 framework features that borrow them (`webhook/outbound`, attachment imports,
-`auth/oauth`) are all covered. Capture never adds a read, changes a byte,
+`auth/oauth`) are all covered. Webhook delivery omits receiver response bodies
+from capture, including bytes drained for connection reuse. Capture never adds
+a read, changes a byte,
 replays a body or changes retry eligibility, and it never fails a call.
 
 A row is one wire attempt. Its `operation_id` groups the attempts of one `Do`,
@@ -343,9 +345,10 @@ default and 100 at most. The detail adds headers, query values, both bodies
 | `destination_denied` | The destination policy refused the URL (attempt `0`) or the dialed address |
 | `overloaded` | The client's admission was full; nothing was sent (attempt `0`) |
 
-A body is complete only when its end was observed, never because a prefix
-parsed. `Download` does not read a non-2xx body, so that body is stored as
-`incomplete`; a `Stream` callback that stops early leaves the rest unread too.
+A body is complete only when its end was observed. `Download` leaves the final
+non-2xx body unread. When the client retries a status, it can drain a bounded
+part of that response first. A `Stream` callback that stops early leaves the
+rest unread.
 An in-memory request body (`Bytes`, `Form`, `JSON`, `Multipart`) is stored as
 offered, and `request_body_complete` says whether the transport sent all of
 it: a refused connection stores the body with `request_sent_bytes` `0` and

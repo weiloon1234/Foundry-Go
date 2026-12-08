@@ -31,8 +31,7 @@ remains browser behavior; declarations do not copy `DefaultSrc` into other field
 
 Sources have a distinct Go type. Use `CSPSelf`, `CSPNone`, `CSPAny`,
 `CSPSchemeSource`, `CSPHostSource`, the explicit keyword constructors, or a hash
-constructor. `CSPSHA256` accepts a fixed-size SHA-256 digest
-arrays, so mixing digest lengths fails compilation. Hash the exact script/style
+constructor. `CSPSHA256` accepts a 32-byte SHA-256 digest array. Hash the exact script/style
 bytes, including their whitespace. Host patterns support wildcard subdomains,
 optional schemes/ports and encoded paths. Use ASCII/punycode hostnames; IPv6
 literals are outside CSP's host-source grammar. Host strings cannot inject an
@@ -189,9 +188,9 @@ expanded script sources. Use the explicit self-based policy above for the
 automatically injected beacon. The framework's maintenance page retains its
 strict, separate CSP. A beacon injected there remains blocked, which is harmless.
 
-When adopting this API, regenerate application settings, pass the loaded
-`CSPAllowlist` into the application's CSP middleware factory, and apply it before
-`ContentSecurityPolicy`. Move custom image origins into `ImageOrigins`.
+Generate application settings and pass the loaded `CSPAllowlist` into the
+application's CSP middleware factory. Apply it before `ContentSecurityPolicy`
+and list custom image origins in `ImageOrigins`.
 The [configured consumer](../../tests/fixtures/consumer/httpsecurity/csp_allowlist.go)
 demonstrates the complete composition.
 

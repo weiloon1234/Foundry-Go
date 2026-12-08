@@ -105,7 +105,8 @@ Assembly rejects two ordering hazards with an actionable error:
 The ordering checks inspect the chain applied directly around a router and each
 route's own chain. Wrap the router once with the complete global chain. The
 idempotent-response requirement applies at every `ApplyMiddleware` call around
-an idempotent router. See [idempotent operations](idempotent-operations.md).
+an idempotent router, including an already wrapped router or a parent that
+dispatches to one through `DefineFallback`. See [idempotent operations](idempotent-operations.md).
 
 On ordinary routes an application wrapper receives the writer supplied by its
 outer transport. A custom wrapper that

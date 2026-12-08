@@ -18,9 +18,8 @@ renders `proxy_protocol on; # v1` only for that listener and still validates the
 complete nginx configuration before reload. Nginx sends the client address and
 port in a plaintext v1 header to the private backend, after terminating TLS when
 enabled. The public client sends its normal protocol, with no PROXY header.
-Only v1 is accepted: [nginx's stream directive](https://nginx.org/en/docs/stream/ngx_stream_proxy_module.html#proxy_protocol)
-uses `on` for v1; sending v2 requires nginx 1.31.4, beyond the supported Ubuntu
-distribution packages. There is no version negotiation or silent downgrade.
+Foundry accepts only v1 and configures nginx to send it with `proxy_protocol on`.
+See [nginx's stream directive](https://nginx.org/en/docs/stream/ngx_stream_proxy_module.html#proxy_protocol).
 
 Readiness must target a **separate non-PROXY listener**. The example's `control`
 listener serves ordinary HTTP readiness. Validation rejects both TCP and HTTP
@@ -131,8 +130,8 @@ uncertain, regardless of their codes. The allow-list is deliberately limited to:
 
 These codes describe invalid record input, not authentication, service availability,
 or a conflicting operation. No other code is inferred from its numeric range or
-message. Legacy nested error chains, malformed entries, and mixed lists containing
-any other code remain uncertain. Cloudflare [removed the generic validation wrapper](https://developers.cloudflare.com/fundamentals/api/reference/deprecations/#2024-10-01);
+message. Nested error chains, malformed entries, and mixed lists containing any other
+code remain uncertain. Cloudflare [removed the generic validation wrapper](https://developers.cloudflare.com/fundamentals/api/reference/deprecations/#2024-10-01);
 the deprecated wrapper code 1004 is not allow-listed.
 
 A definite rejection records `rejected`, with later changes marked `not_attempted`,
@@ -307,4 +306,4 @@ Each entry contains `Ordinal int` and `Port uint16`. The slice is ordered and
 caller-owned. `PublicListener.Port` remains the first copy's port for existing
 singleton callers. Singleton wire records stay unchanged; numbered records add
 `ports: [{"ordinal": 1, "port": 9551}, {"ordinal": 2, "port": 9552}]`.
-The Go reader also supplies a one-entry `Ports` slice for legacy singleton records.
+The Go reader also supplies a one-entry `Ports` slice for singleton records.

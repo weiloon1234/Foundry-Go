@@ -57,7 +57,8 @@ config := foundryhttp.CORSConfig{
 }
 ```
 
-A matching request Origin is reflected exactly in `Access-Control-Allow-Origin`.
+Explicit origin and pattern policies reflect the matching request Origin exactly
+in `Access-Control-Allow-Origin`.
 
 `Paths` selects a complete replacement policy for a path prefix; the longest
 matching prefix wins and other requests use the enclosing policy. A prefix is a
@@ -75,7 +76,8 @@ config := foundryhttp.CORSConfig{
 }
 ```
 
-`AnyOrigin` returns `*` and cannot combine with `Origins` or `Credentials`.
+`AnyOrigin` returns `*` and requires empty `Origins` and `OriginPatterns` lists
+and `Credentials` set to false.
 `AnyMethod` permits supported framework methods, and `AnyHeaders` reflects
 validated requested names, including Authorization. Their explicit-list
 counterparts must be empty when these flags are set. Exposed headers always use
@@ -89,9 +91,9 @@ middleware supplies CORS headers, include `WWW-Authenticate` in
 `Access-Control-Expose-Headers` so browser clients can renew a rejected bearer token.
 
 Accepted preflights return 204 without invoking the endpoint. The Origin header
-is browser-owned metadata: an unlisted, unknown-scheme, repeated or malformed
-Origin is simply not allowed. Ordinary requests with such an origin still
-execute, with no sharing headers; a preflight from it returns 403. A preflight
+is browser-owned metadata. A repeated or malformed origin, or one outside the
+configured policy, gets no sharing headers. Ordinary requests still execute,
+and preflights from those origins return 403. A preflight
 from an allowed origin with a malformed requested method or header list returns
 the shared 400 envelope, and a disallowed method or header returns 403. Missing
 Origin also passes through, and OPTIONS without Origin or without a requested

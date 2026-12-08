@@ -119,7 +119,7 @@ paths under `deploy/bin/`.
   per-copy markers prevent held units from starting after reboot or automatic
   restart. Actual systemd enablement remains unchanged. `up` restores the remembered
   running copies that are still declared and enabled; a deliberate disable wins.
-  Legacy built-in worker/scheduler application pause behavior remains unchanged.
+  Standard instances use application maintenance state for built-in worker and scheduler admission.
 - **Dependencies:** `requires` names role prerequisites and must be acyclic.
   Defaults are `[]`, except scheduler/worker default to `["http"]`. Enabled roles
   require enabled prerequisites. Executable and endpoint bindings resolve values;

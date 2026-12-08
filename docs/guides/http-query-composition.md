@@ -3,7 +3,7 @@
 Reuse generated filter bindings inside a larger query value. `EmbedQuery`
 selects the concrete inner field; `MergeQueries` combines descriptors of the
 same outer type. Neither introduces a wire-name prefix nor rewrites codecs.
-Overlapping wire names reject declaration rather than choosing a winner.
+Overlapping wire names within the same input source reject the declaration.
 
 Declare the query in the same package and run `foundry generate`; `SearchInputDescriptor()` returns its typed query descriptor.
 

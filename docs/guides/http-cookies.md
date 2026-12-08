@@ -52,8 +52,7 @@ Built-in scalar and credential codecs run under a cheap in-goroutine panic
 boundary. Custom, text and enum codecs must be deterministic, bounded and
 concurrency-safe; the framework runs them isolated, catches panic/Goexit, waits
 for callback exit and preserves request cancellation. The complete request-cookie
-input is bounded to 64 KiB, 256 fields and 2,048 pairs; only input beyond those
-generous bounds is rejected.
+input is bounded to 64 KiB, 256 fields and 2,048 pairs.
 
 ## Scope, lifetime and native HTTP
 
