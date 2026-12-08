@@ -24,8 +24,8 @@ type KeyQuery[M, K any] interface {
 // ByKey binds a decoded path key to a scoped primary-key lookup.
 // Example: modelbinding.ByKey(db,orm.Keyed(Users.Query(),Users.Key()),pathKey). The executor
 // is supplied by application assembly, not retrieved from a global container.
-// For a stored alternate key use ByField; Through composes declared parent/child
-// relationships. Define remains available for custom application scopes.
+// For a stored alternate key use ByColumn. ThroughRelation composes declared
+// parent/child relationships. Define remains available for custom application scopes.
 func ByKey[P, M, K any](executor database.Executor, source KeyQuery[M, K], key func(P) K) Resolver[P, M] {
 	if nilValue(executor) || nilValue(source) || key == nil {
 		return Resolver[P, M]{err: safeerror.NewFault(fault.Invalid, "model key binding requires an executor, query and key selector")}

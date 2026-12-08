@@ -163,7 +163,7 @@ test-postgres:
 	$(GO) run ./internal/cmd/testpostgres --go $(GO) --race --race-exempt '$(RACE_EXEMPT_IMPORTS)' --heavy '$(RACE_HEAVY_PACKAGES)' --shard $(TEST_POSTGRES_SHARD) --batch-size $(TEST_PACKAGE_BATCH_SIZE) --timeout $(TEST_TIMEOUT)
 
 # Use an explicitly configured private PostgreSQL URL, as testkit/postgres owns.
-# Each repetition retains its own isolated schema; no reset or cold cache.
+# Each repetition uses an isolated schema with passing-test cleanup unless retention is enabled.
 ORM_BENCH_TIME ?= 1s
 ORM_BENCH_COUNT ?= 5
 benchmark-orm:

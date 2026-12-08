@@ -263,11 +263,12 @@ Corrections ship in a new minor or patch release, never by changing a published
 tag or overwriting module-cache documentation.
 
 Framework documentation checks require explicit targets for local `agent-entry`
-and `recipe-*` fragments. Agent entry navigation uses only those anchors; other
-heading fragments retain path-only checking. Application `Foundry guides:`
-references validate every supplied fragment against explicit IDs in the selected
-release, without inferring heading slugs. Rendered recipes ship in that release
-and remain readable without fixture sources or TypeScript tools.
+and `recipe-*` fragments. Agent entry navigation uses only those anchors. Other
+local Markdown fragments can match an explicit ID or a supported heading slug.
+Application `Foundry guides:` references validate every supplied fragment against
+explicit IDs in the selected release, without inferring heading slugs. Rendered
+recipes ship in that release and remain readable without fixture sources or
+TypeScript tools.
 The pinned tool must match both the effective module path and version, including
 versioned replacements; an equal version on a different module is not a match.
 

@@ -31,9 +31,9 @@ before its heading. IDs must be unique within the guide; heading text does not
 create an explicit ID. An `agent-entry` or `recipe-*` anchor must bind to one ATX
 heading (`#` through `######`); only blank lines may intervene. Displaced anchors,
 consecutive anchors and setext headings at this boundary fail the check.
-`make docs-check` validates local links with `agent-entry`
-or `recipe-*` fragments through the shared `internal/docrefs` index. Other
-fragments retain path-only checking; the checker does not emulate GitHub slugs.
+`make docs-check` validates local Markdown fragments through the shared
+`internal/docrefs` index. `agent-entry` and `recipe-*` fragments require explicit
+IDs. Other fragments can match an explicit ID or a supported heading slug.
 Used Markdown reference-link destinations receive the same checks as inline links.
 
 A source region starts with `// doc-example:begin <region>` and ends with

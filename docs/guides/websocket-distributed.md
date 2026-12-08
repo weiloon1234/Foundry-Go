@@ -245,6 +245,9 @@ Operators can expect this:
   caches nothing and rotates nothing: a subscribe gets `unavailable`, a
   publication is refused with `NotPublished`, and the next call tries the load
   again.
+- If the load succeeds and the operation is refused for an incompatible policy
+  or missing permission, Redis has already cached the script and rotated the
+  epoch. That call still costs one `resync`.
 - When the reply to `EXEC` is lost the call fails as an unknown outcome; the block
   ran completely or not at all, and at most one extra rotation follows.
 - Callers that make their first call together (several processes, or several
@@ -297,8 +300,13 @@ range.
 
 `ClusterConfig.MaxHistoryScopes` (default 1,024, 1 to 262,144) caps the scopes with
 retained history per channel. It travels with each publication and is not part of
-the namespace fingerprint, so raising it needs no cutover; each publisher enforces
-its own value, and Redis holds at most the largest value any publisher uses.
+the namespace fingerprint, so changing it needs no cutover. Each history
+publication prunes up to eight expired entries from the channel index. If it adds
+a scope to the index and the count after pruning is at or above the publisher's
+cap, it evicts one remaining scope with the earliest expiry. Lowering the cap
+can leave the count above it indefinitely if publications keep refreshing the
+already indexed scopes. A scope's history expires one replay TTL after its last
+publication, and the channel index expires after one replay TTL with no publication.
 `ClusterConfig.MaxHistoryBytes` (default 256 MiB, 1 MiB to 64 GiB) is the namespace
 budget: construction refuses a registry whose worst case, the sum over channels with
 history of `MaxHistoryScopes` times `Bytes + 512 x Messages + 1 KiB`, exceeds it. The
