@@ -10,8 +10,6 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/testkit/factory"
-	"github.com/weiloon1234/Foundry-Go/validation"
-	databasevalidation "github.com/weiloon1234/Foundry-Go/validation/database"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -61,17 +59,6 @@ func accountProvider(db database.Executor) auth.Provider[Account, int64] {
 }
 
 // doc-example:end authentication-account
-
-// doc-example:begin validation-enabled-accounts
-func enabledAccounts(db database.Executor, enabled func(context.Context) (bool, error)) validation.Rule[int64] {
-	lookup := databasevalidation.Scoped(db, func(ctx context.Context) (orm.Query[Account], error) {
-		value, err := enabled(ctx)
-		return Accounts.Query().Where(orm.Eq(Accounts.Enabled, value)), err
-	}, Accounts.Key())
-	return validation.Exists(lookup)
-}
-
-// doc-example:end validation-enabled-accounts
 
 // doc-example:begin developer-tooling-and-testing-users-factory
 func usersFactory() (*factory.Factory[models.User, []orm.Assignment[models.User]], error) {

@@ -175,10 +175,10 @@ type ReadLimits struct {
 	Timeout time.Duration
 }
 
-// Config supplies future engine timing, retention, alert and read policy without
-// starting an engine. FlushInterval is one second to one minute. Timeouts must be
-// positive. Retry/receipt horizons additionally require the collector's retention
-// at the eventual engine construction boundary; this value alone cannot check it.
+// Config sets engine timing, retention, alert and read policy.
+// FlushInterval is one second to one minute. Timeouts must be positive.
+// Engine construction uses the collector's pending retention to compute
+// the receipt retry horizon and checks it against run retention.
 type Config struct {
 	// FlushInterval is how often the engine captures and stores a batch. It must be one second to one
 	// minute.

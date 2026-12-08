@@ -8,7 +8,6 @@ import (
 	"foundry.test/goway/migration"
 	"foundry.test/goway/models"
 	hooks "foundry.test/goway/models/hooks"
-	reads "foundry.test/goway/models/reads"
 	"github.com/weiloon1234/Foundry-Go/audit"
 	"github.com/weiloon1234/Foundry-Go/audit/record"
 	"github.com/weiloon1234/Foundry-Go/database"
@@ -22,10 +21,6 @@ import (
 
 var memberHooks = migration.MemberHooks
 
-func writeOptions() []orm.Option {
-	return []orm.Option{orm.WithHooks(memberHooks)}
-}
-
 // doc-example:begin register-observer
 func registerMemberObserver(r *foundation.Registrar, pool foundation.Key[*database.DB]) error {
 	return orm.RegisterObserver(r, pool, orm.NewObserver[hooks.Member]("members.defaults"),
@@ -35,23 +30,6 @@ func registerMemberObserver(r *foundation.Registrar, pool foundation.Key[*databa
 }
 
 // doc-example:end register-observer
-
-func readOptions() []orm.Option {
-	return []orm.Option{orm.WithRetrievalHooks(retrieval)}
-}
-
-func registerReadObserver(r *foundation.Registrar, pool foundation.Key[*database.DB]) error {
-	return orm.RegisterRetrievalObserver(r, pool, orm.NewRetrievalObserver[reads.Member]("members.read"),
-		func(foundation.Resolver) (func() orm.RetrievalHooks[reads.Member], error) {
-			return retrieval, nil
-		})
-}
-
-func scopeOptions() []orm.Option {
-	return []orm.Option{orm.WithGlobalScopes(func(t reads.MemberTable) []orm.GlobalScope[reads.Member] {
-		return []orm.GlobalScope[reads.Member]{scope(t)}
-	})}
-}
 
 // doc-example:begin stored-comparison
 func compareStored(before, after hooks.Member) (orm.Changes[hooks.Member], error) {
@@ -144,15 +122,6 @@ var Archives = orm.Define("member_archives", func(b orm.Builder[ArchivedMember],
 		orm.InputTextOf[ArchivedMember, string](b, &m.Name, nil), orm.BytesOf(b, &m.Body),
 		orm.CreatedAtOf(b, &m.CreatedAt), orm.UpdatedAtOf(b, &m.UpdatedAt)}
 })
-
-func copyMembers(ctx context.Context, tx *database.Tx) (int64, error) {
-	source, destination := hooks.Members, Archives
-	return rows.InsertFrom(rows.From(source.Query()), destination.Query(),
-		rows.MapInsert(destination.ID, expr.Value(source.Key())),
-		rows.MapInsert(destination.Body, expr.Value(source.Body)),
-		rows.MapInsert(destination.CreatedAt, expr.Value(source.CreatedAt))).
-		Values(orm.Set(destination.Name, "copy")).Exec(ctx, tx)
-}
 
 // doc-example:begin source-update
 func updateMemberBodies(ctx context.Context, tx *database.Tx) (int64, error) {

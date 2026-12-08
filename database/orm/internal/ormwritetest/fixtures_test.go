@@ -14,8 +14,6 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/encrypted"
 	"github.com/weiloon1234/Foundry-Go/database/lifecycle"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
-	"github.com/weiloon1234/Foundry-Go/database/relation"
-	"github.com/weiloon1234/Foundry-Go/decimal"
 	"github.com/weiloon1234/Foundry-Go/encryption"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -24,29 +22,6 @@ import (
 type fixedNow struct{ instant time.Time }
 
 func (c fixedNow) Now() time.Time { return c.instant }
-
-type record struct {
-	ID      int64  `foundry:"default=database"`
-	Name    string `foundry:"column=display_name"`
-	Note    value.Nullable[string]
-	Amount  decimal.Decimal
-	Payload []byte `foundry:"-"`
-	Related relation.One[record]
-}
-type recordTable struct {
-	orm.Table[record, int64]
-	ID     orm.Key[record, int64]
-	Name   orm.Text[record, string]
-	Note   orm.NullableText[record, string]
-	Amount orm.Number[record, decimal.Decimal]
-}
-
-func records() recordTable {
-	return orm.Define("records", func(b orm.Builder[record], r *record) recordTable {
-		t := orm.TableOf(b, &r.ID)
-		return recordTable{Table: t, ID: t.Key(), Name: orm.TextOf(b, &r.Name), Note: orm.NullableTextOf(b, &r.Note), Amount: orm.NumberOf(b, &r.Amount)}
-	})
-}
 
 type testConnector struct {
 	affected     *int64

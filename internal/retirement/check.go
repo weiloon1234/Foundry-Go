@@ -72,15 +72,6 @@ func sortedOwners(entries map[string][]retiredDeclaration) []string {
 	return owners
 }
 
-// LedgerNames is the embedded ledger as the release file records its names.
-func LedgerNames() ([]byte, error) {
-	entries, err := retiredDeclarations()
-	if err != nil {
-		return nil, err
-	}
-	return RetiredNames(entries), nil
-}
-
 // RetiredNames is the ledger's names as the release file records them: one
 // "package<TAB>name" line each, sorted, so the file does not depend on the
 // entry schema of its time.

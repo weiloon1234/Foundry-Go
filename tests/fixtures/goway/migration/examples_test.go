@@ -7,20 +7,13 @@ import (
 	"time"
 
 	"foundry.test/goway/coremodels"
-	"foundry.test/goway/models"
 	hooks "foundry.test/goway/models/hooks"
-	"foundry.test/goway/models/mutators"
 	reads "foundry.test/goway/models/reads"
 
-	"github.com/weiloon1234/Foundry-Go/application"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/lifecycle"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
-	"github.com/weiloon1234/Foundry-Go/database/orm/rows"
 
-	"github.com/weiloon1234/Foundry-Go/database/seed"
-	"github.com/weiloon1234/Foundry-Go/foundation"
-	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -55,14 +48,6 @@ var Users = orm.Define("users", func(b orm.Builder[User], u *User) UserTable {
 		orm.CreatedAtOf(b, &u.CreatedAt), orm.UpdatedAtOf(b, &u.UpdatedAt),
 		deleted, orm.SoftDeletes(deleted)}
 })
-
-// doc-example:begin insert-after
-func insert(ctx context.Context, tx *database.Tx) error {
-	_, err := orm.Insert(ctx, tx, models.Users.Table, orm.Set(models.Users.Email, "ada@example.test"))
-	return err
-}
-
-// doc-example:end insert-after
 
 // doc-example:begin force-delete
 func forceDelete(ctx context.Context, tx *database.Tx, id int64) error {
@@ -140,63 +125,3 @@ func setWrite(ctx context.Context, tx *database.Tx) error {
 }
 
 // doc-example:end set-write-without-hooks
-
-// doc-example:begin lookup-after
-func lookup(ctx context.Context, tx *database.Tx) error {
-	_, err := orm.FirstOrCreate(ctx, tx, models.Users.Query().Where(orm.Eq(models.Users.Email, "ada@example.test")))
-	return err
-}
-
-// doc-example:end lookup-after
-
-// doc-example:begin pagination-after
-func page(ctx context.Context, db database.Executor) error {
-	_, err := orm.Paginate(ctx, db, models.Orders.Query(), orm.PageRequest{Number: 1, Size: 20})
-	if err != nil {
-		return err
-	}
-	_, err = orm.CursorPaginate(ctx, db, models.Orders.Query(), orm.CursorRequest[models.Order]{Size: 20})
-	return err
-}
-
-// doc-example:end pagination-after
-
-// doc-example:begin application-after
-func configuredApplication(settings application.Settings, pool foundation.Key[*database.DB]) *application.Builder {
-	observers := foundation.Module{Name: "member.observers", OnRegister: func(r *foundation.Registrar) error {
-		return orm.RegisterObserver(r, pool, orm.NewObserver[hooks.Member]("members"),
-			func(foundation.Resolver) (func() orm.Hooks[hooks.Member], error) { return memberHooks, nil })
-	}}
-	return application.New(settings, application.WithTables(Users.Table, hooks.Members.Table)).Register(observers)
-}
-
-// doc-example:end application-after
-
-// doc-example:begin seed-after
-func seeder() seed.Definition {
-	return seed.Definition{ID: "app.users", Run: func(ctx context.Context, tx *database.Tx) error {
-		_, err := orm.Insert(ctx, tx, models.Users.Table, orm.Set(models.Users.Email, "ada@example.test"))
-		return err
-	}}
-}
-
-// doc-example:end seed-after
-
-func identity(user models.User) (model.Identity, error) {
-	return orm.IdentityOf(models.Users.Table, models.Users.Key()).ReferenceOf(user).Identity()
-}
-
-// doc-example:begin scalar-after
-func scalar(ctx context.Context, db database.Executor) error {
-	_, err := rows.Read(rows.SelectValue(models.Orders.Query(), models.Orders.TotalCents)).All(ctx, db)
-	return err
-}
-
-// doc-example:end scalar-after
-
-// doc-example:begin input-key-after
-func inputKey(id model.ID[mutators.KeyRecord]) orm.Assignment[mutators.KeyRecord] {
-	return orm.Set(mutators.KeyRecords.ID, mutators.FreshID{Value: id})
-}
-
-// doc-example:end input-key-after
