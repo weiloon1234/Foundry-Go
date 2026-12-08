@@ -26,6 +26,7 @@ type browserSessionState struct {
 	typed, mutable, used, busy, sealed bool
 	cookie                             string
 	deadline                           time.Time
+	clearing                           bool
 }
 
 func browserState(ctx context.Context) *browserSessionState {
@@ -111,6 +112,28 @@ type sessionCookieDelivery struct {
 	owner    *browserSessionAdapter
 	header   string
 	deadline time.Time
+	// clearing marks a cookie removal staged for an error outcome, which is the
+	// only staged cookie that may accompany a 401.
+	clearing bool
+}
+
+// stageClearingOnUnauthorized marks the staged cookie as the removal that
+// accompanies an auth.Unauthenticated response; no other staged cookie is
+// published with an error.
+func (s *browserSessionState) stageClearingOnUnauthorized() {
+	s.mu.Lock()
+	s.clearing = s.cookie != ""
+	s.mu.Unlock()
+}
+
+// clearingStaged reports a staged removal without allocating; nil-safe.
+func (s *browserSessionState) clearingStaged() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.clearing && s.cookie != ""
 }
 
 func (s *browserSessionState) takeCookie() (sessionCookieDelivery, error) {
@@ -125,7 +148,7 @@ func (s *browserSessionState) takeCookie() (sessionCookieDelivery, error) {
 		return sessionCookieDelivery{}, safeerror.NewFault(fault.Conflict, "session mutation did not finish before response")
 	}
 	s.sealed = true
-	cookie := sessionCookieDelivery{owner: s.owner, header: s.cookie, deadline: s.deadline}
+	cookie := sessionCookieDelivery{owner: s.owner, header: s.cookie, deadline: s.deadline, clearing: s.clearing}
 	s.cookie = ""
 	s.mu.Unlock()
 	return cookie, nil
@@ -156,8 +179,15 @@ func (c sessionCookieDelivery) validate(ctx context.Context) error {
 // Ordinary endpoints publish immediately after preparation.
 func publishBrowserSession(ctx context.Context, w stdhttp.ResponseWriter, status int) error {
 	cookie, err := browserState(ctx).takeCookie()
-	if err != nil || cookie.header == "" || status < 200 || status >= 400 {
+	if err != nil || cookie.header == "" {
 		return err
+	}
+	if status == stdhttp.StatusUnauthorized && cookie.clearing {
+		w.Header().Add("Set-Cookie", cookie.header)
+		return nil
+	}
+	if status < 200 || status >= 400 {
+		return nil
 	}
 	if err := cookie.validate(ctx); err != nil {
 		return err

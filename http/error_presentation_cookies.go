@@ -29,6 +29,13 @@ func (c *strictCredentials) stage(ctx context.Context, clear bool) error {
 	return nil
 }
 
+// stageRemoval keeps a staged session-cookie removal for a 401; nothing else.
+func (c *strictCredentials) stageRemoval(ctx context.Context) {
+	if staged, err := browserState(ctx).takeCookie(); err == nil && staged.clearing {
+		c.browser = staged
+	}
+}
+
 func (c *strictCredentials) pending() bool {
 	return c.browser.header != "" || c.refresh != nil || c.clearOnSuccess
 }
@@ -44,6 +51,10 @@ func (c *strictCredentials) publish(header stdhttp.Header, status int) error {
 	if status == stdhttp.StatusUnauthorized && c.clearOnUnauthorized != "" {
 		header.Add("Set-Cookie", c.clearOnUnauthorized)
 		c.clearOnUnauthorized = ""
+	}
+	if status == stdhttp.StatusUnauthorized && browser.clearing && browser.header != "" {
+		header.Add("Set-Cookie", browser.header)
+		return nil
 	}
 	if status < 200 || status >= 400 || browser.header == "" && refresh == nil && !clear {
 		return nil

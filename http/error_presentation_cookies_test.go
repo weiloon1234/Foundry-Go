@@ -59,3 +59,31 @@ func TestStrictSessionExpiryAtCommit(t *testing.T) {
 		}
 	}
 }
+
+// A staged session-cookie removal accompanies only a 401; a staged ordinary
+// cookie never reaches an error status.
+func TestStrictSessionRemovalAccompaniesOnlyAnUnauthorizedResponse(t *testing.T) {
+	for _, clearing := range []bool{true, false} {
+		ctx, state := sessionState(t)
+		if err := state.operation(ctx, func(context.Context) (string, time.Time, error) {
+			return "session=; Max-Age=0", time.Time{}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if clearing {
+			state.stageClearingOnUnauthorized()
+		}
+		if state.clearingStaged() != clearing {
+			t.Fatal("staged removal not reported", clearing)
+		}
+		cookies := strictCredentials{request: httptest.NewRequestWithContext(ctx, "POST", "/stop", nil)}
+		cookies.stageRemoval(ctx)
+		response := httptest.NewRecorder()
+		if err := cookies.publish(response.Header(), 401); err != nil {
+			t.Fatal(err)
+		}
+		if got := response.Header().Values("Set-Cookie"); (len(got) == 1) != clearing || len(got) > 1 {
+			t.Fatal("401 carried the wrong session cookies", clearing, got)
+		}
+	}
+}

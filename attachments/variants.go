@@ -349,7 +349,12 @@ func (m *Manager) variantSource(ctx context.Context, id model.ID[store.File], re
 			return nil
 		}
 		v := store.Variants
-		names, err := rows.Read(rows.SelectValue(store.Variants.Query().Where(orm.Eq(v.FileID, id), orm.Eq(v.State, string(VariantReady))).Limit(MaxVariants*2), v.Name)).All(ctx, tx)
+		declared := make([]string, len(selected))
+		for i, variant := range selected {
+			declared[i] = string(variant.name)
+		}
+		// Only declared names: ready rows of retired names must not use the limit.
+		names, err := rows.Read(rows.SelectValue(store.Variants.Query().Where(orm.Eq(v.FileID, id), orm.Eq(v.State, string(VariantReady)), orm.In(v.Name, declared...)).Limit(MaxVariants*2), v.Name)).All(ctx, tx)
 		if err != nil {
 			return err
 		}

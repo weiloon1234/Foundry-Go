@@ -95,6 +95,9 @@ func (b *BrowserSessions[M, K]) StopImpersonating(ctx context.Context, impersona
 	if err != nil {
 		return session.Info[M, K]{}, err
 	}
+	if resumeErr != nil {
+		state.stageClearingOnUnauthorized()
+	}
 	return info, resumeErr
 }
 
