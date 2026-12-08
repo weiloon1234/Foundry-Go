@@ -529,6 +529,9 @@ func TestRedisJobsV100Compatibility(t *testing.T) {
 		f.enqueue(t, f.current, 1, jobs.Options[jobtest.Payload]{})
 		res := f.reserve(t, f.current, compatLeaseTTL)
 		f.start(t, f.current, res.Ownership, 1)
+		if status, err := f.current.JobRenew(t.Context(), f.key, res.Ownership, compatLeaseTTL); err != nil || !status.Owned || status.CancellationRequested {
+			t.Fatalf("current renew running = (%+v, %v)", status, err)
+		}
 
 		f.assertRecordUnchanged(t, res.Envelope.ID(), func() {
 			stats := f.stats(t, f.frozen)
@@ -569,6 +572,9 @@ func TestRedisJobsV100Compatibility(t *testing.T) {
 		f.enqueue(t, f.current, 1, jobs.Options[jobtest.Payload]{})
 		res := f.reserve(t, f.current, compatLeaseTTL)
 		f.start(t, f.current, res.Ownership, 1)
+		if status, err := f.current.JobRenew(t.Context(), f.key, res.Ownership, compatLeaseTTL); err != nil || !status.Owned || status.CancellationRequested {
+			t.Fatalf("current renew running = (%+v, %v)", status, err)
+		}
 		f.finish(t, f.current, res.Ownership, jobs.Result{State: jobs.Succeeded}, jobs.Succeeded, jobs.NoReason)
 
 		f.assertRecordUnchanged(t, res.Envelope.ID(), func() {
@@ -1226,6 +1232,64 @@ func TestRedisJobsV100Compatibility(t *testing.T) {
 			})
 			f.assertLastTransition(t, f.inspect(t, f.frozen, res.Envelope.ID()), jobs.Failed, jobs.AttemptLimit)
 			f.assertLastTransition(t, f.inspect(t, f.current, res.Envelope.ID()), jobs.Failed, jobs.AttemptLimit)
+			f.assertNoQuarantine(t, f.frozen)
+			f.assertNoQuarantine(t, f.current)
+		})
+
+		t.Run("requeue_then_handler_failure", func(t *testing.T) {
+			f := newV100CompatFixture(t)
+			f.enqueue(t, f.frozen, 2, jobs.Options[jobtest.Payload]{})
+			first := f.reserve(t, f.frozen, compatLeaseTTL)
+			f.start(t, f.frozen, first.Ownership, 1)
+			f.advance(t, compatLeaseTTL)
+			f.stats(t, f.frozen)
+			if state, owner := f.decodeRawHeader(t, first.Envelope.ID()); state != jobs.Waiting || owner != "" {
+				t.Fatalf("v1.0.0 requeued header = (%q, %q), want (%q, empty)", state, owner, jobs.Waiting)
+			}
+
+			second := f.reserve(t, f.current, compatLeaseTTL)
+			if second.Envelope.ID() != first.Envelope.ID() || second.Attempts != 1 {
+				t.Fatalf("current reserved (%s, attempts=%d), want (%s, 1)", second.Envelope.ID(), second.Attempts, first.Envelope.ID())
+			}
+			f.start(t, f.current, second.Ownership, 2)
+			f.finish(t, f.current, second.Ownership, jobs.Result{State: jobs.Failed, Reason: jobs.HandlerFailed}, jobs.Failed, jobs.HandlerFailed)
+			f.assertRecordUnchanged(t, first.Envelope.ID(), func() {
+				f.finish(t, f.current, first.Ownership, jobs.Result{State: jobs.Succeeded}, "", jobs.NoReason)
+				f.finish(t, f.frozen, first.Ownership, jobs.Result{State: jobs.Succeeded}, "", jobs.NoReason)
+			})
+			rec := f.inspect(t, f.current, first.Envelope.ID())
+			f.assertLastTransition(t, rec, jobs.Failed, jobs.HandlerFailed)
+			if rec.Attempts != 2 || rec.Exceptions != 1 {
+				t.Fatalf("handler failure record attempts=%d exceptions=%d, want (2, 1)", rec.Attempts, rec.Exceptions)
+			}
+			f.assertLastTransition(t, f.inspect(t, f.frozen, first.Envelope.ID()), jobs.Failed, jobs.HandlerFailed)
+			f.assertNoQuarantine(t, f.frozen)
+			f.assertNoQuarantine(t, f.current)
+		})
+
+		t.Run("manual_retry_after_expiry", func(t *testing.T) {
+			f := newV100CompatFixture(t)
+			first, failedRec := f.failAtAttemptLimit(t, f.frozen, f.frozen)
+			req := f.retryRequest(t, failedRec)
+			if changed, err := f.frozen.JobRetry(t.Context(), f.key, req); err != nil || !changed {
+				t.Fatalf("v1.0.0 manual retry = (%t, %v), want (true, nil)", changed, err)
+			}
+			f.assertRecordUnchanged(t, first.Envelope.ID(), func() {
+				f.finish(t, f.current, first.Ownership, jobs.Result{State: jobs.Succeeded}, "", jobs.NoReason)
+				rec := f.inspect(t, f.current, first.Envelope.ID())
+				f.assertLastTransition(t, rec, jobs.Waiting, jobs.ManuallyRetried)
+				if rec.Retries != 1 || rec.LastRetry != req.Token || rec.Attempts != 0 {
+					t.Fatalf("retried record retries=%d last_retry=%q attempts=%d", rec.Retries, rec.LastRetry, rec.Attempts)
+				}
+			})
+			claim := f.reserve(t, f.current, compatLeaseTTL)
+			f.start(t, f.current, claim.Ownership, 1)
+			f.finish(t, f.current, claim.Ownership, jobs.Result{State: jobs.Succeeded}, jobs.Succeeded, jobs.NoReason)
+			done := f.inspect(t, f.frozen, first.Envelope.ID())
+			f.assertLastTransition(t, done, jobs.Succeeded, jobs.NoReason)
+			if done.Retries != 1 || done.LastRetry != req.Token {
+				t.Fatalf("completed retried record retries=%d last_retry=%q", done.Retries, done.LastRetry)
+			}
 			f.assertNoQuarantine(t, f.frozen)
 			f.assertNoQuarantine(t, f.current)
 		})
