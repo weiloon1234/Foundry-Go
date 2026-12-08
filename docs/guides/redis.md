@@ -210,10 +210,10 @@ Reads check the stored type and byte length on the server before returning the
 payload. Set `redis.Config.MaxValueBytes` to cover the bound used by `cache.Config`.
 The Redis bound also protects callers using the adapter boundary directly. An
 entry of the wrong type or shape, or larger than the current bound (for example
-written before the bound was lowered), is a miss: `Put`/`Add`/`Increment` replace
-it, `Forget` removes it (reporting false) and batch removal deletes it without
-counting it as live. A non-canonical counter string still fails `Increment` with
-`fault.Invalid` and remains unchanged. This
+written before the bound was lowered), is a miss. `Put` and `Add` replace it.
+`Forget` removes it (reporting false), and batch removal deletes it without
+counting it as live. An oversized or non-canonical counter string fails
+`Increment` with `fault.Invalid` and remains unchanged. This
 bounds ordinary stored-value replies; it does not bound allocations caused by a
 malicious server sending invalid RESP frames.
 
@@ -291,8 +291,8 @@ if err != nil {
 ```
 
 Use [the existing typed tag consumer](../../tests/fixtures/consumer/caching/tags.go)
-with [RedisStore](../../tests/fixtures/consumer/caching/redis.go). The model-owned
-key, getter-specific profile value and `WithTags` API are unchanged. Each process
+with [RedisStore](../../tests/fixtures/consumer/caching/redis.go). It uses the same
+model-owned key, getter-specific profile value and `WithTags` API. Each process
 uses the same declarations and namespace; it owns its own connection pool.
 
 Redis implements `TaggedBackend` and `TaggedCounterBackend`. Tag operations require
@@ -402,10 +402,9 @@ isolated even though Redis database numbers do not isolate pub/sub channels.
 
 ## Realtime channels with history
 
-An application whose registry declares no channel with history
-(`Channel.WithReplay`) needs nothing new from Redis: its realtime namespace keeps
-the metadata, keys, permissions and Redis version it had, and its script loads with a
-plain `EVAL` that rotates nothing.
+For a registry with no channel that enables history through `Channel.WithReplay`,
+the realtime namespace has four metadata fields and no history keys.
+The adapter loads its script with plain `EVAL`.
 
 A registry with such a channel stores per-scope history in Redis (see the
 [distributed WebSocket guide](websocket-distributed.md#restarts-and-script-cache)) and

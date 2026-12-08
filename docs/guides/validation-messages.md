@@ -3,8 +3,9 @@
 Built-in rules carry a message key, typed declaration arguments and an English
 fallback. HTTP renders them with the selected request locale. Human
 text varies with the locale; status, issue code, JSON Pointer, order and truncation remain stable. Decoding
-still returns 400 and rule rejection returns 422. Infrastructure failures retain
-safe 500 responses.
+still returns 400 and rule rejection returns 422. Validation infrastructure
+failures return safe 500 responses. A cancelled or expired request during
+validation returns 503.
 
 <a id="agent-entry"></a>
 ## Agent entry
@@ -190,6 +191,5 @@ Browser localization does not execute unsupported rules: server-only rules remai
 in `skipped` and `complete` stays false. The HTTP server remains authoritative. Strict client wire/codec errors retain code-based diagnostics.
 
 Regenerate exported frontend adapters with the same framework version. Rule
-metadata includes a `translation` field; strict manifest
-readers that predate it may reject it. The HTTP error DTO shape is fixed, while human message
+metadata includes a `translation` field. The HTTP error DTO shape is fixed, while human message
 text is label-aware and locale-dependent.

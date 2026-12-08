@@ -82,8 +82,9 @@ There is no global model registry or cross-request result cache.
 Configure request-only `http.AuthorizeEndpoint` on the original HTTP endpoint first;
 it runs before the binding stage. Resource authorization follows resolution,
 before ordinary body validation. Configure
-`modelbinding.AuthorizeResource(bound, policy)` for a resource policy. It receives the complete loaded
-bundle, and for `BindAuthenticated`, the concrete actor (or Optional actor).
+`modelbinding.AuthorizeResource(bound, policy)` to authorize the complete loaded
+bundle. After `BindAuthenticated`, use `modelbinding.AuthorizeAuthenticatedResource`
+to receive both the bundle and the concrete actor (or Optional actor).
 Denial stops domain work. A matching relationship alone is never authorization.
 
 Signed and authenticated endpoints keep their transport descriptors and URL

@@ -290,9 +290,8 @@ revocation backstop and typed cluster disconnect.
 
 ## Origins and HTTP integration
 
-Clients must request the `foundry.v2` WebSocket subprotocol; a request that does
-not offer it gets 400, so a browser tab that still holds a bundle generated for
-protocol 1 cannot connect until it reloads the new bundle. Origin validation
+Clients must request the `foundry.v2` WebSocket subprotocol. A request that does
+not offer it gets 400. Origin validation
 accepts same-origin requests or exact configured HTTP(S) `AdditionalOrigins`.
 Null/opaque origins, duplicate headers and wildcard trust are rejected. Native
 clients without `Origin` require explicit `AllowOriginless`. The shared HTTP
@@ -377,8 +376,8 @@ A client never sees a cursor, counter or epoch; the position it sends is the
 ### What a channel with history keeps
 
 History is kept per scope: one room, or the whole channel (events published with
-`Broadcast`) as a scope of its own. `ReplayConfig` bounds each scope, so traffic
-in one room cannot evict another room's events: `Messages` (1 to 1,024, and no more than `Config.DeduplicationEntries` and
+`Broadcast`) as a scope of its own. `ReplayConfig` applies independently to
+each scope. It sets `Messages` (1 to 1,024, and no more than `Config.DeduplicationEntries` and
 `OutboundQueue - 1`, which is 255 at the defaults), `Bytes`
 (1 to 4 MiB) and `TTL` (1 ms to 24 hours, whole milliseconds). A zero
 configuration keeps nothing. Entries leave a scope oldest first by count, bytes
@@ -514,8 +513,9 @@ raise `MaxHistoryBytes`. `MaxHistoryScopes` and `MaxHistoryBytes` are not part o
 the namespace policy and change with an ordinary deploy. A channel's `ReplayConfig`
 is part of it, so on a deployed distributed namespace lowering it needs the cutover
 of the [distributed guide](websocket-distributed.md#rolling-deploys-and-cutover).
-The estimate is used for this startup check and is not a bound that is enforced;
-`ReplayConfig` bounds each scope and `MaxHistoryScopes` each channel. At the
+At runtime, `ReplayConfig` bounds each scope and `MaxHistoryScopes` each
+channel. A local hub also evicts whole scopes if its accounted history bytes
+exceed `MaxHistoryBytes`. Redis uses the byte estimate only at construction. At the
 defaults a distributed deployment fits when the estimates of all its channels with
 history sum to at most 256 KiB. The table is the distributed estimate:
 

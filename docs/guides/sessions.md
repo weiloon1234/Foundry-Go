@@ -84,11 +84,11 @@ and checks the current model once per guard per scope. Deleted or disabled model
 reject authentication. An already resolved request retains its snapshot; the next
 scope observes revocation and current provider/policy state.
 
-The per-request read is one statement joining the session and its subject, with no
-transaction or row lock, so parallel requests from one user never wait for each
-other or for listing, pruning and revocation. Expiry is checked against the clock
-sampled after the read; a revocation that commits concurrently applies from the
-next scope.
+The credential lookup reads the session and its subject in one statement without
+an explicit transaction or row lock. Sliding activity can add a conditional
+update that waits for a concurrent writer on the row. Expiry is checked against
+the clock sampled after the read. A revocation that commits concurrently
+applies from the next scope.
 
 Issuance records display-only device metadata (`Info().Device()`): the trusted
 client IP and the user agent, truncated to 512 bytes on a rune boundary, from the
@@ -99,7 +99,7 @@ request attribution. Device data never authenticates or authorizes.
 `session.Config` owns regular, remembered and pending-MFA lifetimes. Each has idle
 and absolute deadlines. Sliding activity can extend idle expiry, never the
 original absolute deadline. Activity is written only when the stored last-seen
-time is older than `Lifetime.TouchInterval()`, max(1 minute, idle/20) but never
+time is at least `Lifetime.TouchInterval()` old, max(1 minute, idle/20) but never
 more than half the idle lifetime (so a 60-second idle window still slides), with one
 conditional update that cannot revive a removed, rotated or expired session; idle
 expiry may therefore arrive up to that interval earlier than the idle lifetime
@@ -319,9 +319,8 @@ Configured applications can instead return `application.PruneSessions(guard)` in
 The small subject rows remain after session pruning because they provide stable
 serialization with concurrent issuance and revocation. They do not authenticate
 anyone. Removing those rows requires a coordinated maintenance design; ordinary
-session pruning does not remove them. All persistence operations own their database
-transaction, so a successful issuance never escapes an uncommitted caller
-transaction. Session storage must be writable even during authentication when
+session pruning does not remove them. Issuance commits its own database
+transaction before returning a credential. Session storage must be writable even during authentication when
 sliding activity is enabled.
 
 ## Credential changes and checked issuance
