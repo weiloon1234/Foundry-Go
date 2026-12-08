@@ -179,7 +179,7 @@ segment.
 
 Large-policy preparation uses `Config.TempDirectory`
 (`features.attachments.config.temp_directory`); empty selects the OS temporary
-directory for compatibility. Provision a private writable capacity-limited volume
+directory. Provision a private writable capacity-limited volume
 for production. Admission retains the spool through actual storage completion,
 then removes it on success, error, cancellation or a contained panic. Sources
 remain borrowed. `Prepare` returns a durable token, never a temporary-file handle.
@@ -518,9 +518,10 @@ has a version ID, cleanup deletes that exact version.
 Loaded attachments (`Collection.Load`, `List`, `First`, `Find`, `LoadLocalized`) carry their
 ready variants whose names appear in the current collection declaration.
 The bounded query counts only those variants. `Attachment.Variant(v)` and
-`Variants()` report them. `VariantPublicURLOf` and `VariantTemporaryURLOf` derive
-links with no database or storage I/O, pinned to the variant's stored version;
-an undeclared variant is invalid and one not generated yet fails with
+`Variants()` report them. `VariantPublicURLOf` derives a link from the variant's
+immutable key. `VariantTemporaryURLOf` signs a link with the stored version when
+one is recorded. Neither performs a database lookup. An undeclared variant is
+invalid and one without a ready file fails with
 `VariantUnavailable` (it matches `fault.Missing`), so callers can fall back to the
 original.
 
@@ -532,8 +533,9 @@ previous variants. `Missing: true` only fills gaps. Failed regenerations are
 listed and keep their previous variants. A lost commit acknowledgement returns
 `VariantPublicationUnknown` with the original's operation ID and stops the
 batch. Read the current variants before retrying. The reconciliation sweep
-settles unfinished writes and retries physical deletion. The `attachment-variants` command (`command.VariantDeclaration`)
-runs the same batches: `attachments variants --owner profiles --collection photos
+settles unfinished writes and retries physical deletion. Register
+`command.VariantDeclaration` to run the same batches with
+`attachment-variants --owner profiles --collection photos
 [--missing] [--batch 20] [--format json]`. It reports counts and failed operation
 IDs only, and exits with an error when any attachment failed.
 
@@ -582,8 +584,9 @@ func CurrentFiles(ctx context.Context, tx *database.Tx, manager *attachments.Man
 ```
 
 `List`, `First`, `Find` and `Collection.Load` recheck current owner visibility. `Collection.Load` takes
-up to 1000 owner references, uses one repeatable-read snapshot and two SELECTs
-for a nonempty active set, and returns an in-memory batch. Batch access performs
+up to 1000 owner references and returns an in-memory batch from one repeatable-read
+snapshot. For a nonempty active set it reads owners and files, and it runs a third
+SELECT when there are files and the collection declares variants. Batch access performs
 no I/O and returns copied slices. The aggregate limit is 4096 files and 4 MiB of
 properties. A missing or soft-deleted owner differs from an active empty
 collection. Snapshot results do not replace fresh authorization checks.
@@ -654,13 +657,13 @@ content; inline playback needs the application's explicit media policy. The
 pattern with an above-64-MiB original.
 
 `PublicURL` and `TemporaryURL` recheck ready membership and derive the link from
-the stored key and version; keys are immutable per upload, so no storage request
-is made. For attachments already loaded through `Collection.Load`, `List`, `First` or
+the immutable key. `TemporaryURL` also pins the stored version when one is recorded.
+For attachments already loaded through `Collection.Load`, `List`, `First` or
 `Find`, `PublicURLOf`, `PublicURLsOf` (in order, for listings) and
-`TemporaryURLOf` derive links with no database or storage I/O. Links to script-capable
-files follow the download-only default above. They accept only
-attachments of the same collection, locale and disk; `TemporaryURLOf` always
-pins the stored version and accepts signed response overrides such as a download
+`TemporaryURLOf` derive links without another database lookup. Links to script-capable
+files follow the download-only default above. These methods require matching
+owner scope, collection, locale and disk. `TemporaryURLOf` pins the stored version
+when present and accepts signed response overrides such as a download
 `ResponseContentDisposition`. Authorize access before creating any link. A URL
 remains subject to the provider's capabilities and access policy.
 Attachments reject implicit JSON serialization; map authorized data to a DTO.
@@ -769,12 +772,12 @@ separate `MaxReads` pool (default 64), so a burst of one kind cannot starve the
 other. Both queue in FIFO order for at most `min(Timeout, 5s)` and then fail as
 retryable overload (`fault.Overloaded`). Owner-delete observers and their
 after-commit cleanup use their own bounded pool (`MaxOwnerCleanup`), so a model
-deletion never fails because application uploads are busy. Operations have a
-two-minute deadline and a ten-second cleanup budget. Cancellation
+deletion never fails because application uploads are busy. The default operation
+deadline is two minutes and the default cleanup budget is ten seconds. Cancellation
 does not abandon a borrowed reader, codec or provider callback. `Close(ctx)`
-cancels all three pools together and bounds its caller's wait while actual work
-retains capacity; `attachments.Module` drains it before completing dependency
-shutdown.
+cancels every pool, including the optional large-upload pool. It bounds its
+caller's wait while actual work retains capacity. `attachments.Module` drains
+the manager before dependency shutdown completes.
 
 Native image formats use the same configured imaging engine as direct processing.
 With the [libvips backend](imaging.md#automatically-discovered-libvips-runtime), collections can

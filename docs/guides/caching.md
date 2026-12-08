@@ -436,21 +436,21 @@ with the cache family and a redacted diagnostic (never keys, values or error tex
 Application assembly passes its configured logger automatically. A failed remote
 write might still have been applied.
 
-The loader runs in a fill owned by the store, under a context that keeps the
+The coalesced loader runs in a fill owned by the store, under a context that keeps the
 caller's values but not its cancellation. Canceling any caller, owner or follower,
 only ends that caller's wait; the fill finishes for everyone else and keeps its
 `MaxFills` slot until the loader actually exits. If a loader fails only because it
 ignored its supplied context and waited on the owner's own ended request context,
 followers elect a new owner (up to three attempts) instead of inheriting the
 owner's cancellation. `Config.LoadTimeout` (default 30 seconds, at most 24 hours)
-bounds each loader; `cache.WithLoadTimeout(d)` narrows one call.
+bounds each loader. `cache.WithLoadTimeout(d)` overrides it for one call.
 `Config.Timeout` bounds each backend step (read, publish, metadata) and every
 other operation, but never caps a loader.
 
 `Config.MaxFills` bounds active coalesced fills across the store; `MaxFillWaiters`
 bounds the followers for each fill. Defaults are 128 fills and 256 followers per
-fill. When `MaxFills` is exhausted a new miss loads directly without coalescing
-rather than failing; a full `MaxFillWaiters` returns retryable `fault.Overloaded`
+fill. When `MaxFills` is exhausted a new miss loads directly under the caller's
+context without coalescing. A full `MaxFillWaiters` returns retryable `fault.Overloaded`
 (HTTP 503 with `Retry-After`). Finished fills and canceled followers release their
 slots. These limits bound active registry state, not arbitrary allocations in
 loaders or values retained by callers after return.
@@ -484,15 +484,16 @@ if err != nil {
 The [consumer's `FlexibleProfile`](../../tests/fixtures/consumer/caching/profiles.go)
 wraps this with its own model loader.
 
-A value younger than `fresh` is returned as is. An older value (up to
-`fresh+stale`) is returned immediately while one store-owned background fill,
-coalesced with every other fill of the key, loads and publishes a replacement. The
-refresh keeps the caller's context values but not its cancellation, is bounded by
-`LoadTimeout`, and its failure is only logged (`cache.WithLogger`); the next
-stale read tries again. A missing or expired value is loaded exactly like `Remember` and
-stored for `fresh+stale`. Freshness is a reserved marker entry written after the
-value with TTL `fresh` and read together with it in one batch, so no clock
-comparison is involved and invalidation removes both. The marker is an ordinary
+A value with a live freshness marker is returned as is. A value without the
+marker is returned immediately. The store requests a background refresh unless
+a fill for that key already owns it, a fill limit is reached, or a cycle is
+detected. The refresh keeps the caller's context values but not its cancellation,
+is bounded by `LoadTimeout`, and its failure is logged (`cache.WithLogger`).
+The next stale read can try again. A missing or expired value is loaded like
+`Remember` and stored for `fresh+stale`. Freshness is a reserved marker entry
+written after the value with TTL `fresh`. Both entries use the same batch read
+path, including its per-key fallback for adapters without batch reads.
+Invalidation covers both. The marker is an ordinary
 stored entry, so it counts toward adapter capacity (`max_entries`/`max_bytes` of
 file and PostgreSQL stores, the memory budget and Redis memory). The value remains
 an ordinary entry of the family (`Get`, `Forget` and invalidation apply). `Put`,
@@ -549,14 +550,14 @@ completed typed call synchronously for metrics or tracing: the declaration name
 (`Family`, empty for store-wide invalidation), the `Operation` (its `String` is a
 stable label such as `get_many`), key `Hits`/`Misses` of reads, `Loaded` and
 `Unpublished` for Remember and Flexible misses, `Stale` for a Flexible value served
-while it refreshes, the `Duration` and, on failure, the framework fault `Code`. Keys, values and error text are never exposed. The observer must be
+without a live freshness marker, the `Duration` and, on failure, the framework fault `Code`. Keys, values and error text are never exposed. The observer must be
 fast and must not use the cache; a panic is contained and never changes the result.
 One observer is allowed per Store.
 
-`cache/null` is a backend that retains nothing (every read misses, writes succeed
-without storing, `Remember` always loads). It implements every capability, so a
-store can be disabled without changing declarations; configured applications
-select it with the `null` driver.
+`cache/null` is a backend that retains nothing. Reads miss, valid writes store
+nothing, and `Remember` loads on a miss. It supports tags, counters, entry
+inspection and batches, so configured applications can select the `null` driver
+without changing declarations.
 
 The caller owns backend lifecycle and eventually calls `backend.Close(ctx)` after
 its use. The store borrows the cache capability, so constructing or binding another
@@ -564,7 +565,8 @@ store does not close a shared adapter. `store.Close(ctx)` must run first: it
 rejects new operations with `fault.Closed`, cancels the contexts of the store's
 running fills (Remember loaders whose callers have gone, uncoalesced loads and
 Flexible background refreshes) and waits until they have exited, bounded by `ctx`;
-`store.Done()` closes once they have. A canceled fill publishes nothing.
+`store.Done()` closes once they have. Cancellation reaches the backend through
+the fill context. A write that reached the backend may still take effect.
 When a configured application starts, its cache providers register shutdown
 cleanup. Shutdown drains each registered store before its backend, lease manager,
 or database closes. If you shut down an application before starting it, shutdown

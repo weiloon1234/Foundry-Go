@@ -303,18 +303,18 @@ number: an integer and a float bind to a number input (keeping intermediate
 typed text such as an empty field, a lone minus sign or a partial decimal,
 updating the bound value only when the text is a complete number, or empty for
 a text-backed field); a decimal travels as exact text and binds to `<Input>`
-as a text input with a decimal keyboard. On the wire, 64-bit integers and
-decimals are strings (`FieldBinding<string>`) and bind to `<Input>` (which
-renders `<input type="number">` for 64-bit integers and `<input type="text"
-inputMode="decimal">` for decimals); 32-bit integers and binary floats are
-JSON numbers (`FieldBinding<number>`) and bind to `<Slider>` (a range slider
-when bounded, or a number input without a range).
+as a text input with a decimal keyboard. Both 64-bit integers and decimals use
+`FieldBinding<string>` in TypeScript. The JSON encoder writes an exact integer
+token for an ordinary 64-bit integer and a JSON string for a decimal. Use a
+number input for integers and `<input type="text" inputMode="decimal">` for
+decimals. A 32-bit integer or binary float uses `FieldBinding<number>` and
+can bind to a range slider or number input.
 
 A binding is `required` exactly when Go rejects an empty value: the field must
 be present on every path to it (the wire requires the key and the value is not
 null, or a `Required`, `Present`, `NotNull` or `NotNil` rule that always runs
 requires it), and either the field's Go contract declares `NonEmpty` (emitted as
-`non_empty: true` in manifest version 12 and enforced by the framework at JSON,
+`non_empty: true` in the manifest and enforced by the framework at JSON,
 query, path, multipart text and header decoding boundaries — set on every
 framework scalar string codec exportable in generated client contracts that
 rejects empty text: `model.ID`, `mfa.EnrollmentID`, `decimal.Decimal`,
@@ -456,7 +456,9 @@ replace them with a browser regex.
 <a id="recipe-form-outcomes"></a>
 ## Outcomes and issues
 
-`submitForm` sends one request and returns a `Submission`: saved, invalid (the client rejected it before sending), rejected (a definite 4xx answer) or uncertain:
+`submitForm` attempts one request and returns a `Submission`. Its outcomes are
+`saved`, `invalid` for a preflight failure, `rejected` for a declared 4xx other
+than 408, and `uncertain`.
 
 <!-- compiled-source: tests/fixtures/consumer/clientcontracts/testdata/guide-recipes.ts#form-outcomes -->
 ```typescript
@@ -479,9 +481,9 @@ export async function submitForm(api: sdk.API, request: sdk.Operations["itemsEch
 }
 ```
 
-A contract failure raised by the client means nothing was sent. A declared 4xx
-answer is definite. Anything else, including a transport failure, a 5xx answer
-or a response that breaks its contract, may have been processed: reconcile (for
+A preflight contract failure means nothing was sent. This example treats a
+declared 408, transport failure, 5xx answer or response that breaks its contract
+as uncertain. The server may have processed the request. Reconcile (for
 example through an idempotency key) before sending again. No branch retries a
 mutation. A form passes the decoded issues to its binder; `fieldIssues(descriptor,
 issues)` returns the issues at a field or below it by the descriptor's own

@@ -52,8 +52,8 @@ become an OpenAPI or client schema description.
 Inspect the public symbol in the actual consumer before using a remembered API.
 For example, stored fields feed `expr.Value(field)` and aggregate descriptors in
 `database/orm/expr`. The
-[typed field migration table](typed-field-computations.md) records the exact
-changes. Private query-engine helpers and blueprint examples are not
+[typed field guide](typed-field-computations.md) describes the available
+operations. Private query-engine helpers and blueprint examples are not
 consumer APIs. Current guides describe supported behavior.
 
 Use `make fmt` and `make fmt-check` in this checkout for the selected Go SDK's
@@ -66,7 +66,7 @@ suggestions or offer a formatting action.
 
 JSON is the default format. Its wrapper identifies the operation, workspace, source file, UTF-16 position, and server name/version, while `result` retains the actual LSP payload. Completion results can contain additional edits and documentation; they are returned as data. Text output prints completion labels/signatures with their documentation, hover text, or readable definition locations. In particular, handwritten field and handle comments make existing getters and write mutators visible on ordinary model-field inspection. Markdown formatting in server documentation is retained.
 
-Each invocation owns one server process, negotiates the protocol, opens and closes the unsaved document, then shuts the server down. `--timeout` defaults to 30 seconds. Cancellation terminates the owned process; shutdown has a separate bounded cleanup window. Server-requested workspace edits are refused. The command does not control another editor's gopls session.
+Each invocation owns one server process, negotiates the protocol, opens and closes the unsaved document, then shuts the server down. The CLI's `--timeout` defaults to 30 seconds and applies to the invocation's context. Cancellation terminates the owned process. The shutdown handshake also has a bounded cleanup window. Server-requested workspace edits are refused. The command does not control another editor's gopls session.
 
 Cleanup allows up to 30 seconds for pending workspace analysis to stop, independently of the per-operation batch budget. The client waits for actual process exit and drains final output before returning; a cleanup deadline remains an error. A caller deadline still interrupts that grace immediately. An unresponsive server is terminated, and errors identify shutdown-request, exit-notification or process-exit failures instead of presenting them as an API lookup failure. A successful LSP response does not hide unsuccessful cleanup.
 

@@ -2,7 +2,7 @@
 
 ## Framework boundary
 
-Foundry-Go is a library/framework repository. Applications consume its public packages. The nested [consumer fixture](../../tests/fixtures/consumer/README.md) checks that external module boundary; it is not the future starter project.
+Foundry-Go is a library/framework repository. Applications consume its public packages. The nested [consumer fixture](../../tests/fixtures/consumer/README.md) checks that external module boundary.
 
 Foundry-Go source, public contracts and executable consumers are the implementation authority.
 Inspect the relevant implementation and closest consumer before changing an API.
@@ -134,7 +134,7 @@ their historical wording. Other factual claims still need source review.
 
 Milestone status lives only in the master roadmap. Each subsystem blueprint owns its API and semantics. Delivered guides explain available APIs; planned snippets stay in blueprints until implementation makes them compile-checkable.
 
-Use inline Markdown links with relative local paths. The repository checker validates target files, directories and `#fragment` anchors of local links, not remote URLs, and ignores fenced code blocks and matched inline code spans. It is a lightweight repository check, not a full Markdown parser. Keep future package/file names in code spans until those files actually exist.
+Use Markdown links with relative local paths. The checker uses a shared CommonMark parser to validate local link destinations, including used reference links. It checks explicit anchors for `agent-entry` and `recipe-*` fragments. Other Markdown fragments may resolve to an explicit anchor or a heading slug. Code spans and fenced examples are outside link validation.
 
 Add focused behavior tests for real guarantees, compile-fail fixtures for type safety, and integration tests for actual databases/providers. For [managed model time](model-timestamps.md), inject `testkit.Clock` through application assembly (or `database.WithClock` for direct pools); advance it instead of sleeping to test timestamp changes. Infrastructure cancellation still uses real context deadlines. Do not claim that a memory fake certifies distributed or cloud behavior. Isolate test data without destructive database resets. Update CHANGELOG.md for user-visible changes.
 

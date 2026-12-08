@@ -120,8 +120,10 @@ Run/Start uses the existing reverse-order application lifecycle; migrations rema
 explicit. `app.Migrations()` exposes runnable framework and application definitions,
 merged by physical database and schema. Its snapshots retain disabled history for
 `migrate.New`; `app.MigrationHistory()` also lists disabled-only targets.
-`app.RunDatabaseCommand` runs one parsed `migrate`, `seed` or `prune` command against
-the selected database without starting the application; see
+`app.RunDatabaseCommand` runs one parsed database command against the selected
+connection. Migration and seed commands do not boot providers. `prune run` uses
+the assembled database with its model observers, borrowing a running application
+or starting it for a one-shot CLI run. See
 [application migration targets](migrations-and-seeding.md#application-migration-targets).
 
 `services.Database()`, `.Cache()`, `.Disk()` and `.RedisConnection()` resolve their
