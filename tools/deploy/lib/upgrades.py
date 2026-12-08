@@ -108,6 +108,7 @@ INSTALLED_REQUIRED_FILES = frozenset({
 }) | REHEARSAL_FILES
 REQUIRED_FILES = INSTALLED_REQUIRED_FILES | {
     "lib/boot_admission.py", "lib/payload_inventory.py", "lib/release_retention.py",
+    "server/templates/foundry-postgresql-apt.conf", "server/templates/foundry-postgresql-dpkg-hook.sh",
 }
 
 
@@ -521,12 +522,20 @@ def check_upgrade_generation(installed: dict, tools_dir: Path | None = None) -> 
             "tools_upgrade_floor", f"The host must already run generation {minimum} tools before this upgrade.")
 
 
-def tool_migrations(host, source, bundle):
+def tool_migrations(host, source, bundle, registry=None):
     from operations import check_runtime
     from feature_network import boot_migration
+    import postgres
     check_runtime(host, source)
+    steps = []
     migration = boot_migration(host, source, bundle)
-    return [migration] if migration else []
+    if migration:
+        steps.append(migration)
+    if registry is not None:
+        hook = postgres.dpkg_hook_migration(host, registry)
+        if hook:
+            steps.append(hook)
+    return steps
 
 
 def tools_upgrade(host, registry: dict, tools_dir: Path) -> dict | None:
@@ -536,7 +545,7 @@ def tools_upgrade(host, registry: dict, tools_dir: Path) -> dict | None:
     source, _, digest = tool_bundle(tools_dir)
     target = protocol(source)
     require(target["generation"] >= current["generation"], "tools_downgrade", "Host tool generations cannot be downgraded.")
-    migrations = tool_migrations(host, source, digest)
+    migrations = tool_migrations(host, source, digest, registry)
     _deletion_directory(host)
     retained_releases = []
     for instance_id, entry in registry["instances"].items():
@@ -667,7 +676,7 @@ def install_tools(host, registry: dict, tools_dir: Path, allow_upgrade: bool = F
         journal = {"schema": 1, "operation_id": operation, "host_id": registry["host_id"],
                    "bundle_sha256": digest, "previous_tools": copy.deepcopy(current), "phase": "intent",
                    "registry_sha256": _hash(registry)}
-        journal["migration_steps"] = tool_migrations(host, source, digest)
+        journal["migration_steps"] = tool_migrations(host, source, digest, registry)
         atomic_json(journal_dir / "registry-before.json", registry, 0o600)
         atomic_json(journal_path, journal, 0o600)
     if journal["phase"] == "complete":
@@ -719,8 +728,10 @@ def install_tools(host, registry: dict, tools_dir: Path, allow_upgrade: bool = F
     atomic_write(report, report_wrapper, 0o755)
     from operations import check_runtime
     from feature_network import advance_boot
+    import postgres
     check_runtime(host, destination)
     advance_boot(host, destination, digest)
+    postgres.install_dpkg_hook(host, registry)
     _select(host, digest)
     registry["tools"] = target_record
     _save_registry(host, registry)

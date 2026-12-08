@@ -1251,6 +1251,79 @@ class UpgradeTests(unittest.TestCase):
             self.assertNotIn("rebind", command.args[0])
         self.assertIsNone(self.host.registry["tools"]["upgrade_operation"])
 
+    def test_old_generation_20_upgrade_installs_postgres_dpkg_hook_without_restart(self):
+        import capacity
+        import postgres
+        import shutil
+
+        # Simulate an older generation-20 bundle installed on the host without the new hook templates.
+        old_source = self.root / "old-gen20"
+        for name in upgrades.INSTALLED_REQUIRED_FILES:
+            path = old_source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# old gen-20 bundle\n")
+        (old_source / "protocol.json").write_text(json.dumps({**self.metadata, "framework_version": "v1.0.2"}))
+        (old_source / "server/launcher.py").write_text(
+            (Path(__file__).resolve().parents[1] / "server/launcher.py").read_text())
+        old_digest = upgrades.tool_bundle(old_source, installed=True)[2]
+        old_bundle = self.host.paths.tools / "tools" / old_digest
+        old_bundle.mkdir(parents=True)
+        for item in upgrades._inventory(old_source, installed=True)[2]:
+            target = old_bundle / item["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((old_source / item["path"]).read_bytes())
+            target.chmod(0o644)
+        (old_bundle / "manifest.json").write_text(json.dumps({"schema": 1, "files": upgrades._inventory(old_source, installed=True)[2]}))
+        allocation = postgres._allocation(16, 55432, "a" * 64, capacity.postgres(4096))
+        allocation["state"] = "ready"
+        self.host.registry["tools"] = upgrades._active_record(old_source, old_digest, None)
+        self.host.registry["shared"] = {"postgresql": allocation}
+
+        candidate = self.root / "candidate-hook"
+        shutil.copytree(self.source, candidate)
+        (candidate / "protocol.json").write_text(json.dumps({**self.metadata, "framework_version": "v1.0.3"}))
+
+        expected_step = {"kind": "postgres_dpkg_hook", "unit": "postgresql@16-foundry.service",
+                         "paths": [postgres.DPKG_HOOK_PATH, postgres.DPKG_HOOK_APT_CONF]}
+        plan = upgrades.plan_upgrade(self.host, candidate)
+        self.assertEqual(plan["upgrade"]["migration_steps"], [expected_step])
+        self.assertEqual(plan["upgrade"]["service_effects"], [])
+
+        # Foreign file of the same name refuses at plan and apply before mutating anything.
+        apt_path = self.host.paths.p(postgres.DPKG_HOOK_APT_CONF)
+        apt_path.parent.mkdir(parents=True, exist_ok=True)
+        apt_path.write_text("// foreign apt hook\n")
+        with self.assertRaises(DeployError) as foreign:
+            upgrades.plan_upgrade(self.host, candidate)
+        self.assertEqual(foreign.exception.code, "postgres_hook_ownership")
+        apt_path.unlink()
+
+        # Interrupted after writing helper, before writing apt conf; resume completes cleanly.
+        operation = str(uuid.uuid4())
+        original_write = self.host.owned_write
+        def interrupt_apt(path, content, **kwargs):
+            if str(path).endswith(postgres.DPKG_HOOK_APT_CONF):
+                raise OSError("interrupted during apt hook install")
+            return original_write(path, content, **kwargs)
+        with patch.object(self.host, "owned_write", side_effect=interrupt_apt), self.assertRaises(OSError):
+            upgrades.apply_upgrade(self.host, candidate, plan["plan_token"], operation)
+        self.assertTrue(self.host.paths.p(postgres.DPKG_HOOK_PATH).is_file())
+        self.assertFalse(apt_path.exists())
+        self.assertEqual(self.host.registry["tools"]["bundle_sha256"], old_digest)
+
+        # Resume completes without invoking systemctl for PostgreSQL.
+        with patch.object(self.host, "run", wraps=self.host.run) as run:
+            result = upgrades.apply_upgrade(self.host, candidate, plan["plan_token"], operation)
+        self.assertEqual(result["outcome"], "succeeded")
+        for call in run.call_args_list:
+            self.assertNotIn("postgresql@16-foundry.service", call.args[0])
+        for target, (expected_text, expected_mode) in postgres.dpkg_hook_files("postgresql@16-foundry.service").items():
+            installed = self.host.paths.p(target)
+            self.assertEqual(installed.read_text(), expected_text)
+            self.assertEqual(installed.stat().st_mode & 0o777, expected_mode)
+        self.assertIsNone(upgrades.plan_upgrade(self.host, candidate)["upgrade"])
+        self.assertEqual(upgrades.apply_upgrade(self.host, candidate, plan["plan_token"], operation)["outcome"], "unchanged")
+
 
 if __name__ == "__main__":
     unittest.main()

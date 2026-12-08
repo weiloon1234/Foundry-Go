@@ -254,33 +254,26 @@ class AcceptanceWiringTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'existing parent'):
                 build_acceptance.build_fixture('arm64', destination)
 
-    def test_package_measure_runs_only_in_fresh_mode_when_enabled(self):
+    def test_package_upgrade_runs_permanently_in_fresh_mode_only(self):
         runner = Path(__file__).with_name('run_acceptance.sh').read_text()
         self.assertIn('acceptance_package_upgrade.py', runner)
-        self.assertIn('FOUNDRY_ACCEPTANCE_PACKAGE_MEASURE=${FOUNDRY_ACCEPTANCE_PACKAGE_MEASURE:-}', runner)
+        self.assertNotIn('FOUNDRY_ACCEPTANCE_PACKAGE_MEASURE', runner)
         phases = runner[runner.index('phase foreign-baseline '):runner.index('# Set before invocation:')]
-        ordinary = ['foreign-baseline', 'host', 'roles', 'capacity', 'backup', 'nginx', 'edge', 'uploads']
-        measured = ['foreign-baseline', 'host', 'package-measure', 'roles', 'capacity', 'backup', 'nginx', 'edge', 'uploads']
-        cases = (
-            ('fresh', '', ordinary),
-            ('fresh', '0', ordinary),
-            ('foreign', '1', ordinary),
-            ('fresh', '1', measured),
-        )
-        for mode, flag, expected in cases:
-            with self.subTest(mode=mode, flag=flag):
+        foreign_expected = ['foreign-baseline', 'host', 'roles', 'capacity', 'backup', 'nginx', 'edge', 'uploads']
+        fresh_expected = ['foreign-baseline', 'host', 'package-upgrade', 'roles', 'capacity', 'backup', 'nginx', 'edge', 'uploads']
+        for mode, expected in (('foreign', foreign_expected), ('fresh', fresh_expected)):
+            with self.subTest(mode=mode):
                 script = (
                     'set -eu\nphase() { echo "$*"; }\n'
                     f'mode={mode}\nfeature_preview=0\nupgrade=0\n'
-                    f'FOUNDRY_ACCEPTANCE_PACKAGE_MEASURE={flag}\n'
                     + phases
                 )
                 result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True, timeout=5)
                 calls = [line.split() for line in result.stdout.splitlines()]
                 self.assertEqual(expected, [call[0] for call in calls])
-                if expected is measured:
-                    measure_call = next(call for call in calls if call[0] == 'package-measure')
-                    self.assertIn('/verification/deploy/tests/acceptance_package_upgrade.py', measure_call)
+                if mode == 'fresh':
+                    phase_call = next(call for call in calls if call[0] == 'package-upgrade')
+                    self.assertIn('/verification/deploy/tests/acceptance_package_upgrade.py', phase_call)
 
 
 if __name__ == '__main__':

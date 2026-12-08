@@ -23,6 +23,12 @@ ROOTS = "/etc/ssl/certs/ca-certificates.crt"
 SOCKET = "/run/foundry/postgresql"
 CLUSTER_HOME = "/var/lib/foundry/postgresql"
 TEMPLATES = Path(__file__).resolve().parents[1] / "server/templates"
+DPKG_HOOK_PATH = "/usr/local/sbin/foundry-postgresql-dpkg-hook"
+DPKG_HOOK_APT_CONF = "/etc/apt/apt.conf.d/99foundry-postgresql"
+DPKG_HOOK_STATE_DIR = "/run/foundry/dpkg-hook"
+DPKG_HOOK_MODE = 0o755
+DPKG_HOOK_APT_MODE = 0o644
+DPKG_HOOK_UNIT_PATTERN = re.compile(r"postgresql@(?:16|18)-foundry\.service")
 
 
 def cluster_owner() -> str:
@@ -442,6 +448,82 @@ def _unit(allocation):
     return content
 
 
+def dpkg_hook_script(unit: str, *, state_dir: str = DPKG_HOOK_STATE_DIR) -> str:
+    require(isinstance(unit, str) and DPKG_HOOK_UNIT_PATTERN.fullmatch(unit) is not None,
+            "postgres_ownership", "Unexpected Foundry PostgreSQL unit for dpkg hook.")
+    require(isinstance(state_dir, str) and state_dir.startswith("/")
+            and not any(ch in state_dir for ch in "'\r\n\x00"),
+            "postgres_ownership", "Invalid dpkg hook state directory.")
+    content = (TEMPLATES / "foundry-postgresql-dpkg-hook.sh").read_text()
+    return content.replace("@UNIT@", unit).replace("@STATE_DIR@", state_dir)
+
+
+def dpkg_hook_apt_config(*, hook_path: str = DPKG_HOOK_PATH) -> str:
+    content = (TEMPLATES / "foundry-postgresql-apt.conf").read_text()
+    return content.replace("@HOOK@", hook_path)
+
+
+def dpkg_hook_files(unit: str) -> dict[str, tuple[str, int]]:
+    return {
+        DPKG_HOOK_PATH: (dpkg_hook_script(unit), DPKG_HOOK_MODE),
+        DPKG_HOOK_APT_CONF: (dpkg_hook_apt_config(), DPKG_HOOK_APT_MODE),
+    }
+
+
+def _check_dpkg_hook_file(host: Host, target: str, expected_text: str, expected_mode: int) -> bool:
+    path = host.paths.p(target)
+    host.check_control_directory(path.parent)
+    require(not path.is_symlink(), "postgres_hook_ownership",
+            f"A foreign symlink exists at {target}; administrator review required.")
+    check_path(path, "file")
+    if not path.exists():
+        return False
+    info = path.stat()
+    require(info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == expected_mode
+            and (info.st_uid == 0 or host.paths.root != Path("/"))
+            and path.read_text() == expected_text,
+            "postgres_hook_ownership",
+            f"A foreign or modified file exists at {target}; administrator review required.")
+    return True
+
+
+def _dpkg_hook_unit(registry: dict | None) -> str | None:
+    cluster = registry.get("shared", {}).get("postgresql") if isinstance(registry, dict) else None
+    if not isinstance(cluster, dict) or cluster.get("state") != "ready" or not _allocation_valid(cluster):
+        return None
+    return cluster["unit"]
+
+
+def dpkg_hook_migration(host: Host, registry: dict | None) -> dict | None:
+    unit = _dpkg_hook_unit(registry)
+    if not unit:
+        return None
+    files = dpkg_hook_files(unit)
+    missing = [target for target, (content, mode) in files.items()
+               if not _check_dpkg_hook_file(host, target, content, mode)]
+    if not missing:
+        return None
+    return {"kind": "postgres_dpkg_hook", "unit": unit, "paths": list(files)}
+
+
+def _install_dpkg_hook(host: Host, unit: str) -> None:
+    files = dpkg_hook_files(unit)
+    for target, (content, mode) in files.items():
+        if not _check_dpkg_hook_file(host, target, content, mode):
+            host.owned_write(host.paths.p(target), content, mode=mode)
+    for target, (content, mode) in files.items():
+        require(_check_dpkg_hook_file(host, target, content, mode),
+                "postgres_hook_ownership", f"Failed to verify installed PostgreSQL dpkg hook at {target}.")
+
+
+def install_dpkg_hook(host: Host, registry: dict | None) -> bool:
+    unit = _dpkg_hook_unit(registry)
+    if not unit:
+        return False
+    _install_dpkg_hook(host, unit)
+    return True
+
+
 def _prepare_account(host, registry, journal):
     name = cluster_owner()
     account = host.run(["getent", "passwd", name], check=False)
@@ -557,6 +639,7 @@ def _configure_cluster(host, registry, allocation, tls):
                      owner=cluster_owner(), group=cluster_owner())
     _publish_hba(host, registry, running=False)
     host.owned_write(host.paths.p("/etc/systemd/system/" + allocation["unit"]), _unit(allocation))
+    _install_dpkg_hook(host, allocation["unit"])
 
 
 def archive_reload_required(cluster, command):

@@ -102,6 +102,7 @@ func (policy sourcePolicy) sourceName(path string) bool {
 		"tools/deploy/server/templates/foundry-certbot-renew.service",
 		"tools/deploy/server/templates/foundry-certbot-renew.timer",
 		"tools/deploy/server/templates/foundry-postgresql.service",
+		"tools/deploy/server/templates/foundry-postgresql-apt.conf",
 		"tools/deploy/local/Makefile.example",
 		"tools/deploy/lib/cloudflare-ranges.json",
 		"tools/deploy/server/templates/nginx-http.conf",

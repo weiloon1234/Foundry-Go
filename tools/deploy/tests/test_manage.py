@@ -839,3 +839,74 @@ class ManagerTests(unittest.TestCase):
             with self.assertRaises(DeployError) as error:
                 manager.execute(self.host, action, {**self.request, "confirm": True})
             self.assertEqual("no_release", error.exception.code)
+
+    def test_status_reports_shared_service_inactive_and_unavailable_while_preserving_state(self):
+        import feature_maintenance
+        import release
+        import report
+        from test_host_capabilities import declaration, profile
+        from topology import validate_topology
+
+        registered = registry(self.entry)
+        registered["tools"]["generation"] = upgrades.protocol()["generation"]
+        registered["shared"] = {
+            "postgresql": {"unit": "postgresql@16-foundry.service"},
+            "redis": {"unit": "redis-server@foundry.service"},
+            "nginx": {"unit": "nginx.service"},
+        }
+        self.host.write_registry(registered)
+        atomic_json(self.host.paths.instance_state(self.entry["name"]) / "state.json", {
+            "schema": 1, "instance_id": self.entry["profile"]["instance_id"],
+            "configuration_revision": 1, "status": "healthy", "current": None,
+            "previous": None, "last_attempt": None, "history": [],
+        })
+
+        # Active shared services -> no problems key.
+        active = {"load": "loaded", "active": "active", "substate": "running", "main_pid": 100, "restarts": 0, "exe": "/bin/x"}
+        with patch.object(report, "service", return_value=active), \
+                patch.object(release, "services", return_value={}):
+            ok = manager.execute(self.host, "status", self.request)
+        self.assertEqual(ok["state"]["status"], "healthy")
+        self.assertNotIn("problems", ok)
+
+        # Inactive PostgreSQL -> preserves state.status=healthy and adds shared_service_inactive.
+        def pg_down(host, unit, deadline):
+            if unit == "postgresql@16-foundry.service":
+                return {"load": "loaded", "active": "inactive", "substate": "dead", "main_pid": 0, "restarts": 0, "exe": None}
+            return active
+        with patch.object(report, "service", side_effect=pg_down), \
+                patch.object(release, "services", return_value={}):
+            down = manager.execute(self.host, "status", self.request)
+        self.assertEqual(down["state"]["status"], "healthy")
+        self.assertEqual(down["problems"], [{
+            "code": "shared_service_inactive",
+            "detail": "postgresql (postgresql@16-foundry.service) is inactive (dead).",
+        }])
+
+        # Probe unavailable -> adds shared_service_check_unavailable naming target.
+        def pg_error(host, unit, deadline):
+            if unit == "postgresql@16-foundry.service":
+                raise RuntimeError("systemd probe error")
+            return active
+        with patch.object(report, "service", side_effect=pg_error), \
+                patch.object(release, "services", return_value={}):
+            unknown = manager.execute(self.host, "status", self.request)
+        self.assertEqual(unknown["problems"], [{
+            "code": "shared_service_check_unavailable",
+            "detail": "postgresql (postgresql@16-foundry.service) status could not be verified.",
+        }])
+
+        # Feature instance still reconciles on status while reporting shared_service_inactive additively.
+        value = profile()
+        self.profile.update(schema=3, placement=value["placement"], listeners=value["listeners"])
+        self.entry["topology"] = validate_topology(declaration())
+        feat_reg = registry(self.entry)
+        feat_reg["tools"]["generation"] = upgrades.protocol()["generation"]
+        feat_reg["shared"] = {"postgresql": {"unit": "postgresql@16-foundry.service"}}
+        self.host.write_registry(feat_reg)
+        with patch.object(report, "service", side_effect=pg_down), \
+                patch.object(release, "services", return_value={}), \
+                patch.object(feature_maintenance, "reconcile") as reconcile:
+            feat_status = manager.execute(self.host, "status", self.request)
+        reconcile.assert_called_once()
+        self.assertEqual(feat_status["problems"][0]["code"], "shared_service_inactive")

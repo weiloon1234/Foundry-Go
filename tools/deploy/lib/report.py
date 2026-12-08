@@ -309,6 +309,38 @@ def copy_report_details(host, entry, observations, selected, network, problems, 
                         detail=f"{identity.record_key} is not verified ready.")
 
 
+SHARED_SERVICES = ("postgresql", "redis", "nginx")
+
+
+def observe_shared_services(host, registry, deadline, problems):
+    """Observe registered shared units and record inactive/failed or unavailable findings."""
+    observed = dict.fromkeys(SHARED_SERVICES)
+    shared = registry.get("shared") if isinstance(registry, dict) else None
+    if not isinstance(shared, dict):
+        return observed
+    for name in SHARED_SERVICES:
+        record = shared.get(name)
+        unit = string(record.get("unit")) if isinstance(record, dict) else None
+        if not unit:
+            continue
+        try:
+            item = service(host, unit, deadline)
+        except ReportBudgetExceeded:
+            raise
+        except Exception:
+            problem(problems, "shared_service_check_unavailable",
+                    detail=f"{name} ({unit}) status could not be verified.")
+            continue
+        observed[name] = item
+        active = item.get("active")
+        if active in ("inactive", "failed"):
+            substate = item.get("substate")
+            state = f"{active} ({substate})" if substate else active
+            problem(problems, "shared_service_inactive",
+                    detail=f"{name} ({unit}) is {state}.")
+    return observed
+
+
 def service(host, unit, deadline):
     values = role_service(host, unit, timeout=remaining(deadline))
     active = values.get("ActiveState")
@@ -1048,11 +1080,7 @@ def collect_inventory(host, result, deadline, payload_rows):
         problem(problems, "network_confinement_unverified")
     result["host"]["network"] = network(host, problems, deadline, claims=claims, confined=confinement["sockets"])
     result["host"].update({"host_id": registry["host_id"], "layout_version": registry["layout_version"], "registry_updated_at": string(registry.get("updated_at"))})
-    for name in ("postgresql", "redis", "nginx"):
-        unit = registry["shared"].get(name, {}).get("unit")
-        if not unit:
-            continue
-        result["shared_services"][name] = checked(problems, "shared_service_check_unavailable", None, service, host, unit, deadline)
+    result["shared_services"] = observe_shared_services(host, registry, deadline, problems)
     projects = {}
     selected = []
     entries = list(registry["instances"].values())
