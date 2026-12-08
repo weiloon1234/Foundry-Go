@@ -263,17 +263,15 @@ The remaining parity work below is required before milestone 09 completion.
 
 ## Parity review: remaining implemented Rust capabilities
 
-The implementation-slice list was not a complete public API inventory. A source
-review on 2026-09-16 found the following additional work before milestone 09 can
-be complete. These are implemented Rust behaviors, not historical proposals, and
-remain in this milestone rather than being silently deferred.
+A source review on 2026-09-16 identified the following additional Rust capabilities.
+The table records their Go implementations and the contracts those implementations preserve.
 
 | Rust capability and evidence | Current Go status | Required closure |
 | --- | --- | --- |
-| `CacheManager::get/put/forget/remember`, tag views and tag flush (`src/cache/mod.rs`, `src/cache/tagged.rs`) | Typed cache/counters/tag invalidation and coordinated Remember accepted | Retain coverage while adding namespace invalidation |
+| `CacheManager::get/put/forget/remember`, tag views and tag flush (`src/cache/mod.rs`, `src/cache/tagged.rs`) | Typed cache/counters/tag invalidation and coordinated Remember accepted | Namespace invalidation covers the typed cache family |
 | `CacheManager::flush`, `RedisCacheStore::flush` (`src/cache/mod.rs:160`, `src/cache/redis_store.rs:79`) | Accepted through automatic reserved snapshots and full native verification | Invalidate only the selected cache namespace, including plain/tagged/counter entries and stale in-flight fills; preserve control metadata and unrelated applications/features |
 | `RedisConnection::get/get_optional/set/set_ex/del/incr/publish` (`src/redis/mod.rs:630`) | Covered through focused typed cache/counter/pubsub APIs | Preserve focused adapters and avoid requiring vendor-level calls for normal work |
-| `RedisConnection::del_many/exists/expire` (`src/redis/mod.rs:687`) | Typed cache/hash/set and scoped general raw-key entry APIs accepted | Add typed, bounded operations with explicit result/cancellation semantics and consistent tag behavior |
+| `RedisConnection::del_many/exists/expire` (`src/redis/mod.rs:687`) | Typed cache/hash/set and scoped general raw-key entry APIs accepted | Typed, bounded operations retain explicit result and cancellation semantics |
 | `RedisConnection::hget/hset/sadd/srem/smembers` (`src/redis/mod.rs:739`) | Typed hash/set facilities accepted with full native verification | Preserve concrete key, field and value types; bound collections and payloads; document expiry and atomicity |
 | `RedisCommandBuilder`, `RedisCommand`, `RedisPipeline`, `RedisScript` (`src/redis/mod.rs:272–439`); execute methods at 590–612 | Scoped commands/pipelines/scripts accepted with full native verification | Provide explicit typed key and reply contracts with bounded batches, callback ownership and no implicit mutation retry; ordinary supported operations remain typed helpers |
 | Manager namespace/channel construction and explicit foreign namespace selection (`src/redis/mod.rs:528–552`) | Focused feature addresses include application/environment and reject cross-feature key types | Preserve these guarantees in the new Redis data/command boundary; never infer another application's namespace or inspect its data |
@@ -291,9 +289,6 @@ execution from rollback guarantees; connection loss must not replay a batch whos
 outcome is unknown. Public examples, compiler tests, consumer probes and native
 service tests accompany each closure slice.
 
-Pub/sub passed its full native gate. The gaps above still prevent claiming
-milestone 09 complete. Milestone 10 starts after this closure work and its
-consumer review, following the agreed one-milestone-at-a-time cadence.
 
 ## Cache namespace invalidation
 
@@ -324,8 +319,9 @@ Cache and Counter provide `Exists(ctx,key)`, `Expire(ctx,key,ttl)` and
 `ForgetMany(ctx,keys...)`, with model-owned keys and ordinary typed results.
 Entry operations never decode/copy payloads. Expiry preserves the current value;
 batch input is bounded before deduplication and all keys encode before metadata I/O.
-One snapshot protects the entire batch. Memory holds one lock; Redis checks all
-metadata/envelopes before one DEL. Errors preserve live entries unless an unknown
+One snapshot protects the entire batch. Memory holds one lock. Redis checks the
+snapshot and inspects all selected entries before one `DEL`. Unusable entries are
+removed without counting as live hits. Errors preserve live entries unless an unknown
 remote acknowledgement hides an applied batch; no mutation is retried.
 
 Shared envelope/expiry helpers and the existing callback/context boundary are the

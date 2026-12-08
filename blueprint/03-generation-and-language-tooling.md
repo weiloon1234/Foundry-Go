@@ -55,9 +55,9 @@ Provide `foundry agent complete`, `hover`, and `definition` with workspace, exis
 
 Pin a compatible gopls as a development tool after approval. Generator output remains usable in ordinary Go editors without the Foundry agent command. [gopls](https://go.dev/gopls/)
 
-The approved [gopls v0.23.0](https://go.dev/gopls/release/v0.23.0) supports Go 1.27 language features and is installed into the VM's host-mounted ignored `bin/`. [tools/gopls.version](../tools/gopls.version) owns the development-tool pin, consumed by explicit `make gopls-install`; it is not a framework runtime dependency. Real completion, hover, and definition tests pass against the independent consumer.
+[tools/gopls.version](../tools/gopls.version) owns the development-tool pin. `make gopls-install` installs that version into the workspace's ignored `bin/`. Real completion, hover, and definition tests pass against the independent consumer.
 
-## Delivered generation slice and remaining work
+## Delivered generation and tooling
 
 The [generation guide](../docs/guides/model-generation.md) owns current CLI usage and supported declarations. `foundry generate --dir package-directory` analyzes one existing Go package; `--recursive` selects its Go package tree and processes dependencies before dependents. Completed generated packages are shared in memory, so fresh checkouts do not need existing export data for other selected packages. Every full package overlay is checked before publication. `--check` detects stale output without publication. Native ORM field operators, predicates, writes and typed keys have independent consumer coverage. Retained generation separately covers DTO contracts and enum text/JSON validation.
 

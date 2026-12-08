@@ -3,13 +3,13 @@
 ## Purpose and prerequisites
 
 Prerequisite: [04](04-database-runtime-and-migrations.md). Model fields, keys,
-queries, assignments and results retain their concrete Go types. Stage 8 completes
-the transition to handwritten declarations; historical milestone evidence stays in
+queries, assignments and results retain their concrete Go types. Historical milestone evidence stays in
 the [master](00-master-architecture-and-parity.md#milestone-05-pagination-and-completion-evidence).
 
 ## Public type design
 
-Declare tables with `orm.Define` and typed carriers bound to model fields. Primary
+Declare models with `//foundry:model` and `foundry` field tags. Generation uses
+`orm.Define` and typed carriers bound to model fields. Primary
 keys retain their owner and codec. Input, stored, managed and soft-delete roles
 are distinct capabilities. `Query[M]`, predicates and orderings retain owner types;
 `orm/expr` supplies expression phases and `orm/rows` supplies projections and sets.

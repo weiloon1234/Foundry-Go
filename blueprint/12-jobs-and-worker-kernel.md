@@ -90,7 +90,7 @@ retain concrete payloads and constructor-injected services.
 | Atomic claim, heartbeat, acknowledgement and crash recovery | Backend ownership proofs and expiry fencing; memory/Redis share the same behavioral suite |
 | Queue priorities | Weighted queue opportunities provide lower-priority service without claiming global ordering |
 | Batches, completion jobs and chains | Atomic single-queue workflow acceptance; completion waits for all successful members; cancellation keeps live members owned |
-| Failure callbacks and job history | Typed middleware failure callbacks plus inspectable terminal records; callbacks are in-process, not durable effects |
+| Failure callbacks and job history | Typed middleware callbacks and inspectable terminal records. A `FailureSink` receives a confirmed failure when the worker finishes, including after expiry at an attempt or delivery limit. |
 | Worker/application lifecycle | Foundation worker module borrows infrastructure and drains callbacks before dependency shutdown |
 | Transactional dispatch | Shared outbox publication with stable destination identities and additive progress migration |
 

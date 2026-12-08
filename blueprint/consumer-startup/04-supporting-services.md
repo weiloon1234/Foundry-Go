@@ -43,8 +43,7 @@ fixture and real gopls/compiler gates; finish the native full gate.
 
 ## Implementation layout and concrete contracts
 
-C04 is one implementation batch. The following describes the assembly being
-implemented; the master remains the authority for acceptance status.
+C04 describes configured assembly. The master owns acceptance status.
 
 ### Named resources
 

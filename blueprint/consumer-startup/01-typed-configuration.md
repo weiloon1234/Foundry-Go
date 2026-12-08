@@ -18,7 +18,7 @@ existing `*config.Schema[Settings]` plus error. Key setters preserve both owner
 and value type. Import aliases and generated symbol collisions use the existing
 generator machinery. The full overlay must compile before any output is published.
 
-Example declaration (proposed until verified):
+Example declaration:
 
 ```go
 //foundry:config

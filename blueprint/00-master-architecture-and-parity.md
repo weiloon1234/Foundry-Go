@@ -21,9 +21,9 @@ table bindings.
 
 ## Agreed architecture decisions
 
-- Latest stable Go, initially 1.27.1, verified against [official downloads](https://go.dev/dl/) on 2026-09-11. The delivered `go.mod` owns the actual toolchain requirement; do not duplicate it in scripts or CI.
+- The root `go.mod` owns the Go toolchain requirement. Scripts and CI read that requirement.
 - One Go framework module with public feature packages, private implementation under `internal`, and development commands under `cmd`. Nested modules are permitted for independent consumer/plugin tests.
-- Handwritten models and ORM tables with one shared query AST; PostgreSQL is the only database adapter currently in scope.
+- Handwritten models generate typed ORM tables that use one shared query AST. PostgreSQL is the database adapter in scope.
 - Typed model APIs are the normal application boundary: CRUD, filters, relations, joins and advanced queries must not require raw SQL when Foundry can express the operation. Missing typed coverage is framework work. Parameterized SQL remains an explicit escape hatch for unsupported database capabilities; it does not carry the model API's compile-time guarantees.
 - Model-first authentication. Authentication strategies and providers are separate; one model can use multiple guards.
 - Local, AWS S3, and Cloudflare R2 are required storage targets.
@@ -67,9 +67,8 @@ All seven typed API milestones are complete.
 
 User direction on 2026-09-29 adds model-level declaration of translated text,
 attachments and typed schemaless values over milestone 18's extension stores,
-similar to Laravel model traits. Slots are typed model fields with one
-`define<Model>Extensions` policy function; generation binds owners, registrations,
-descriptors and deletion cleanup. The user chose explicit bind-once runtime
+similar to Laravel model traits. Slots are typed model fields with generated
+bindings. Handwritten policies declare owners, handles, registrations and cleanup. The user chose explicit bind-once runtime
 injection. The [series](model-extension-slots/README.md) owns design. This table
 alone owns status; authoring these contracts does not imply runtime implementation.
 
@@ -1001,12 +1000,12 @@ Rust's `__private` and `__reexports` are implementation mechanisms, not consumer
 
 ### Database parity follow-ups from the completion review
 
-Earlier source review identified these required capabilities. Their current disposition is below; they are not deferred milestone 25 extensions. The linked source reconciliation keeps historical gaps separate from accepted implementation and pending production verification.
+Earlier source review identified these required capabilities. Their current disposition is below; they are not deferred milestone 25 extensions. Milestone 24 records the production verification for these capabilities.
 
 | Reference behavior | Current evidence and required owner |
 | --- | --- |
-| `INSERT ... SELECT`, joined update assignments and delete source filters | Completed in 07 and covered by the accepted combined baseline. [Typed insertion](../docs/guides/model-insert-from-query.md) and [source writes](../docs/guides/model-source-writes.md) preserve source/destination ownership, ambiguity rollback and explicit set-based lifecycle semantics. Runtime evidence sources include `database/query/insert_select_test.go` and `source_write_test.go`, generator and PostgreSQL consumer suites |
-| Query plans and explicit execution analysis | Completed and accepted in [23](23-developer-tooling-and-testing.md). [Plan inspection](../docs/guides/query-plans.md) reuses compiled bindings, distinguishes planning from execution and retains required transaction ownership; `database/query/explain_postgres_test.go` covers actual PostgreSQL behavior |
+| `INSERT ... SELECT`, joined update assignments and delete source filters | Completed in 07 and covered by the accepted combined baseline. [Typed insertion](../docs/guides/model-insert-from-query.md) and [source writes](../docs/guides/model-source-writes.md) preserve source/destination ownership, ambiguity rollback and explicit set-based lifecycle semantics. Runtime evidence includes `database/orm/internal/ormwritetest/source_write_test.go` and the `linkqueries` PostgreSQL consumer |
+| Query plans and explicit execution analysis | Completed and accepted in [23](23-developer-tooling-and-testing.md). [Plan inspection](../docs/guides/query-plans.md) reuses compiled bindings, distinguishes planning from execution and retains required transaction ownership; `database/orm/explain_postgres_test.go` covers actual PostgreSQL behavior |
 | Optional read pool, explicit primary reads and combined pool health | Complete in accepted milestone 24; native routing, consumer/compiler and editor checks passed. [Routing](../docs/guides/database-routing.md) provides typed optional endpoints, primary-owned transactions, combined bounds and separate health without SQL-text guessing. Replica lag is outside this proof |
 
 ### Milestone 07 combined observer verification

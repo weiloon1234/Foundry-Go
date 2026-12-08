@@ -51,7 +51,7 @@ loading reuse the [shared relation boundary](02-slot-loading-and-reads.md).
 
 Model table, DTO, enum, validation, config and transport generation share the
 publisher. Model structs and slot policies are handwritten; they cannot silently become transport DTOs.
-The Makefile remains the only generation entry point. Native compiler negatives,
+The Makefile invokes `foundry generate`. Native compiler negatives,
 startup validation, PostgreSQL owner/cleanup tests, bounds, snapshots and editor
 completion replace the retired model-generation cases. Frozen observations retain
 historical evidence without executable generated declarations.

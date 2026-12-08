@@ -114,7 +114,7 @@ Acceptance includes omitted/invalid/oversized page inputs, empty/beyond-last pag
 
 ## Typed route-model binding
 
-[Model binding](../docs/guides/http-model-binding.md) composes the ordinary or signed endpoint with a `Resolver[Path, Model]`. `ByKey` reuses generated `Find` methods and their exact key types; `Define` supports custom keys and parent scopes through normal typed queries. Handlers receive the original request and a concrete model, while transport DTO declarations remain unchanged. Binding performs no implicit transaction or authorization and keeps no model between requests. Missing results become 404; lookup/hook failures remain errors. Cancellation and callback ownership share existing HTTP behavior.
+[Model binding](../docs/guides/http-model-binding.md) composes the ordinary or signed endpoint with a `Resolver[Path, Model]`. `ByKey` accepts an `orm.Keyed` lookup and preserves its exact key type. `Define` supports custom keys and parent scopes through normal typed queries. Handlers receive the original request and a concrete model, while transport DTO declarations remain unchanged. Binding performs no implicit transaction or authorization and keeps no model between requests. Missing results default to 404. Lookup and hook failures retain their errors. Cancellation and callback ownership share existing HTTP behavior.
 
 Focused runtime/consumer races, five compiler rejections, two actual-gopls probes, isolated PostgreSQL hydration/lifecycle tests, vet, formatting, generation freshness and documentation checks passed. Combined transport full regression passed.
 

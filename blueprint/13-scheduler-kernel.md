@@ -10,10 +10,10 @@ Rust references: `src/scheduler/mod.rs`, `leadership.rs`, `src/kernel/scheduler.
 
 Schedules have typed IDs, a validated cron or interval specification, timezone, execution options and a typed handler/job target. Convenience methods compile to the same schedule representation.
 
-Planned usage:
+Daily declaration:
 
 ```go
-schedule.DailyAt(DailyReport, "03:00", businessTimezone, reportHandler)
+declaration, err := schedule.DailyAt(DailyReport, "03:00", businessTimezone, reportHandler)
 ```
 
 Strings are parsed once at declaration/configuration boundaries; application code uses validated timezones and schedule descriptors thereafter. Every invocation carries schedule identity, intended occurrence time, execution context and explicit attribution.

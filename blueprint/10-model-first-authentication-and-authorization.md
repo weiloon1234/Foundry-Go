@@ -61,7 +61,7 @@ MFA challenge completion and remaining auth composition are still required.
 ## Token scope slice
 
 Implemented typed `auth.AccessScope[M]` and immutable `AccessScopes[M]`, scoped
-proofs, `Guard.RequireScopes`, and HTTP `AuthenticatedEndpoint.WithScopes`.
+proofs, `Guard.RequireScopes`, and HTTP `Authenticated` with an explicit access rule.
 Focused consumer, compiler, editor and runtime checks passed. Full regression
 will run at milestone 10 completion, after the remaining implementation.
 See the [scope guide](../docs/guides/access-scopes.md). The same request resolution
@@ -359,14 +359,14 @@ metadata and middleware between typed endpoints and native routes. Existing publ
 guard/scope/permission APIs delegate to it. Optional absence discards inherited
 model/system/guard provenance while retaining trusted request metadata.
 
-Required/optional endpoints expose `Signed`, retaining concrete or Optional
-subjects. `AuthenticatedTransport[P,Q,B,S,R]` is the typed handler capability used
+`http.SignedAuthenticated` and `http.SignedOptionalAuthentication` retain concrete
+or optional subjects. `AuthenticatedTransport[P,Q,B,S,R]` is the typed handler capability used
 by `modelbinding.BindAuthenticated`; the bound resource remains a separate M.
 The ordinary and authenticated model-binding adapters share resolver/validation
 logic. Signatures reuse the existing SignedEndpoint and signedRegistration paths.
 
-`RequireRouteAuthentication`/`OptionalRouteAuthentication` supply typed subjects
-to native HandleRaw callbacks. Scope and permission requirements use the same
+`http.RouteAuthenticated` and `http.RouteOptionallyAuthenticated` supply typed
+subjects to native route callbacks. Scope and permission requirements use the same
 private binding. Signed variants preserve native writer capabilities and original
 URL/RequestURI/body/headers; raw payload metadata remains explicit. Guarded routes
 without a typed auth binding still fail registration. All declaration constructors

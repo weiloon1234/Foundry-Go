@@ -114,8 +114,8 @@ Retention guarantees deduplication only while the completed record is retained.
 Persist expiry at completion. Expiry/pruning or explicit operation-version changes
 can permit a later execution; document this clearly. Any production pruning must
 target only completed expired operation records with bounded work and concurrency
-protection. It cannot remove an active transaction's claim. Test teardown still
-retains all schema/data under repository policy.
+protection. It cannot remove an active transaction's claim. Failed tests retain
+their schema for inspection.
 
 ## Acceptance
 
@@ -145,7 +145,7 @@ The typed core is `idempotency.Define(store, definition, input, output)` and
 `Operation[I,R].Run`; HTTP uses `http.Idempotent(endpoint, store, definition).Handle`
 with the existing required-authentication and model-binding adapters. The configured
 application exposes `Features.Idempotency` and `Services.Idempotency()`. Its
-store/migrations join the shared persistence target list. Manifest format 4 owns
+store/migrations join the shared persistence target list. The manifest owns
 required key and replay metadata for OpenAPI and TypeScript. See the
 [concrete consumer guide](../../docs/guides/idempotent-operations.md).
 

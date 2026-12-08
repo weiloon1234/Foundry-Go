@@ -9,8 +9,8 @@ to native declarations and shared compilation/execution owners.
 
 ## Boundaries and contracts
 
-Declare slots and keys once in `orm.Define`; connect native relation descriptors
-without repeating SQL names. Loaded slots distinguish not loaded, empty and
+Declare slots and keys once on the model. The generated table supplies the
+bindings for native relation descriptors without repeated SQL names. Loaded slots distinguish not loaded, empty and
 present. Direct, through, one-of-many and polymorphic relationships retain typed
 keys, discriminators, target/pivot filters and cardinality checks. Complete target
 and pivot hydration preserves link multiplicity. Invalid descriptors fail before
@@ -36,7 +36,7 @@ loads complete batches before delivery and resets relation budgets per batch.
 | [Distinct reads](../docs/guides/model-distinct.md) | Complete selection, binding-aware key matching and grouped validation preserve nullable/scalar/record results. Inner winner selection survives opposite outer ordering. |
 | [Windows](../docs/guides/model-windows.md) | Partition/order, rank/navigation/aggregate windows and typed frames retain exact codecs. [RANGE and names](../docs/guides/window-ranges-and-names.md) share bounded dependency, inheritance and ownership validation. |
 | [Aggregate filters](../docs/guides/model-aggregate-filters.md) | Filter predicates retain target/pivot qualification, CTE discovery and binding order without mutating reusable aggregates. Outer-only ordinary aggregate filters are rejected. |
-| [Pagination](../docs/guides/model-pagination.md) | Numbered/simple/cursor reads keep result windows, explicit result ordering, null-aware keysets and typed tokens. COUNT removes irrelevant ordering but preserves ordering needed by LIMIT/OFFSET. |
+| [Pagination](../docs/guides/model-pagination.md) | Numbered/simple/cursor reads keep result windows, explicit result ordering, null-aware keysets and typed tokens. COUNT retains computed ordering and orders needed by `DISTINCT ON`, `LIMIT` or `OFFSET`. |
 | Writes and conflicts | Typed assignments/upsert/source-write mapping share native lifecycle and canonical SET ordering. Source CTE names cannot collide with internal names; scan errors retain identity and unmatched source counts remain validated. |
 | Transactions | Record/row locks and transaction-only composition retain source requirements through every adapter. Wrong executor/ownership fails before SQL. |
 

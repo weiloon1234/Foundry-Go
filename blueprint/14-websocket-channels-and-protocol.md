@@ -53,7 +53,7 @@ Compile-test wrong room/event/payload types. Protocol-test malformed frames, uns
 ## Current implementation and source review
 
 The [guide](../docs/guides/websocket.md) documents the concrete typed API and
-protocol (frames are version 2 since the resumable-subscriptions change). Milestone 14 implementation, test sources, independent
+protocol (frames use version 2). Milestone 14 implementation, test sources, independent
 consumer examples and documentation preceded compilation/testing. Native
 acceptance and final-source verification passed on 2026-09-16.
 
@@ -114,4 +114,4 @@ evidence is in `.cache/milestone14-websocket/`.
 The independent consumer owns typed declarations and an injected order service.
 It runs through the real foundation WebSocket kernel and native HTTP middleware,
 stays usable after the HTTP request deadline, and drains on application shutdown.
-Milestone 15 and the remaining blueprint/final-audit work remain required.
+Distributed behavior is covered by [milestone 15](15-websocket-distributed-behavior.md).

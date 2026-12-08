@@ -36,7 +36,7 @@ identity when converting model declarations and retaining extension handles.
   field rename that accidentally changes an explicit stored name. It prints opaque keys and names only
   and has no delete flag, like the orphan commands.
 - New models follow the [directive recipe](../../docs/guides/model-scaffolding.md).
-  The current scaffold still emits handwritten bindings and requires conversion.
+  The scaffold emits a `//foundry:model` declaration and selected slot fields.
   Attachment policies require a configured disk and accepted media. Model policies
   remain handwritten; generation owns typed field bindings and metadata DTO codecs.
 

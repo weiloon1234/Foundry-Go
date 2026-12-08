@@ -110,8 +110,8 @@ matching; the guard must occur in the manifest but need not have a channel yet,
 and the surface must still contain an operation or channel. Every other entry
 must select something, and an unknown entry fails generation. A surface needs at least
 one route or channel. Surfaces may overlap. Names follow the prefix pattern, are
-unique, and exclude the artifact names `manifest`, `openapi`, `react`, `vue` and
-`runtime`, so generated file names never collide.
+unique, and exclude `manifest`, `openapi` and any name beginning with `runtime`
+(case-insensitively), so generated file names never collide.
 
 ### Manifest projection
 

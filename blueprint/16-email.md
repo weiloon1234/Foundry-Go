@@ -10,10 +10,10 @@ Rust references: `src/email`, `src/email/job.rs`, `docs/guides/email-and-notific
 
 Email owns validated addresses, recipients, message/template data, attachment references, transport results and driver interfaces. Templates receive declared Go data structs; arbitrary maps are an explicit dynamic option. Use standard safe HTML template escaping.
 
-Planned call shape:
+Sending a constructed message:
 
 ```go
-err := mailer.Send(ctx, WelcomeEmail{Recipient: address, Name: name})
+result, err := mailer.Send(ctx, message, email.SendOptions{})
 ```
 
 Queued messages serialize their typed data and stable attachment references, not open readers or request temporary-file paths. Storage-backed attachments use the shared storage API and size limits.
@@ -38,9 +38,9 @@ Test template escaping, invalid addresses, MIME/header injection, attachment lif
 
 ## Implementation status
 
-Milestone 16 passed native verification and consumer review. [The email guide](../docs/guides/email.md) owns concrete API examples and transport/ownership limits. `email.Template[T]`, `Message`, `Mailer`, storage attachment references and five provider adapters implement this blueprint. `email.JobHandler[P]` composes existing typed jobs and the shared transactional outbox instead of introducing another queue. `jobs.Permanent` makes construction/permanent/ambiguous failures terminal while transient rejection uses the existing retry policy. Provider acceptance is distinct from inbox delivery.
+Milestone 16 passed native verification and consumer review. [The email guide](../docs/guides/email.md) owns concrete API examples and transport/ownership limits. `email.Template[T]`, `Message`, `Mailer`, storage attachment references and six provider adapters implement this blueprint. `email.JobHandler[P]` composes existing typed jobs and the shared transactional outbox instead of introducing another queue. `jobs.Permanent` makes construction/permanent/ambiguous failures terminal while transient rejection uses the existing retry policy. Provider acceptance is distinct from inbox delivery.
 
-No dependency was added: MIME/SMTP/templates use the standard library, SES reuses the existing AWS SDK signer and credential interface. Rust's transport coverage is preserved with Postmark header arrays and SES raw MIME attachment support. External account smoke sends remain an explicit verification gap until approved credentials, sender and recipient are available. Milestones 17–24 and the final whole-framework audit remain required.
+No dependency was added: MIME/SMTP/templates use the standard library, SES reuses the existing AWS SDK signer and credential interface. Rust's transport coverage is preserved with Postmark header arrays and SES raw MIME attachment support. External account smoke sends remain an explicit verification gap until approved credentials, sender and recipient are available.
 
 The [master evidence](00-master-architecture-and-parity.md#milestone-16-verification-and-consumer-review) records acceptance, review corrections and the real-provider smoke gap.
 

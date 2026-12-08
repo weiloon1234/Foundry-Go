@@ -85,7 +85,8 @@ database operation is part of this continuation.
 ## Delivered implementation and acceptance
 
 The [team/project fixture](../../tests/fixtures/consumer/teamworkflow/application.go)
-uses default `main` and named `receiver` pools, generated models/drafts, scoped
+uses default `main` and named `receiver` pools, handwritten models with generated
+table bindings, scoped
 team/project binding, concrete actor callbacks, existing presence wrappers,
 `genericdto.Envelope[Action]`, existing numbered pagination and the T06 operation
 runner. The named receiver uses a unique existing message-ID receipt and its local

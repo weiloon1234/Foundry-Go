@@ -115,7 +115,7 @@ Attachment collections bind their owner model, collection identity, cardinality,
 Typed collection usage, exercised by the independent consumer:
 
 ```go
-result, err := UserAvatar.Replace(ctx, manager, user.FoundryReference(), upload)
+result, err := Avatar.Replace(ctx, manager, ProfileIdentity.ReferenceOf(profile), upload)
 ```
 
 `UserAvatar` owns the validation/transformation policy. Upload endpoints do not duplicate it. The collection descriptor must reject a different model owner at compile time.

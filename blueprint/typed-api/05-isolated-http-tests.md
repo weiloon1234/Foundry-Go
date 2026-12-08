@@ -28,8 +28,8 @@ runtime-parameter map. Every connection opened by the pool, including replacemen
 must apply the scope before application statements. A one-time `SET` through the
 pool or `SET LOCAL` in a setup transaction is insufficient.
 
-Search paths contain only the owned test schema and trusted system catalog behavior,
-with no fallback to public application tables. Validate/quote identifiers at the
+The scoped search path names the owned schema followed by `pg_temp`, and PostgreSQL
+searches `pg_catalog` implicitly. It has no fallback to public application tables. Validate/quote identifiers at the
 adapter boundary. Migrations must create application objects in the test schema,
 not the catalog. Statement caches and reconnects must not retain another scope.
 Pool scope is immutable; separate tests do not mutate/reconfigure a shared pool.
@@ -64,10 +64,9 @@ cleanup. Stop HTTP, workers and other users before closing pools. Ordinary I/O a
 real callbacks/outbox publishers use that same scope; shared caches, queue backends
 and storage use existing independent namespaces/test directories when enabled.
 
-Schemas and data are retained for inspection, matching repository safety policy.
-No `DROP`, `TRUNCATE`, database reset, clone overwrite or cleanup deletion is part
-of test teardown. Report retained namespace identifiers without credentials and
-document accumulation. Lifecycle cleanup releases processes/connections only.
+After application shutdown, cleanup removes only the schema created by a passing
+test. Failed tests and runs with `FOUNDRY_TEST_KEEP_SCHEMAS=1` retain the schema
+for inspection. The test logs its namespace identifier.
 
 ## Acceptance
 
@@ -80,8 +79,8 @@ document accumulation. Lifecycle cleanup releases processes/connections only.
   callback assertions happen before teardown rather than being suppressed by it.
 - Named/default pools, persistence feature migrations, invalid overrides and selected
   read routing are covered. Existing explicit schema/migration APIs keep working.
-- Startup failure and cancellation release acquired resources; retained test data
-  remains available. No credentials enter diagnostics or generated files.
+- Startup failure and cancellation release acquired resources. Failed tests retain
+  their schema. No credentials enter diagnostics or generated files.
 - Native integration/races, public consumer/gopls and relevant compiler checks pass.
   Measure migration/setup overhead and bounded parallel pool usage; keep ordinary
   tests cheap and integration explicitly opted in.

@@ -52,5 +52,4 @@ publication/recovery. The complete source phase preceded all compilation/tests.
 Native `make verify`, independent ordinary/race modules, real PostgreSQL history,
 worker/event/route execution, full publisher races and bounded path/manifest fuzzing
 passed. All 903 compiler-rejection cases and 357 editor scenarios passed, including
-ten and seven plugin additions respectively. Consumer experience was reviewed;
-milestones 23–24 and the final framework-wide audit remain open.
+ten and seven plugin additions respectively. Consumer experience was reviewed.
