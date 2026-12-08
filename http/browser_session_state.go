@@ -118,7 +118,7 @@ type sessionCookieDelivery struct {
 }
 
 // markRemoval marks the staged cookie as the removal of an ended impersonation
-// session; it is published with the response whatever its status.
+// session; it is published with the handler's response, a result or a returned error.
 func (s *browserSessionState) markRemoval() {
 	s.mu.Lock()
 	s.clearing = s.cookie != ""

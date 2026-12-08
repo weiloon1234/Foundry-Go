@@ -430,9 +430,11 @@ application error, is published as returned even if the deadline expired. A
 successful result is encoded (detached from cancellation, still bounded by its
 limits) and written even if the deadline expired after the handler returned;
 only an actual write failure can then prevent delivery. Credential-bearing
-responses are the exception: token and MFA responses and browser-session cookies
-are never published after the request context ended, even when issuance
-completed, and the request fails with 503; the client obtains a fresh credential.
+responses are the exception: a token or MFA response is not published when the
+request context has ended by the time it is encoded, and a browser-session cookie
+when it has ended by the time the cookie is published, even when issuance
+completed. The request fails with 503 and the client obtains a fresh credential.
+A context that ends after that check does not stop the publication.
 A deadline while the
 request body, query or multipart form is still being read or decoded returns
 408 `request_timeout`, because the client was too slow. A deadline after

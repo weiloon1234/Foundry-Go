@@ -482,7 +482,7 @@ func TicketRoute(tokens *UserTokens, binding foundryhttp.GuardBinding[models.Use
 A token guard names a scope on every state-changing route and ends the caller's own
 session with `binding.AnyActorSigningOut()`. The application POST names the `realtime.connect` scope with `AllOf(Scopes(scopes))`,
 so a token with an unrelated scope cannot issue a ticket. `TicketResponse` uses the same credential boundary as `TokenResponse` (POST, TLS
-or `TrustedProxy`, `no-store`, never delivered after the request ended) and writes
+or `TrustedProxy`, `no-store`, not delivered when the request has ended by the time it is encoded) and writes
 `{"ticket": "...", "expires_in": 30}`. Only the ticket's hash is stored, in
 `foundry_token_tickets` (migration `000004_create_tickets`). A ticket expires
 after `Config.TicketLifetime` (default 30 seconds, at most five minutes; zero

@@ -10,7 +10,8 @@ For an instance with cloud disks, deployment runs the release's
 Storage or credential configuration edits run it against the candidate settings
 before publication. Unchanged settings and unrelated edits do not run it.
 Rollback, restart, recovery (rehearsal and takeover), and capacity changes do not
-run the probe.
+run the probe. A feature instance also skips it when the activation names the
+release that is already current or restores a release from its selection history.
 
 The command writes, reads, compares, and deletes a random 32-byte object on every
 configured disk, one disk at a time. Each bucket briefly contains an object named
