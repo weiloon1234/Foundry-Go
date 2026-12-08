@@ -33,7 +33,7 @@ These are interface signature fragments. Bytes/file conveniences delegate to the
 - Retry only operations whose source can be replayed safely. Non-seekable streams require bounded spooling or an explicit non-retryable result; never resend an already-consumed stream as if intact.
 - Cancellation closes internal resources and aborts multipart transfers where possible. Report cleanup failures alongside the primary error; expose enough identifiers for later reconciliation.
 - Distinguish not found, forbidden, unsupported capability, conflict, retryable transport failure and ambiguous completion. Do not infer nonexistence from permission errors.
-- Cross-object moves are copy-then-delete unless the provider offers atomic semantics. Do not promise atomic rename across object stores.
+- `Disk.MoveTo` copies the object before conditionally deleting the source. `Disk.CopyTo` refuses matching physical object addresses with `Invalid` and `Unchanged` before object I/O.
 - Public visibility is access intent, not a requirement to send object ACLs. R2 and modern S3 configurations may rely on bucket policy/CDN access.
 - Separate object keys from URLs. Encode URL path segments correctly and reject filesystem traversal; do not normalize hostile keys into a different authorized object.
 

@@ -70,5 +70,4 @@ Verification fixed a compiler diagnostic expectation and a race helper timeout;
 source review corrected agent group help and completed cache-input coverage.
 Failed logs were retained and resolved checks rerun before acceptance.
 
-Milestone 24 and the requested final framework verification plus complete audit/fix
-round remain required. Milestone 25 stays deferred.
+Milestone 25 stays deferred.

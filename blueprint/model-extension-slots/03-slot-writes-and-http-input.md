@@ -28,7 +28,7 @@ native slot/key binding:
   supplied locales and leaves others unchanged.
 - `SyncIn(ctx, tx, owner, map[i18n.LocaleID]string)` makes the supported locales
   of this field exactly the input. Locales removed from the catalog keep their
-  retained rows, as today.
+  retained rows. Use a READ COMMITTED transaction.
 - `ForgetIn` removes one locale; `ClearIn` removes the field.
 - `Save`, `Sync`, `Forget` and `Clear` run in the manager's own transaction.
 
@@ -56,13 +56,12 @@ filtered or ordered belong in a typed column or a `value.JSON[T]` column instead
 
 ## Attachments
 
-Attachments remain outside the model transaction. A create flow commits the model,
-its translations and metadata first, then publishes files; the existing
-`Result.Publication` states whether each file was published, unpublished or
-uncertain.
+A create flow can commit the model, its translations and metadata first, then
+publish files. `Result.Publication` states whether each file was published,
+unpublished or uncertain.
 
-Follow-up delivered on 2026-09-30 and revised on 2026-10-01 after review:
-publication inside a caller's transaction is two-phase. `PrepareFile`/`Prepare`
+Publication inside a caller's transaction is two-phase. A capped collection
+requires READ COMMITTED. `PrepareFile`/`Prepare`
 keep the recoverable intent, storage and pin steps in the manager's own
 transactions before the transaction begins, locking an existing owner while
 counting its intents. `ReplaceIn`/`AddIn` publish the `Prepared` upload through a
@@ -107,16 +106,9 @@ Localized text needs no new DTO type. Omitted-field PATCH semantics use
 `value.Optional[map[i18n.LocaleID]string]`. Multipart part names stay flat, so
 per-locale files such as `images[en]` remain out of scope.
 
-Generated TypeScript renders these maps as
-`Readonly<Partial<Record<string, string>>>`. The contract manifest already records
-configured locales ([manifest document](../../contract/manifest/document.go)). A
-supported-locale union narrowing `i18n.LocaleID` keys in
-[TypeScript](../../typescript/render.go) and OpenAPI was not delivered in this
-series: it changes client and manifest compatibility and needs its own
-[compatibility](../../docs/compatibility.md) review. The server rule is
-authoritative. Follow-up delivered on 2026-09-30: TypeScript emits `Locale` from
-the manifest's supported locales and `LocaleMap<V>` for request maps keyed by
-`i18n.LocaleID`; received values keep string keys and OpenAPI is unchanged.
+When the manifest declares locales, generated [TypeScript](../../typescript/render.go)
+uses its `Locale` union and `LocaleMap<V>` for request maps keyed by `i18n.LocaleID`.
+Received maps and OpenAPI use string keys. The server rule validates locale keys.
 
 ## Acceptance
 
@@ -130,8 +122,7 @@ the manifest's supported locales and `LocaleMap<V>` for request maps keyed by
   reuse unchanged and whose suites cover them.
 - Real HTTP JSON and multipart endpoints with 422 paths; the file rule agrees with
   write-time detection for OOXML, SVG and plain-text cases.
-- Strict generated TypeScript round trip for localized maps, and locale unions if
-  that slice is delivered.
+- Strict generated TypeScript round trip for localized maps and locale unions.
 - Compile-fail: another model passed to a bound write; a wrong value type for a
   metadata slot; a rule applied to an incompatible field.
 

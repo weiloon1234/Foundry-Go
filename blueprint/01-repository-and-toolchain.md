@@ -15,7 +15,7 @@ Rust references: root `Cargo.toml`, `Makefile`, `AGENTS.md`, `tests/fixtures/blu
 - Keep one framework module. Use a nested consumer test module with a local `replace` to test external imports with `GOWORK=off`.
 - Generated Go files will be checked in when generation exists; temporary binaries, credentials, caches and local workspaces are ignored.
 
-## Delivered repository shape
+## Milestone 01 repository shape
 
 ```text
 go.mod, doc.go, README.md, CHANGELOG.md, AGENTS.md
@@ -26,7 +26,7 @@ internal/cmd/checkdocs/            # Standard-library repository checks
 tests/fixtures/consumer/           # Import-only module; not a boilerplate
 ```
 
-The future `cmd/foundry`, feature packages, examples and plugin fixtures are introduced with their implementations. Do not add a fake `Version`, no-op builder, or stub server merely to give the scaffold an exported symbol.
+`cmd/foundry`, feature packages, examples and plugin fixtures belong to their implementation milestones. Do not add a fake `Version`, no-op builder, or stub server merely to give the scaffold an exported symbol.
 
 ## Consumer contract
 

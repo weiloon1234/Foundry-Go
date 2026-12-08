@@ -68,10 +68,9 @@ is exposed. Deliberate recovery policy: only a policy conflict or a failed initi
 subscription terminates the hub; a later loss of the fan-out stream marks it
 degraded and resubscribes, and the hub never claims continuous fan-out across the
 gap (it closes local connections with 1013, or with `RetainConnectionsOnGap` keeps
-them and pushes `resync` on channels with history). This text predates the
-resumable-subscriptions change and was corrected to what the code does. Safe presence
-DTOs refresh on joins, with authorization refreshed independently. Resumable
-subscriptions bounded by retention were added after this milestone; the event log
-across arbitrary downtime remains deferred to milestone 25.
+them and pushes `resync` on channels with history). Safe presence DTOs refresh on
+joins, with authorization refreshed independently. Resumable subscriptions are
+bounded by retention. The event log across arbitrary downtime remains deferred
+to milestone 25.
 
 The [master evidence](00-master-architecture-and-parity.md#milestone-15-verification-and-consumer-review) records the completed gate, review corrections and deliberate delivery limits.

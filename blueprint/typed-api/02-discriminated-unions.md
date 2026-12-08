@@ -58,8 +58,8 @@ Generated storage captures an immutable validated wire snapshot using the same
 ownership approach as `value.JSON`; typed accessors decode fresh values. This
 prevents mutation aliases and recursive custom encoder chains. Construction and
 accessor costs must be recorded alongside response costs. Local recursive union
-schemas use graph edges without recursive descriptor factories. Manifest format
-2 makes the added closed-union shape explicit.
+schemas use graph edges without recursive descriptor factories. The manifest
+records the closed-union shape explicitly.
 
 ## One graph and codec pipeline
 

@@ -37,8 +37,8 @@ result, err := messages.WelcomeArgsMessage().Format(ctx, catalog, locale,
 Generated keys/argument types are the discoverable path. Dynamic catalog keys are an explicit boundary for applications whose catalogs are not known at generation time.
 
 The implementation uses a `//foundry:message` annotation on a Go argument struct,
-reusing the DTO graph and emitter. Go methods cannot introduce their own type
-parameters, so the generated `Message[Args]` receiver retains argument typing.
+reusing the DTO graph and emitter. The `Message[Args]` receiver retains the
+concrete argument type when formatting.
 The base locale/catalog package stays independent from enum/contract/validation;
 `i18n/message` owns the typed contract adapter. UI fallback is explicit and does
 not change the existing model-content fallback policy. See the

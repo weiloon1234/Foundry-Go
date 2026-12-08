@@ -88,16 +88,16 @@ Finish all implementation/docs/tests, then execute the common milestone gate.
 
 `//foundry:form` generates `Query[T]` URL bindings and typed validation fields.
 `FormBody` assigns the bindings to the body source with `EndpointLimits.Form`.
-`WithPreparation` accepts `func(context.Context, Input[P,Q,B]) (Q,B,error)`;
-`WithAuthorization` accepts the same typed input and returns an error. Required
-and optional authentication adapters add the concrete actor or `value.Optional`
-actor to authorization. Configure before signing/binding. No extra form wrapper
+`http.PrepareEndpoint` accepts `func(context.Context, Input[P,Q,B]) (Q,B,error)`.
+`http.AuthorizeEndpoint` accepts the typed input and returns an error. For
+authenticated endpoints, `http.AuthorizeActor` and `http.AuthorizeOptionalActor`
+add the concrete actor or `value.Optional` actor to authorization. Configure before signing/binding. No extra form wrapper
 or inherited request class is introduced.
 
 The shared validator preflights built-in prohibitions against original input,
 then checks all rules on prepared input. Conditional predicates use the input of
 their respective stage. This prevents erasure of originally prohibited values;
 it does not claim provenance mapping for arbitrary collection reordering.
-Manifest format 3 records forms and server preparation; SDK structural checks
-remain active and business validation defers to the server for prepared requests.
+The manifest records forms and server preparation. SDK structural checks remain
+active and business validation defers to the server for prepared requests.
 See the [consumer guide](../../docs/guides/forms-request-lifecycle.md).

@@ -75,7 +75,7 @@ provides typed custom composition. Native lookup validation rejects duplicate ro
 and preserves scopes, eager loading and retrieval hooks; pivot resolution remains
 explicit. These are the current replacements for the original T04 adapters.
 
-`WithAuthorization` on bound plain/authenticated endpoints owns the post-binding
-resource policy. Transport request authorization remains the earlier T03 stage.
+`modelbinding.AuthorizeResource` and `modelbinding.AuthorizeAuthenticatedResource`
+own post-binding resource policy for plain and authenticated endpoints. Transport request authorization remains the earlier T03 stage.
 No wire format changes or persistence-model serialization are introduced. See
 the [guide](../../docs/guides/scoped-model-binding.md).
