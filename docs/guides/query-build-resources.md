@@ -6,8 +6,7 @@ lowering through private shared `internal/ormcore` and `internal/querycore` owne
 Models carry domain values; table handles carry declaration metadata. Keep engine
 state out of model method signatures and stored fields.
 
-Generic ORM types compile once per user type, so the compile footprint is bounded by
-budgets. `TestFootprintBudgets` in
+`TestFootprintBudgets` in
 [footprint_test.go](../../tests/fixtures/goway/footprint_test.go) counts compiled
 function symbols before linker elimination for each probe package and fails when a
 probe exceeds its recorded count plus 15%, or when adding a model grows the count

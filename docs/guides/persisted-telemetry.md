@@ -7,8 +7,8 @@ state, flush receipts, and retention. It is not an audit log or a durable queue.
 
 Applications own console routes and DTOs, authorization, actor attribution,
 browser transport controls, source-map publication, and log-file operations.
-The framework tables contain no application actor column. Existing Prometheus,
-OTLP, diagnostics, and log reporting work as before when telemetry is disabled.
+The framework tables contain no application actor column. Prometheus, OTLP,
+diagnostics, and log reporting can run with telemetry disabled.
 
 <a id="agent-entry"></a>
 ## Agent entry
@@ -137,7 +137,7 @@ migration definitions remain intact; rollback does not require dropping tables.
 
 Collector and engine policy are explicit. Zero values do not supply memory,
 retention, read, or alert defaults, except `Retention.EmptyRunQuietPeriod`: zero
-uses one hour for compatibility with existing configurations. The validation contracts are in
+uses one hour. The validation contracts are in
 [`telemetry/config.go`](../../telemetry/config.go).
 
 | Policy | Accepted bounds |

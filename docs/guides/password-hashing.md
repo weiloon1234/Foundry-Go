@@ -44,7 +44,7 @@ Hashing uses the Go project's approved `golang.org/x/crypto/argon2` implementati
 Default Argon2id policy is 64 MiB, three passes, four lanes, a random 16-byte salt
 and a 32-byte derived key. This matches the constrained-memory parameter choice
 in the [official package guidance](https://pkg.go.dev/golang.org/x/crypto/argon2).
-Passwords are never trimmed, case-folded, Unicode-normalized or silently truncated.
+Argon2 hashing and verification use the supplied password bytes as-is.
 Inputs must be nonempty and at most 4,096 bytes; domain strength validation remains
 explicit through `Plaintext.Secret()` when needed. A mismatch returns `false, nil`; invalid hashes, invalid input, overload
 and cancellation before the computation starts return errors. Login transport must avoid revealing whether the
@@ -121,7 +121,7 @@ most min(`Timeout`, 5s) before any KDF work starts, then fail with
 `fault.Overloaded`, which HTTP maps to 503 with `Retry-After`. Argon2 itself cannot
 stop mid-computation. Once the computation starts, it holds the capacity slot until
 it completes, and the caller receives the result even if the deadline passed in
-the meantime. There is no unbounded work queue. Each call owns its temporary byte buffers; the framework
+the meantime. Each call owns its temporary byte buffers; the framework
 does not promise that passwords or Argon2 working memory can be securely erased from
 Go's process memory. Rate limiting and model login policy remain separate controls.
 

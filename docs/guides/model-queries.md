@@ -135,9 +135,9 @@ scope, phase and codecs. Aggregate/window selections do not become row predicate
 ## Aggregates and complete hydration
 
 Count/Exists observe filters and the selected limit/offset. Use an unpaginated
-source for a total. Counts omit irrelevant ordering but retain ordering needed
-by DISTINCT ON or a window. Separate statements need appropriate isolation for
-one snapshot.
+source for a total. Count retains computed orders and keeps all orders for
+DISTINCT ON or a limit/offset window. Separate statements need appropriate
+isolation for one snapshot.
 
 Complete model reads select declared persisted columns and decode fresh complete
 values. Invalid enums, NULLs or out-of-range values fail decoding. Retrieval

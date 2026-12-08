@@ -128,7 +128,7 @@ the keys are reused. Soft deletion deliberately retains data for restoration.
 
 ## Typed metadata
 
-`Profile` is the application's own model, `ProfileIdentity` its generated identity and `Owners` its registered `extensions.Owner`. `Services` is the application's struct holding the `*metadata.Manager` as `Metadata` and the `*translations.Manager` as `Translations`; `Preferences` is a `//foundry:dto` struct with `Dark bool` and `Tags []string`. The blocks below use the framework packages `metadata`, `translations` and `i18n` from `github.com/weiloon1234/Foundry-Go`.
+`Profile` is the fixture's model, `ProfileIdentity` its explicit identity and `Owners` its registered `extensions.Owner`. `Services` is the application's struct holding the `*metadata.Manager` as `Metadata` and the `*translations.Manager` as `Translations`; `Preferences` is a `//foundry:dto` struct with `Dark bool` and `Tags []string`. The blocks below use the framework packages `metadata`, `translations` and `i18n` from `github.com/weiloon1234/Foundry-Go`.
 
 <!-- compiled-source: tests/fixtures/consumer/profiles/profile.go#model-extensions-example-5 -->
 ```go
@@ -183,7 +183,7 @@ functions `attachments.Matching(ctx, manager, Localized.ForLocale("en"))`,
 on another model's query. These adapters reuse the existing bounded matching
 reads, validate stored identities, preserve exact locale/version selection and
 return a false predicate for no matches. Check the error before using the
-predicate. Zero declarations and legacy owners fail before database work.
+predicate. The call requires a valid descriptor bound to an ORM owner.
 
 
 ## Cleanup and orphan inspection
