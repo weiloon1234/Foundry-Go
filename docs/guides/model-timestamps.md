@@ -39,7 +39,7 @@ type Event struct {
 
 Database modules inherit `foundation.WithClock`, including `testkit.Clock`. Direct pool construction defaults to `clock.System`; `database.WithClock` supplies an override. Sessions and savepoints preserve their pool's clock, while the actual transaction owner supplies the write clock.
 
-Each executed write attempt samples the clock once after before hooks. Framework time is converted to UTC and truncated to PostgreSQL microseconds. Creation and update conventions share the instant. Clocks must support concurrent use. Time is not promised to be globally monotonic, and retries are never automatic.
+When a write needs a managed timestamp, it samples the clock once after before hooks. Framework time is converted to UTC and truncated to PostgreSQL microseconds. Creation and update conventions share the instant. Clocks must support concurrent use. Time is not promised to be globally monotonic, and retries are never automatic.
 
 Explicit creation time retains normal codec validation, including rejection of unsupported precision. Before hooks can inspect explicit update time, but the convention replaces it. Invalid clock instants fail the write. Context deadlines and connection cleanup still use real cancellation/deadline mechanisms.
 

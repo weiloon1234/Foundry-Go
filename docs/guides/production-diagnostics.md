@@ -28,8 +28,9 @@ and status while omitting the body.
 | Profile | Opt-in `runtime/pprof` capture; see below. |
 
 All responses use `Cache-Control: no-store`. Dependency error payloads never enter
-readiness output. A transition into maintenance/shutdown during a probe check
-makes the final readiness result false. No dependency checks run while prepared,
+readiness output. The runtime checks lifecycle and maintenance again after the
+dependency check. A ready result requires a running app and a serving gate at
+that point. No dependency checks start while prepared,
 starting, paused or stopping. `diagnostics.Route` never creates a public route.
 
 ## Public probes
@@ -37,9 +38,8 @@ starting, paused or stopping. `diagnostics.Route` never creates a public route.
 `diagnostics.PublicProbe(runtime, id, path, endpoint, options...)` registers an
 unauthenticated GET route for load balancers and orchestrators, for the Liveness
 and Readiness endpoints only. Liveness performs no dependency checks. Readiness
-applies the lifecycle, maintenance and dependency rules above, but because the
-route is public it never runs dependency probes per request: lifecycle and
-maintenance state are read live, and dependency results come from one check
+applies the lifecycle, maintenance and dependency rules above. It reads lifecycle
+and maintenance state live and caches only the dependency result from one check
 reused for `diagnostics.ReadinessCache(ttl)` (default one second, 100ms to one
 minute). The request that finds the result expired starts a shared check. Other
 requests get the previous answer if one is available. The probe timeout bounds
@@ -51,8 +51,8 @@ with 200/503; no states, probe IDs or errors are exposed. Configured assembly
 mounts them with `http.probes.liveness = true` (path `/up`) and
 `http.probes.readiness = true` (path `/ready`, cached for
 `http.probes.readiness_cache`); both paths are exempt from a paused gate, so a
-paused instance stays live while reporting unavailable. Readiness fails during the lame-duck stop
-delay because the application is no longer running.
+paused instance stays live while reporting unavailable. Readiness fails during the
+lame-duck stop delay because the application is in `Stopping`.
 
 ## Profiling
 

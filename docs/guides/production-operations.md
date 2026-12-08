@@ -26,7 +26,7 @@ Declare probes through [readiness features](readiness-and-maintenance.md#recipe-
 Constructors and provider factories validate declarations without performing
 application I/O. Boot dependencies in their declared graph order. Do not report
 ready merely because a listener bound successfully: `Server.Ready` reports that
-one binding attempt, while `diagnostics.Readiness` additionally checks application
+one binding attempt. The `diagnostics.Runtime.Readiness` method checks application
 state, maintenance admission and declared dependency probes.
 
 Register only dependencies required for this instance's work. A worker and an
@@ -94,8 +94,9 @@ and sets `WEB__PUBLIC_DIR` to the release's public directory when unset.
 Other non-root users are allowed subject to file permissions. Root entry on
 non-Linux systems fails because `runuser` is Linux-only.
 
-`down` publishes the record; paused responses are 503 with the operator `message`
-and configured `Retry-After`. GET and HEAD requests to extensionless paths whose
+`down` publishes the record. Requests refused during a pause receive 503 with the configured
+`Retry-After`. With shared error presentation, the response includes the
+operator `message`. GET and HEAD requests to extensionless paths whose
 bounded `Accept` explicitly lists `text/html` with `q>0` receive a built-in,
 brand-less HTML maintenance page. An empty message uses the page's default
 maintenance notice. API clients keep the standard JSON error envelope, including
@@ -141,9 +142,9 @@ A signal-initiated graceful stop returns nil from `Run`, so the process exits 0.
 Application shutdown drains admission before canceling managed work. HTTP grants
 its configured grace, then cancels remaining handler contexts and closes ordinary
 connections. Kernel/resource owners continue to account for callbacks that have
-not returned. A shutdown timeout is an incomplete drain: record it, inspect active
-owners and retain dependency ownership. `Done` means actual completion; elapsed
-grace alone does not. Raw hijacked connections and background work launched after
+not returned. After a shutdown timeout, inspect `Done` to determine whether the
+drain finished. Retain dependency ownership while work remains active.
+Raw hijacked connections and background work launched after
 a handler returns require an explicit application owner.
 
 Registry/provider shutdown follows reverse dependencies. Readiness probes drain
@@ -285,7 +286,8 @@ instant; rolling the framework back keeps the table. See
 
 ### Outbound capture retention and loss
 
-Applications with a database store every `httpclient.Module` call in
+With outbound capture enabled and a database configured, the application stores
+captures from `httpclient.Module` calls that pass the configured exclusions in
 `foundry_outbound_captures` (apply
 `foundry.outbound_capture/000001_create_outbound_captures`). Every process
 writes its own captures; retention runs beside every kernel except CLI and
@@ -333,8 +335,8 @@ logs. Do not label metrics by raw URL, model key or user identity.
 HTTP requests begin new roots by default. Enable `TrustTraceContext` only at an
 explicitly trusted ingress; malformed or duplicate parents produce a new root,
 and invalid vendor state is discarded independently. Enabling sampling controls
-trace export, not authentication. Keep `httpclient.PropagateTrace` disabled for
-destinations that should not receive trace metadata; enabled propagation may send
+trace export, not authentication. Keep `httpclient.Config.PropagateTrace`
+disabled for destinations that should not receive trace metadata. Enabled propagation may send
 vendor state. Logs, error reports and recent entries omit that vendor state.
 
 Queued trace propagation is optional; all captures use `jobs.CurrentEnvelopeVersion`.

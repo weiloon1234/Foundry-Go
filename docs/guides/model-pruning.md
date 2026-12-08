@@ -45,6 +45,6 @@ booting the application or connecting to the database.
 
 ## Scheduled pruning
 
-Configured applications can return `application.PruneModels(services, connection, declare)` in `FeatureDeclarations.Pruning`. The `declare(now)` callback returns `[]prune.Target` with cutoffs derived from the application clock at the start of each run.
+Configured applications can call `application.PruneModels(services, connection, declare)` and include the returned declaration in `FeatureDeclarations.Pruning` after checking the error. The `declare(now)` callback returns `[]prune.Target` with cutoffs derived from the application clock at the start of each run.
 
 The [housekeeping schedule](production-operations.md#housekeeping-schedule) runs on the scheduler leader. Task `models.<connection>` uses `features.maintenance.models` settings: `batch` supplies `BatchSize`, and `max_batches` supplies `MaxBatches`. Registration does not authorize destructive schema changes or reset any data store.

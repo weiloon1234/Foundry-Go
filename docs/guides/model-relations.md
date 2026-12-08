@@ -79,7 +79,7 @@ var newest = orm.HasOneOf(Offices.Newest, Offices.ID, Employees.OfficeID).Latest
 var earliest = orm.HasOneOf(Offices.Earliest, Offices.ID, Employees.OfficeID).OfMany(orm.Asc(Employees.HiredAt))
 ```
 
-Each parent loads the first target in the relation's order, in one `DISTINCT ON` query per key batch. Earlier explicit relation orders take precedence. `LatestOfMany` breaks ties with the highest target primary key, and `OldestOfMany` breaks ties with the lowest. The relationship's filters and scopes take part in the choice: `TopEarner.Where(orm.Lt(e.Salary, 25))` loads the best-paid employee under 25. `orm.Has` therefore matches when any filtered target exists. Relation aggregates over a one-of-many relationship are rejected; aggregate its `HasMany` form. The [office consumer](../../tests/fixtures/consumer/officequeries/office_postgres_test.go) exercises these relationships.
+Each parent loads the first target in the relation's order, in one `DISTINCT ON` query per key batch. Earlier explicit relation orders take precedence. If they omit the target primary key, `LatestOfMany` appends it descending and `OldestOfMany` appends it ascending. The relationship's filters and scopes take part in the choice: `TopEarner.Where(orm.Lt(e.Salary, 25))` loads the best-paid employee under 25. `orm.Has` therefore matches when any filtered target exists. Relation aggregates over a one-of-many relationship are rejected; aggregate its `HasMany` form. The [office consumer](../../tests/fixtures/consumer/officequeries/office_postgres_test.go) exercises these relationships.
 
 ## Through an intermediate model
 
@@ -122,8 +122,8 @@ type Note struct {
 | --- | --- |
 | `orm.MorphManyOf(slot, orm.JoinKeys(o.Code, n.SubjectID), n.SubjectType)` / `orm.MorphOneOf` | targets storing the parent's key and morph name |
 | `orm.MorphToOf(slot, orm.JoinKeys(n.SubjectID, o.Code), n.SubjectType)` | the parent of one type; declare one slot per possible parent type |
-| `orm.MorphToManyOf(slot, orm.JoinKeys(o.Code, p.LabelableID), orm.JoinKeys(p.LabelableType, p.LabelID), l.ID)` | many-to-many through a pivot storing the source's morph name |
-| `orm.MorphedByManyOf(slot, l.ID, p.LabelID, p.LabelableType, p.LabelableID, o.Code)` | its inverse for one morphable target type |
+| `orm.MorphToManyOf(slot, orm.JoinKeys(o.Code, p.LabelableID), p.LabelableType, orm.JoinKeys(p.LabelID, l.ID))` | many-to-many through a pivot storing the source's morph name |
+| `orm.MorphedByManyOf(slot, orm.JoinKeys(l.ID, p.LabelID), p.LabelableType, orm.JoinKeys(p.LabelableID, o.Code))` | its inverse for one morphable target type |
 
 Every morph target shares one key type (here a unique `Code`), because one stored id column references them all. Instead of an untyped "any parent" slot, `MorphTo` gives each possible parent type its own typed `relation.One` slot: loading a note fills the slot matching its stored morph name and loads the others empty, and `WhereHas(r.Office)` matches only notes of offices. `MorphToMany` pivot writes (`Attach`, `Sync`, ...) fill the morph name automatically. Aggregates over `MorphTo` are rejected. A `model.MorphName` outside the identifier grammar (letters, digits and underscores; for example a namespaced `App\Models\Post` or `blog-post`) makes every query, load and write through that relationship fail validation, including after descriptor composition. The [office consumer](../../tests/fixtures/consumer/officequeries/office_postgres_test.go) exercises all four forms.
 

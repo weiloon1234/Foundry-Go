@@ -140,21 +140,21 @@ holding a write lock while the migration runs.
 Each poll locks up to `MaxInFlight` (default 16) due rows across every route in
 one short transaction with `FOR UPDATE SKIP LOCKED`, ordered by creation, and
 publishes them with bounded concurrency; order within a batch is not preserved.
-The batch's publications share `OperationTimeout`; the transaction keeps an
-extra bookkeeping margin (a quarter of `OperationTimeout`, between 1 and 30
-seconds) to record every outcome, so a publication that exhausts its deadline
-counts as a failed attempt without rolling back the other rows. Caller
-cancellation still rolls the whole batch back.
+The batch's publications share an `OperationTimeout` context. The transaction
+reserves a bookkeeping margin (a quarter of `OperationTimeout`, between 1 and 30
+seconds) to record the callbacks' outcomes and commit. A callback that returns a
+timeout records a failed attempt when the batch commits. Each callback retains
+ownership until it returns.
 Idle polling starts at `PollInterval` (100ms) and doubles up to
 `MaxPollInterval` (1s). Concurrent `PublishOne`/`PublishBatch` callers wait
 briefly for a publication slot and then fail with `fault.Overloaded`.
 
 A failed attempt retries after `RetryDelay` (1s) doubled per attempt up to
 `MaxRetryDelay` (5 minutes), plus jitter in `[0, max(Jitter, delay/5)]`
-(`Jitter` 1s; zero disables it). The default budget of 1,000 attempts keeps a
-message retrying through roughly 83 hours of broker outage before it is marked
-`attempt_limit`. `Run` never returns on transient SQL, transaction or
-publication errors: it logs `outbox publication batch failed` (or a per-message
+(`Jitter` 1s; zero disables it). With the default budget of 1,000 attempts, the
+base retry delays total roughly 83 hours before `attempt_limit`, plus jitter
+and time spent polling and publishing. On transient SQL, transaction or
+publication errors, `Run` logs `outbox publication batch failed` (or a per-message
 attempt failure) with a redacted diagnostic through the application logger,
 backs off with jitter and continues. It returns only when its context ends or on
 invalid use. Observer failures are logged and never stop `Run`.
@@ -227,7 +227,7 @@ large/deep graphs or methods that panic or call `runtime.Goexit` remain retryabl
 Custom `Is` and `Unwrap` methods must return; `Is` must make a shallow comparison.
 The original failure stays in the in-process result without storing its text.
 
-Post-commit observer errors, including malformed, panicking or Goexit-ing ones,
-are logged with a bounded diagnostic; they cannot retain `Run` ownership, stop
-`Run` or change a committed publication, and a later run can process pending
-messages.
+The publisher waits for each post-commit observer to exit before it continues.
+Observer errors, panics and `runtime.Goexit` are logged with a bounded diagnostic.
+The run continues after the observer exits, and its publication outcome stays
+committed.

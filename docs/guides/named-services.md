@@ -188,11 +188,11 @@ File and PostgreSQL capacity (`max_entries`, `max_bytes`) is checked against a
 usage estimate that each backend maintains from its own writes and recounts with a
 bounded scan on every prune pass, so writes neither list the directory nor count
 the table. Processes sharing one physical cache can briefly overshoot between
-passes. Expired records never block a write: a write that does not fit first
-reclaims up to 256 expired records and rejects with `fault.Invalid` only if the
-cache is still full of live data. A reclamation that removes nothing is repeated
-at most once per second per backend. While the application is started, each file
-or PostgreSQL store runs an owned pruner every `prune_interval` (default `1m`,
+passes. A write that does not fit can reclaim up to 256 expired records before
+rechecking capacity. It returns `fault.Invalid` if the write still exceeds the
+capacity estimate or reclamation is throttled. A reclamation that removes
+nothing is repeated at most once per second per backend. While the application
+is started, each file or PostgreSQL store runs an owned pruner every `prune_interval` (default `1m`,
 `1s` to `24h`; `0` disables it); shutdown stops it before the borrowed database
 closes. Pruner failures are logged as redacted diagnostics and retried at the next
 interval. `Prune(ctx, limit)` and `Sweep(ctx, limit)` remain for explicit
@@ -208,7 +208,8 @@ files without reading their payloads. `Store.Invalidate` physically
 removes the namespace's file records or rows.
 
 PostgreSQL expiry uses the database clock (`clock_timestamp()`), so application
-servers need not agree on wall time. When `Add` or `Put` inserts a key after
+servers need not agree on wall time. On a conflict update, `Add` and `Put`
+compute expiry after acquiring the row lock. When either inserts a key after
 waiting on a competing insert that rolls back or a competing delete that commits,
 the new row keeps the expiry computed before the wait. The adapter's `Config.Clock`
 exists for deterministic tests. With an injected clock, `Add` and `Put` sample the
