@@ -46,11 +46,11 @@ def postgres_invocation(host, unit):
 
 
 def check_postgres_dpkg_hook(host, unit):
-    for target, (expected_text, expected_mode) in postgres.dpkg_hook_files(unit).items():
+    for target, (expected_bytes, expected_mode) in postgres.dpkg_hook_files(unit).items():
         path = host.paths.p(target)
         assert path.is_file() and not path.is_symlink(), f'Missing owned hook file after tools-apply: {target}'
         assert stat.S_IMODE(path.stat().st_mode) == expected_mode, f'Unexpected mode on {target}'
-        assert path.read_text() == expected_text, f'Unexpected hook content at {target}'
+        assert path.read_bytes() == expected_bytes, f'Unexpected hook raw bytes at {target}'
     dump = host.run(['apt-config', 'dump']).stdout
     assert f'DPkg::Pre-Invoke:: "{postgres.DPKG_HOOK_PATH} pre || true";' in dump
     assert f'DPkg::Post-Invoke:: "{postgres.DPKG_HOOK_PATH} post || true";' in dump

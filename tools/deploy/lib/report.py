@@ -312,9 +312,25 @@ def copy_report_details(host, entry, observations, selected, network, problems, 
 SHARED_SERVICES = ("postgresql", "redis", "nginx")
 
 
-def observe_shared_services(host, registry, deadline, problems):
-    """Observe registered shared units and record inactive/failed or unavailable findings."""
-    observed = dict.fromkeys(SHARED_SERVICES)
+def _shared_service_ready(name, record, registry):
+    if "state" in record:
+        return record.get("state") == "ready"
+    if name == "nginx" and record.get("installed_by_foundry") is True:
+        instances = registry.get("instances") if isinstance(registry, dict) else None
+        if isinstance(instances, dict):
+            return any(
+                isinstance(entry, dict) and isinstance(entry.get("provisioning"), dict)
+                and (entry["provisioning"].get("state") == "ready"
+                     or "site" in (entry["provisioning"].get("completed_steps") or ()))
+                for entry in instances.values()
+            )
+    return True
+
+
+def observe_shared_services(host, registry, deadline, problems, *, observed=None):
+    """Observe registered shared units in place, keeping partial rows on timeout."""
+    if observed is None:
+        observed = dict.fromkeys(SHARED_SERVICES)
     shared = registry.get("shared") if isinstance(registry, dict) else None
     if not isinstance(shared, dict):
         return observed
@@ -332,6 +348,8 @@ def observe_shared_services(host, registry, deadline, problems):
                     detail=f"{name} ({unit}) status could not be verified.")
             continue
         observed[name] = item
+        if not _shared_service_ready(name, record, registry):
+            continue
         active = item.get("active")
         if active in ("inactive", "failed"):
             substate = item.get("substate")
@@ -1080,7 +1098,7 @@ def collect_inventory(host, result, deadline, payload_rows):
         problem(problems, "network_confinement_unverified")
     result["host"]["network"] = network(host, problems, deadline, claims=claims, confined=confinement["sockets"])
     result["host"].update({"host_id": registry["host_id"], "layout_version": registry["layout_version"], "registry_updated_at": string(registry.get("updated_at"))})
-    result["shared_services"] = observe_shared_services(host, registry, deadline, problems)
+    observe_shared_services(host, registry, deadline, problems, observed=result["shared_services"])
     projects = {}
     selected = []
     entries = list(registry["instances"].values())

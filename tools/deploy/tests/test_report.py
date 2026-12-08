@@ -1178,6 +1178,39 @@ signal.raise_signal(signal.SIGALRM)
                       unavailable["problems"])
         self.assertNotIn("SECRET", json.dumps(unavailable))
 
+    def test_report_retains_observed_shared_service_rows_when_budget_expires_mid_loop(self):
+        self.host.registry["shared"] = {
+            "postgresql": {"unit": "postgresql@16-foundry.service", "state": "ready"},
+            "redis": {"unit": "redis-server@foundry.service", "state": "ready"},
+            "nginx": {"unit": "nginx.service"},
+        }
+        def expire_on_redis(host, unit, deadline):
+            if unit == "postgresql@16-foundry.service":
+                return {"load": "loaded", "active": "active", "substate": "running", "main_pid": 12, "restarts": 0, "exe": "/usr/lib/postgresql/16/bin/postgres"}
+            if unit == "redis-server@foundry.service":
+                raise report.ReportBudgetExceeded("budget expired during redis")
+            return {"load": "loaded", "active": "active", "substate": "running", "main_pid": 13, "restarts": 0, "exe": "/usr/sbin/nginx"}
+        self.service.side_effect = expire_on_redis
+        result = report.collect_report(self.host)
+        self.assertIsNotNone(result["shared_services"]["postgresql"])
+        self.assertEqual(result["shared_services"]["postgresql"]["active"], "active")
+        self.assertIsNone(result["shared_services"]["redis"])
+        self.assertIn({"code": "report_budget_exhausted"}, result["problems"])
+
+    def test_unready_shared_service_allocations_are_not_reported_inactive(self):
+        self.host.registry["shared"] = {
+            "postgresql": {"unit": "postgresql@16-foundry.service", "state": "preparing"},
+            "redis": {"unit": "redis-server@foundry.service", "state": "installing"},
+            "nginx": {"unit": "nginx.service", "owner": "foundry", "installed_by_foundry": True},
+        }
+        self.host.registry["instances"][INSTANCE_ID]["provisioning"] = {"state": "preparing", "completed_steps": []}
+        self.service.return_value = {"load": "loaded", "active": "inactive", "substate": "dead", "main_pid": 0, "restarts": 0, "exe": None}
+        result = report.collect_report(self.host)
+        self.assertEqual(result["shared_services"]["postgresql"]["active"], "inactive")
+        self.assertEqual(result["shared_services"]["redis"]["active"], "inactive")
+        self.assertEqual(result["shared_services"]["nginx"]["active"], "inactive")
+        self.assertFalse(any(p["code"] == "shared_service_inactive" for p in result["problems"]))
+
 
 if __name__ == "__main__":
     unittest.main()

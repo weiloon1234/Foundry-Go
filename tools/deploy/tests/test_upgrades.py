@@ -1317,12 +1317,30 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(result["outcome"], "succeeded")
         for call in run.call_args_list:
             self.assertNotIn("postgresql@16-foundry.service", call.args[0])
-        for target, (expected_text, expected_mode) in postgres.dpkg_hook_files("postgresql@16-foundry.service").items():
+        for target, (expected_bytes, expected_mode) in postgres.dpkg_hook_files("postgresql@16-foundry.service").items():
             installed = self.host.paths.p(target)
-            self.assertEqual(installed.read_text(), expected_text)
+            self.assertEqual(installed.read_bytes(), expected_bytes)
             self.assertEqual(installed.stat().st_mode & 0o777, expected_mode)
         self.assertIsNone(upgrades.plan_upgrade(self.host, candidate)["upgrade"])
         self.assertEqual(upgrades.apply_upgrade(self.host, candidate, plan["plan_token"], operation)["outcome"], "unchanged")
+
+        # Forward upgrade replacing an owned major-16 helper with a major-18 helper lists the migration step.
+        pg18 = postgres._allocation(18, 55432, "a" * 64, capacity.postgres(4096))
+        pg18["state"] = "ready"
+        self.host.registry["shared"]["postgresql"] = pg18
+        candidate2 = self.root / "candidate-hook-v2"
+        shutil.copytree(candidate, candidate2)
+        (candidate2 / "protocol.json").write_text(json.dumps({**self.metadata, "framework_version": "v1.0.4"}))
+        plan2 = upgrades.plan_upgrade(self.host, candidate2)
+        self.assertEqual(plan2["upgrade"]["migration_steps"], [{
+            "kind": "postgres_dpkg_hook", "unit": "postgresql@18-foundry.service",
+            "paths": [postgres.DPKG_HOOK_PATH, postgres.DPKG_HOOK_APT_CONF],
+        }])
+        self.assertEqual(upgrades.apply_upgrade(self.host, candidate2, plan2["plan_token"], str(uuid.uuid4()))["outcome"], "succeeded")
+        self.assertEqual(
+            self.host.paths.p(postgres.DPKG_HOOK_PATH).read_bytes(),
+            postgres.dpkg_hook_script("postgresql@18-foundry.service"),
+        )
 
 
 if __name__ == "__main__":

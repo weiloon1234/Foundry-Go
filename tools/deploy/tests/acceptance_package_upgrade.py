@@ -20,7 +20,9 @@ RECOVERY_TIMEOUT = 90
 WAIT_AFTER_UNRELATED_SECONDS = 10
 READY_ASSERT_TIMEOUT = 90
 SYSTEMD_ETC_DIR = Path("/etc/systemd/system")
-MARKER_PATH = Path(postgres.DPKG_HOOK_STATE_DIR) / "postgresql-was-active"
+RUN_FOUNDRY_DIR = Path("/run/foundry")
+MARKER_DIR = Path(postgres.DPKG_HOOK_STATE_DIR)
+MARKER_PATH = MARKER_DIR / "postgresql-was-active"
 UNRELATED_PACKAGE_CANDIDATES = ("libpq5", "libssl3t64", "libssl3", "libzstd1", "zlib1g")
 CLEAN_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
 
@@ -96,6 +98,32 @@ def _unit_snapshot(unit):
     return props
 
 
+def _journal_cursor(unit):
+    result = _exec(["journalctl", "-u", unit, "-n", "0", "--show-cursor", "--no-pager"], timeout=30)
+    for line in result.stdout.splitlines():
+        if line.startswith("-- cursor:"):
+            return line.split(":", 1)[1].strip()
+    return None
+
+
+def _journal_since(unit, cursor, since_epoch):
+    if cursor:
+        argv = ["journalctl", "-u", unit, f"--after-cursor={cursor}", "--no-pager", "-o", "short-unix"]
+    else:
+        argv = ["journalctl", "-u", unit, f"--since=@{int(since_epoch)}", "--no-pager", "-o", "short-unix"]
+    result = _exec(argv, timeout=30)
+    assert result.returncode == 0, f"journalctl failed for {unit} (rc={result.returncode})"
+    return [line for line in result.stdout.splitlines() if line.strip() and not line.startswith("-- No entries --")]
+
+
+def _journal_timestamp(line):
+    token = line.split(None, 1)[0]
+    try:
+        return float(token)
+    except ValueError:
+        return None
+
+
 def _require_all_ready(host, message):
     for name, inst in host.read_registry()["instances"].items():
         assert release.ready(host, inst, timeout=READY_ASSERT_TIMEOUT), f"{message}: {name}"
@@ -116,11 +144,11 @@ def _launcher_action(action, project, profile):
 
 
 def _assert_hook_installed(host, pg_unit):
-    for target, (expected_text, expected_mode) in postgres.dpkg_hook_files(pg_unit).items():
+    for target, (expected_bytes, expected_mode) in postgres.dpkg_hook_files(pg_unit).items():
         path = host.paths.p(target)
         assert path.is_file() and not path.is_symlink(), f"Missing owned hook file: {target}"
         assert stat.S_IMODE(path.stat().st_mode) == expected_mode, f"Unexpected mode on {target}"
-        assert path.read_text() == expected_text, f"Hook file bytes differ at {target}"
+        assert path.read_bytes() == expected_bytes, f"Hook file raw bytes differ at {target}"
 
 
 def _assert_apt_config_hooks():
@@ -133,20 +161,43 @@ def _assert_apt_config_hooks():
     assert expected_post in dump, "apt-config dump missing DPkg::Post-Invoke hook"
 
 
+def _assert_marker_dir_and_run_foundry(host, run_foundry_mode_before):
+    assert MARKER_DIR.is_dir() and not MARKER_DIR.is_symlink(), f"Missing private marker directory: {MARKER_DIR}"
+    info = MARKER_DIR.lstat()
+    assert stat.S_IMODE(info.st_mode) == 0o700, f"Marker directory mode is {oct(stat.S_IMODE(info.st_mode))}, expected 0o700"
+    if host.paths.root == Path("/"):
+        assert info.st_uid == 0, f"Marker directory uid is {info.st_uid}, expected 0"
+    if run_foundry_mode_before is not None:
+        assert RUN_FOUNDRY_DIR.is_dir() and not RUN_FOUNDRY_DIR.is_symlink(), f"{RUN_FOUNDRY_DIR} disappeared"
+        after_mode = stat.S_IMODE(RUN_FOUNDRY_DIR.lstat().st_mode)
+        assert after_mode == run_foundry_mode_before, (
+            f"{RUN_FOUNDRY_DIR} mode changed from {oct(run_foundry_mode_before)} to {oct(after_mode)}"
+        )
+
+
 def _assert_reinstall_recovers(host, major, pg_unit, label):
     before = _unit_snapshot(pg_unit)
     assert before["is_active"] == "active" and before["InvocationID"], f"{pg_unit} must be active before {label}"
+    before_mono = int(before["ExecMainStartTimestampMonotonic"] or 0)
+    assert before_mono > 0, f"Missing ExecMainStartTimestampMonotonic before {label}"
+    run_foundry_mode_before = stat.S_IMODE(RUN_FOUNDRY_DIR.lstat().st_mode) if RUN_FOUNDRY_DIR.exists() else None
+    cursor = _journal_cursor(pg_unit)
+    t_before = time.time()
     result = _exec(
         ["apt-get", "install", "--reinstall", "-y", f"postgresql-{major}"],
         env={"DEBIAN_FRONTEND": "noninteractive"},
         timeout=600,
     )
+    t_after_apt = time.time()
     assert result.returncode == 0, f"postgresql-{major} reinstall failed during {label} (rc={result.returncode})"
 
     def recovered():
         snap = _unit_snapshot(pg_unit)
-        if (snap["is_active"] == "active" and int(snap["MainPID"] or 0) > 0
-                and snap["InvocationID"] and snap["InvocationID"] != before["InvocationID"]):
+        after_mono = int(snap["ExecMainStartTimestampMonotonic"] or 0)
+        if (snap["is_active"] == "active" and snap["ActiveState"] == "active"
+                and int(snap["MainPID"] or 0) > 0
+                and snap["InvocationID"] and snap["InvocationID"] != before["InvocationID"]
+                and after_mono > before_mono):
             return snap
         return None
 
@@ -155,7 +206,24 @@ def _assert_reinstall_recovers(host, major, pg_unit, label):
         f"{pg_unit} did not restart into a new active invocation after {label} within {RECOVERY_TIMEOUT}s",
         timeout=RECOVERY_TIMEOUT,
     )
+    journal_lines = _journal_since(pg_unit, cursor, t_before)
+    stop_indices = [i for i, line in enumerate(journal_lines)
+                    if "stopped " in line.lower() or "deactivated successfully" in line.lower()]
+    start_indices = [i for i, line in enumerate(journal_lines) if "started " in line.lower()]
+    assert stop_indices, f"{pg_unit} was never stopped during {label}; journal={journal_lines!r}"
+    assert start_indices and start_indices[-1] > stop_indices[0], (
+        f"{pg_unit} did not start after stopping during {label}; journal={journal_lines!r}"
+    )
+    stop_ts = _journal_timestamp(journal_lines[stop_indices[0]])
+    start_ts = _journal_timestamp(journal_lines[start_indices[-1]])
+    if stop_ts is not None:
+        assert stop_ts <= t_after_apt + 2.0, (
+            f"{pg_unit} stop timestamp {stop_ts} was not during apt transaction (ended {t_after_apt})"
+        )
+    if stop_ts is not None and start_ts is not None:
+        assert start_ts >= stop_ts, f"{pg_unit} start timestamp {start_ts} preceded stop {stop_ts}"
     assert not MARKER_PATH.exists(), f"dpkg hook marker remained after {label}"
+    _assert_marker_dir_and_run_foundry(host, run_foundry_mode_before)
     _require_all_ready(host, f"Fixture failed readiness after {label}")
     return before, after
 
@@ -173,17 +241,20 @@ def verify(host, project, profile):
                       if line.strip() and not line.strip().startswith("#")), "")
     assert effective == "manual", f"Expected start.conf=manual, observed {effective!r}"
 
-    # Verify provisioning installed both owned files and (d) apt-config dump shows both hooks.
+    # Verify provisioning installed both owned files (raw bytes) and (d) apt-config dump shows both hooks.
     _assert_hook_installed(host, pg_unit)
     _assert_apt_config_hooks()
 
-    # (a) Reinstall postgresql-<major> stops the Foundry unit and the hook restores it with a new invocation.
+    # (a) Reinstall postgresql-<major> stops the Foundry unit during apt and the hook starts it after.
     _assert_reinstall_recovers(host, major, pg_unit, "reinstall")
 
-    # (b) Deliberate stop before unrelated package transaction stays stopped; (e) report/status flag it.
+    # (b) Deliberate stop before unrelated package transaction stays confirmed inactive; (e) report/status flag it.
     stop_res = _exec(["systemctl", "stop", pg_unit], timeout=120)
     assert stop_res.returncode == 0, f"systemctl stop {pg_unit} failed"
-    assert _unit_is_active(pg_unit) != "active", f"{pg_unit} remained active after deliberate stop"
+    stopped_snap = _unit_snapshot(pg_unit)
+    assert stopped_snap["is_active"] == "inactive" and stopped_snap["ActiveState"] == "inactive", stopped_snap
+    stop_cursor = _journal_cursor(pg_unit)
+    stop_epoch = time.time()
     try:
         report_doc = _launcher_action("report", project, profile)
         assert report_doc["shared_services"]["postgresql"]["active"] == "inactive", report_doc["shared_services"]
@@ -205,7 +276,20 @@ def verify(host, project, profile):
         assert unrelated_res.returncode == 0, f"Unrelated reinstall ({unrelated_pkg}) failed"
         if WAIT_AFTER_UNRELATED_SECONDS > 0:
             time.sleep(WAIT_AFTER_UNRELATED_SECONDS)
-        assert _unit_is_active(pg_unit) != "active", f"Unrelated reinstall ({unrelated_pkg}) started a stopped cluster"
+        after_unrelated = _unit_snapshot(pg_unit)
+        assert after_unrelated["is_active"] == "inactive" and after_unrelated["ActiveState"] == "inactive", (
+            f"Unrelated reinstall ({unrelated_pkg}) left {pg_unit} in state {after_unrelated!r}"
+        )
+        assert after_unrelated["InvocationID"] == stopped_snap["InvocationID"], (
+            f"Unrelated reinstall ({unrelated_pkg}) created a new invocation for stopped {pg_unit}"
+        )
+        assert after_unrelated["ExecMainStartTimestampMonotonic"] == stopped_snap["ExecMainStartTimestampMonotonic"], (
+            f"Unrelated reinstall ({unrelated_pkg}) changed start timestamp of stopped {pg_unit}"
+        )
+        unrelated_journal = _journal_since(pg_unit, stop_cursor, stop_epoch)
+        assert not any("starting " in line.lower() or "started " in line.lower() for line in unrelated_journal), (
+            f"Unrelated reinstall ({unrelated_pkg}) logged start for stopped {pg_unit}: {unrelated_journal!r}"
+        )
         assert not MARKER_PATH.exists(), "dpkg hook marker exists after stopped-cluster transaction"
     finally:
         if _unit_is_active(pg_unit) != "active":
@@ -230,8 +314,8 @@ def verify(host, project, profile):
     assert _unit_is_active(pg_unit) == "active", f"{pg_unit} is not active after masked-umbrella cleanup"
     _require_all_ready(host, "Fixture failed readiness after masked-umbrella cleanup")
     print(
-        "PASS PostgreSQL package upgrade hook: reinstall recovery, masked umbrella, "
-        "deliberate stop, apt-config dump and shared_service_inactive diagnostics",
+        "PASS PostgreSQL package upgrade hook: reinstall stop/start recovery, masked umbrella, "
+        "confirmed-inactive deliberate stop, marker dir 0700, apt-config dump and shared_service_inactive diagnostics",
         flush=True,
     )
 

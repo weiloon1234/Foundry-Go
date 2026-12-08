@@ -148,10 +148,10 @@ class UpgradeHarnessTests(unittest.TestCase):
                             }
                         return {'upgrade': None, 'prune_bundles': []}
                     if action == 'tools-apply':
-                        for target, (text, mode) in postgres.dpkg_hook_files(pg_unit).items():
+                        for target, (raw_bytes, mode) in postgres.dpkg_hook_files(pg_unit).items():
                             p = paths.p(target)
                             p.parent.mkdir(parents=True, exist_ok=True)
-                            p.write_text(text)
+                            p.write_bytes(raw_bytes)
                             p.chmod(mode)
                         if restart_pg:
                             inv_counter[0] += 1
