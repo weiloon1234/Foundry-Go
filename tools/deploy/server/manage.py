@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -106,7 +107,7 @@ def execute(host, action, request):
         entry = registry["instances"].get(profile["instance_id"])
         require(entry is not None and entry["project_id"] == project["id"], "identity_mismatch", "Unknown project/instance UUID.")
         return {"profile": entry["profile"], "topology": entry["topology"]}
-    _, entry = host.require_identity(project, profile)
+    registry, entry = host.require_identity(project, profile)
     if "copy" in request:
         operation_selection.units(entry, request["role"], request["copy"])
     changes = None
@@ -126,7 +127,7 @@ def execute(host, action, request):
             feature_maintenance.reconcile(host, project, profile,
                 outer_operation_id=request.get("operation_id"),
                 allow_start=action in ("status", "restart", "config-set", "keys-rotate"))
-            _, entry = host.require_identity(project, profile)
+            registry, entry = host.require_identity(project, profile)
     if action == "release-plan":
         require(is_feature(entry), "capability_unavailable",
                 "Release plans require a feature instance. Use ACTION=rollback for a standard instance.")
@@ -236,10 +237,12 @@ def execute(host, action, request):
         state = release.public_state(host.load_state(entry))
         version = release.current_version(host, entry)
         live = maintenance.status(host, entry, release.release_path(host, entry, version)) if version else None
-        from report import services_document
+        from host import wall_clock_budget
+        from report import REPORT_BUDGET, ReportBudgetExceeded, observe_shared_services, problem as report_problem, services_document
         observations = release.services(host, entry)
         result = {"instance": entry, "state": state, "maintenance": live,
                   "live_version": version, "services": services_document(observations)}
+        findings = []
         if "deployment_selection" in entry:
             from admission import use
             from feature_lifecycle import load
@@ -250,10 +253,17 @@ def execute(host, action, request):
                 result["admission_use"] = None
             if os.geteuid() == 0:
                 from report import publish_boot_admission
-                findings = []
                 publish_boot_admission(host, entry, result, findings)
-                if findings:
-                    result["problems"] = findings
+        budget = min(REPORT_BUDGET, 5.0)
+        deadline = time.monotonic() + budget
+        try:
+            with wall_clock_budget(budget):
+                observe_shared_services(host, registry, deadline, findings)
+        except ReportBudgetExceeded:
+            report_problem(findings, "shared_service_check_unavailable",
+                           detail="Shared service status observation timed out.")
+        if findings:
+            result["problems"] = findings
         return result
     if action in ("down", "up"):
         require(request.get("confirm") is True, "confirmation_required", "Confirm the maintenance change.")

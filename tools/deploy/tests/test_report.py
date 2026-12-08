@@ -1136,6 +1136,81 @@ signal.raise_signal(signal.SIGALRM)
         self.assertNotIn(SECRET, json.dumps(result))
         self.assertEqual(files, {str(p): p.read_bytes() for p in host.paths.root.rglob("*") if p.is_file()})
 
+    def test_shared_service_diagnostics_report_inactive_failed_active_inflight_and_unavailable(self):
+        self.host.registry["shared"] = {
+            "postgresql": {"unit": "postgresql@16-foundry.service"},
+            "redis": {"unit": "redis-server@foundry.service"},
+            "nginx": {"unit": "nginx.service"},
+        }
+        states = {
+            "postgresql@16-foundry.service": {"load": "loaded", "active": "inactive", "substate": "dead", "main_pid": 0, "restarts": 0, "exe": None},
+            "redis-server@foundry.service": {"load": "loaded", "active": "failed", "substate": "failed", "main_pid": 0, "restarts": 1, "exe": None},
+            "nginx.service": {"load": "loaded", "active": "active", "substate": "running", "main_pid": 100, "restarts": 0, "exe": "/usr/sbin/nginx"},
+        }
+        self.service.side_effect = lambda host, unit, deadline: states.get(unit, {"load": "loaded", "active": "inactive", "substate": "dead"})
+        result = report.collect_report(self.host)
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["shared_services"]["postgresql"]["active"], "inactive")
+        self.assertEqual(result["shared_services"]["redis"]["active"], "failed")
+        self.assertEqual(result["shared_services"]["nginx"]["active"], "active")
+        self.assertIn({"code": "shared_service_inactive",
+                       "detail": "postgresql (postgresql@16-foundry.service) is inactive (dead)."}, result["problems"])
+        self.assertIn({"code": "shared_service_inactive",
+                       "detail": "redis (redis-server@foundry.service) is failed (failed)."}, result["problems"])
+        self.assertFalse(any("nginx" in p.get("detail", "") for p in result["problems"]))
+
+        # In-flight activating state and active state emit no shared_service_inactive finding.
+        states["postgresql@16-foundry.service"] = {"load": "loaded", "active": "activating", "substate": "start", "main_pid": 0, "restarts": 0, "exe": None}
+        states["redis-server@foundry.service"] = {"load": "loaded", "active": "active", "substate": "running", "main_pid": 200, "restarts": 0, "exe": "/usr/bin/redis-server"}
+        healthy = report.collect_report(self.host)
+        self.assertTrue(healthy["complete"])
+        self.assertEqual(healthy["problems"], [])
+
+        # Probe failure records shared_service_check_unavailable naming service and unit.
+        def failing_probe(host, unit, deadline):
+            if unit == "postgresql@16-foundry.service":
+                raise RuntimeError("private systemd stderr SECRET")
+            return states.get(unit, {"load": "loaded", "active": "inactive", "substate": "dead"})
+        self.service.side_effect = failing_probe
+        unavailable = report.collect_report(self.host)
+        self.assertIn({"code": "shared_service_check_unavailable",
+                       "detail": "postgresql (postgresql@16-foundry.service) status could not be verified."},
+                      unavailable["problems"])
+        self.assertNotIn("SECRET", json.dumps(unavailable))
+
+    def test_report_retains_observed_shared_service_rows_when_budget_expires_mid_loop(self):
+        self.host.registry["shared"] = {
+            "postgresql": {"unit": "postgresql@16-foundry.service", "state": "ready"},
+            "redis": {"unit": "redis-server@foundry.service", "state": "ready"},
+            "nginx": {"unit": "nginx.service"},
+        }
+        def expire_on_redis(host, unit, deadline):
+            if unit == "postgresql@16-foundry.service":
+                return {"load": "loaded", "active": "active", "substate": "running", "main_pid": 12, "restarts": 0, "exe": "/usr/lib/postgresql/16/bin/postgres"}
+            if unit == "redis-server@foundry.service":
+                raise report.ReportBudgetExceeded("budget expired during redis")
+            return {"load": "loaded", "active": "active", "substate": "running", "main_pid": 13, "restarts": 0, "exe": "/usr/sbin/nginx"}
+        self.service.side_effect = expire_on_redis
+        result = report.collect_report(self.host)
+        self.assertIsNotNone(result["shared_services"]["postgresql"])
+        self.assertEqual(result["shared_services"]["postgresql"]["active"], "active")
+        self.assertIsNone(result["shared_services"]["redis"])
+        self.assertIn({"code": "report_budget_exhausted"}, result["problems"])
+
+    def test_unready_shared_service_allocations_are_not_reported_inactive(self):
+        self.host.registry["shared"] = {
+            "postgresql": {"unit": "postgresql@16-foundry.service", "state": "preparing"},
+            "redis": {"unit": "redis-server@foundry.service", "state": "installing"},
+            "nginx": {"unit": "nginx.service", "owner": "foundry", "installed_by_foundry": True},
+        }
+        self.host.registry["instances"][INSTANCE_ID]["provisioning"] = {"state": "preparing", "completed_steps": []}
+        self.service.return_value = {"load": "loaded", "active": "inactive", "substate": "dead", "main_pid": 0, "restarts": 0, "exe": None}
+        result = report.collect_report(self.host)
+        self.assertEqual(result["shared_services"]["postgresql"]["active"], "inactive")
+        self.assertEqual(result["shared_services"]["redis"]["active"], "inactive")
+        self.assertEqual(result["shared_services"]["nginx"]["active"], "inactive")
+        self.assertFalse(any(p["code"] == "shared_service_inactive" for p in result["problems"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
 """Dedicated, journaled PostgreSQL and shared host-local certificate ownership."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,16 @@ ROOTS = "/etc/ssl/certs/ca-certificates.crt"
 SOCKET = "/run/foundry/postgresql"
 CLUSTER_HOME = "/var/lib/foundry/postgresql"
 TEMPLATES = Path(__file__).resolve().parents[1] / "server/templates"
+DPKG_HOOK_PATH = "/usr/local/sbin/foundry-postgresql-dpkg-hook"
+DPKG_HOOK_APT_CONF = "/etc/apt/apt.conf.d/99foundry-postgresql"
+DPKG_HOOK_STATE_DIR = "/run/foundry-postgresql-dpkg"
+DPKG_HOOK_TIMEOUT = "10s"
+DPKG_HOOK_KILL_AFTER = "2s"
+DPKG_HOOK_MODE = 0o755
+DPKG_HOOK_APT_MODE = 0o644
+DPKG_HOOK_MARKER = b"#!/bin/sh\n# Foundry-owned PostgreSQL dpkg hook\n"
+DPKG_HOOK_APT_MARKER = b"// Foundry-owned PostgreSQL package-upgrade restore hook\n"
+DPKG_HOOK_UNIT_PATTERN = re.compile(r"postgresql@(?:16|18)-foundry\.service")
 
 
 def cluster_owner() -> str:
@@ -442,6 +453,131 @@ def _unit(allocation):
     return content
 
 
+def dpkg_hook_script(unit: str, *, state_dir: str = DPKG_HOOK_STATE_DIR,
+                     timeout: str = DPKG_HOOK_TIMEOUT, kill_after: str = DPKG_HOOK_KILL_AFTER,
+                     owner_uid: int = 0) -> bytes:
+    require(isinstance(unit, str) and DPKG_HOOK_UNIT_PATTERN.fullmatch(unit) is not None,
+            "postgres_ownership", "Unexpected Foundry PostgreSQL unit for dpkg hook.")
+    require(isinstance(state_dir, str) and state_dir.startswith("/")
+            and not any(ch in state_dir for ch in "'\r\n\x00"),
+            "postgres_ownership", "Invalid dpkg hook state directory.")
+    require(isinstance(timeout, str) and re.fullmatch(r"[0-9]+s", timeout) is not None,
+            "postgres_ownership", "Invalid dpkg hook timeout.")
+    require(isinstance(kill_after, str) and re.fullmatch(r"[0-9]+s", kill_after) is not None,
+            "postgres_ownership", "Invalid dpkg hook kill-after duration.")
+    require(type(owner_uid) is int and owner_uid >= 0,
+            "postgres_ownership", "Invalid dpkg hook owner UID.")
+    raw = (TEMPLATES / "foundry-postgresql-dpkg-hook.sh").read_bytes()
+    return (raw.replace(b"@UNIT@", unit.encode("ascii"))
+            .replace(b"@STATE_DIR@", state_dir.encode("utf-8"))
+            .replace(b"@TIMEOUT@", timeout.encode("ascii"))
+            .replace(b"@KILL_AFTER@", kill_after.encode("ascii"))
+            .replace(b"@OWNER_UID@", str(owner_uid).encode("ascii")))
+
+
+def dpkg_hook_apt_config(*, hook_path: str = DPKG_HOOK_PATH) -> bytes:
+    raw = (TEMPLATES / "foundry-postgresql-apt.conf").read_bytes()
+    return raw.replace(b"@HOOK@", hook_path.encode("utf-8"))
+
+
+def dpkg_hook_files(unit: str) -> dict[str, tuple[bytes, int]]:
+    return {
+        DPKG_HOOK_PATH: (dpkg_hook_script(unit), DPKG_HOOK_MODE),
+        DPKG_HOOK_APT_CONF: (dpkg_hook_apt_config(), DPKG_HOOK_APT_MODE),
+    }
+
+
+def _classify_dpkg_hook_file(host: Host, target: str, expected_bytes: bytes,
+                             expected_mode: int, ownership_marker: bytes) -> tuple[str, str | None]:
+    path = host.paths.p(target)
+    host.check_control_directory(path.parent)
+    require(not path.is_symlink(), "postgres_hook_ownership",
+            f"A foreign symlink exists at {target}; administrator review required.")
+    check_path(path, "file")
+    if not path.exists():
+        return "missing", None
+    info = path.stat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+            and stat.S_IMODE(info.st_mode) == expected_mode
+            and (info.st_uid == 0 or host.paths.root != Path("/")),
+            "postgres_hook_ownership",
+            f"A foreign or modified file exists at {target}; administrator review required.")
+    actual = path.read_bytes()
+    if actual == expected_bytes:
+        return "identical", None
+    require(actual.startswith(ownership_marker), "postgres_hook_ownership",
+            f"A foreign file exists at {target}; administrator review required.")
+    return "replace", hashlib.sha256(actual).hexdigest()
+
+
+def _preflight_dpkg_hook(host: Host, unit: str) -> list[tuple[str, bytes, int, str, str | None]]:
+    files = dpkg_hook_files(unit)
+    markers = {DPKG_HOOK_PATH: DPKG_HOOK_MARKER, DPKG_HOOK_APT_CONF: DPKG_HOOK_APT_MARKER}
+    plan = []
+    for target, (expected_bytes, expected_mode) in files.items():
+        state, current_sha = _classify_dpkg_hook_file(host, target, expected_bytes, expected_mode, markers[target])
+        plan.append((target, expected_bytes, expected_mode, state, current_sha))
+    return plan
+
+
+def _dpkg_hook_unit(registry: dict | None) -> str | None:
+    cluster = registry.get("shared", {}).get("postgresql") if isinstance(registry, dict) else None
+    if not isinstance(cluster, dict) or cluster.get("state") != "ready" or not _allocation_valid(cluster):
+        return None
+    return cluster["unit"]
+
+
+def dpkg_hook_migration(host: Host, registry: dict | None) -> dict | None:
+    unit = _dpkg_hook_unit(registry)
+    if not unit:
+        return None
+    plan = _preflight_dpkg_hook(host, unit)
+    changes = []
+    for target, _, _, state, current_sha in plan:
+        if state == "missing":
+            changes.append({"path": target, "action": "install"})
+        elif state == "replace":
+            changes.append({"path": target, "action": "replace", "from_sha256": current_sha})
+    if not changes:
+        return None
+    return {"kind": "postgres_dpkg_hook", "unit": unit, "changes": changes}
+
+
+def _install_dpkg_hook(host: Host, unit: str, *, reviewed: dict | None = None, require_reviewed: bool = False) -> None:
+    # Preflight both paths before writing either so a foreign file never leaves a partial install.
+    plan = _preflight_dpkg_hook(host, unit)
+    if require_reviewed:
+        approved = {}
+        if reviewed is not None:
+            require(reviewed.get("kind") == "postgres_dpkg_hook" and reviewed.get("unit") == unit
+                    and isinstance(reviewed.get("changes"), list),
+                    "plan_changed", "PostgreSQL dpkg hook migration differs from the approved upgrade plan.")
+            approved = {item["path"]: item for item in reviewed["changes"] if isinstance(item, dict) and "path" in item}
+        for target, _, _, state, current_sha in plan:
+            if state == "identical":
+                continue
+            expected = {"path": target, "action": "install"} if state == "missing" else {
+                "path": target, "action": "replace", "from_sha256": current_sha}
+            require(approved.get(target) == expected, "plan_changed",
+                    f"PostgreSQL dpkg hook state at {target} no longer matches the approved upgrade plan.")
+    for target, expected_bytes, expected_mode, state, _ in plan:
+        if state != "identical":
+            host.owned_write(host.paths.p(target), expected_bytes, mode=expected_mode)
+    for target, expected_bytes, expected_mode, _, _ in plan:
+        marker_bytes = DPKG_HOOK_MARKER if target == DPKG_HOOK_PATH else DPKG_HOOK_APT_MARKER
+        require(_classify_dpkg_hook_file(host, target, expected_bytes, expected_mode, marker_bytes)[0] == "identical",
+                "postgres_hook_ownership", f"Failed to verify installed PostgreSQL dpkg hook at {target}.")
+
+
+def install_dpkg_hook(host: Host, registry: dict | None, *, reviewed: dict | None = None,
+                      require_reviewed: bool = False) -> bool:
+    unit = _dpkg_hook_unit(registry)
+    if not unit:
+        return False
+    _install_dpkg_hook(host, unit, reviewed=reviewed, require_reviewed=require_reviewed)
+    return True
+
+
 def _prepare_account(host, registry, journal):
     name = cluster_owner()
     account = host.run(["getent", "passwd", name], check=False)
@@ -557,6 +693,7 @@ def _configure_cluster(host, registry, allocation, tls):
                      owner=cluster_owner(), group=cluster_owner())
     _publish_hba(host, registry, running=False)
     host.owned_write(host.paths.p("/etc/systemd/system/" + allocation["unit"]), _unit(allocation))
+    _install_dpkg_hook(host, allocation["unit"])
 
 
 def archive_reload_required(cluster, command):
@@ -597,6 +734,7 @@ def prepare(host: Host, registry: dict, *, shared_service_plan: dict | None = No
                 journal["archive_transition"]["phase"] = "complete"
                 _save_cluster(host, journal)
         _publish_hba(host, registry, running=True)
+        _install_dpkg_hook(host, observed["unit"])
         return
     major = observed["major"]
     journal = _cluster_journal(host, registry)
@@ -664,6 +802,7 @@ def prepare(host: Host, registry: dict, *, shared_service_plan: dict | None = No
     cluster["state"] = "ready"
     _verify_settings(host, registry)
     _publish_hba(host, registry, running=True)
+    _install_dpkg_hook(host, allocation["unit"])
     # HBA does not allow a shared TCP admin role. The first instance's actual
     # verify-full login records PostgreSQL trust separately in provision().
     journal = _cluster_journal(host, registry)
@@ -1036,6 +1175,7 @@ def recover_cluster(host, registry, entry, operation, repository, port):
         registry["shared"]["postgresql"]["state"] = "ready"
         _verify_settings(host, registry)
         _publish_hba(host, registry, running=True)
+        _install_dpkg_hook(host, allocation["unit"])
         journal = _cluster_journal(host, registry)
         recovery = journal["recovery"]
         journal.update(phase="ready", start_succeeded=True)

@@ -451,6 +451,8 @@ func TestDeploymentBundleAssets(t *testing.T) {
 		"server/templates/foundry-certbot-renew.service",
 		"server/templates/foundry-certbot-renew.timer",
 		"server/templates/foundry-postgresql.service",
+		"server/templates/foundry-postgresql-apt.conf",
+		"server/templates/foundry-postgresql-dpkg-hook.sh",
 		"server/templates/nginx-http.conf",
 		"server/templates/nginx-https.conf",
 		"server/templates/nginx-proxy.conf",

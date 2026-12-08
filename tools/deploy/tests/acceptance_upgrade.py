@@ -3,11 +3,13 @@
 import argparse
 import json
 from pathlib import Path
+import stat
 import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from contracts import digest
+import postgres
 from topology import instance_units
 from upgrades import protocol, tool_bundle
 from acceptance_host import check_failed_units
@@ -36,6 +38,24 @@ def check_report(host, report):
     assert report['problems'] == expected, report['problems']
 
 
+def postgres_invocation(host, unit):
+    out = host.run(['systemctl', 'show', unit, '--property=ActiveState,InvocationID,MainPID', '--no-pager']).stdout
+    fields = dict(line.split('=', 1) for line in out.splitlines() if '=' in line)
+    assert fields.get('ActiveState') == 'active' and fields.get('InvocationID') and int(fields.get('MainPID') or 0) > 0, fields
+    return fields
+
+
+def check_postgres_dpkg_hook(host, unit):
+    for target, (expected_bytes, expected_mode) in postgres.dpkg_hook_files(unit).items():
+        path = host.paths.p(target)
+        assert path.is_file() and not path.is_symlink(), f'Missing owned hook file after tools-apply: {target}'
+        assert stat.S_IMODE(path.stat().st_mode) == expected_mode, f'Unexpected mode on {target}'
+        assert path.read_bytes() == expected_bytes, f'Unexpected hook raw bytes at {target}'
+    dump = host.run(['apt-config', 'dump']).stdout
+    assert f'DPkg::Pre-Invoke:: "{postgres.DPKG_HOOK_PATH} pre || true";' in dump
+    assert f'DPkg::Post-Invoke:: "{postgres.DPKG_HOOK_PATH} post || true";' in dump
+
+
 def upgrade(archive, old_tools):
     host, project, profile, entry = fixture()
     baseline = host.read_registry()
@@ -44,6 +64,8 @@ def upgrade(archive, old_tools):
     assert baseline['tools']['bundle_sha256'] == tool_bundle(old_tools, installed=True)[2]
     registration = baseline['instances'][profile['instance_id']]['client_generation']
     prove_running(host, entry)
+    pg_unit = (baseline.get('shared') or {}).get('postgresql', {}).get('unit')
+    pg_before = postgres_invocation(host, pg_unit) if pg_unit else None
     current = request(project, profile)
     plan = invoke('tools-plan', current, tools=TOOLS)
     changed = baseline['tools']['bundle_sha256'] != tool_bundle(TOOLS)[2]
@@ -51,12 +73,21 @@ def upgrade(archive, old_tools):
         assert plan['upgrade']['from_digest'] == baseline['tools']['bundle_sha256']
         assert plan['upgrade']['generation'] == protocol(TOOLS)['generation']
         assert baseline['tools']['bundle_sha256'] in plan['prune_bundles']
+        if pg_unit:
+            expected_step = {'kind': 'postgres_dpkg_hook', 'unit': pg_unit, 'changes': [
+                {'path': postgres.DPKG_HOOK_PATH, 'action': 'install'},
+                {'path': postgres.DPKG_HOOK_APT_CONF, 'action': 'install'},
+            ]}
+            assert expected_step in plan['upgrade'].get('migration_steps', []), plan['upgrade'].get('migration_steps')
     else:
         assert plan['upgrade'] is None and plan['prune_bundles'] == []
     applied = invoke('tools-apply', {**current, 'plan_token': plan['plan_token']}, tools=TOOLS)
     assert applied['outcome'] == ('succeeded' if changed else 'unchanged')
     assert applied['removed_bundles'] == plan['prune_bundles']
     assert applied['removed_upgrade_journals'] == plan['prune_upgrade_journals']
+    if pg_unit:
+        check_postgres_dpkg_hook(host, pg_unit)
+        assert postgres_invocation(host, pg_unit) == pg_before, 'tools-apply must not restart PostgreSQL'
     installed = host.read_registry()
     assert installed['tools']['bundle_sha256'] == tool_bundle(TOOLS)[2]
     assert installed['instances'][profile['instance_id']]['client_generation'] == registration

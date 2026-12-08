@@ -78,7 +78,7 @@ class WiringHost(Host):
         self.loaded_boot = None
         self.loaded_units = {}
         self.shared_prepared = set()
-        self.account, self.nginx = None, False
+        self.account, self.nginx, self.postgres = None, False, False
         self.account_sequence = 0
         self.worker = 90
         self.sequence = 100
@@ -162,6 +162,7 @@ class WiringHost(Host):
 
     def unit_loaded(self, unit):
         return (unit in self.running or unit in ("nginx", "nginx.service") and self.nginx
+                or unit == "postgresql@16-foundry.service" and self.postgres
                 or self.paths.p("/etc/systemd/system/" + unit).is_file())
 
     def show_unit(self, unit):
@@ -185,6 +186,8 @@ class WiringHost(Host):
                       "NRestarts": "0", "InvocationID": current[0].invocation_id if current else "",
                       "ExecMainStartTimestampMonotonic": self.start_times[unit] if current else "0"}
             if unit == "nginx.service" and self.nginx:
+                values.update(ActiveState="active", SubState="running")
+            if unit == "postgresql@16-foundry.service" and self.postgres:
                 values.update(ActiveState="active", SubState="running")
             if unit == self.starting:
                 values.update(ActiveState="activating", SubState="start-post")
@@ -472,6 +475,7 @@ class FeatureWiringFixture(unittest.TestCase):
             del self.probe_context.connection
 
     def prepare_postgres(self, host, registry, **kwargs):
+        host.postgres = True
         registry["shared"]["postgresql"] = {"unit": "postgresql@16-foundry.service", "port": 55432}
 
     def configure_firewall(self):

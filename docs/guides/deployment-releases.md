@@ -51,6 +51,16 @@ the prior process already wrote the files. The `http`, `scheduler` and `worker` 
 service template has one.
 Tool upgrades preserve unit enablement and do not restart application roles.
 
+For existing hosts with a ready Foundry PostgreSQL cluster that predate the APT
+restore hook, `tools-plan` lists a `postgres_dpkg_hook` entry in `migration_steps`
+covering `/usr/local/sbin/foundry-postgresql-dpkg-hook` and
+`/etc/apt/apt.conf.d/99foundry-postgresql`, with no service restart effect.
+Applying the plan with `ACTION=tools-apply` installs both files without restarting
+PostgreSQL and without requiring an application deploy (refusing any foreign file
+at either path). If PostgreSQL is already stopped on a host that also has backups
+configured, start `postgresql@<major>-foundry.service` first so backup rebind can
+verify WAL archiving during `tools-apply`.
+
 Tool plans bind the candidate inventory digest to the current host state.
 Application uses the reviewed plan token and durable operation UUID. Upgrades
 move forward only. Interrupted application resumes the recorded operation rather

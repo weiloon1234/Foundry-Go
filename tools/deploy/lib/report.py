@@ -309,6 +309,56 @@ def copy_report_details(host, entry, observations, selected, network, problems, 
                         detail=f"{identity.record_key} is not verified ready.")
 
 
+SHARED_SERVICES = ("postgresql", "redis", "nginx")
+
+
+def _shared_service_ready(name, record, registry):
+    if "state" in record:
+        return record.get("state") == "ready"
+    if name == "nginx" and record.get("installed_by_foundry") is True:
+        instances = registry.get("instances") if isinstance(registry, dict) else None
+        if isinstance(instances, dict):
+            return any(
+                isinstance(entry, dict) and isinstance(entry.get("provisioning"), dict)
+                and (entry["provisioning"].get("state") == "ready"
+                     or "site" in (entry["provisioning"].get("completed_steps") or ()))
+                for entry in instances.values()
+            )
+    return True
+
+
+def observe_shared_services(host, registry, deadline, problems, *, observed=None):
+    """Observe registered shared units in place, keeping partial rows on timeout."""
+    if observed is None:
+        observed = dict.fromkeys(SHARED_SERVICES)
+    shared = registry.get("shared") if isinstance(registry, dict) else None
+    if not isinstance(shared, dict):
+        return observed
+    for name in SHARED_SERVICES:
+        record = shared.get(name)
+        unit = string(record.get("unit")) if isinstance(record, dict) else None
+        if not unit:
+            continue
+        try:
+            item = service(host, unit, deadline)
+        except ReportBudgetExceeded:
+            raise
+        except Exception:
+            problem(problems, "shared_service_check_unavailable",
+                    detail=f"{name} ({unit}) status could not be verified.")
+            continue
+        observed[name] = item
+        if not _shared_service_ready(name, record, registry):
+            continue
+        active = item.get("active")
+        if active in ("inactive", "failed"):
+            substate = item.get("substate")
+            state = f"{active} ({substate})" if substate else active
+            problem(problems, "shared_service_inactive",
+                    detail=f"{name} ({unit}) is {state}.")
+    return observed
+
+
 def service(host, unit, deadline):
     values = role_service(host, unit, timeout=remaining(deadline))
     active = values.get("ActiveState")
@@ -1048,11 +1098,7 @@ def collect_inventory(host, result, deadline, payload_rows):
         problem(problems, "network_confinement_unverified")
     result["host"]["network"] = network(host, problems, deadline, claims=claims, confined=confinement["sockets"])
     result["host"].update({"host_id": registry["host_id"], "layout_version": registry["layout_version"], "registry_updated_at": string(registry.get("updated_at"))})
-    for name in ("postgresql", "redis", "nginx"):
-        unit = registry["shared"].get(name, {}).get("unit")
-        if not unit:
-            continue
-        result["shared_services"][name] = checked(problems, "shared_service_check_unavailable", None, service, host, unit, deadline)
+    observe_shared_services(host, registry, deadline, problems, observed=result["shared_services"])
     projects = {}
     selected = []
     entries = list(registry["instances"].values())

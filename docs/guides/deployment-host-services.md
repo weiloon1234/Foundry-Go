@@ -27,6 +27,8 @@ configuration revision.
 | `/usr/local/lib/foundry/tools/<bundle digest>/` | Immutable installed tool bundle |
 | `/usr/local/lib/foundry/current` | Active bundle pointer |
 | `/usr/local/sbin/foundry-host` | Stable root mutation launcher |
+| `/usr/local/sbin/foundry-postgresql-dpkg-hook` | Standalone POSIX shell APT dpkg hook restoring active PostgreSQL across package runs |
+| `/etc/apt/apt.conf.d/99foundry-postgresql` | APT `DPkg::Pre-Invoke` and `DPkg::Post-Invoke` hook configuration |
 | `/usr/local/bin/foundry-host-report` | Nonroot report entry point |
 | `/opt/foundry/<name>/releases/<release>/` | Immutable application artifacts |
 | `/opt/foundry/<name>/current` | Active application release pointer |
@@ -83,6 +85,34 @@ with `pg_dropcluster <major> foundry` and recreated at the same allocation.
 Start artifacts, user database/relation files, unknown paths, active services,
 nonempty server logs, and uncertain ownership require operator reconciliation.
 Established clusters are never reset by this recovery path.
+
+The Foundry PostgreSQL cluster keeps `start.conf` set to `manual` so Ubuntu's
+`postgresql.service` umbrella does not claim startup ownership. Because Ubuntu's
+`postgresql-<major>` package scripts stop every `postgresql@<major>-*` cluster
+during a point-release upgrade and only restart `auto` clusters through the
+umbrella, Foundry installs two owned files outside the immutable tool bundle:
+`/etc/apt/apt.conf.d/99foundry-postgresql` (root-owned, mode 0644) and
+`/usr/local/sbin/foundry-postgresql-dpkg-hook` (root-owned, mode 0755). The APT
+fragment registers `DPkg::Pre-Invoke` and `DPkg::Post-Invoke` commands that
+invoke the POSIX shell helper and end with `|| true` so a hook never fails a
+package transaction. Every `systemctl` call in the helper runs under a short
+`timeout` (10 seconds, escalating to `SIGKILL` after 2 seconds) so a stalled
+manager cannot block package work. The hook depends on `timeout` and `stat` from
+`coreutils` on `PATH` and does nothing if either utility is absent, and each
+`systemctl` call is cut off after that bound. Before
+dpkg runs (`pre`), if `postgresql@<major>-foundry.service` is confirmed active,
+the helper creates the marker `/run/foundry-postgresql-dpkg/postgresql-was-active`
+inside a root-only mode-0700 directory directly under `/run` (emptied on boot);
+otherwise it removes the marker. After dpkg finishes (`post`), if the marker is
+a regular file inside that validated root-only directory, the helper removes it
+and—only when the Foundry unit is enabled and confirmed `inactive`—runs
+`systemctl start --no-block postgresql@<major>-foundry.service`. It never resets
+a failed unit, never restarts an already-active unit, and never touches any other
+cluster or unit. The state restored is the state when the package run began: a
+cluster stopped before a run stays stopped, while one stopped by an operator
+during a run may be started again when the run ends. The hook covers package runs
+through `apt` (including `unattended-upgrades`), not a direct `dpkg -i`. A
+rehearsal host gets the hook too when its recovered cluster becomes managed.
 
 Redis uses `redis-server@foundry.service`, `/etc/foundry/redis/`, and
 `/var/lib/foundry/redis/`. Its TLS port is 56379 and its plaintext listener is
@@ -203,3 +233,34 @@ successful dry-runs for every affected instance.
 Container acceptance uses a guarded synthetic CA path described in [container acceptance](deployment-acceptance.md#container-acceptance). It does
 not call Cloudflare or Let's Encrypt and cannot establish real DNS-01 provider
 acceptance.
+
+## Troubleshooting
+
+### Readiness returns 503 while the application is running and PostgreSQL is inactive
+
+- **Symptom:** The application HTTP unit stays active and `/health/live` succeeds,
+  but `/health/ready` returns HTTP 503. `ACTION=report` shows
+  `shared_services.postgresql.active` as `inactive` (or `failed`) and, on hosts
+  running the updated tool bundle, both `ACTION=report` and `ACTION=status` include
+  a `shared_service_inactive` problem naming `postgresql` and
+  `postgresql@<major>-foundry.service`. Hosts still on the earlier tool bundle do
+  not show `shared_service_inactive`, and an unattended `postgresql-<major>` point
+  upgrade on those hosts can leave the `manual` cluster stopped.
+- **Check:** Run `ENVIRONMENT=production ACTION=report make deploy` (or
+  `ENVIRONMENT=production ACTION=status make deploy`) and inspect
+  `systemctl status postgresql@<major>-foundry.service` and
+  `journalctl -u postgresql@<major>-foundry.service -n 50` on the host. Confirm
+  whether `/etc/apt/apt.conf.d/99foundry-postgresql` and
+  `/usr/local/sbin/foundry-postgresql-dpkg-hook` are installed.
+- **Recovery:** Start the Foundry cluster directly on the host:
+
+  ```sh
+  sudo systemctl start postgresql@<major>-foundry.service
+  ```
+
+  Verify `ENVIRONMENT=production ACTION=report make deploy` clears the PostgreSQL
+  `shared_service_inactive` finding (leaving any unrelated service findings intact)
+  and readiness returns 200. If the host still runs an older tool bundle without
+  the APT hook, apply the current bundle via `ACTION=tools-plan` and
+  `ACTION=tools-apply` (see
+  [tool protocol and upgrades](deployment-releases.md#recipe-upgrade-tools)).
