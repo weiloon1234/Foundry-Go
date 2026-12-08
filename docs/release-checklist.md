@@ -12,7 +12,7 @@ The local candidate tooling performs none of them.
 Choose the version from the [release lines](compatibility.md#release-lines) rule
 before the gate:
 
-- Corrections only: the next patch.
+- Use the next patch for corrections. A correction can include a required forward migration.
 - A compatible addition (an exported declaration, an optional configuration key,
   a forward migration, a higher deploy tools generation): the next minor.
 - Anything a v1 release may not contain does not ship on v1. It waits for the
@@ -48,20 +48,25 @@ local SMTP/TLS and provider contract fixtures are the recorded email evidence.
 
 ## Retired-names baseline
 
-The retired-names check compares the current exported API with the previous
-release. The baseline for version X is the exported surface as of X, so the release
-commit replaces it: in the same commit that renames the `CHANGELOG.md` heading
-`Unreleased` to `vX.Y.Z`, and before tagging, run:
+The retired-names check compares the current API inventory with the recorded release.
+`make generate` records signatures, and `make generate-check` checks the inventory
+against source and the release baseline. Keep the recorded API and the signatures of
+the internal and unexported types it names on v1.
+
+In the same commit that renames the `CHANGELOG.md` heading `Unreleased` to
+`vX.Y.Z`, and before tagging, record the new baseline.
 
 ```sh
 go run ./internal/cmd/exportsurface --release vX.Y.Z
 ```
 
 The command refuses a malformed tag, a tag whose major the module path does not serve,
-and a tag lower than the recorded release. It refuses to replace the baseline while a
-removed or changed identifier has no ledger entry; on a stable line (the module path
-serves the major of the recorded release, v1 or later) it refuses every removed or
-changed identifier, ledgered or not. Otherwise it rewrites
+and a tag lower than the recorded release. On a stable line, when the module path
+serves the recorded major at v1 or later, it refuses removed or renamed declarations,
+changes to their declaration kind, and changes to recorded signatures, even with a
+ledger entry. It also checks that previously recorded ledger entries are retained.
+On a new major line, a removal or kind change requires a ledger entry. After these
+checks pass, the command rewrites
 `internal/retirement/release/exported-surface.txt`,
 `internal/retirement/release/retired-names.txt` and
 `internal/retirement/exported-surface.txt` from the current tree, so the next
@@ -113,10 +118,10 @@ destinations, copies rather than edits source modules, and produces:
 
 - Canonical framework, base-plugin and dependent-plugin module ZIPs, `.mod` and
   `.info` records behind a private file module proxy.
-- A full independent consumer, a small ordinary consumer and a configured startup
-  consumer, including its localization test declarations/assets, using the same
-  [profile source](../tests/fixtures/consumer/productionprofile), with replacements
-  removed and candidate requirements selected explicitly.
+- A full independent consumer and two smaller consumers. The ordinary and
+  configured consumers share the [production profile](../tests/fixtures/consumer/productionprofile).
+  The configured consumer also includes the configured startup and localization
+  sources. All use candidate requirements with local replacements removed.
 - A separate Go-way consumer, with the same candidate requirement
   rewriting and ownership-manifest preservation.
 - SHA-256 source/archive inventories and Go `h1:` archive hashes. Generated

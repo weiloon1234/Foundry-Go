@@ -30,7 +30,7 @@ pages carry no navigation tokens. A decode, close, lifecycle or token-encoding
 failure discards the entire page. Tokens are positions, not authorization,
 encrypted data or a snapshot; authorize every request. Sensitive codecs cannot
 supply automatic cursor keys. Use the existing `orm.CursorRequest` and
-`query.CursorPage` transport types.
+`orm.CursorPage` transport types.
 
 `Read(report)` adapts a row query to `All`, `First`, `RequireFirst`, `Count`,
 `Exists`, `Paginate` and `SimplePaginate`. Use `ReadScalar`, `ReadRecord`, `ReadSet`

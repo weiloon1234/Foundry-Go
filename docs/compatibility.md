@@ -7,8 +7,8 @@ releases follow the rollout rules below.
 <a id="release-lines"></a>
 ## Release lines
 
-v1 is the stable line, declared at v1.0.0. Applications and plugins pin a v1
-release and can take any later v1 release without changing handwritten code.
+v1 is the stable line. Applications and plugins pin a v1 release. Later v1
+releases preserve handwritten code that relies on supported APIs and behavior.
 
 | Release | Contains |
 | --- | --- |
@@ -78,9 +78,8 @@ correction never removes a declaration.
   [retired-names ledger](../internal/retirement/denied.json) records the
   replacement of each removed name.
 - The newest v1 release receives corrections. After v2.0.0, v1 receives
-  security and data-loss corrections for 90 days.
-- Releases before v1.0.0 are not supported lines. v1.0.0 has the runtime source
-  of v0.69.0, so moving to it is a pin change.
+  security and data-loss corrections for 90 days. Applications on v0 should
+  upgrade to the newest v1 release.
 
 The retired-names check enforces the rule for removals and renames: while the
 module path serves the major of the last recorded release, a removed exported
@@ -206,11 +205,14 @@ Consumer migration:
 4. An application without a channel with history changes nothing in Redis and its
    deploy is an ordinary rolling one; during the roll, event publications across
    releases are dropped (counted in `DroppedEnvelopes`).
-5. An application with a channel with history: set `MaxHistoryScopes` or
-   `MaxHistoryBytes` when the sum over its history channels of
-   `Bytes + 512 x Messages + 1 KiB` (`2 x Bytes + 512 x Messages + 1 KiB` for a local hub) exceeds 256 KiB (the construction error says
-   so; the two limits are not part of the namespace policy, so changing them needs no
-   cutover, but lowering a channel's `ReplayConfig` is a policy change and does); ensure Redis 7 and the `publish` grant; and cut over: deploy under a new
+5. For an application with history, adjust `MaxHistoryScopes` or `MaxHistoryBytes`
+   if the estimated history exceeds the configured budget (256 MiB by default).
+   The estimate multiplies the sum of the per-channel costs by `MaxHistoryScopes`.
+   Each history channel costs `Bytes + 512 x Messages + 1 KiB` per scope for Redis
+   or `2 x Bytes + 512 x Messages + 1 KiB` for a local hub. The namespace policy
+   includes each channel's `ReplayConfig`. You can change the overall scope cap
+   and byte budget without a namespace cutover. Ensure Redis 7 and the `publish`
+   grant, then deploy under a new
    realtime namespace and switch publishers together with the hubs, or stop every hub
    and publisher of the previous release and wait for its metadata to expire (the
    larger of twice the connection TTL and the longest replay TTL), then start the
@@ -326,13 +328,12 @@ owns the grammar, offline lookup, scan scope, and command instructions.
 
 <a id="application-documents"></a>
 
-## Application documents bind to the application's own code — v0.53.0
+## Application documents bind to the application's own code
 
-At the first pin that carries this change, `go tool foundry docs check` refuses an
-application's `AGENTS.md` or `.claude/skills` Markdown that does not meet the binding
-rules. After repinning, run `go tool foundry docs render --check --dir .` and fix what it
-lists (`docs check` refuses the documents until they satisfy these rules; no earlier
-release has the check). The documents must satisfy:
+`go tool foundry docs check` checks application `AGENTS.md` files and
+`.claude/skills` Markdown against the binding rules. To inspect rendered examples
+after repinning, run `go tool foundry docs render --check --dir .`.
+The documents must satisfy these rules.
 
 - every `go`, `typescript` and `tsx` fence is preceded by a
   `<!-- compiled-source: path#region -->` directive and equals that region of a
@@ -357,9 +358,7 @@ like a call) becomes prose, an `sh` or `json` fence, or a bound region. `go tool
 docs render --dir .` writes bound blocks from their sources (all or nothing: it
 writes nothing while any document has another binding finding), `docs render --check`
 compares, and `docs bindings --language typescript --dir .` lists the TypeScript files
-an application's own convention test asserts are type-checked. The checks change no
-runtime, wire, persisted-data or generated-client format. Rolling back to an earlier pin
-removes the checks; the markers and directives stay as harmless comments. The
+an application's own convention test asserts are type-checked. The checks apply to documentation. The
 [developer-tooling guide](guides/developer-tooling-and-testing.md#recipe-application-documents)
 owns the grammar.
 
@@ -409,10 +408,8 @@ not inferred from a synthetic packaging candidate version.
 | Redis cache entries | Tagged cache payloads store their snapshot fingerprint. Entries written by an earlier release are misses that the next write replaces; for a rolling upgrade shared by old and new processes, deploy the new release under a new cache namespace. |
 | Redis rate-limit buckets | Fixed windows start at a per-key phase. A bucket that does not match the current shape is rejected without writes or automatic replacement; `Clear` is the explicit repair path for an owned address. See [Redis bucket validation and repair](guides/rate-limiting.md#redis-authority) and [typed namespaces](guides/rate-limiting.md). |
 | Redis job queue storage layout | Layout 3 only; unsupported layouts fail closed without writes. Embedded envelopes, terminal workflow members in the independent finished index, and groups without string catch/finally fields are invalid. Quarantine and current sparse-field defaults remain. See [storage layout](guides/jobs-operations.md#redis-queue-storage-layout). |
-| Job layout migration API | v0.16.0 removes `jobs.LayoutMigrator`, `jobs.ErrLegacyLayout`, `jobs.Dispatcher.MigrateLayout`, `redis.JobBackend.JobMigrateLayout`, and `jobs migrate-layout`. Remove consumer routing and calls. There are no aliases or replacement migration APIs. |
-| Queue storage inspection | v0.17.0 removes the remaining read-only Redis queue layout inspection API and its result types. Remove custom consumer calls. Runtime layout-3 enforcement is unchanged. |
-| Deployment queue admission inventory | v0.16.0 removes `deploy:jobs-inspect`, `application.Builder.JobQueues`, `InspectJobQueues`, `WriteJobQueues`, `ProbeJobQueues`, and `JobQueuesCommand`; `JobQueueReport`, `JobQueueInventory`, `JobConnectionInventory`, `JobInventoryNamespace`, `JobQueueCoverage`, `JobQueueBlockerCode`, `JobQueueBlocker`, and their constants, including `JobQueueInventorySchema`, `JobQueueBlockerLayout1RequiresUpgrade`, and all `MaxJobQueue*` inventory limits. Remove inventory consumers. `application.DeployJobCommands`, `JobCommand`, and `RunJobCommand` are also removed. Register `jobs/command.Declaration` through the normal application CLI and resolve `services.Jobs`. Deploy-tool generation 6 is required because generation 5 calls the removed command. |
-| Infrastructure queue inventory API | v0.16.0 removes `infrastructure.ConfigureJobs`, `Plan.Jobs`, `Plan.RedisStorageID`, `JobConnectionLayoutResult`, `redis.Config.StorageID`, and `redis.JobPolicyID`, which served deployment admission. Ordinary `Plan.RedisKeys` ACL inventory remains. Exact-key queue enumeration was removed in v0.47.0. |
+| Deployment job commands | Register `jobs/command.Declaration` through the application CLI and resolve `services.Jobs`. Use the deploy tools floor below when moving an older installation. |
+| Infrastructure Redis inventory | Use `Plan.RedisKeys` for deployment ACL inventory. |
 | Outbox records | Preserve captured bytes, IDs and destinations across retries. An ambiguous publish is reconciled using the same captured pending operation. |
 | Deploy tools generation | `tools/deploy/protocol.json` owns the tool generation (20) and the floor for hosts and clients (20). A host below the floor is refused by `tools_upgrade_floor` and is recreated and recovered from backups; a client below the floor is refused by `client_too_old` and pins a current framework release. A deployment selection keeps its stored `minimum_generation` field, which only recovery compares with a generation (an archive whose stored value is above the host tools generation is refused with `host_upgrade_required`). |
 | Application/database schema | Use reviewed forward migrations with compatible expansion/backfill before contraction. No automatic destructive synchronization or reset. Framework-owned migrations (sessions, tokens, outbox, idempotency, audit, settings/extensions, translations, countries, notifications, attachments, job archive, outbound webhooks, MFA) must be applied before the release that reads them serves traffic; application boot never applies them. Down migrations are optional and run only through `migrate rollback --step N --confirm`. `app.RunDatabaseCommand` keeps each schema target's history in `<schema>.schema_migrations`, as the PostgreSQL testkit does; it does not read history that a hand-built `DefaultPostgresConfig` runner wrote to `foundry_ops.schema_migrations`, so keep that runner for such a deployment. |
@@ -420,8 +417,8 @@ not inferred from a synthetic packaging candidate version.
 | Encrypted model fields | Opt-in native encrypted-column declarations retain their concrete plaintext and ciphertext types. Keep every key that encrypted stored values in `Encryption.Previous`: removing it makes those rows unreadable. Values are bound to table, column and primary key, so renaming either or rewriting a key needs re-encryption. |
 | Browser refresh cookies | Opt-in: `TokenCookieResponse`, `RefreshTokenCookie`, `RefreshTokenCookieLogout` and `ClearRefreshCookie` add a cookie transport beside the unchanged JSON transport for the same guard. Endpoint metadata, the manifest and OpenAPI gain an optional `refresh_cookie` description (with `optional` for a cookie logout); existing operations export as before. `Tokens.LogoutRefresh` requires the backend to implement `token.RefreshRevocationBackend`, which the PostgreSQL backend does; a custom backend without it fails with `fault.Invalid`. |
 | Client message formatting | Additive: entries export `catalogTranslations`, `formatText`, `formatMessage`, `CatalogMessageKey` and `CatalogMessageArguments`. The last two names are reserved, so a schema with exactly that name receives a qualified TypeScript name. |
-| Generated TypeScript layout | `contracts:export` also publishes `<prefix>_runtime_foundry.gen.ts` and `<prefix>_runtime_realtime_foundry.gen.ts`, which the client entry imports; commit and serve them with the entry. The entry's exported API is unchanged. `manifestJSON` holds compact JSON of the same document, so code comparing its text must compare parsed values. `typescript.Render` still returns one self-contained module. Surfaces are additive; `typescript.ExportCommand` gains a variadic `Surface` parameter, so existing calls compile. |
-| Per-guard token lifetimes | Additive: `token.New` and `application.NewTokenGuard` gain a variadic `Option` parameter, so existing calls compile and issue with the store's lifetimes as before. Only a function value of their exact former type needs updating. Families already issued keep their stored lifetimes. |
+| Generated TypeScript layout | `contracts:export` publishes `<prefix>_runtime_foundry.gen.ts` and `<prefix>_runtime_realtime_foundry.gen.ts`. Commit and serve both with the client entry that imports them. Compare `manifestJSON` as parsed JSON. `typescript.Render` returns one self-contained module. `typescript.ExportCommand` accepts optional `Surface` values. |
+| Per-guard token lifetimes | `token.New` and `application.NewTokenGuard` accept variadic `token.Option` values. A guard without a lifetime override issues with the store's lifetimes. Issued families retain their stored lifetimes. |
 | Token refresh history | Refresh keeps the current and previous generation rows and moves older consumed refresh digests to `foundry_token_consumed_refreshes`. A rollback to an earlier release keeps valid tokens working but loses reuse detection for digests already moved. |
 
 See [job trace rollout](guides/job-trace-rollout.md),

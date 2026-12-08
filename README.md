@@ -13,9 +13,9 @@ consumer fixtures; your application skeleton belongs in its own repository.
 
 ## Start a project
 
-Use the Go toolchain required by [go.mod](go.mod). Choose a reviewed framework
-version available from your repository or module proxy, then pin its CLI and runtime
-together in the application's module:
+Use the Go toolchain required by [go.mod](go.mod). Choose a reviewed v1 release
+available from your repository or module proxy, then pin its CLI and runtime
+together in the application's module.
 
 ```sh
 go mod init example.com/team/service

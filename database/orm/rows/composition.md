@@ -5,7 +5,7 @@ with `ModelRecord` and projected queries with `RecordOf`, then introduce a typed
 alias for each reference:
 
 ```go
-eligible := rows.CTE("eligible", rows.ModelRecord(Users.Query().Where(Users.Age.Gte(18))))
+eligible := rows.CTE("eligible", rows.ModelRecord(Users.Query().Where(orm.Gte(Users.Age, 18))))
 a := rows.AsRecord[adult](eligible.Materialized(), "adult")
 users, err := rows.ReadRecord(rows.SelectRecord(a, rows.Scope(a))).All(ctx, db)
 ```

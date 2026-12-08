@@ -14,5 +14,5 @@ The PostgreSQL tests retain independent-transaction lock checks, SKIP LOCKED,
 savepoint rollback, cancellation, rejected aggregate/nullable locks, scalar
 cardinality errors, SQL three-valued membership and nested correlation ownership.
 The compiler cases exercise these boundaries against the local ORM declarations.
-Generated declarations remain until the lead's generation barrier; legacy SQL
-calls in the declaration golden remain as independent oracles.
+The model directive generates `Records`. The declaration test compares its SQL
+and bindings with frozen observations.

@@ -22,5 +22,4 @@ token from the exact table declaration. A failed batch contributes no confirmed
 removals; earlier committed batches remain in `Result.Counts`. Unknown transaction
 outcomes remain errors and are never retried automatically.
 
-Registrations use the ORM functions above; the registry and its bounds share the
-native query owners. The generated-query adapter has been removed.
+Registrations use the ORM functions above and share the native query bounds.

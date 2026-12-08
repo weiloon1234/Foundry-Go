@@ -13,5 +13,4 @@ Historical migrations intentionally execute harmless SELECT statements; real
 PostgreSQL consumer acceptance checks their retained migration history, semantic
 introducing versions, dependency order and idempotency without resetting data.
 
-This fixture passed milestone 22 ordinary and race acceptance.
-`make fixture-check` and `make race` at the repository root include it.
+`make fixture-check` and `make race` at the repository root include this fixture.

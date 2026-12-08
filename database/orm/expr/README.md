@@ -328,7 +328,6 @@ Stored coordinates remain the application's responsibility.
 These functions add no Query/Table/column methods, bypass no surrounding scopes,
 and use the supplied executor or transaction. Results affect manifests, OpenAPI
 and TypeScript only through explicitly declared projection/DTO field codecs.
-JSON paths and JSON Kind/Length remain in the next slice.
 
 ### Handwritten JSON paths
 
@@ -344,7 +343,7 @@ var Theme = expr.JSONFieldOf(func(p *Preferences) *value.Optional[string] {
 root := expr.JSONRoot(expr.Value(Documents.Settings))
 path := expr.JSONOptional(expr.JSONProperty(root, Theme))
 theme := expr.JSONTextScalar(path, codec.String[string]())
-q := expr.Where(Documents.Query(), expr.Eq(theme, "dark"))
+q := expr.Where(Documents.Query(), expr.NullableEq(theme, "dark"))
 ```
 
 `JSONFieldOf` runs its selector once against a fresh payload and resolves the
@@ -375,7 +374,7 @@ for ordered payload comparisons. All path predicates retain the original query o
 | `expr.JSONTypeNullable(path.JSON())` | SQL NULL | `database.JSONNull` |
 | `expr.IsNotNull(path.JSON())` | false | true |
 | `expr.IsNull(path.JSON())` | true | false |
-| `expr.NullableEq(expr.JSONTypeNullable(path.JSON()), value.Of(database.JSONNull))` | does not match | true |
+| `expr.NullableEq(expr.JSONTypeNullable(path.JSON()), database.JSONNull)` | does not match | true |
 | scalar extraction | SQL NULL | SQL NULL |
 | `expr.JSONLengthNullable(path.JSON())` | SQL NULL | SQL NULL |
 
@@ -427,7 +426,7 @@ SQL NOT alone excludes unknown results: null-inclusive report negation uses
 `expr.Or(expr.Not(expr.Eq(note, "Ada")), expr.IsNull(note))`. Literal `Contains`/`IContains`
 escape wildcards, while `Like` deliberately accepts patterns. The datatable
 request policy continues to require explicit `AllowLike` and owns mixed-phase
-validation and null-inclusive negation; its API cutover is a separate slice.
+validation and null-inclusive negation.
 
 For joined or aliased report columns, use `TextRowAt(scope, column)` or
 `TextNullableRowAt(scope, column)`. They retain the column’s actual text capability
