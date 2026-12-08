@@ -96,7 +96,10 @@ umbrella, Foundry installs two owned files outside the immutable tool bundle:
 fragment registers `DPkg::Pre-Invoke` and `DPkg::Post-Invoke` commands that
 invoke the POSIX shell helper and end with `|| true` so a hook never fails a
 package transaction. Every `systemctl` call in the helper runs under a short
-`timeout` (10 seconds) so a stalled manager cannot block package work. Before
+`timeout` (10 seconds, escalating to `SIGKILL` after 2 seconds) so a stalled
+manager cannot block package work. The hook depends on `timeout` and `stat` from
+`coreutils` on `PATH` and does nothing if either utility is absent, and each
+`systemctl` call is cut off after that bound. Before
 dpkg runs (`pre`), if `postgresql@<major>-foundry.service` is confirmed active,
 the helper creates the marker `/run/foundry-postgresql-dpkg/postgresql-was-active`
 inside a root-only mode-0700 directory directly under `/run` (emptied on boot);

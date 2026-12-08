@@ -1253,6 +1253,7 @@ class UpgradeTests(unittest.TestCase):
 
     def test_old_generation_20_upgrade_installs_postgres_dpkg_hook_without_restart(self):
         import capacity
+        import hashlib
         import postgres
         import shutil
 
@@ -1283,11 +1284,23 @@ class UpgradeTests(unittest.TestCase):
         shutil.copytree(self.source, candidate)
         (candidate / "protocol.json").write_text(json.dumps({**self.metadata, "framework_version": "v1.0.3"}))
 
-        expected_step = {"kind": "postgres_dpkg_hook", "unit": "postgresql@16-foundry.service",
-                         "paths": [postgres.DPKG_HOOK_PATH, postgres.DPKG_HOOK_APT_CONF]}
+        expected_step = {"kind": "postgres_dpkg_hook", "unit": "postgresql@16-foundry.service", "changes": [
+            {"path": postgres.DPKG_HOOK_PATH, "action": "install"},
+            {"path": postgres.DPKG_HOOK_APT_CONF, "action": "install"},
+        ]}
         plan = upgrades.plan_upgrade(self.host, candidate)
         self.assertEqual(plan["upgrade"]["migration_steps"], [expected_step])
         self.assertEqual(plan["upgrade"]["service_effects"], [])
+
+        # If helper changes from missing (install) to marked predecessor (replace) after planning, apply refuses with plan_changed.
+        hook_path = self.host.paths.p(postgres.DPKG_HOOK_PATH)
+        hook_path.parent.mkdir(parents=True, exist_ok=True)
+        hook_path.write_bytes(postgres.DPKG_HOOK_MARKER + b"# older predecessor\n")
+        hook_path.chmod(0o755)
+        with self.assertRaises(DeployError) as drifted_plan:
+            upgrades.apply_upgrade(self.host, candidate, plan["plan_token"], str(uuid.uuid4()))
+        self.assertEqual(drifted_plan.exception.code, "plan_changed")
+        hook_path.unlink()
 
         # Foreign file of the same name refuses at plan and apply before mutating anything.
         apt_path = self.host.paths.p(postgres.DPKG_HOOK_APT_CONF)
@@ -1298,7 +1311,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(foreign.exception.code, "postgres_hook_ownership")
         apt_path.unlink()
 
-        # Interrupted after writing helper, before writing apt conf; resume completes cleanly.
+        # Interrupted after writing helper, before writing apt conf; tampering apt conf to a marked predecessor refuses resume.
         operation = str(uuid.uuid4())
         original_write = self.host.owned_write
         def interrupt_apt(path, content, **kwargs):
@@ -1307,9 +1320,15 @@ class UpgradeTests(unittest.TestCase):
             return original_write(path, content, **kwargs)
         with patch.object(self.host, "owned_write", side_effect=interrupt_apt), self.assertRaises(OSError):
             upgrades.apply_upgrade(self.host, candidate, plan["plan_token"], operation)
-        self.assertTrue(self.host.paths.p(postgres.DPKG_HOOK_PATH).is_file())
+        self.assertTrue(hook_path.is_file())
         self.assertFalse(apt_path.exists())
         self.assertEqual(self.host.registry["tools"]["bundle_sha256"], old_digest)
+        apt_path.write_bytes(postgres.DPKG_HOOK_APT_MARKER + b"// drifted predecessor\n")
+        apt_path.chmod(0o644)
+        with self.assertRaises(DeployError) as drifted_resume:
+            upgrades.apply_upgrade(self.host, candidate, plan["plan_token"], operation)
+        self.assertEqual(drifted_resume.exception.code, "plan_changed")
+        apt_path.unlink()
 
         # Resume completes without invoking systemctl for PostgreSQL.
         with patch.object(self.host, "run", wraps=self.host.run) as run:
@@ -1324,7 +1343,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertIsNone(upgrades.plan_upgrade(self.host, candidate)["upgrade"])
         self.assertEqual(upgrades.apply_upgrade(self.host, candidate, plan["plan_token"], operation)["outcome"], "unchanged")
 
-        # Forward upgrade replacing an owned major-16 helper with a major-18 helper lists the migration step.
+        # Forward upgrade replacing an owned major-16 helper with a major-18 helper lists action=replace and predecessor sha256.
+        pg16_sha = hashlib.sha256(postgres.dpkg_hook_script("postgresql@16-foundry.service")).hexdigest()
         pg18 = postgres._allocation(18, 55432, "a" * 64, capacity.postgres(4096))
         pg18["state"] = "ready"
         self.host.registry["shared"]["postgresql"] = pg18
@@ -1334,11 +1354,11 @@ class UpgradeTests(unittest.TestCase):
         plan2 = upgrades.plan_upgrade(self.host, candidate2)
         self.assertEqual(plan2["upgrade"]["migration_steps"], [{
             "kind": "postgres_dpkg_hook", "unit": "postgresql@18-foundry.service",
-            "paths": [postgres.DPKG_HOOK_PATH, postgres.DPKG_HOOK_APT_CONF],
+            "changes": [{"path": postgres.DPKG_HOOK_PATH, "action": "replace", "from_sha256": pg16_sha}],
         }])
         self.assertEqual(upgrades.apply_upgrade(self.host, candidate2, plan2["plan_token"], str(uuid.uuid4()))["outcome"], "succeeded")
         self.assertEqual(
-            self.host.paths.p(postgres.DPKG_HOOK_PATH).read_bytes(),
+            hook_path.read_bytes(),
             postgres.dpkg_hook_script("postgresql@18-foundry.service"),
         )
 

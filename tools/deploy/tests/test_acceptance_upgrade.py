@@ -141,8 +141,10 @@ class UpgradeHarnessTests(unittest.TestCase):
                                 'plan_token': 'token',
                                 'upgrade': {
                                     'from_digest': old_digest, 'generation': 20, 'removed_paths': [],
-                                    'migration_steps': [{'kind': 'postgres_dpkg_hook', 'unit': pg_unit,
-                                                         'paths': [postgres.DPKG_HOOK_PATH, postgres.DPKG_HOOK_APT_CONF]}],
+                                    'migration_steps': [{'kind': 'postgres_dpkg_hook', 'unit': pg_unit, 'changes': [
+                                        {'path': postgres.DPKG_HOOK_PATH, 'action': 'install'},
+                                        {'path': postgres.DPKG_HOOK_APT_CONF, 'action': 'install'},
+                                    ]}],
                                 },
                                 'prune_bundles': [old_digest], 'prune_upgrade_journals': [],
                             }

@@ -6,7 +6,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -36,6 +35,8 @@ class FakeHostState:
         self.run_foundry.mkdir(parents=True, mode=0o755)
         self.run_foundry.chmod(0o755)
         self.marker_dir = self.paths.p(postgres.DPKG_HOOK_STATE_DIR)
+        self.work_dir = self.paths.p("/var/lib/foundry-acceptance-f4a")
+        self.work_dir.mkdir(parents=True, mode=0o700)
         self.etc_systemd = self.paths.p("/etc/systemd/system")
         self.etc_systemd.mkdir(parents=True, exist_ok=True)
         self.umbrella_masked = umbrella_masked
@@ -49,6 +50,9 @@ class FakeHostState:
         self.journal = []
         self.calls = []
 
+    def _hook_active(self):
+        return self.paths.p(postgres.DPKG_HOOK_APT_CONF).is_file()
+
     def exec(self, argv, *, env=None, input=None, timeout=300):
         self.calls.append((list(argv), dict(env or {})))
         cmd = argv[0]
@@ -56,7 +60,7 @@ class FakeHostState:
             out = (
                 f'DPkg::Pre-Invoke:: "{postgres.DPKG_HOOK_PATH} pre || true";\n'
                 f'DPkg::Post-Invoke:: "{postgres.DPKG_HOOK_PATH} post || true";\n'
-            )
+            ) if self._hook_active() else ""
             return subprocess.CompletedProcess(argv, 0, out, "")
         if cmd == "dpkg-query":
             pkg = argv[-1]
@@ -115,16 +119,14 @@ class FakeHostState:
                 return subprocess.CompletedProcess(argv, 0, "enabled\n", "")
             if sub == "stop" and argv[2] == self.pg_unit:
                 self.pg_active = False
-                now_ts = time.time()
-                self.journal.append(f"{now_ts:.6f} host systemd[1]: Stopped {self.pg_unit} - Foundry PostgreSQL cluster.")
+                self.journal.append(f"host systemd[1]: Stopped {self.pg_unit} - Foundry PostgreSQL cluster.")
                 return subprocess.CompletedProcess(argv, 0, "", "")
             if sub == "start" and argv[2] == self.pg_unit:
                 self.pg_active = True
                 self.pg_pid += 1
                 self.pg_inv += 1
                 self.pg_mono += 1000
-                now_ts = time.time()
-                self.journal.append(f"{now_ts:.6f} host systemd[1]: Started {self.pg_unit} - Foundry PostgreSQL cluster.")
+                self.journal.append(f"host systemd[1]: Started {self.pg_unit} - Foundry PostgreSQL cluster.")
                 return subprocess.CompletedProcess(argv, 0, "", "")
             if sub == "mask" and argv[2] == self.umbrella:
                 self.umbrella_masked = True
@@ -143,15 +145,17 @@ class FakeHostState:
         if cmd == "apt-get":
             if f"postgresql-{self.major}" in argv:
                 if self.pg_active:
-                    self.marker_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-                    self.marker_dir.chmod(0o700)
-                    now_ts = time.time()
                     if self.emit_stop_journal:
-                        self.journal.append(f"{now_ts:.6f} host systemd[1]: Stopped {self.pg_unit} - Foundry PostgreSQL cluster.")
-                    self.pg_pid += 1
-                    self.pg_inv += 1
-                    self.pg_mono += 1000
-                    self.journal.append(f"{now_ts + 0.01:.6f} host systemd[1]: Started {self.pg_unit} - Foundry PostgreSQL cluster.")
+                        self.journal.append(f"host systemd[1]: Stopped {self.pg_unit} - Foundry PostgreSQL cluster.")
+                    if self._hook_active():
+                        self.marker_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+                        self.marker_dir.chmod(0o700)
+                        self.pg_pid += 1
+                        self.pg_inv += 1
+                        self.pg_mono += 1000
+                        self.journal.append(f"host systemd[1]: Started {self.pg_unit} - Foundry PostgreSQL cluster.")
+                    else:
+                        self.pg_active = False
                 return subprocess.CompletedProcess(argv, 0, "Setting up postgresql\n", "")
             if "libpq5" in argv:
                 return subprocess.CompletedProcess(argv, 0, "Setting up libpq5\n", "")
@@ -159,7 +163,7 @@ class FakeHostState:
 
 
 class AcceptancePackageUpgradeTests(unittest.TestCase):
-    def _run(self, fake):
+    def _run(self, fake, *, recovery_timeout=5, journal_timeout=1):
         host = Mock()
         host.paths = fake.paths
         entry = {"name": "abc-acceptance", "allocations": {"http_port": 18080}}
@@ -178,6 +182,10 @@ class AcceptancePackageUpgradeTests(unittest.TestCase):
         with ExitStack() as stack:
             stack.enter_context(patch.object(phase, "_exec", side_effect=fake.exec))
             stack.enter_context(patch.object(phase, "WAIT_AFTER_UNRELATED_SECONDS", 0))
+            stack.enter_context(patch.object(phase, "WITHOUT_HOOK_STAY_STOPPED_SECONDS", 0))
+            stack.enter_context(patch.object(phase, "RECOVERY_TIMEOUT", recovery_timeout))
+            stack.enter_context(patch.object(phase, "JOURNAL_WAIT_TIMEOUT", journal_timeout))
+            stack.enter_context(patch.object(phase, "WORK", fake.work_dir))
             stack.enter_context(patch.object(phase, "SYSTEMD_ETC_DIR", fake.etc_systemd))
             stack.enter_context(patch.object(phase, "RUN_FOUNDRY_DIR", fake.run_foundry))
             stack.enter_context(patch.object(phase, "MARKER_DIR", fake.marker_dir))
@@ -188,26 +196,31 @@ class AcceptancePackageUpgradeTests(unittest.TestCase):
                 phase.verify(host, {}, {})
         return buf.getvalue()
 
-    def test_verify_passes_all_assertions_and_restores_unmasked_umbrella(self):
+    def test_verify_passes_contrast_and_all_assertions_and_restores_unmasked_umbrella(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake = FakeHostState(tmp, umbrella_masked=False)
             out = self._run(fake)
             self.assertIn("PASS PostgreSQL package upgrade hook", out)
             self.assertFalse(fake.umbrella_masked)
             self.assertTrue(fake.pg_active)
+            self.assertTrue(fake.paths.p(postgres.DPKG_HOOK_APT_CONF).is_file())
             self.assertEqual(fake.marker_dir.stat().st_mode & 0o777, 0o700)
             self.assertEqual(fake.run_foundry.stat().st_mode & 0o777, 0o755)
+            # 4 apt-get transactions: contrast control (without hook), reinstall with hook, unrelated libpq5, masked umbrella.
             apt_calls = [(argv, env) for argv, env in fake.calls if argv[0] == "apt-get"]
-            self.assertEqual(len(apt_calls), 3)
+            self.assertEqual(len(apt_calls), 4)
             for _, env in apt_calls:
                 self.assertNotIn("NEEDRESTART_SUSPEND", env)
                 self.assertEqual(env.get("DEBIAN_FRONTEND"), "noninteractive")
 
-    def test_verify_fails_when_reinstall_never_stopped_unit(self):
+    def test_verify_fails_when_reinstall_never_stopped_unit_and_restores_held_fragment(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake = FakeHostState(tmp, umbrella_masked=False, emit_stop_journal=False)
-            with self.assertRaisesRegex(AssertionError, "never stopped"):
-                self._run(fake)
+            with self.assertRaisesRegex(AssertionError, "not stopped"):
+                self._run(fake, journal_timeout=0.3)
+            # Held-aside apt fragment must be restored in finally even on contrast failure.
+            self.assertTrue(fake.paths.p(postgres.DPKG_HOOK_APT_CONF).is_file())
+            self.assertTrue(fake.pg_active)
 
     def test_verify_preserves_preexisting_umbrella_mask_and_restores_on_failure(self):
         with tempfile.TemporaryDirectory() as tmp:

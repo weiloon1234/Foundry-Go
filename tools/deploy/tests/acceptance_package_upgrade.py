@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import stat
 import subprocess
@@ -12,11 +13,13 @@ import time
 sys.dont_write_bytecode = True
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS / "lib"))
-from acceptance_support import LAUNCHER, fixture, guard, request, wait_for
+from acceptance_support import LAUNCHER, WORK, fixture, guard, request, wait_for
 import postgres
 import release
 
 RECOVERY_TIMEOUT = 90
+JOURNAL_WAIT_TIMEOUT = 15
+WITHOUT_HOOK_STAY_STOPPED_SECONDS = 15
 WAIT_AFTER_UNRELATED_SECONDS = 10
 READY_ASSERT_TIMEOUT = 90
 SYSTEMD_ETC_DIR = Path("/etc/systemd/system")
@@ -100,28 +103,28 @@ def _unit_snapshot(unit):
 
 def _journal_cursor(unit):
     result = _exec(["journalctl", "-u", unit, "-n", "0", "--show-cursor", "--no-pager"], timeout=30)
+    assert result.returncode == 0, f"journalctl --show-cursor failed for {unit} (rc={result.returncode})"
     for line in result.stdout.splitlines():
         if line.startswith("-- cursor:"):
-            return line.split(":", 1)[1].strip()
-    return None
+            cursor = line.split(":", 1)[1].strip()
+            if cursor:
+                return cursor
+    raise AssertionError(f"Could not obtain journal cursor for {unit}")
 
 
-def _journal_since(unit, cursor, since_epoch):
-    if cursor:
-        argv = ["journalctl", "-u", unit, f"--after-cursor={cursor}", "--no-pager", "-o", "short-unix"]
-    else:
-        argv = ["journalctl", "-u", unit, f"--since=@{int(since_epoch)}", "--no-pager", "-o", "short-unix"]
-    result = _exec(argv, timeout=30)
-    assert result.returncode == 0, f"journalctl failed for {unit} (rc={result.returncode})"
+def _journal_after(unit, cursor):
+    result = _exec(["journalctl", "-u", unit, f"--after-cursor={cursor}", "--no-pager"], timeout=30)
+    assert result.returncode == 0, f"journalctl --after-cursor failed for {unit} (rc={result.returncode})"
     return [line for line in result.stdout.splitlines() if line.strip() and not line.startswith("-- No entries --")]
 
 
-def _journal_timestamp(line):
-    token = line.split(None, 1)[0]
-    try:
-        return float(token)
-    except ValueError:
-        return None
+def _has_stop_event(lines):
+    return [i for i, line in enumerate(lines)
+            if "stopped " in line.lower() or "deactivated successfully" in line.lower()]
+
+
+def _has_start_event(lines):
+    return [i for i, line in enumerate(lines) if "started " in line.lower()]
 
 
 def _require_all_ready(host, message):
@@ -151,14 +154,17 @@ def _assert_hook_installed(host, pg_unit):
         assert path.read_bytes() == expected_bytes, f"Hook file raw bytes differ at {target}"
 
 
-def _assert_apt_config_hooks():
+def _assert_apt_config_hooks(present=True):
     result = _exec(["apt-config", "dump"], timeout=30)
     assert result.returncode == 0, f"apt-config dump failed (rc={result.returncode})"
     dump = result.stdout
     expected_pre = f'DPkg::Pre-Invoke:: "{postgres.DPKG_HOOK_PATH} pre || true";'
     expected_post = f'DPkg::Post-Invoke:: "{postgres.DPKG_HOOK_PATH} post || true";'
-    assert expected_pre in dump, "apt-config dump missing DPkg::Pre-Invoke hook"
-    assert expected_post in dump, "apt-config dump missing DPkg::Post-Invoke hook"
+    if present:
+        assert expected_pre in dump, "apt-config dump missing DPkg::Pre-Invoke hook"
+        assert expected_post in dump, "apt-config dump missing DPkg::Post-Invoke hook"
+    else:
+        assert expected_pre not in dump and expected_post not in dump, "apt-config dump still shows held-aside hook"
 
 
 def _assert_marker_dir_and_run_foundry(host, run_foundry_mode_before):
@@ -175,6 +181,51 @@ def _assert_marker_dir_and_run_foundry(host, run_foundry_mode_before):
         )
 
 
+def _assert_without_hook_stays_stopped(host, major, pg_unit):
+    apt_conf = host.paths.p(postgres.DPKG_HOOK_APT_CONF)
+    held = WORK / "99foundry-postgresql.held"
+    WORK.mkdir(mode=0o700, exist_ok=True)
+    assert apt_conf.is_file() and not held.exists(), f"Unexpected apt hook state before contrast control: {apt_conf}"
+    shutil.move(str(apt_conf), str(held))
+    try:
+        _assert_apt_config_hooks(present=False)
+        before = _unit_snapshot(pg_unit)
+        assert before["is_active"] == "active" and before["InvocationID"], f"{pg_unit} must be active before contrast control"
+        cursor = _journal_cursor(pg_unit)
+        result = _exec(
+            ["apt-get", "install", "--reinstall", "-y", f"postgresql-{major}"],
+            env={"DEBIAN_FRONTEND": "noninteractive"},
+            timeout=600,
+        )
+        assert result.returncode == 0, f"postgresql-{major} reinstall failed during contrast control (rc={result.returncode})"
+        wait_for(
+            lambda: bool(_has_stop_event(_journal_after(pg_unit, cursor))),
+            f"{pg_unit} was not stopped during contrast reinstall without the hook",
+            timeout=JOURNAL_WAIT_TIMEOUT,
+        )
+        if WITHOUT_HOOK_STAY_STOPPED_SECONDS > 0:
+            time.sleep(WITHOUT_HOOK_STAY_STOPPED_SECONDS)
+        after = _unit_snapshot(pg_unit)
+        assert after["is_active"] == "inactive" and after["ActiveState"] == "inactive", (
+            f"Without the hook, {pg_unit} did not stay stopped: {after!r}"
+        )
+        assert after["InvocationID"] == before["InvocationID"], (
+            f"Without the hook, {pg_unit} unexpectedly gained a new invocation"
+        )
+        journal_lines = _journal_after(pg_unit, cursor)
+        assert not _has_start_event(journal_lines), (
+            f"Without the hook, {pg_unit} unexpectedly started: {journal_lines!r}"
+        )
+    finally:
+        if held.exists():
+            shutil.move(str(held), str(apt_conf))
+        if _unit_is_active(pg_unit) != "active":
+            assert _exec(["systemctl", "start", pg_unit], timeout=120).returncode == 0, f"Failed to restart {pg_unit}"
+    _assert_hook_installed(host, pg_unit)
+    _assert_apt_config_hooks(present=True)
+    _require_all_ready(host, "Fixture failed readiness after contrast control")
+
+
 def _assert_reinstall_recovers(host, major, pg_unit, label):
     before = _unit_snapshot(pg_unit)
     assert before["is_active"] == "active" and before["InvocationID"], f"{pg_unit} must be active before {label}"
@@ -182,46 +233,32 @@ def _assert_reinstall_recovers(host, major, pg_unit, label):
     assert before_mono > 0, f"Missing ExecMainStartTimestampMonotonic before {label}"
     run_foundry_mode_before = stat.S_IMODE(RUN_FOUNDRY_DIR.lstat().st_mode) if RUN_FOUNDRY_DIR.exists() else None
     cursor = _journal_cursor(pg_unit)
-    t_before = time.time()
     result = _exec(
         ["apt-get", "install", "--reinstall", "-y", f"postgresql-{major}"],
         env={"DEBIAN_FRONTEND": "noninteractive"},
         timeout=600,
     )
-    t_after_apt = time.time()
     assert result.returncode == 0, f"postgresql-{major} reinstall failed during {label} (rc={result.returncode})"
 
     def recovered():
         snap = _unit_snapshot(pg_unit)
         after_mono = int(snap["ExecMainStartTimestampMonotonic"] or 0)
-        if (snap["is_active"] == "active" and snap["ActiveState"] == "active"
+        if not (snap["is_active"] == "active" and snap["ActiveState"] == "active"
                 and int(snap["MainPID"] or 0) > 0
                 and snap["InvocationID"] and snap["InvocationID"] != before["InvocationID"]
                 and after_mono > before_mono):
+            return None
+        lines = _journal_after(pg_unit, cursor)
+        stops, starts = _has_stop_event(lines), _has_start_event(lines)
+        if stops and starts and starts[-1] > stops[0]:
             return snap
         return None
 
     after = wait_for(
         recovered,
-        f"{pg_unit} did not restart into a new active invocation after {label} within {RECOVERY_TIMEOUT}s",
+        f"{pg_unit} did not stop and restart into a new active invocation after {label} within {RECOVERY_TIMEOUT}s",
         timeout=RECOVERY_TIMEOUT,
     )
-    journal_lines = _journal_since(pg_unit, cursor, t_before)
-    stop_indices = [i for i, line in enumerate(journal_lines)
-                    if "stopped " in line.lower() or "deactivated successfully" in line.lower()]
-    start_indices = [i for i, line in enumerate(journal_lines) if "started " in line.lower()]
-    assert stop_indices, f"{pg_unit} was never stopped during {label}; journal={journal_lines!r}"
-    assert start_indices and start_indices[-1] > stop_indices[0], (
-        f"{pg_unit} did not start after stopping during {label}; journal={journal_lines!r}"
-    )
-    stop_ts = _journal_timestamp(journal_lines[stop_indices[0]])
-    start_ts = _journal_timestamp(journal_lines[start_indices[-1]])
-    if stop_ts is not None:
-        assert stop_ts <= t_after_apt + 2.0, (
-            f"{pg_unit} stop timestamp {stop_ts} was not during apt transaction (ended {t_after_apt})"
-        )
-    if stop_ts is not None and start_ts is not None:
-        assert start_ts >= stop_ts, f"{pg_unit} start timestamp {start_ts} preceded stop {stop_ts}"
     assert not MARKER_PATH.exists(), f"dpkg hook marker remained after {label}"
     _assert_marker_dir_and_run_foundry(host, run_foundry_mode_before)
     _require_all_ready(host, f"Fixture failed readiness after {label}")
@@ -243,9 +280,12 @@ def verify(host, project, profile):
 
     # Verify provisioning installed both owned files (raw bytes) and (d) apt-config dump shows both hooks.
     _assert_hook_installed(host, pg_unit)
-    _assert_apt_config_hooks()
+    _assert_apt_config_hooks(present=True)
 
-    # (a) Reinstall postgresql-<major> stops the Foundry unit during apt and the hook starts it after.
+    # Contrast control: with the apt fragment moved aside, reinstalling postgresql-<major> stops PG and leaves it down.
+    _assert_without_hook_stays_stopped(host, major, pg_unit)
+
+    # (a) With the hook restored, reinstalling postgresql-<major> stops PG and the hook restores a new active invocation.
     _assert_reinstall_recovers(host, major, pg_unit, "reinstall")
 
     # (b) Deliberate stop before unrelated package transaction stays confirmed inactive; (e) report/status flag it.
@@ -254,7 +294,6 @@ def verify(host, project, profile):
     stopped_snap = _unit_snapshot(pg_unit)
     assert stopped_snap["is_active"] == "inactive" and stopped_snap["ActiveState"] == "inactive", stopped_snap
     stop_cursor = _journal_cursor(pg_unit)
-    stop_epoch = time.time()
     try:
         report_doc = _launcher_action("report", project, profile)
         assert report_doc["shared_services"]["postgresql"]["active"] == "inactive", report_doc["shared_services"]
@@ -286,7 +325,7 @@ def verify(host, project, profile):
         assert after_unrelated["ExecMainStartTimestampMonotonic"] == stopped_snap["ExecMainStartTimestampMonotonic"], (
             f"Unrelated reinstall ({unrelated_pkg}) changed start timestamp of stopped {pg_unit}"
         )
-        unrelated_journal = _journal_since(pg_unit, stop_cursor, stop_epoch)
+        unrelated_journal = _journal_after(pg_unit, stop_cursor)
         assert not any("starting " in line.lower() or "started " in line.lower() for line in unrelated_journal), (
             f"Unrelated reinstall ({unrelated_pkg}) logged start for stopped {pg_unit}: {unrelated_journal!r}"
         )
@@ -314,7 +353,7 @@ def verify(host, project, profile):
     assert _unit_is_active(pg_unit) == "active", f"{pg_unit} is not active after masked-umbrella cleanup"
     _require_all_ready(host, "Fixture failed readiness after masked-umbrella cleanup")
     print(
-        "PASS PostgreSQL package upgrade hook: reinstall stop/start recovery, masked umbrella, "
+        "PASS PostgreSQL package upgrade hook: contrast control, reinstall recovery, masked umbrella, "
         "confirmed-inactive deliberate stop, marker dir 0700, apt-config dump and shared_service_inactive diagnostics",
         flush=True,
     )

@@ -731,7 +731,9 @@ def install_tools(host, registry: dict, tools_dir: Path, allow_upgrade: bool = F
     import postgres
     check_runtime(host, destination)
     advance_boot(host, destination, digest)
-    postgres.install_dpkg_hook(host, registry)
+    reviewed_hook = next((step for step in journal.get("migration_steps", [])
+                          if isinstance(step, dict) and step.get("kind") == "postgres_dpkg_hook"), None)
+    postgres.install_dpkg_hook(host, registry, reviewed=reviewed_hook, require_reviewed=allow_upgrade)
     _select(host, digest)
     registry["tools"] = target_record
     _save_registry(host, registry)

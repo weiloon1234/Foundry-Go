@@ -74,8 +74,10 @@ def upgrade(archive, old_tools):
         assert plan['upgrade']['generation'] == protocol(TOOLS)['generation']
         assert baseline['tools']['bundle_sha256'] in plan['prune_bundles']
         if pg_unit:
-            expected_step = {'kind': 'postgres_dpkg_hook', 'unit': pg_unit,
-                             'paths': [postgres.DPKG_HOOK_PATH, postgres.DPKG_HOOK_APT_CONF]}
+            expected_step = {'kind': 'postgres_dpkg_hook', 'unit': pg_unit, 'changes': [
+                {'path': postgres.DPKG_HOOK_PATH, 'action': 'install'},
+                {'path': postgres.DPKG_HOOK_APT_CONF, 'action': 'install'},
+            ]}
             assert expected_step in plan['upgrade'].get('migration_steps', []), plan['upgrade'].get('migration_steps')
     else:
         assert plan['upgrade'] is None and plan['prune_bundles'] == []

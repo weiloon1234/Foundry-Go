@@ -4,6 +4,7 @@ UNIT='@UNIT@'
 STATE_DIR='@STATE_DIR@'
 MARKER="$STATE_DIR/postgresql-was-active"
 TIMEOUT='@TIMEOUT@'
+KILL_AFTER='@KILL_AFTER@'
 OWNER_UID='@OWNER_UID@'
 
 command -v timeout >/dev/null 2>&1 || exit 0
@@ -17,7 +18,7 @@ safe_dir() {
 
 case "${1:-}" in
   pre)
-    state=$(timeout "$TIMEOUT" systemctl is-active "$UNIT" 2>/dev/null)
+    state=$(timeout -k "$KILL_AFTER" "$TIMEOUT" systemctl is-active "$UNIT" 2>/dev/null)
     rc=$?
     if [ "$rc" -eq 0 ] && [ "$state" = "active" ]; then
       if [ ! -e "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ]; then
@@ -36,11 +37,12 @@ case "${1:-}" in
   post)
     safe_dir || exit 0
     if [ -f "$MARKER" ] && [ ! -L "$MARKER" ]; then
-      rm -f "$MARKER" 2>/dev/null || true
-      if timeout "$TIMEOUT" systemctl is-enabled --quiet "$UNIT" >/dev/null 2>&1; then
-        state=$(timeout "$TIMEOUT" systemctl is-active "$UNIT" 2>/dev/null)
+      rm -f "$MARKER" 2>/dev/null || exit 0
+      [ ! -e "$MARKER" ] && [ ! -L "$MARKER" ] || exit 0
+      if timeout -k "$KILL_AFTER" "$TIMEOUT" systemctl is-enabled --quiet "$UNIT" >/dev/null 2>&1; then
+        state=$(timeout -k "$KILL_AFTER" "$TIMEOUT" systemctl is-active "$UNIT" 2>/dev/null)
         if [ "$?" -eq 3 ] && [ "$state" = "inactive" ]; then
-          timeout "$TIMEOUT" systemctl start --no-block "$UNIT" >/dev/null 2>&1 || true
+          timeout -k "$KILL_AFTER" "$TIMEOUT" systemctl start --no-block "$UNIT" >/dev/null 2>&1 || true
         fi
       fi
     fi

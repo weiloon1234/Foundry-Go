@@ -692,6 +692,7 @@ work_mem = '4MB'
                 + b"STATE_DIR='/run/foundry-postgresql-dpkg'\n"
                 b'MARKER="$STATE_DIR/postgresql-was-active"\n'
                 b"TIMEOUT='10s'\n"
+                b"KILL_AFTER='2s'\n"
                 b"OWNER_UID='0'\n"
                 b"\n"
                 b"command -v timeout >/dev/null 2>&1 || exit 0\n"
@@ -705,7 +706,7 @@ work_mem = '4MB'
                 b"\n"
                 b'case "${1:-}" in\n'
                 b"  pre)\n"
-                b'    state=$(timeout "$TIMEOUT" systemctl is-active "$UNIT" 2>/dev/null)\n'
+                b'    state=$(timeout -k "$KILL_AFTER" "$TIMEOUT" systemctl is-active "$UNIT" 2>/dev/null)\n'
                 b"    rc=$?\n"
                 b'    if [ "$rc" -eq 0 ] && [ "$state" = "active" ]; then\n'
                 b'      if [ ! -e "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ]; then\n'
@@ -724,11 +725,12 @@ work_mem = '4MB'
                 b"  post)\n"
                 b"    safe_dir || exit 0\n"
                 b'    if [ -f "$MARKER" ] && [ ! -L "$MARKER" ]; then\n'
-                b'      rm -f "$MARKER" 2>/dev/null || true\n'
-                b'      if timeout "$TIMEOUT" systemctl is-enabled --quiet "$UNIT" >/dev/null 2>&1; then\n'
-                b'        state=$(timeout "$TIMEOUT" systemctl is-active "$UNIT" 2>/dev/null)\n'
+                b'      rm -f "$MARKER" 2>/dev/null || exit 0\n'
+                b'      [ ! -e "$MARKER" ] && [ ! -L "$MARKER" ] || exit 0\n'
+                b'      if timeout -k "$KILL_AFTER" "$TIMEOUT" systemctl is-enabled --quiet "$UNIT" >/dev/null 2>&1; then\n'
+                b'        state=$(timeout -k "$KILL_AFTER" "$TIMEOUT" systemctl is-active "$UNIT" 2>/dev/null)\n'
                 b'        if [ "$?" -eq 3 ] && [ "$state" = "inactive" ]; then\n'
-                b'          timeout "$TIMEOUT" systemctl start --no-block "$UNIT" >/dev/null 2>&1 || true\n'
+                b'          timeout -k "$KILL_AFTER" "$TIMEOUT" systemctl start --no-block "$UNIT" >/dev/null 2>&1 || true\n'
                 b"        fi\n"
                 b"      fi\n"
                 b"    fi\n"
@@ -743,11 +745,14 @@ work_mem = '4MB'
             })
 
     def test_dpkg_hook_install_idempotent_foreign_refusal_and_resume(self):
+        import hashlib
         self.claimed()
         unit = self.registry["shared"]["postgresql"]["unit"]
-        expected_step = {"kind": "postgres_dpkg_hook", "unit": unit,
-                         "paths": [postgres.DPKG_HOOK_PATH, postgres.DPKG_HOOK_APT_CONF]}
-        self.assertEqual(postgres.dpkg_hook_migration(self.host, self.registry), expected_step)
+        expected_install = {"kind": "postgres_dpkg_hook", "unit": unit, "changes": [
+            {"path": postgres.DPKG_HOOK_PATH, "action": "install"},
+            {"path": postgres.DPKG_HOOK_APT_CONF, "action": "install"},
+        ]}
+        self.assertEqual(postgres.dpkg_hook_migration(self.host, self.registry), expected_install)
 
         # Preflight checks BOTH paths before writing either: foreign APT conf must not leave a half-installed helper.
         apt_path = self.host.paths.p(postgres.DPKG_HOOK_APT_CONF)
@@ -771,33 +776,45 @@ work_mem = '4MB'
             postgres.install_dpkg_hook(self.host, self.registry)
         self.assertTrue(hook_path.is_file())
         self.assertFalse(apt_path.exists())
-        self.assertEqual(postgres.dpkg_hook_migration(self.host, self.registry), expected_step)
+        self.assertEqual(postgres.dpkg_hook_migration(self.host, self.registry), {
+            "kind": "postgres_dpkg_hook", "unit": unit,
+            "changes": [{"path": postgres.DPKG_HOOK_APT_CONF, "action": "install"}],
+        })
 
-        # Resume completes installation and becomes a no-op thereafter.
-        self.assertTrue(postgres.install_dpkg_hook(self.host, self.registry))
+        # Resume with the originally reviewed install step completes installation and becomes a no-op thereafter.
+        self.assertTrue(postgres.install_dpkg_hook(self.host, self.registry, reviewed=expected_install, require_reviewed=True))
         self.assertIsNone(postgres.dpkg_hook_migration(self.host, self.registry))
         with patch.object(self.host, "owned_write") as write:
             self.assertTrue(postgres.install_dpkg_hook(self.host, self.registry))
             write.assert_not_called()
 
         # Owned predecessor replacement: earlier Foundry version AND major 16 helper replaced by major 18.
-        hook_path.write_bytes(postgres.DPKG_HOOK_MARKER + b"# earlier foundry version\nexit 0\n")
+        older = postgres.DPKG_HOOK_MARKER + b"# earlier foundry version\nexit 0\n"
+        hook_path.write_bytes(older)
         hook_path.chmod(0o755)
-        self.assertEqual(postgres.dpkg_hook_migration(self.host, self.registry), expected_step)
-        self.assertTrue(postgres.install_dpkg_hook(self.host, self.registry))
+        expected_replace = {"kind": "postgres_dpkg_hook", "unit": unit, "changes": [
+            {"path": postgres.DPKG_HOOK_PATH, "action": "replace", "from_sha256": hashlib.sha256(older).hexdigest()},
+        ]}
+        self.assertEqual(postgres.dpkg_hook_migration(self.host, self.registry), expected_replace)
+        # Reviewed plan expecting 'install' must refuse when path is actually 'replace'.
+        with self.assertRaises(DeployError) as drifted:
+            postgres.install_dpkg_hook(self.host, self.registry, reviewed=expected_install, require_reviewed=True)
+        self.assertEqual(drifted.exception.code, "plan_changed")
+        self.assertTrue(postgres.install_dpkg_hook(self.host, self.registry, reviewed=expected_replace, require_reviewed=True))
         self.assertEqual(hook_path.read_bytes(), postgres.dpkg_hook_script(unit))
 
         # Major 16 helper installed on a major 18 registry is owned and replaced cleanly.
+        pg16_sha = hashlib.sha256(postgres.dpkg_hook_script(unit)).hexdigest()
         pg18_registry = copy.deepcopy(self.registry)
         pg18_alloc = postgres._allocation(18, 55432, pg18_registry["shared"]["postgresql"]["ownership_token"],
                                           pg18_registry["shared"]["postgresql"]["capacity"])
         pg18_alloc["state"] = "ready"
         pg18_registry["shared"]["postgresql"] = pg18_alloc
-        self.assertEqual(postgres.dpkg_hook_migration(self.host, pg18_registry), {
-            "kind": "postgres_dpkg_hook", "unit": "postgresql@18-foundry.service",
-            "paths": [postgres.DPKG_HOOK_PATH, postgres.DPKG_HOOK_APT_CONF],
-        })
-        self.assertTrue(postgres.install_dpkg_hook(self.host, pg18_registry))
+        pg18_step = {"kind": "postgres_dpkg_hook", "unit": "postgresql@18-foundry.service", "changes": [
+            {"path": postgres.DPKG_HOOK_PATH, "action": "replace", "from_sha256": pg16_sha},
+        ]}
+        self.assertEqual(postgres.dpkg_hook_migration(self.host, pg18_registry), pg18_step)
+        self.assertTrue(postgres.install_dpkg_hook(self.host, pg18_registry, reviewed=pg18_step, require_reviewed=True))
         self.assertEqual(hook_path.read_bytes(), postgres.dpkg_hook_script("postgresql@18-foundry.service"))
         self.assertIsNone(postgres.dpkg_hook_migration(self.host, pg18_registry))
         # Restore major 16 bytes for foreign tamper checks.
@@ -889,17 +906,36 @@ work_mem = '4MB'
             bin_dir.mkdir()
             log_file = root / "systemctl.log"
             state_file = root / "systemctl.state"
-            # GNU coreutils-compatible shims for timeout and stat on non-Linux dev hosts.
+            # GNU coreutils-compatible shims for timeout (-k kill escalation: SIGTERM first, SIGKILL after -k) and stat.
             fake_timeout = bin_dir / "timeout"
             fake_timeout.write_text(
                 f"#!{sys.executable}\n"
                 "import os, signal, subprocess, sys\n"
-                "secs = float(sys.argv[1].rstrip('s'))\n"
-                "proc = subprocess.Popen(sys.argv[2:], start_new_session=True)\n"
+                "args = sys.argv[1:]\n"
+                "kill_after = None\n"
+                "if len(args) >= 2 and args[0] == '-k':\n"
+                "    kill_after = float(args[1].rstrip('s'))\n"
+                "    args = args[2:]\n"
+                "secs = float(args[0].rstrip('s'))\n"
+                "proc = subprocess.Popen(args[1:], start_new_session=True)\n"
                 "try:\n"
                 "    sys.exit(proc.wait(timeout=secs))\n"
                 "except subprocess.TimeoutExpired:\n"
-                "    os.killpg(proc.pid, signal.SIGKILL)\n"
+                "    try:\n"
+                "        os.killpg(proc.pid, signal.SIGTERM)\n"
+                "    except ProcessLookupError:\n"
+                "        pass\n"
+                "    if kill_after is not None:\n"
+                "        try:\n"
+                "            proc.wait(timeout=kill_after)\n"
+                "            sys.exit(124)\n"
+                "        except subprocess.TimeoutExpired:\n"
+                "            try:\n"
+                "                os.killpg(proc.pid, signal.SIGKILL)\n"
+                "            except ProcessLookupError:\n"
+                "                pass\n"
+                "            proc.wait()\n"
+                "            sys.exit(137)\n"
                 "    proc.wait()\n"
                 "    sys.exit(124)\n"
             )
@@ -918,6 +954,7 @@ work_mem = '4MB'
                 "#!/bin/sh\n"
                 f'echo "$*" >> "{log_file}"\n'
                 f'. "{state_file}"\n'
+                'if [ "${IGNORE_TERM:-0}" = "1" ]; then trap "" TERM; sleep 10; fi\n'
                 'if [ "${HANG:-0}" = "1" ]; then sleep 10; fi\n'
                 'if [ "${FAIL_ALL:-0}" = "1" ]; then exit 1; fi\n'
                 'case "$1" in\n'
@@ -938,6 +975,7 @@ work_mem = '4MB'
                 "postgresql@16-foundry.service",
                 state_dir=str(state_dir),
                 timeout="1s",
+                kill_after="1s",
                 owner_uid=os.getuid(),
             ))
             hook.chmod(0o755)
@@ -996,31 +1034,55 @@ work_mem = '4MB'
             self.assertEqual(invoke("post", STATE="inactive", ENABLED=1, FAIL_START=1).returncode, 0)
             self.assertFalse(marker.exists())
 
-            # Hung systemctl is cut off by timeout (1s) and hook still exits 0 without starting.
-            log_file.write_text("")
-            marker.write_text("")
-            t0 = _time.monotonic()
-            self.assertEqual(invoke("pre", HANG=1).returncode, 0)
-            self.assertLess(_time.monotonic() - t0, 5.0)
-            self.assertFalse(marker.exists())
-            marker.write_text("")
-            t0 = _time.monotonic()
-            self.assertEqual(invoke("post", HANG=1).returncode, 0)
-            self.assertLess(_time.monotonic() - t0, 5.0)
-            self.assertFalse(marker.exists())
-            self.assertFalse(any("start" in line for line in log_file.read_text().splitlines()))
+            # Hung systemctl (both ordinary hang and SIGTERM-ignoring hang) is cut off via -k SIGKILL and exits 0.
+            for hang_flag in ("HANG", "IGNORE_TERM"):
+                with self.subTest(hang=hang_flag):
+                    log_file.write_text("")
+                    marker.write_text("")
+                    t0 = _time.monotonic()
+                    self.assertEqual(invoke("pre", **{hang_flag: 1}).returncode, 0)
+                    self.assertLess(_time.monotonic() - t0, 5.0)
+                    self.assertFalse(marker.exists())
+                    marker.write_text("")
+                    t0 = _time.monotonic()
+                    self.assertEqual(invoke("post", **{hang_flag: 1}).returncode, 0)
+                    self.assertLess(_time.monotonic() - t0, 5.0)
+                    self.assertFalse(marker.exists())
+                    self.assertFalse(any("start" in line for line in log_file.read_text().splitlines()))
 
-            # Missing timeout on PATH -> hook does nothing and exits 0.
-            log_file.write_text("")
-            marker.write_text("")
-            no_timeout_bin = root / "no-timeout-bin"
-            no_timeout_bin.mkdir()
-            (no_timeout_bin / "stat").symlink_to(fake_stat)
-            (no_timeout_bin / "systemctl").symlink_to(fake_systemctl)
-            self.assertEqual(invoke("post", run_env={"PATH": f"{no_timeout_bin}:/bin"}, STATE="inactive", ENABLED=1).returncode, 0)
-            self.assertTrue(marker.exists())
-            self.assertEqual(log_file.read_text(), "")
-            marker.unlink()
+            # Post refuses to start if marker removal fails or leaves the marker present.
+            for rm_case, rm_body in (("rm_fails", "#!/bin/sh\nexit 1\n"), ("rm_noop", "#!/bin/sh\nexit 0\n")):
+                with self.subTest(rm_case=rm_case):
+                    rm_bin = root / f"bin-{rm_case}"
+                    rm_bin.mkdir()
+                    (rm_bin / "timeout").symlink_to(fake_timeout)
+                    (rm_bin / "stat").symlink_to(fake_stat)
+                    (rm_bin / "systemctl").symlink_to(fake_systemctl)
+                    bad_rm = rm_bin / "rm"
+                    bad_rm.write_text(rm_body)
+                    bad_rm.chmod(0o755)
+                    log_file.write_text("")
+                    marker.write_text("")
+                    self.assertEqual(invoke("post", run_env={"PATH": str(rm_bin)}, STATE="inactive", ENABLED=1).returncode, 0)
+                    self.assertTrue(marker.exists())
+                    self.assertEqual(log_file.read_text(), "")
+                    marker.unlink()
+
+            # Fixture-only PATH (no /bin, no /usr/bin) for missing timeout and missing stat.
+            for missing_tool in ("timeout", "stat"):
+                with self.subTest(missing=missing_tool):
+                    iso_bin = root / f"iso-missing-{missing_tool}"
+                    iso_bin.mkdir()
+                    for tool, target in (("timeout", fake_timeout), ("stat", fake_stat), ("systemctl", fake_systemctl),
+                                         ("rm", Path(shutil.which("rm"))), ("mkdir", Path(shutil.which("mkdir")))):
+                        if tool != missing_tool:
+                            (iso_bin / tool).symlink_to(target)
+                    log_file.write_text("")
+                    marker.write_text("")
+                    self.assertEqual(invoke("post", run_env={"PATH": str(iso_bin)}, STATE="inactive", ENABLED=1).returncode, 0)
+                    self.assertTrue(marker.exists())
+                    self.assertEqual(log_file.read_text(), "")
+                    marker.unlink()
 
             # Unsafe pre-existing marker directory (mode 0755 or symlink) -> hook does nothing and exits 0.
             state_dir.chmod(0o755)
