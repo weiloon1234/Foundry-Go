@@ -38,6 +38,7 @@ type JobBackend struct {
 	config   jobs.QueueConfig
 	identity string
 	limits   string
+	script   string
 	mu       sync.Mutex
 	wake     map[jobs.Key]chan struct{}
 }
@@ -246,8 +247,12 @@ func (b *JobBackend) command(ctx context.Context, key jobs.Key, request jobReque
 	if err != nil {
 		return jobReply{}, err
 	}
+	script := b.script
+	if script == "" {
+		script = jobsScript
+	}
 	raw, err := b.client.execute(ctx, func(ctx context.Context, c *driver.Client) (any, error) {
-		return evalScript(ctx, c, jobsScript, jobKeys(key), b.identity, b.limits, string(encoded)).Result()
+		return evalScript(ctx, c, script, jobKeys(key), b.identity, b.limits, string(encoded)).Result()
 	})
 	if err != nil {
 		return jobReply{}, err
