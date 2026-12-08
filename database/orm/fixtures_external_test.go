@@ -5,8 +5,6 @@ import (
 	"database/sql/driver"
 	"errors"
 	"io"
-	"sort"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -292,70 +290,4 @@ func timedRecords(opts ...orm.Option) timedTable {
 func (w *noEachWriter) Transaction(context.Context, func(*database.Tx) error, ...database.TxOptions) error {
 	w.calls++
 	return errors.New("unexpected transaction")
-}
-
-type relationOracle struct {
-	rows          [][]driver.Value
-	statements    []string
-	calls, closed int
-	retain        bool
-}
-
-func (o *relationOracle) connector() testConnector {
-	return testConnector{onClose: func() { o.closed++ }, respondBound: func(sql string, args []driver.NamedValue) ([]string, [][]driver.Value, error) {
-		if o.closed != o.calls {
-			return nil, nil, errors.New("next statement began before prior rows closed")
-		}
-		o.calls++
-		if o.retain {
-			o.statements = append(o.statements, sql)
-		}
-		keys := map[int64]bool{}
-		member := strings.Contains(sql, "ANY(")
-		for _, a := range args {
-			if s, ok := a.Value.(string); ok && strings.HasPrefix(s, "{") {
-				for _, n := range strings.Split(strings.Trim(s, "{}"), ",") {
-					id, err := strconv.ParseInt(n, 10, 64)
-					if err != nil {
-						return nil, nil, err
-					}
-					keys[id] = true
-				}
-			}
-		}
-		var result [][]driver.Value
-		for _, row := range o.rows {
-			index := 0
-			if strings.Contains(sql, `"manager_id" = ANY(`) {
-				index = 1
-			}
-			if member {
-				id, ok := row[index].(int64)
-				if !ok || !keys[id] {
-					continue
-				}
-			}
-			if strings.Contains(sql, `"name" = $`) {
-				if len(args) > 0 && row[2] != args[0].Value {
-					continue
-				}
-			}
-			if strings.Contains(sql, `"name" LIKE $`) && !strings.HasPrefix(row[2].(string), strings.TrimSuffix(args[0].Value.(string), "%")) {
-				continue
-			}
-			result = append(result, row)
-		}
-		sort.Slice(result, func(i, j int) bool {
-			if strings.Contains(sql, `"name" DESC`) && result[i][2] != result[j][2] {
-				return result[i][2].(string) > result[j][2].(string)
-			}
-			return result[i][0].(int64) < result[j][0].(int64)
-		})
-		if strings.Contains(sql, " LIMIT ") {
-			if limit, ok := args[len(args)-1].Value.(int64); ok && len(result) > int(limit) {
-				result = result[:limit]
-			}
-		}
-		return []string{"id", "manager_id", "name", "deleted_at"}, result, nil
-	}}
 }

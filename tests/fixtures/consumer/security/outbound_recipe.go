@@ -44,31 +44,6 @@ func deliveryFailureSink(service *outbound.Service) (jobs.FailureSink, error) {
 	// doc-example:end webhooks-sink
 }
 
-func runWebhookWorker(ctx context.Context, db *database.DB, keyring *encryption.Keyring, restrictedClient *httpclient.Client, backend jobs.Backend, workerConfig jobs.WorkerConfig) error {
-	service, err := newWebhookService(db, keyring, restrictedClient)
-	if err != nil {
-		return err
-	}
-	defer service.Close(context.Background())
-	declaration, err := declareDeliveryJob(service)
-	if err != nil {
-		return err
-	}
-	sink, err := deliveryFailureSink(service)
-	if err != nil {
-		return err
-	}
-	registry, err := jobs.NewRegistry(declaration)
-	if err != nil {
-		return err
-	}
-	worker, err := jobs.NewWorker(backend, registry, workerConfig, jobs.WithFailureSink(sink))
-	if err != nil {
-		return err
-	}
-	return worker.Run(ctx)
-}
-
 func invoiceDeliveryQueue(service *outbound.Service, producer *jobs.Outbox) (outbound.Queue, error) {
 	// doc-example:begin webhooks-queue
 	return deliverWebhooks.ToOutbox(service, producer)

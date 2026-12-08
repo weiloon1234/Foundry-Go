@@ -9,7 +9,6 @@ import (
 	"foundry.test/goway/models"
 	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/countries"
-	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/database/orm/expr"
 	"github.com/weiloon1234/Foundry-Go/database/orm/rows"
@@ -19,7 +18,6 @@ import (
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/testkit/postgres"
 	"github.com/weiloon1234/Foundry-Go/validation"
-	validationdb "github.com/weiloon1234/Foundry-Go/validation/database"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -255,56 +253,6 @@ func directoryTable[A any](spec datatable.Spec[DirectoryScope, DirectoryRow, A],
 
 // doc-example:end pilot-joined-source
 
-// doc-example:begin pilot-countries
-func countryRead(ctx context.Context, db *database.DB, code countries.Code) (value.Optional[countries.Country], error) {
-	country, err := orm.Find(ctx, db, countries.Countries.Table, code)
-	if err != nil || !country.IsSet() {
-		return country, err
-	}
-	f := countries.Countries
-	_, err = orm.All(ctx, db.Primary(), f.Query().Where(orm.Eq(f.Status, countries.EnabledStatus)).
-		OrderBy(orm.Asc(f.Name), orm.Asc(f.ISO2)).Limit(countries.MaxCountries))
-	return country, err
-}
-
-func countryWrite(ctx context.Context, tx *database.Tx, code countries.Code, rate decimal.Decimal) error {
-	f := countries.Countries
-	_, err := orm.FirstLocked(ctx, tx, orm.Lock(f.Query().Where(orm.Eq(f.ISO2, code))))
-	if err != nil {
-		return err
-	}
-	_, err = orm.Update(ctx, tx, f.Table.Query(), f.Table.Key(), code, orm.Set(f.Status, countries.EnabledStatus), orm.Set(f.ConversionRate, rate))
-	return err
-}
-
-// doc-example:end pilot-countries
-
-// doc-example:begin pilot-lookup
-type canonical struct {
-	validation.Lookup[string]
-}
-
-func (c canonical) Exists(ctx context.Context, v string) (bool, error) {
-	return c.Lookup.Exists(ctx, strings.ToLower(v))
-}
-
-func UniqueUsername[M, I, P any, K orm.ColumnKind, R orm.ColumnRole](executor database.Executor, source orm.Query[M], column orm.ColumnHandle[M, string, I, P, K, R], username validation.Rule[string]) validation.Rule[string] {
-	return validation.Bail(username, validation.Unique(canonical{validationdb.Lookup(executor, source, column)}))
-}
-
-func adminUsernameRule(tx *database.Tx, username validation.Rule[string]) validation.Rule[string] {
-	return UniqueUsername(tx, Admins.Query().WithTrashed(), Admins.Username, username)
-}
-
-// doc-example:end pilot-lookup
-
-// doc-example:begin pilot-recipe-locked-find
-func requireAdminForUpdate(ctx context.Context, tx *database.Tx, id int64) (Admin, error) {
-	return orm.RequireLocked(ctx, tx, orm.Lock(Admins.Query().Where(orm.Eq(Admins.Key(), id))))
-}
-
-// doc-example:end pilot-recipe-locked-find
-
 var adminIdentity = orm.IdentityOf(Admins.Table, Admins.Key())
 
 func (a Admin) FoundryReference() model.Reference[Admin, int64] {
@@ -323,18 +271,6 @@ func isolatedDatatableConfig(scope *postgres.Scope) datatable.Config {
 }
 
 // doc-example:end pilot-recipe-datatable-test
-
-// doc-example:begin pilot-recipe-optional-insert
-func insertAdmin(ctx context.Context, tx *database.Tx, tenantID int64, username string, email value.Optional[string]) (Admin, error) {
-	assignments := []orm.Assignment[Admin]{
-		orm.Set(Admins.TenantID, tenantID),
-		orm.Set(Admins.Username, username),
-	}
-	assignments = orm.SetIfPresent(assignments, Admins.Email, email)
-	return orm.Insert(ctx, tx, Admins.Table, assignments...)
-}
-
-// doc-example:end pilot-recipe-optional-insert
 
 func TestPilotDeclarationsAndSources(t *testing.T) {
 	if err := orm.Check(Admins.Table, countries.Countries.Table); err != nil {

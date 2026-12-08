@@ -150,7 +150,6 @@ type TransportUse struct {
 	Arguments  []ast.Expr
 }
 
-func (u TransportUse) Key() string { return u.Owner.Obj().Pkg().Path() + "." + u.Owner.Obj().Name() }
 func (u TransportUse) Mode() string {
 	if u.Kind == "JSONResponse" {
 		return "response"

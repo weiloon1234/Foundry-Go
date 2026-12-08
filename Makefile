@@ -55,7 +55,7 @@ for task_generate_dir in $(GENERATION_DIRS); do \
 done
 endef
 
-.PHONY: toolchain-check fmt fmt-check vet test race fuzz fixture-check generate generate-check gopls-install gopls-tools-check agent-smoke typescript-tools-check typescript-check datatable-contracts test-postgres test-redis benchmark-orm benchmark-typescript docs-check routes-check models-check release-tools-check deploy-tools-check security-check security-tools-check verify publish-client-contracts
+.PHONY: toolchain-check fmt fmt-check vet test race fuzz fixture-check generate generate-check gopls-install gopls-tools-check agent-smoke typescript-tools-check typescript-check datatable-contracts test-postgres test-redis benchmark-orm benchmark-typescript docs-check routes-check models-check release-tools-check deploy-tools-check security-check verify publish-client-contracts
 
 toolchain-check:
 	$(GO) version
@@ -182,9 +182,6 @@ SECURITY_OUTPUT ?= .cache/security-check
 security-check:
 	@test -n "$$FOUNDRY_TEST_GOVULNCHECK" -a -n "$$FOUNDRY_TEST_GOPLS" -a -n "$$FOUNDRY_TEST_NODE" -a -n "$$FOUNDRY_TEST_NPM" || { printf 'Select existing scanner, gopls, Node and npm executables.\n'; exit 1; }
 	PYTHONDONTWRITEBYTECODE=1 python3 tools/security_scan.py --go "$(GO)" --govulncheck "$$FOUNDRY_TEST_GOVULNCHECK" --gopls "$$FOUNDRY_TEST_GOPLS" --node "$$FOUNDRY_TEST_NODE" --npm "$$FOUNDRY_TEST_NPM" --module . --module tools/release $(foreach module,$(FIXTURE_DIRS),--module $(module)) --output "$(SECURITY_OUTPUT)"
-
-security-tools-check:
-	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p '*_test.py'
 
 # Native tests run without custom tags. Required mode prevents optional skips;
 # bypass result caching here because shared-library changes are external inputs.

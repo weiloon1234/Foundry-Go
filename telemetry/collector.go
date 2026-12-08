@@ -250,7 +250,7 @@ func saturatingAdd(a, b uint64) uint64 {
 	return a + b
 }
 
-// seal is the future engine's admission barrier; it does not drain or persist.
+// seal closes admission to the collector.
 func (c *Collector) seal() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
