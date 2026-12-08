@@ -650,7 +650,8 @@ func TestPostgresAttachmentMissingOnlySelectionIgnoresReadyVariantsOfUndeclaredN
 			t.Fatal("regeneration failed", err, page.Failed)
 		}
 	}
-	// The file now holds 17 ready rows: eight and eight retained, one declared.
+	// Seventeen ready rows: sixteen retained first, the declared "thirda" inserted last and
+	// sorting last, so an insertion-order or ascending-name scan puts it outside a LIMIT 16.
 	_, selected, err := managerOf(third).variantSource(t.Context(), fileID(added.Operation), false)
 	if err != nil {
 		t.Fatal(err)

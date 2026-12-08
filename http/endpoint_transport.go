@@ -4,8 +4,6 @@ import (
 	"context"
 	stdhttp "net/http"
 
-	"github.com/weiloon1234/Foundry-Go/auth/session"
-	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
 )
 
@@ -79,12 +77,12 @@ func (t endpointTransport) publish(w stdhttp.ResponseWriter, r *stdhttp.Request,
 	// cancellation must not mask a panic already contained by that boundary.
 	// A returned error is authoritative: a later deadline never replaces it.
 	if returned != nil {
-		// A stop handler staged the removal of the impersonation cookie: it goes out
-		// only with the ended-actor-session error; any other error drops it.
-		if browserState(ctx).clearingStaged() && callback.ErrorIs(returned, session.ActorSessionEnded) {
+		// A removal staged by StopImpersonating accompanies the response whatever
+		// its status; every other staged cookie is dropped with an error.
+		if browserState(ctx).clearingStaged() {
 			if strict != nil {
 				strict.credentials.stageRemoval(ctx)
-			} else if err := publishBrowserSession(ctx, w, stdhttp.StatusUnauthorized); err != nil {
+			} else if err := publishBrowserSession(ctx, w, 0); err != nil {
 				logRouteFailure(r, "HTTP session cookie removal failed", err)
 			}
 		}
@@ -96,14 +94,6 @@ func (t endpointTransport) publish(w stdhttp.ResponseWriter, r *stdhttp.Request,
 	// browser-session credential is never published after the request ended.
 	// Wrappers outside the router now deliver it unless the client left.
 	completeRoute(ctx)
-	// Last check before a prepared credential is published: one check narrows the
-	// window after encoding, as the browser-session cookie does at publication.
-	if t.credentials {
-		if err := ctx.Err(); err != nil {
-			writeRoutingError(w, r, Unavailable.WithCause(err))
-			return
-		}
-	}
 	if strict != nil {
 		cookies := &strict.credentials
 		cookies.request = r

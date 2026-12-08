@@ -1054,8 +1054,9 @@ def execute(host, request, *, pin=None):
                 env = runtime_config.effective_environment_path(host, entry, inventory.resolution, candidate=True)
                 release.native_runtime(host, entry)
                 release.protect_maps(host, entry, release_path)
-                # As the standard deploy, after config:check and before anything switches; rollback never probes.
-                if action == "activate" and not review["restoring"] and entry.get("storage_bindings"):
+                # As the standard deploy: after config:check, only when the release changes, before anything switches; rollback never probes.
+                if (action == "activate" and not review["restoring"] and entry.get("storage_bindings")
+                        and manifest["version"] != release.current_version(host, entry)):
                     release.probe_storage(host, entry, release_path, env)
                 patterns = release.release_redis_inventory(host, entry, release_path, env_file=env)
                 if "deployment_selection" not in entry and prior_current is None:

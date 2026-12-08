@@ -49,3 +49,26 @@ class FeatureStorageProbeTests(wiring.FeatureWiringFixture):
         with patch.object(release, "probe_storage") as probe:
             self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
         probe.assert_called_once()
+
+    def test_activating_the_current_release_neither_probes_nor_fails_on_a_storage_outage(self):
+        self.build_archive(independent=True)
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        registry, entry = self.host.require_identity(self.project, self.profile)
+        entry["storage_bindings"] = storage_bindings(storage_fixture("old/"))
+        self.host.write_registry(registry)
+        failure = c.DeployError("storage_probe_failed", "storage outage")
+        with patch.object(release, "probe_storage", side_effect=failure) as probe:
+            self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        probe.assert_not_called()
+
+    def test_probe_runs_before_the_attempt_begins(self):
+        self.bound_instance()
+        order = []
+        begin = release.begin
+        with patch.object(release, "probe_storage", side_effect=lambda *a, **k: order.append("probe")), \
+                patch.object(release, "begin", side_effect=lambda *a, **k: (order.append("begin"), begin(*a, **k))[1]):
+            self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        self.assertEqual("probe", order[0])
+        self.assertLess(order.index("probe"), order.index("begin"))

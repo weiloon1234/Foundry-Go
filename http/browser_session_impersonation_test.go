@@ -188,38 +188,58 @@ func TestBrowserStagedSessionCookieIsNotPublishedWithOrdinaryErrors(t *testing.T
 	}
 }
 
-// A stop handler that stages the removal but then returns a different error
-// publishes no cookie: the removal accompanies only the ended-actor-session error.
-func TestBrowserStopImpersonatingDropsTheRemovalWhenTheHandlerReturnsAnotherError(t *testing.T) {
-	s := browserPrepareWithBackend(t, func(raw *sessionpg.Backend) session.Backend { return resumeEndedBackend{raw} })
-	impersonation, err := session.NewImpersonation(s.sessions, s.sessions, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	proof := browserProof(t)
-	login := foundryhttp.ConfigureEndpoint(browserEndpoint("/login", foundryhttp.POST, foundryhttp.Public), foundryhttp.Use(s.web.Middleware())).Handle(func(ctx context.Context, _ authInput) (foundryhttp.NoContent, error) {
-		_, err := s.web.Login(ctx, proof, session.IssueOptions{})
-		return foundryhttp.NoContent{}, err
-	})
-	guarded := func(path string) foundryhttp.AuthenticatedEndpoint[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody, authAccount, foundryhttp.NoContent] {
-		binding := authBinding(t, s.web.Authentication(), s.web.Guard())
-		return foundryhttp.Authenticated(browserEndpoint(path, foundryhttp.POST, foundryhttp.Guarded), binding, binding.AnyActor())
-	}
-	start := guarded("/impersonate").Handle(func(ctx context.Context, _ authAccount, _ authInput) (foundryhttp.NoContent, error) {
-		_, err := s.web.Impersonate(ctx, impersonation, authAccount{ID: 9}.reference(), 30*time.Minute)
-		return foundryhttp.NoContent{}, err
-	})
-	stop := guarded("/stop").Handle(func(ctx context.Context, _ authAccount, _ authInput) (foundryhttp.NoContent, error) {
-		_, _ = s.web.StopImpersonating(ctx, impersonation)
-		return foundryhttp.NoContent{}, errors.New("handler replaced the error")
-	})
-	router, err := foundryhttp.NewRouter(login, start, stop)
-	if err != nil {
-		t.Fatal(err)
-	}
-	admin := issuedCookie(t, browserServe(router, "POST", "/login", nil))
-	impersonating := issuedCookie(t, browserServe(router, "POST", "/impersonate", admin))
-	if w := browserServe(router, "POST", "/stop", impersonating); w.Code < 400 || len(w.Header().Values("Set-Cookie")) != 0 {
-		t.Fatal("a replaced error carried the staged removal", w.Code, w.Header().Values("Set-Cookie"))
+// The removal of an ended impersonation session is published with the response
+// whatever the handler then answers; the same stop handler can return the error
+// directly (401), wrap it into another status, or replace it with a different error.
+func TestBrowserStopImpersonatingPublishesTheRemovalWithAnyErrorStatus(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer func(error) error
+		status int
+	}{
+		"returned directly":    {func(err error) error { return err }, 401},
+		"wrapped as forbidden": {func(err error) error { return foundryhttp.Forbidden.WithCause(err) }, 403},
+		"replaced by another":  {func(error) error { return errors.New("handler replaced the error") }, 500},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := browserPrepareWithBackend(t, func(raw *sessionpg.Backend) session.Backend { return resumeEndedBackend{raw} })
+			impersonation, err := session.NewImpersonation(s.sessions, s.sessions, time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+			proof := browserProof(t)
+			login := foundryhttp.ConfigureEndpoint(browserEndpoint("/login", foundryhttp.POST, foundryhttp.Public), foundryhttp.Use(s.web.Middleware())).Handle(func(ctx context.Context, _ authInput) (foundryhttp.NoContent, error) {
+				_, err := s.web.Login(ctx, proof, session.IssueOptions{})
+				return foundryhttp.NoContent{}, err
+			})
+			guarded := func(path string) foundryhttp.AuthenticatedEndpoint[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody, authAccount, foundryhttp.NoContent] {
+				binding := authBinding(t, s.web.Authentication(), s.web.Guard())
+				return foundryhttp.Authenticated(browserEndpoint(path, foundryhttp.POST, foundryhttp.Guarded), binding, binding.AnyActor())
+			}
+			start := guarded("/impersonate").Handle(func(ctx context.Context, _ authAccount, _ authInput) (foundryhttp.NoContent, error) {
+				_, err := s.web.Impersonate(ctx, impersonation, authAccount{ID: 9}.reference(), 30*time.Minute)
+				return foundryhttp.NoContent{}, err
+			})
+			stop := guarded("/stop").Handle(func(ctx context.Context, _ authAccount, _ authInput) (foundryhttp.NoContent, error) {
+				_, err := s.web.StopImpersonating(ctx, impersonation)
+				return foundryhttp.NoContent{}, tc.answer(err)
+			})
+			router, err := foundryhttp.NewRouter(login, start, stop)
+			if err != nil {
+				t.Fatal(err)
+			}
+			admin := issuedCookie(t, browserServe(router, "POST", "/login", nil))
+			impersonating := issuedCookie(t, browserServe(router, "POST", "/impersonate", admin))
+			w := browserServe(router, "POST", "/stop", impersonating)
+			if w.Code != tc.status {
+				t.Fatal("unexpected status", w.Code)
+			}
+			removed := false
+			for _, cookie := range w.Result().Cookies() {
+				removed = removed || cookie.Name == impersonating.Name && cookie.MaxAge < 0
+			}
+			if !removed {
+				t.Fatal("the removal of the ended impersonation cookie was not published", w.Header().Values("Set-Cookie"))
+			}
+		})
 	}
 }

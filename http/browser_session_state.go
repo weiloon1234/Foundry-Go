@@ -112,15 +112,14 @@ type sessionCookieDelivery struct {
 	owner    *browserSessionAdapter
 	header   string
 	deadline time.Time
-	// clearing marks a cookie removal staged for an error outcome, which is the
-	// only staged cookie that may accompany a 401.
+	// clearing marks the removal StopImpersonating stages for an ended actor
+	// session, the only staged cookie published with an error response.
 	clearing bool
 }
 
-// stageClearingOnUnauthorized marks the staged cookie as the removal that
-// accompanies an auth.Unauthenticated response; no other staged cookie is
-// published with an error.
-func (s *browserSessionState) stageClearingOnUnauthorized() {
+// markRemoval marks the staged cookie as the removal of an ended impersonation
+// session; it is published with the response whatever its status.
+func (s *browserSessionState) markRemoval() {
 	s.mu.Lock()
 	s.clearing = s.cookie != ""
 	s.mu.Unlock()
@@ -182,15 +181,14 @@ func publishBrowserSession(ctx context.Context, w stdhttp.ResponseWriter, status
 	if err != nil || cookie.header == "" {
 		return err
 	}
-	if status == stdhttp.StatusUnauthorized && cookie.clearing {
-		w.Header().Add("Set-Cookie", cookie.header)
+	success := status >= 200 && status < 400
+	if !success && !cookie.clearing {
 		return nil
 	}
-	if status < 200 || status >= 400 {
-		return nil
-	}
-	if err := cookie.validate(ctx); err != nil {
-		return err
+	if success {
+		if err := cookie.validate(ctx); err != nil {
+			return err
+		}
 	}
 	w.Header().Add("Set-Cookie", cookie.header)
 	return nil
