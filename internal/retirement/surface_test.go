@@ -19,24 +19,24 @@ func ledgerOf(entries ...retiredDeclaration) map[string][]retiredDeclaration {
 
 func TestRemovedIdentifierNeedsLedgerEntry(t *testing.T) {
 	previous := surfaceOf(
-		"pkg\tfunc\tKept",
-		"pkg\tfunc\tGone",
-		"pkg\ttype\tBox",
-		"pkg\tmethod\tBox.Open",
-		"pkg\tmethod*\tBox.Close",
-		"pkg\tfield\tBox.Size",
-		"pkg\ttype\tSet",
-		"pkg\tmethod\tSet.Add",
-		"pkg\tconst\tLimit",
-		"pkg\talias\tOld",
-		"oldpkg\tfunc\tOne",
-		"oldpkg\tfunc\tTwo",
+		"pkg\tfunc\tKept\t()",
+		"pkg\tfunc\tGone\t()",
+		"pkg\ttype\tBox\t()",
+		"pkg\tmethod\tBox.Open\t()",
+		"pkg\tmethod*\tBox.Close\t()",
+		"pkg\tfield\tBox.Size\t()",
+		"pkg\ttype\tSet\t()",
+		"pkg\tmethod\tSet.Add\t()",
+		"pkg\tconst\tLimit\t()",
+		"pkg\talias\tOld\t()",
+		"oldpkg\tfunc\tOne\t()",
+		"oldpkg\tfunc\tTwo\t()",
 	)
 	current := surfaceOf(
-		"pkg\tfunc\tKept",
-		"pkg\ttype\tBox",
-		"pkg\talias\tOld",
-		"newpkg\tfunc\tOne",
+		"pkg\tfunc\tKept\t()",
+		"pkg\ttype\tBox\t()",
+		"pkg\talias\tOld\t()",
+		"newpkg\tfunc\tOne\t()",
 	)
 	missing, err := RemovedWithoutEntry(previous, current, nil)
 	if err != nil {
@@ -89,8 +89,8 @@ func TestRemovedIdentifierNeedsLedgerEntry(t *testing.T) {
 }
 
 func TestRemovedMembersOfARemovedTypeFollowTheTypeEntry(t *testing.T) {
-	previous := surfaceOf("pkg\ttype\tSet", "pkg\tmethod\tSet.Add", "pkg\tfield\tSet.Name")
-	current := surfaceOf("pkg\tfunc\tOther")
+	previous := surfaceOf("pkg\ttype\tSet\t()", "pkg\tmethod\tSet.Add\t()", "pkg\tfield\tSet.Name\t()")
+	current := surfaceOf("pkg\tfunc\tOther\t()")
 	missing, err := RemovedWithoutEntry(previous, current, nil)
 	if err != nil || len(missing) != 1 || !strings.Contains(missing[0].String(), "pkg.Set (type)") {
 		t.Fatalf("only the removed type is reported: %v %v", err, missing)
@@ -216,31 +216,33 @@ func (hiddenType) Method() {}
 	}
 	got := strings.TrimPrefix(string(data), surfaceHeader)
 	want := strings.Join([]string{
-		"a/cmd\tfunc\tPublic",
-		"a/tests\tfunc\tPublic",
-		"a/tools\tfunc\tPublic",
-		"shape\talias\tAlias",
-		"shape\tconst\tLimit",
-		"shape\tfield\tAlias.Embedded",
-		"shape\tfield\tAlias.Size",
-		"shape\tfield\tBox.Embedded",
-		"shape\tfield\tBox.Size",
-		"shape\tfield\tEmbedded.Inner",
-		"shape\tfunc\tLinuxOnly",
-		"shape\tfunc\tMap",
-		"shape\tfunc\tNew",
-		"shape\tfunc\tWindowsOnly",
-		"shape\tmethod\tAlias.Value",
-		"shape\tmethod\tBox.Value",
-		"shape\tmethod\tReader.Read",
-		"shape\tmethod*\tAlias.Pointer",
-		"shape\tmethod*\tBox.Pointer",
-		"shape\ttype\tBox",
-		"shape\ttype\tEmbedded",
-		"shape\ttype\tReader",
-		"shape\tvar\tDefault",
-		"shape/uses\talias\tWrapped",
-		"shape/uses\tfield\tWrapped.Field",
+		"a/cmd\tfunc\tPublic\t()",
+		"a/tests\tfunc\tPublic\t()",
+		"a/tools\tfunc\tPublic\t()",
+		"shape\talias\tAlias\tgithub.com/weiloon1234/Foundry-Go/shape.Box",
+		"shape\tconst\tLimit\tuntyped int",
+		"shape\tfield\tAlias.Embedded\tembedded github.com/weiloon1234/Foundry-Go/shape.Embedded",
+		"shape\tfield\tAlias.Size\tint",
+		"shape\tfield\tBox.Embedded\tembedded github.com/weiloon1234/Foundry-Go/shape.Embedded",
+		"shape\tfield\tBox.Size\tint",
+		"shape\tfield\tEmbedded.Inner\tint",
+		"shape\tfunc\tLinuxOnly\t()",
+		"shape\tfunc\tMap\t[$0 interface{}]($0) $0",
+		"shape\tfunc\tNew\t() github.com/weiloon1234/Foundry-Go/shape.Box",
+		"shape\tfunc\tWindowsOnly\t()",
+		"shape\tmethod\tAlias.Value\t() int",
+		"shape\tmethod\tBox.Value\t() int",
+		"shape\tmethod\tReader.Read\t() int",
+		"shape\tmethod*\tAlias.Pointer\t()",
+		"shape\tmethod*\tBox.Pointer\t()",
+		"shape\ttype\tBox\tstruct",
+		"shape\ttype\tEmbedded\tstruct",
+		"shape\ttype\tReader\tinterface{Read() int; github.com/weiloon1234/Foundry-Go/shape.write()}",
+		"shape\tvar\tDefault\tstring",
+		"shape/internal/inner\tfield\tT.Field\tint",
+		"shape/internal/inner\ttype\tT\tstruct",
+		"shape/uses\talias\tWrapped\tgithub.com/weiloon1234/Foundry-Go/shape/internal/inner.T",
+		"shape/uses\tfield\tWrapped.Field\tint",
 		"",
 	}, "\n")
 	if got != want {
@@ -255,8 +257,8 @@ func (hiddenType) Method() {}
 }
 
 func TestKindChangeIsReported(t *testing.T) {
-	previous := surfaceOf("pkg\tfunc\tLimit", "pkg\ttype\tBox", "pkg\tmethod\tBox.Open", "pkg\ttype\tOld", "pkg\tvar\tShared")
-	current := surfaceOf("pkg\tconst\tLimit", "pkg\ttype\tBox", "pkg\tmethod*\tBox.Open", "pkg\talias\tOld", "pkg\tvar\tShared")
+	previous := surfaceOf("pkg\tfunc\tLimit\t()", "pkg\ttype\tBox\t()", "pkg\tmethod\tBox.Open\t()", "pkg\ttype\tOld\t()", "pkg\tvar\tShared\t()")
+	current := surfaceOf("pkg\tconst\tLimit\t()", "pkg\ttype\tBox\t()", "pkg\tmethod*\tBox.Open\t()", "pkg\talias\tOld\t()", "pkg\tvar\tShared\t()")
 	missing, err := RemovedWithoutEntry(previous, current, nil)
 	if err != nil || len(missing) != 1 || !strings.Contains(missing[0].String(), "pkg.Limit changed from func to const since the previous release") {
 		t.Fatalf("only the func to const change is a break (a pointer receiver or an alias is not): %v %v", err, missing)
@@ -350,7 +352,7 @@ func TestBaselineVersionAgreesWithTheChangelogHeading(t *testing.T) {
 		"between releases":              {baseline("v0.52.0"), changelog("## v0.52.0"), ""},
 		"heading without the baseline":  {baseline("v0.52.0"), changelog("## v0.53.0", "## v0.52.0"), "records v0.52.0 but CHANGELOG.md's newest released version is v0.53.0"},
 		"baseline without the heading":  {baseline("v0.53.0"), changelog("## v0.52.0"), "records v0.53.0 but CHANGELOG.md's newest released version is v0.52.0"},
-		"baseline without a version":    {[]byte("pkg\tfunc\tA\n"), changelog("## v0.52.0"), "must start with the line"},
+		"baseline without a version":    {[]byte("pkg\tfunc\tA\t()\n"), changelog("## v0.52.0"), "must start with the line"},
 		"changelog without any release": {baseline("v0.52.0"), changelog(), "has no released version heading"},
 	} {
 		err := CheckBaselineVersion(tc.baseline, tc.changelog)
@@ -385,7 +387,7 @@ func findingLines(findings []diagnostic.Diagnostic) string {
 // Every finding of the ledger lane is a file the developer edits, so each has the
 // shared shape: a rule, the retired-names teaching reference, no printed zero.
 func TestLedgerFindingsUseTheSharedShape(t *testing.T) {
-	removed, err := RemovedWithoutEntry(surfaceOf("pkg\tfunc\tGone", "pkg\tfunc\tLimit", "old\tfunc\tOne"), surfaceOf("pkg\tconst\tLimit"), nil)
+	removed, err := RemovedWithoutEntry(surfaceOf("pkg\tfunc\tGone\t()", "pkg\tfunc\tLimit\t()", "old\tfunc\tOne\t()"), surfaceOf("pkg\tconst\tLimit\t()"), nil)
 	if err != nil || len(removed) != 3 {
 		t.Fatalf("removed, changed kind and removed package: %v %v", err, removed)
 	}
@@ -466,7 +468,7 @@ func removalRoot(t *testing.T, module, release, ledger string) string {
 		"go.mod":           "module " + module + "\n\ngo 1.22\n",
 		LedgerFile:         ledger,
 		ReleaseLedgerFile:  "\n",
-		ReleaseSurfaceFile: release + "pkg\tfunc\tGone\npkg\tfunc\tKept\n",
+		ReleaseSurfaceFile: release + "pkg\tfunc\tGone\t()\npkg\tfunc\tKept\t()\n",
 		SurfaceFile:        "",
 	}
 	for name, text := range files {
@@ -498,7 +500,7 @@ func TestStableLineRefusesRemovalsLedgeredOrNot(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := removalRoot(t, test.module, "# Recorded at release "+test.release+".\n", test.ledger)
-			err := CheckRemovalsOf(root, surfaceOf("pkg\tfunc\tKept"))
+			err := CheckRemovalsOf(root, surfaceOf("pkg\tfunc\tKept\t()"))
 			if test.wantErr == "" {
 				if err != nil {
 					t.Fatalf("want a pass: %v", err)
@@ -516,8 +518,8 @@ func TestStableLineRefusesRemovalsLedgeredOrNot(t *testing.T) {
 }
 
 func TestStableLineReportsOneFindingForAPackageOrType(t *testing.T) {
-	previous := []byte("# Recorded at release v1.0.0.\ngone\tfunc\tOne\ngone\ttype\tTwo\ngone\tfield\tTwo.F\npkg\ttype\tBox\npkg\tmethod\tBox.M\npkg\tfield\tBox.F\npkg\tfunc\tFlip\n")
-	found, err := RemovedOnStableLine(previous, surfaceOf("pkg\tconst\tFlip"), "v1.0.0")
+	previous := []byte("# Recorded at release v1.0.0.\ngone\tfunc\tOne\t()\ngone\ttype\tTwo\t()\ngone\tfield\tTwo.F\t()\npkg\ttype\tBox\t()\npkg\tmethod\tBox.M\t()\npkg\tfield\tBox.F\t()\npkg\tfunc\tFlip\t()\n")
+	found, err := RemovedOnStableLine(previous, surfaceOf("pkg\tconst\tFlip\t()"), "v1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -536,15 +538,15 @@ func TestRemovalCheckNeedsModuleAndReleaseLine(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, "go.mod")); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckRemovalsOf(root, surfaceOf("pkg\tfunc\tGone", "pkg\tfunc\tKept")); err == nil {
+	if err := CheckRemovalsOf(root, surfaceOf("pkg\tfunc\tGone\t()", "pkg\tfunc\tKept\t()")); err == nil {
 		t.Fatal("a missing go.mod must be an error")
 	}
 	root = removalRoot(t, "", "# Recorded at release v0.69.0.\n", "{}")
-	if err := CheckRemovalsOf(root, surfaceOf("pkg\tfunc\tGone", "pkg\tfunc\tKept")); err == nil {
+	if err := CheckRemovalsOf(root, surfaceOf("pkg\tfunc\tGone\t()", "pkg\tfunc\tKept\t()")); err == nil {
 		t.Fatal("a go.mod without a module path must be an error")
 	}
 	root = removalRoot(t, module, "", "{}")
-	if err := CheckRemovalsOf(root, surfaceOf("pkg\tfunc\tGone", "pkg\tfunc\tKept")); err == nil || !strings.Contains(err.Error(), "must start with the line") {
+	if err := CheckRemovalsOf(root, surfaceOf("pkg\tfunc\tGone\t()", "pkg\tfunc\tKept\t()")); err == nil || !strings.Contains(err.Error(), "must start with the line") {
 		t.Fatalf("a baseline without its release line must be an error: %v", err)
 	}
 }
@@ -616,11 +618,11 @@ func TestStableLineStillReportsLostEntriesAndKindChanges(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ReleaseLedgerFile), []byte("pkg\tOld\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := CheckRemovalsOf(root, surfaceOf("pkg\tfunc\tGone", "pkg\tfunc\tKept"))
+	err := CheckRemovalsOf(root, surfaceOf("pkg\tfunc\tGone\t()", "pkg\tfunc\tKept\t()"))
 	if err == nil || !strings.Contains(err.Error(), "ledger-entry-lost") || strings.Contains(err.Error(), "removal-on-stable-line") {
 		t.Fatalf("a dropped ledger entry is still reported on a frozen line: %v", err)
 	}
-	err = CheckRemovalsOf(root, surfaceOf("pkg\tconst\tGone", "pkg\tfunc\tKept"))
+	err = CheckRemovalsOf(root, surfaceOf("pkg\tconst\tGone\t()", "pkg\tfunc\tKept\t()"))
 	if err == nil || !strings.Contains(err.Error(), "pkg.Gone changed from func to const since v1.0.0; v1 is a stable line") {
 		t.Fatalf("a kind change uses the stable-line rule: %v", err)
 	}

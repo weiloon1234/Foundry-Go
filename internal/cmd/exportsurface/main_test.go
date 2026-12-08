@@ -155,7 +155,7 @@ func TestReleaseTagMustMatchTheModuleAndNotGoBack(t *testing.T) {
 
 func TestReleaseOnTheFirstStableLineAllowsLedgeredRemovalsOnce(t *testing.T) {
 	root := newRoot(t, "package kit\n\nfunc Keep() {}\nfunc Extra() {}\n")
-	writeSource(t, root, retirement.ReleaseSurfaceFile, "# Recorded at release v0.69.0.\nkit\tfunc\tDrop\nkit\tfunc\tExtra\nkit\tfunc\tKeep\n")
+	writeSource(t, root, retirement.ReleaseSurfaceFile, "# Recorded at release v0.69.0.\nkit\tfunc\tDrop\t()\nkit\tfunc\tExtra\t()\nkit\tfunc\tKeep\t()\n")
 	writeSource(t, root, retirement.LedgerFile, `{"kit":[{"name":"Drop","noReplacement":true},{"name":"Extra","noReplacement":true}]}`)
 	if err := run(root, "", false, "v1.0.0"); err != nil {
 		t.Fatalf("the first v1 release follows the ledger rule: %v", err)
@@ -172,6 +172,33 @@ func TestReleaseOnTheFirstStableLineAllowsLedgeredRemovalsOnce(t *testing.T) {
 	}
 	after, _ := os.ReadFile(baselinePath)
 	if string(after) != string(baseline) {
+		t.Fatal("a refused release must not replace the baseline")
+	}
+}
+
+func TestReleaseOnAStableLineRefusesAChangedSignature(t *testing.T) {
+	root := newRoot(t, "package kit\n\nfunc Keep(a int) {}\n")
+	if err := run(root, "", false, "v1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	baselinePath := filepath.Join(root, retirement.ReleaseSurfaceFile)
+	baseline, _ := os.ReadFile(baselinePath)
+	writeSource(t, root, "kit/kit.go", "package kit\n\nfunc Keep(a, b int) {}\n")
+	for name, call := range map[string]func() error{
+		"plain":   func() error { return run(root, "", false, "") },
+		"release": func() error { return run(root, "", false, "v1.1.0") },
+	} {
+		err := call()
+		if err == nil || !strings.Contains(err.Error(), "signature-change-on-stable-line") || !strings.Contains(err.Error(), "kit.Keep (func) changed signature since v1.0.0: was `(int)`, now `(int, int)`") {
+			t.Fatalf("%s: a changed signature on a stable line is refused: %v", name, err)
+		}
+	}
+	// The plain run wrote the changed record, so --check passes it as fresh and
+	// still refuses the change.
+	if err := run(root, "", true, ""); err == nil || !strings.Contains(err.Error(), "signature-change-on-stable-line") {
+		t.Fatalf("--check refuses the change: %v", err)
+	}
+	if after, _ := os.ReadFile(baselinePath); string(after) != string(baseline) {
 		t.Fatal("a refused release must not replace the baseline")
 	}
 }
