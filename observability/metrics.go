@@ -129,6 +129,24 @@ func (e *exposition) family(name, help, kind string, reserved bool) (*metricFami
 	return family, family.kind == kind && family.help == help && family.reserved == reserved
 }
 
+// builtinFamilyNames lists the Foundry-owned families that collectors can never
+// claim, on the scrape path and in CollectSamples. Runtime and process families
+// are refused by existing in the exposition before any collector runs.
+var builtinFamilyNames = [...]string{
+	"foundry_operations_total", operationDuration, "foundry_completed_total", "foundry_failures_total",
+	"foundry_dropped_series_total", "foundry_dropped_spans_total", "foundry_dropped_reports_total",
+	"foundry_reporter_failures_total", "foundry_dropped_traces_total", "foundry_trace_export_failures_total",
+	"foundry_active_operations", "foundry_pending_error_reports", "foundry_pending_traces", collectorFailureMetric,
+}
+
+var builtinFamilySet = func() map[string]bool {
+	set := make(map[string]bool, len(builtinFamilyNames))
+	for _, name := range builtinFamilyNames {
+		set[name] = true
+	}
+	return set
+}()
+
 func (e *exposition) builtin(name, help, kind, labels string, value string) {
 	family, _ := e.family(name, help, kind, true)
 	family.samples = append(family.samples, name+labels+" "+value)
@@ -180,7 +198,7 @@ func (w *MetricWriter) emit(kind, name, help string, value float64, labels []Lab
 	if !w.open {
 		return
 	}
-	if w.samples >= MaxCollectorSamples || math.IsNaN(value) || math.IsInf(value, 0) || !validMetricName(name) || builtInHistogramSample(name) || len(help) > MaxMetricHelpBytes || !utf8.ValidString(help) || len(labels) > MaxMetricLabels {
+	if w.samples >= MaxCollectorSamples || math.IsNaN(value) || math.IsInf(value, 0) || !validMetricName(name) || builtInHistogramSample(name) || len(help) > MaxMetricHelpBytes || !utf8.ValidString(help) || len(labels) > MaxMetricLabels || builtinFamilySet[name] {
 		w.failed = true
 		return
 	}
