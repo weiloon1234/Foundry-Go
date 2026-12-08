@@ -251,6 +251,111 @@ def check_cli_refusal(code, output, expected, *, exact=False):
         raise Failure("CLI did not return the designed " + expected + " refusal")
 
 
+REBOOT_PROPERTIES = ("Id", "ActiveState", "SubState", "Result", "InvocationID", "UnitFileState")
+REBOOT_PORT_SCRIPT = ("import json\nr = json.load(open('/etc/foundry/registry.json'))\n"
+                      "print(next(iter(r['instances'].values()))['allocations']['http_port'])\n")
+REBOOT_SETTLE_SECONDS = 600
+REBOOT_REFUSAL = "feature_runtime_refused"
+
+
+def reboot_state_command(units, domain):
+    """One read-only guest command: boot ID, systemd version, local readiness, nginx answers and unit states."""
+    host = shlex.quote(domain)
+    return ("echo '=== boot ==='; cat /proc/sys/kernel/random/boot_id; "
+            "echo '=== systemd ==='; systemctl --version | head -n 1; "
+            "echo '=== health ==='; port=$(sudo -n python3 -c " + shlex.quote(REBOOT_PORT_SCRIPT) + "); "
+            "sudo -n curl -s -o /dev/null -w '%{http_code}' --max-time 15 \"http://127.0.0.1:$port/health/ready\" || true; echo; "
+            "echo '=== public ==='; "
+            "curl -s -o /dev/null -w 'http %{http_code} %{redirect_url}' --max-time 15 -H 'Host: '" + host
+            + " http://127.0.0.1/health/ready || true; echo; "
+            "curl -sk -o /dev/null -w 'https %{http_code}' --max-time 15 --resolve " + host + ":443:127.0.0.1 https://"
+            + host + "/health/ready || true; echo; "
+            "echo '=== units ==='; systemctl show --no-pager " + " ".join(shlex.quote(unit) for unit in units)
+            + " " + " ".join("-p " + name for name in REBOOT_PROPERTIES))
+
+
+def reboot_journal_command(coordinator, opener):
+    return ("sudo -n journalctl --sync; "
+            "echo '=== coordinator ==='; sudo -n journalctl -b --no-pager -o short-monotonic -u " + shlex.quote(coordinator) + "; "
+            "echo '=== opener ==='; sudo -n journalctl -b --no-pager -o short-monotonic -u " + shlex.quote(opener) + "; "
+            "echo '=== jobs ==='; systemctl list-jobs --no-pager; "
+            "echo '=== failed ==='; systemctl --failed --no-pager; true")
+
+
+def reboot_sections(output):
+    sections, name = {}, None
+    for line in output.splitlines():
+        header = re.fullmatch(r"=== ([a-z]+) ===", line)
+        if header:
+            name = header.group(1)
+            sections[name] = []
+        elif name:
+            sections[name].append(line)
+    return {key: "\n".join(lines).strip() for key, lines in sections.items()}
+
+
+def reboot_state(output):
+    sections = reboot_sections(output)
+    units = {}
+    for block in sections.get("units", "").split("\n\n"):
+        row = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        if row.get("Id"):
+            units[row["Id"]] = row
+    return {"boot_id": sections.get("boot", ""), "systemd": sections.get("systemd", ""),
+            "health": sections.get("health", ""), "public": sections.get("public", ""), "units": units}
+
+
+def enabled_workloads(state, workloads):
+    return [unit for unit in workloads if state["units"].get(unit, {}).get("UnitFileState") == "enabled"]
+
+
+def check_reboot_baseline(before, workloads):
+    if not before["boot_id"]:
+        raise Failure("Real reboot baseline: the boot ID was not recorded")
+    if before["health"] != "200":
+        raise Failure("Real reboot baseline: the instance did not serve before the reboot: health=" + before["health"])
+    if not enabled_workloads(before, workloads):
+        raise Failure("Real reboot baseline: no enabled workload unit before the reboot")
+    for unit in enabled_workloads(before, workloads):
+        if before["units"][unit].get("ActiveState") != "active" or not before["units"][unit].get("InvocationID"):
+            raise Failure("Real reboot baseline: workload not active before the reboot: " + unit)
+
+
+def check_reboot(before, after, journal, *, coordinator, opener, workloads):
+    """First failed predicate raises; every predicate reads only what the guest reported after the reboot."""
+    if not after["boot_id"] or after["boot_id"] == before["boot_id"]:
+        raise Failure("Real reboot: the boot ID did not change")
+    row = after["units"].get(coordinator, {})
+    if (row.get("ActiveState"), row.get("SubState"), row.get("Result")) != ("active", "exited", "success"):
+        raise Failure(f"Real reboot: coordinator {coordinator} is not active/exited with Result=success: "
+                      f"{row.get('ActiveState')}/{row.get('SubState')}/{row.get('Result')}")
+    if REBOOT_REFUSAL in reboot_sections(journal).get("coordinator", ""):
+        raise Failure(f"Real reboot: coordinator {coordinator} journal for this boot has a {REBOOT_REFUSAL} line")
+    row = after["units"].get(opener, {})
+    if row.get("Result") != "success" or not row.get("InvocationID"):
+        raise Failure(f"Real reboot: opener {opener} did not run with Result=success in this boot: "
+                      f"{row.get('Result')}/{row.get('InvocationID') or 'no invocation'}")
+    for unit in enabled_workloads(before, workloads):
+        row = after["units"].get(unit, {})
+        if row.get("ActiveState") != "active":
+            raise Failure(f"Real reboot: enabled workload {unit} is not active: {row.get('ActiveState')}/{row.get('SubState')}")
+        if not row.get("InvocationID") or row["InvocationID"] == before["units"][unit]["InvocationID"]:
+            raise Failure(f"Real reboot: enabled workload {unit} has no new InvocationID")
+    if after["health"] != "200":
+        raise Failure("Real reboot: the instance does not serve after the reboot: health=" + after["health"])
+    if not after["public"] or after["public"] != before["public"]:
+        raise Failure("Real reboot: nginx answers differently after the reboot: before="
+                      + repr(before["public"]) + " after=" + repr(after["public"]))
+
+
+def check_reboot_status(status):
+    problems = status.get("problems") if isinstance(status, dict) else None
+    codes = {item.get("code") for item in problems if isinstance(item, dict)} if isinstance(problems, list) else set()
+    for code in ("boot_coordinator_failed", "boot_opener_failed"):
+        if code in codes:
+            raise Failure("Real reboot: status after the reboot reports " + code)
+
+
 def repository_snapshot(rows):
     result = {}
     for row in rows:
@@ -1145,6 +1250,30 @@ class Run:
         if plan["upgrade"] is not None or plan["prune_bundles"] or plan["prune_upgrade_journals"]:
             invoke("deploy", "tools-apply", PLAN_TOKEN=plan["plan_token"], OPERATION=str(uuid.uuid4()))
         self.note(f"PASS {self.scenario}/{self.mode}: real CLI bootstrap, three rebuilt releases, recovery and tools plan")
+        if self.mode == "feature":
+            self.reboot_serving(healthy, target, list(units.values()), profile["instance_id"], profile["domain"])
+
+    def reboot_serving(self, healthy, version, workloads, instance, domain):
+        """Reboot the guest for real and require the serving instance back with no management action."""
+        from services import admission_units
+        coordinator, opener = admission_units(instance)
+        command = reboot_state_command([coordinator, opener, *workloads], domain)
+        with self.phase("reboot-measure"):
+            before = reboot_state(self.remote("reboot-before-units", command, publish=True)[1])
+            check_reboot_baseline(before, workloads)
+            subprocess.run([*self.ssh, "sudo -n systemctl reboot"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            self.active.qemu.wait(timeout=300)  # -no-reboot turns the guest reboot into a QEMU exit.
+            self.launch()
+            settled = self.remote("reboot-settle", "systemctl is-system-running --wait || true",
+                                  timeout=REBOOT_SETTLE_SECONDS, publish=True)[1].strip()
+            after = reboot_state(self.remote("reboot-after-units", command, publish=True)[1])
+            journal = self.remote("reboot-journal-units", reboot_journal_command(coordinator, opener), publish=True)[1]
+            check_reboot(before, after, journal, coordinator=coordinator, opener=opener, workloads=workloads)
+            status = healthy("reboot", version)
+            check_reboot_status(status)
+        self.note(f"PASS real reboot: feature instance came up by itself (boot id changed, coordinator active/exited success, "
+                  f"opener success, {len(enabled_workloads(before, workloads))} enabled workloads new invocation, health 200, "
+                  f"nginx {after['public']!r} as before, status and reports healthy at {version}, settle state {settled or 'unknown'}, {after['systemd']})")
 
     def recovery(self, snapshot, key, env, settings, invoke, healthy, profile,
                  version, initial, repository, certs):

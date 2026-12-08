@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import sys
 import tempfile
@@ -1323,3 +1324,114 @@ class RecoveryTests(unittest.TestCase):
             for process in processes:
                 process.wait.assert_called_once()
             self.assertEqual(run.guests, [])
+
+
+class RebootMeasurementTests(unittest.TestCase):
+    COORDINATOR, OPENER = "foundry-admission-i.service", "foundry-admission-open-i.service"
+    WORKLOADS = ["foundry-app-a-http@1.service", "foundry-app-a-relay@1.service"]
+
+    def state(self, boot="boot-1", health="200", invocation="1", *, coordinator=("active", "exited", "success"),
+              opener="success", active=("active", "active"), enabled="enabled", public="http 301 https://app.invalid/\nhttps 200",
+              opener_invocation=None):
+        rows = [f"Id={self.COORDINATOR}\nActiveState={coordinator[0]}\nSubState={coordinator[1]}\nResult={coordinator[2]}\n"
+                f"InvocationID=c{invocation}\nUnitFileState=enabled",
+                f"Id={self.OPENER}\nActiveState=inactive\nSubState=dead\nResult={opener}\n"
+                f"InvocationID={'o' + invocation if opener_invocation is None else opener_invocation}\nUnitFileState=enabled"]
+        rows += [f"Id={unit}\nActiveState={state}\nSubState=running\nResult=success\nInvocationID=w{index}{invocation}\n"
+                 f"UnitFileState={enabled}" for index, (unit, state) in enumerate(zip(self.WORKLOADS, active))]
+        return ("=== boot ===\n" + boot + "\n=== systemd ===\nsystemd 255 (255.4)\n=== health ===\n" + health
+                + "\n=== public ===\n" + public + "\n=== units ===\n" + "\n\n".join(rows) + "\n")
+
+    JOURNAL = "=== coordinator ===\nStarted coordinator\n=== opener ===\nStarted opener\n=== jobs ===\nNo jobs.\n=== failed ===\n0 loaded units listed.\n"
+
+    def check(self, after, journal=None, before=None):
+        vm.check_reboot(vm.reboot_state(before or self.state()), vm.reboot_state(after), journal or self.JOURNAL,
+                        coordinator=self.COORDINATOR, opener=self.OPENER, workloads=self.WORKLOADS)
+
+    def test_state_parses_boot_health_and_every_unit(self):
+        state = vm.reboot_state(self.state())
+        self.assertEqual((state["boot_id"], state["health"]), ("boot-1", "200"))
+        self.assertEqual(set(state["units"]), {self.COORDINATOR, self.OPENER, *self.WORKLOADS})
+        self.assertEqual(state["units"][self.WORKLOADS[0]]["InvocationID"], "w01")
+        self.assertIn(shlex.quote(self.WORKLOADS[0]), vm.reboot_state_command([self.COORDINATOR, *self.WORKLOADS], "app.invalid"))
+
+    def test_a_clean_new_boot_passes(self):
+        self.check(self.state("boot-2", invocation="2"))
+
+    def test_predicates_reject_the_first_failure(self):
+        cases = (
+            ("boot ID did not change", self.state("boot-1", invocation="2")),
+            ("coordinator", self.state("boot-2", invocation="2", coordinator=("failed", "failed", "exit-code"))),
+            ("did not run with Result=success", self.state("boot-2", invocation="2", opener="exit-code")),
+            ("did not run with Result=success", self.state("boot-2", invocation="2", opener_invocation="")),
+            ("nginx answers differently", self.state("boot-2", invocation="2", public="http 503 \nhttps 503")),
+            ("nginx answers differently", self.state("boot-2", invocation="2", public="")),
+            ("not active", self.state("boot-2", invocation="2", active=("active", "inactive"))),
+            ("no new InvocationID", self.state("boot-2", invocation="1")),
+            ("does not serve", self.state("boot-2", invocation="2", health="000")),
+        )
+        for message, after in cases:
+            with self.subTest(message=message), self.assertRaisesRegex(vm.Failure, message):
+                self.check(after)
+        with self.assertRaisesRegex(vm.Failure, "feature_runtime_refused"):
+            self.check(self.state("boot-2", invocation="2"),
+                       self.JOURNAL.replace("Started coordinator", "feature_runtime_refused: boot: network_backend_alive"))
+
+    def test_baseline_needs_serving_and_an_enabled_active_workload(self):
+        vm.check_reboot_baseline(vm.reboot_state(self.state()), self.WORKLOADS)
+        for message, before in (("did not serve", self.state(health="503")),
+                                ("no enabled workload", self.state(enabled="disabled")),
+                                ("not active", self.state(active=("active", "failed")))):
+            with self.subTest(message=message), self.assertRaisesRegex(vm.Failure, message):
+                vm.check_reboot_baseline(vm.reboot_state(before), self.WORKLOADS)
+
+    def test_status_with_a_coordinator_problem_is_rejected(self):
+        vm.check_reboot_status({"state": {}, "problems": [{"code": "other"}]})
+        with self.assertRaisesRegex(vm.Failure, "boot_coordinator_failed"):
+            vm.check_reboot_status({"problems": [{"code": "boot_coordinator_failed", "instance_id": "i"}]})
+
+    def run_reboot(self, states, journal=None):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = vm.Run(root, root, "operator")
+            run.mode = "feature"
+            qemu = Mock()
+            run.active = vm.Guest(root, 2222, root / "ssh_config", "127.0.0.1", ["ssh"], qemu)
+            order, snapshots = [], list(states)
+            def remote(name, command, **kwargs):
+                order.append(name)
+                if name.endswith("-units") and name != "reboot-journal-units":
+                    return 0, snapshots.pop(0)
+                return 0, journal or self.JOURNAL if name == "reboot-journal-units" else "running\n"
+            def healthy(label, version):
+                order.append("healthy-" + label)
+                return {"state": {"status": "healthy"}}
+            run.note = order.append
+            with patch.object(run, "remote", side_effect=remote), patch.object(run, "launch", side_effect=lambda: order.append("launch")), \
+                    patch.object(vm.subprocess, "run", side_effect=lambda argv, **_: order.append("reboot:" + argv[-1])), \
+                    patch("services.admission_units", return_value=(self.COORDINATOR, self.OPENER)):
+                try:
+                    run.reboot_serving(healthy, "version", self.WORKLOADS, "i", "app.invalid")
+                finally:
+                    qemu.wait.assert_called_once()
+            return order
+
+    def test_reboot_follows_the_baseline_and_runs_no_management_action_before_the_checks(self):
+        order = self.run_reboot([self.state(), self.state("boot-2", invocation="2")])
+        steps = [name for name in order if name in ("reboot-before-units", "reboot:sudo -n systemctl reboot", "launch",
+                 "reboot-settle", "reboot-after-units", "reboot-journal-units", "healthy-reboot")]
+        self.assertEqual(steps, ["reboot-before-units", "reboot:sudo -n systemctl reboot", "launch", "reboot-settle",
+                                 "reboot-after-units", "reboot-journal-units", "healthy-reboot"])
+        self.assertLess(order.index("reboot-journal-units"), order.index("healthy-reboot"))
+        self.assertTrue(any(line.startswith("PASS real reboot: feature instance came up by itself") for line in order))
+
+    def test_an_unchanged_boot_id_fails_the_step_before_status_is_consulted(self):
+        with self.assertRaisesRegex(vm.Failure, "boot ID did not change"):
+            self.run_reboot([self.state(), self.state("boot-1", invocation="2")])
+
+    def test_the_step_runs_last_and_only_for_the_feature_instance(self):
+        import inspect
+        source = inspect.getsource(vm.Run.operator)
+        self.assertIn('if self.mode == "feature":\n            self.reboot_serving(', source)
+        self.assertLess(source.index('"tools-apply"'), source.index("self.reboot_serving("))
+        self.assertLess(source.index("real CLI bootstrap, three rebuilt releases"), source.index("self.reboot_serving("))
