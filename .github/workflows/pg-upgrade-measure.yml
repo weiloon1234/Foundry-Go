@@ -24,6 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         ubuntu: ['24.04', '26.04']
+        mode: [fresh, foreign-upgrade]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,8 +38,7 @@ jobs:
         env:
           ACCEPTANCE_LOG_DIR: ${{ runner.temp }}/deploy-acceptance-logs
           DEPLOY_ACCEPTANCE_UBUNTU: ${{ matrix.ubuntu }}
-          DEPLOY_ACCEPTANCE_MODE: fresh
-          FOUNDRY_ACCEPTANCE_PACKAGE_MEASURE: '1'
+          DEPLOY_ACCEPTANCE_MODE: ${{ matrix.mode }}
         run: |
           echo "logs=$ACCEPTANCE_LOG_DIR" >> "$GITHUB_OUTPUT"
           make deploy-container-acceptance-amd64
@@ -46,7 +46,7 @@ jobs:
         if: ${{ always() && steps.acceptance.outputs.logs != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pg-upgrade-measure-amd64-${{ matrix.ubuntu }}-fresh
+          name: pg-upgrade-measure-amd64-${{ matrix.ubuntu }}-${{ matrix.mode }}
           # Top-level allowlist only; never recurse into private recovery or TLS directories.
           path: |
             ${{ steps.acceptance.outputs.logs }}/*.log
