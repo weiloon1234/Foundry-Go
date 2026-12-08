@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/weiloon1234/Foundry-Go/attribution"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -105,22 +106,18 @@ func TestStructuredSamplesRefuseCollectorsClaimingBuiltInFamilies(t *testing.T) 
 }
 
 func TestScrapeAndStructuredSamplesRefuseTheSameBuiltInFamilies(t *testing.T) {
-	for _, family := range builtinFamilies {
+	for _, name := range builtinFamilyNames {
 		r, err := New(DefaultConfig())
 		if err != nil {
 			t.Fatal(err)
 		}
-		name, kind := family.name, family.kind
 		if err := r.RegisterCollector("claim", func(w *MetricWriter) {
-			if kind == "counter" {
+			if strings.HasSuffix(name, "_total") {
 				w.Counter(name, "claimed", 1)
 			} else {
 				w.Gauge(name, "claimed", 1)
 			}
 		}); err != nil {
-			if kind == "histogram" {
-				continue
-			}
 			t.Fatal(err)
 		}
 		for _, sample := range r.CollectSamples() {
@@ -162,7 +159,7 @@ func TestOrdinaryCollectorNameAppearsInScrapeAndStructuredSamples(t *testing.T) 
 	}
 }
 
-func TestBuiltInFamilyTableEqualsTheFoundryFamiliesOfAScrape(t *testing.T) {
+func TestBuiltInFamilyNamesEqualTheFoundryFamiliesOfAScrape(t *testing.T) {
 	r, err := New(DefaultConfig())
 	if err != nil {
 		t.Fatal(err)
@@ -185,18 +182,42 @@ func TestBuiltInFamilyTableEqualsTheFoundryFamiliesOfAScrape(t *testing.T) {
 			scraped[fields[2]] = true
 		}
 	}
-	table := map[string]bool{}
-	for _, family := range builtinFamilies {
-		table[family.name] = true
-	}
+	table := builtinFamilySet
 	for name := range scraped {
 		if !table[name] {
-			t.Errorf("scrape writes %s, which builtinFamilies does not list", name)
+			t.Errorf("scrape writes %s, which builtinFamilyNames does not list", name)
 		}
 	}
 	for name := range table {
 		if !scraped[name] {
-			t.Errorf("builtinFamilies lists %s, which the scrape does not write", name)
+			t.Errorf("builtinFamilyNames lists %s, which the scrape does not write", name)
 		}
+	}
+}
+
+func TestStructuredSamplesKeepEveryCollectorGaugeThatFitsTheFamilyCap(t *testing.T) {
+	r, err := New(DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	present := &exposition{families: make(map[string]*metricFamily)}
+	writeRuntimeMetrics(present)
+	writeProcessMetrics(present)
+	fit := maxExpositionFamilies - len(present.families)
+	if err := r.RegisterCollector("many", func(w *MetricWriter) {
+		for i := range fit {
+			w.Gauge("capacity_value_"+strconv.Itoa(i), "capacity", 1)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, sample := range r.CollectSamples() {
+		if strings.HasPrefix(sample.Name, "capacity_value_") {
+			count++
+		}
+	}
+	if count != fit || r.Snapshot().CollectorFailures != 0 {
+		t.Fatalf("kept %d of %d gauges, collector failures %d", count, fit, r.Snapshot().CollectorFailures)
 	}
 }
