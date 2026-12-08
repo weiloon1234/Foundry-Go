@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.0.2 — 2026-12-08
 
 - **Behaviour change.** Activating a feature release that is not the current one, on an instance with cloud storage, runs the release's storage probe after the configuration check and before anything is switched, as a standard deploy does. Before, a feature release could go live with storage credentials or a bucket that did not work. Rollback, restoring a release from the selection history, recovery and activating the release that is already current do not probe. On hosts with feature instances, run `ACTION=tools-plan` and then `ACTION=tools-apply` to install the updated tools; the tool generation is unchanged.
 - **Behaviour change.** When `BrowserSessions.StopImpersonating` finds that the actor's session has ended, the cookie removal it stages is now sent with the handler's response whether the handler returns a result or an error (a 401 when it returns the error as given). Before, every error response dropped it, so the browser kept the dead impersonation cookie although the guide said it was cleared. A handler that panics, or a request whose deadline ends first, still sends none. Every other staged session cookie is still dropped with an error response.
