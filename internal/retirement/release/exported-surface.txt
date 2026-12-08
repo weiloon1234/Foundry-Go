@@ -1,4 +1,4 @@
-# Recorded at release v1.0.0.
+# Recorded at release v1.0.1.
 # Exported API of the framework's importable packages: every non-internal,
 # non-main package of the root module, type-checked for linux/amd64,
 # darwin/arm64 and windows/amd64 with cgo off (the union of the three).

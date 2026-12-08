@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.0.1 — 2026-12-08
 
 - **Behaviour change.** A JWKS fetch for OpenID Connect ID-token verification is no longer ended by the caller that started it. It runs on a context that keeps request values but not the caller's cancellation, bounded by a 10-second fetch deadline, and every fetch records its provider outcome so the one-minute refresh floor applies to it. Before, a provider slower than the callers' deadlines never completed a fetch: every sign-in failed and each one sent another request to the provider. The starting caller still returns its own context error, but only when the fetch ends, at most 10 seconds after it started; a fetch that reaches the deadline is reported as a provider failure (`fault.Timeout`, not a context error) and the refresh floor applies to it.
 - **Input rejection.** `Disk.CopyTo` copied an object onto itself when two disks located the same physical object, such as one managed local directory opened through a symlink, and the streamed copy could overwrite a newer concurrent write with the old bytes. It now refuses the copy with `Invalid` and `Unchanged` before any I/O when the adapters of both disks report the same object address (for example one managed local directory opened through a symlink). A copy between different keys on aliased disks is unchanged.

@@ -39,6 +39,10 @@ def release_only(response):
     return {**response, "release_retention": {key: value for key, value in block.items() if key != "maps_removed"}}
 
 
+# Fixed so a tree declared again for the same version matches its persisted declaration
+# when the wall clock reaches the next second between the two calls.
+BUILT_AT = "2026-01-01T00:00:00Z"
+
 class RemovalTests(unittest.TestCase):
     def setUp(self):
         workspace = self.enterContext(tempfile.TemporaryDirectory())
@@ -61,7 +65,7 @@ class RemovalTests(unittest.TestCase):
         manifest = {"schema": 1, "layout_version": c.LAYOUT_VERSION, "project_id": self.entry["project_id"],
                     "instance_id": self.entry["profile"]["instance_id"], "instance": self.entry["name"],
                     "environment": self.entry["environment"], "architecture": self.entry["profile"]["architecture"],
-                    "native_imaging": False, "version": path.name, "commit": "abcdef12", "built_at": c.now(),
+                    "native_imaging": False, "version": path.name, "commit": "abcdef12", "built_at": BUILT_AT,
                     "tree_state": "clean", "source_kind": "git_archive", "source_sha256": "a" * 64,
                     "files": dict.fromkeys(("artisan", "config/deploy.toml", "public/index.html",
                                            f"private-source-maps/{path.name}/app.js.map",
