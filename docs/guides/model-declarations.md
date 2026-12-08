@@ -180,9 +180,10 @@ evaluates it for every case of the enum and requires that none is rejected (see
 A column that deliberately holds fewer cases says so on the field:
 ``Stage Status `foundry:"values=Draft|Published"` ``. The names are the Go constants of
 the enum's cases, separated by `|`. The option is part of the model's declaration, so run
-`foundry generate` after adding it; the generated-output check fails until you do. Then
-the constraints must reject every case the tag leaves out and admit the named ones, a new
-enum case leaves the column alone, and the generator refuses `values` on a field that
+`foundry generate` after adding it. The generated-output check fails until you do.
+See [what the offline check decides](migrations-and-seeding.md#what-the-check-decides-and-what-it-cannot-see)
+for how it checks named and omitted cases. A new enum case leaves the column
+declaration alone. The generator refuses `values` on a field that
 holds no enum (a field of an enum, `value.Nullable`, `value.JSON`, slice or array of one
 qualifies). `models check` refuses a name that is not a case and a list that names every
 case.

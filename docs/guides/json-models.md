@@ -73,7 +73,7 @@ array indexing. Declared `,string` properties are unquoted before inspection.
 | `expr.JSONTypeNullable(path.JSON())` | Nullable `database.JSONKind`; present `database.JSONNull` is distinct from SQL NULL |
 | `expr.IsNotNull(path.JSON())` | Includes present JSON null |
 | `expr.IsNull(path.JSON())` | Missing path or SQL-null ancestor |
-| `expr.NullableEq(expr.JSONTypeNullable(path.JSON()), value.Of(database.JSONNull))` | Present JSON null only |
+| `expr.NullableEq(expr.JSONTypeNullable(path.JSON()), database.JSONNull)` | Present JSON null only |
 | `expr.JSONLengthNullable(path.JSON())` | Array element count; NULL for missing, SQL NULL, JSON null or non-array |
 | Scalar extraction | Missing, SQL NULL and JSON null all become SQL NULL |
 

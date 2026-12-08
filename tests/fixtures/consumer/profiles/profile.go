@@ -32,9 +32,9 @@ type Profile struct {
 	Name string
 	// Managed soft-delete timestamp: Delete sets this stored field and Restore clears it. Ordinary queries exclude deleted models; WithTrashed and OnlyTrashed select visibility explicitly. Assigning this field directly through typed assignments uses ordinary create/update hooks rather than deletion/restoration events.
 	//
-	// DeletedAt stores soft deletion; Restore clears it. Example: Profiles.DeletedAt.IsNull().
+	// DeletedAt stores soft deletion; Restore clears it. Example: orm.IsNull(Profiles.DeletedAt).
 	//
-	// Soft authorizes physical deletion. Example: Profiles.ForceDelete(ctx,tx,Profiles.Soft,id).
+	// Soft authorizes physical deletion. Example: orm.ForceDelete(ctx, tx, Profiles.Query().WithTrashed(), Profiles.Soft, Profiles.Key(), id).
 	DeletedAt value.Nullable[temporal.DateTime] `foundry:"role=soft-delete"`
 }
 

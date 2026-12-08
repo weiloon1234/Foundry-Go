@@ -442,8 +442,9 @@ only ends that caller's wait; the fill finishes for everyone else and keeps its
 `MaxFills` slot until the loader actually exits. If a loader fails only because it
 ignored its supplied context and waited on the owner's own ended request context,
 followers elect a new owner (up to three attempts) instead of inheriting the
-owner's cancellation. `Config.LoadTimeout` (default 30 seconds, at most 24 hours)
-bounds each loader. `cache.WithLoadTimeout(d)` overrides it for one call.
+owner's cancellation. `Config.LoadTimeout` (default 30 seconds) bounds each loader.
+`cache.WithLoadTimeout(d)` replaces that timeout for one call and accepts any
+positive duration up to `cache.MaxLoadTimeout` (24 hours).
 `Config.Timeout` bounds each backend step (read, publish, metadata) and every
 other operation, but never caps a loader.
 

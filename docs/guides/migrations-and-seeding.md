@@ -248,9 +248,10 @@ positive membership tests only (`=`, `IN`, `= ANY` and `<@`); a value that only 
 test admits (`<>`, `NOT IN`, `<> ALL`) is not reported. A cast that could change the value
 being compared (see above) makes the test unreadable, so no value is reported through it;
 that is by design.
-A column that
-declares `values=` has its named cases checked as above, and every case it does not name
-must be rejected by some constraint: a case that every constraint passes is a finding.
+The check evaluates the named cases of a `values=` declaration as above. It reports an
+omitted case only when at least one live `CHECK` applies and every applicable live `CHECK`
+always passes for that case, so an outcome that depends on another column cannot establish
+the finding.
 
 A comparison of the column with another plain column (`type = col`,
 `from_level <> to_level`) depends on that column's value, so it counts as depending on other
@@ -292,8 +293,7 @@ Other findings and what is not one:
   migration with the same two statements.
 - A column that deliberately holds fewer cases declares them on the field with
   `foundry:"values=Draft|Published"`, naming the cases by their Go constant names, then
-  runs `foundry generate`. Every constraint must admit the named cases. The
-  column's constraints together must reject each case the tag leaves out. The option is refused on a field
+  runs `foundry generate`. The option is refused on a field
   that holds no enum, with a name that is not a case, and when it names every case. See
   [enum columns and their lists](model-declarations.md#recipe-enum-narrowing).
 - A table is identified by schema and name: a table written without a schema is in

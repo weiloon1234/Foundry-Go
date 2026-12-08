@@ -988,9 +988,9 @@ ordinary, detailed and Go-syntax formatting.
 
 ## Compile-footprint rules
 
-Generic ORM types compile once per user type, so an API addition can make every
-importer expensive. Keep these constraints when changing the public surface; the
-footprint tests in `tests/fixtures/goway` enforce the measured ceilings.
+The footprint tests cap compiled function counts before linking at 115% of each
+probe's measured baseline, rounded up, and enforce a separate budget for model
+growth. See [query build resources](../../docs/guides/query-build-resources.md).
 
 | Rule | Constraint |
 | --- | --- |

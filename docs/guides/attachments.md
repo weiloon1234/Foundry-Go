@@ -539,6 +539,11 @@ settles unfinished writes and retries physical deletion. Register
 [--missing] [--batch 20] [--format json]`. It reports counts and failed operation
 IDs only, and exits with an error when any attachment failed.
 
+An original keeps at most 64 variant journal rows across the ready, writing,
+uncertain, and cleanup states, including ready variants whose names are no longer
+declared, and a new variant write at the limit fails with `fault.Conflict` and
+the message `attachment has too many unresolved variant intents`.
+
 ## Ordinary jobs and outbox
 
 `QueuedPhotos` declares the reconcile job and returns a collection whose publication goes through the outbox:

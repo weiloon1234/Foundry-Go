@@ -101,10 +101,13 @@ and absolute deadlines. Sliding activity can extend idle expiry, never the
 original absolute deadline. Activity is written only when the stored last-seen
 time is at least `Lifetime.TouchInterval()` old, max(1 minute, idle/20) but never
 more than half the idle lifetime (so a 60-second idle window still slides), with one
-conditional update that cannot revive a removed, rotated or expired session; idle
-expiry may therefore arrive up to that interval earlier than the idle lifetime
-after the last request. Changing configuration affects newly issued sessions;
-revoke existing sessions when an immediate policy change is required.
+conditional update that cannot revive a removed, rotated or expired session.
+The PostgreSQL backend checks expiry at request admission, using the time it
+samples after reading the session. The update uses that same time after waiting
+for any competing writer. Idle expiry may arrive up to one touch interval earlier
+than the idle lifetime after the last request. Changing configuration affects
+newly issued sessions. Revoke existing sessions when an immediate policy change
+is required.
 
 The defaults are two hours idle/one day absolute for regular sessions, seven days
 idle/30 days absolute for remembered sessions, and a fixed five minutes for

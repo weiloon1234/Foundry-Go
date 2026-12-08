@@ -137,7 +137,7 @@ registration := foundryhttp.HandleRaw(route, func(w stdhttp.ResponseWriter, r *s
 			return nil
 		})
 	if err != nil {
-		// The stream is committed; do not write a second response.
+		// If the stream has started, the response is already committed.
 		return
 	}
 })
