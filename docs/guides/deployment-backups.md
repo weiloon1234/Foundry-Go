@@ -10,11 +10,10 @@ application's object storage and are not copied.
 The database backup schedule and `ACTION=backup-run` do not capture Redis queues.
 
 pgBackRest provides continuous WAL archiving for the dedicated Foundry cluster.
-WAL is uploaded about once a minute while there is activity, so losing a server
-loses about the last minute of commits when archiving is healthy. On an idle
-database nothing new is uploaded because nothing changed. A tool upgrade applies
-this timeout to existing servers with a reload, not a restart. Each upload adds
-one object to the backup bucket, retained for the point-in-time recovery window.
+The cluster sets PostgreSQL's `archive_timeout` to one minute. This bounds how
+long active WAL can wait for a segment switch. Recovery depends on which segments
+reach the repository. A tool upgrade applies the setting to existing servers
+with a reload.
 
 Its S3 repository uses HTTPS with certificate verification, a distinct backup
 bucket, and a server-generated repository encryption passphrase. The private
@@ -63,10 +62,10 @@ age-encrypted key/config archive succeed. The receipt contains `backup_id`,
 `pgbackrest_label`, `key_archive`, completion time, and configuration revision;
 a recovery bundle also records its named `restore_point`. The archive contains
 the instance configuration and referenced files, including active and retained
-keys and repository recovery material. New archives also contain
+keys and repository recovery material. The archive includes
 `recovery/instance.json`: the nonsecret registry entry with topology, profile,
 allocations excluding UID and GID, and `release_commit` for the running release.
-Older archives remain recoverable using
+For standard recovery from an archive without this member, use
 the application's `deploy/topology.json` and the HTTP port in `app.env`. Only public age recipients are stored
 on the host. `rclone` uploads and verifies only the encrypted key/config archive.
 `ACTION=backup-configure` accepts `backup_s3` and `age_recipients`; application

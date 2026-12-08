@@ -261,13 +261,11 @@ the maximum retry policy. Exceeding a limit returns `fault.Invalid` before
 insertion. Return the error from the transaction callback to roll back the
 business write.
 
-Before this upgrade, enqueue allowed **1 MiB**, **10,000 nodes**, and **depth 64**.
-An event that previously delivered can now fail at enqueue. For example, an
-array of 9,000 zeros uses 9,001 nodes and could deliver with default job policies.
-A queue whose byte capacity is smaller than the job envelope plus its wrapped
-payload can never admit that event, even when the queue is empty.
+An array of 9,000 zeros uses 9,001 nodes and exceeds the enqueue limit. A queue
+whose byte capacity is smaller than the encoded job envelope, including its
+wrapped payload, cannot admit that job even when the queue is empty.
 
-A legacy event that exceeds the delivery job's limits is marked `failed`
+A stored event that exceeds the delivery job's limits is marked `failed`
 with reason `permanent`. Inspect the row with `outbox failed --kind event`.
 Requeue retries the same payload, so a size failure calls for re-emitting a
 smaller event. Prune keeps failed rows. [Outbox operations](outbox.md#operations-requeue-and-prune)

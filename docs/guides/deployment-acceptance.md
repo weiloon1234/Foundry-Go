@@ -9,9 +9,9 @@ Container acceptance, VM acceptance and the bundle interfaces the deployment too
 
 Framework CI covers native amd64 in the
 [Verify and security workflow](../../.github/workflows/verify.yml) on
-`ubuntu-24.04` runners. Five independent cells cover Ubuntu 24.04 and 26.04,
-each with `--fresh` and `--foreign --upgrade`, plus a `--fresh --feature-preview`
-cell on 24.04, with fail-fast disabled and a 60-minute timeout per cell. The
+`ubuntu-24.04` runners. Six independent cells cover Ubuntu 24.04 and 26.04,
+each with `--fresh`, `--foreign --upgrade`, and `--fresh --feature-preview`,
+with fail-fast disabled and a 75-minute timeout per cell. The
 matrix runs on the weekly schedule, on manual dispatches, and on pushes that change
 a path under `tools/deploy/`, `tests/fixtures/deploy-acceptance/` or `.github/`
 (a push to a tag or `release/*` branch, a new or forced branch push, and a push whose

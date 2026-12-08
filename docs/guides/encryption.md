@@ -1,6 +1,6 @@
 # Authenticated encryption
 
-The `encryption` package is the shared authenticated-encryption boundary for Foundry features. MFA uses it for stored factors; later features reuse the same keyring and cipher contracts.
+The `encryption` package provides authenticated encryption for MFA factors, encrypted model fields, and cookies.
 
 <a id="agent-entry"></a>
 ## Agent entry
@@ -192,9 +192,8 @@ run [`mfa reencrypt`](mfa.md#key-rotation) with the application's factor binding
 the previous key once nothing uses it. Encrypted model fields keep decrypting
 with the previous key; a row is written with the active key whenever its field is
 assigned again, and the envelope prefix (`EnvelopePrefix`) shows which rows still
-use the previous key. Encrypted cookies need no migration: they
-stay readable while the previous key is retained and are re-issued with the new
-key.
+use the previous key. Encrypted cookies stay readable while the previous key is
+retained. Setting a cookie encrypts it with the active key.
 
 Keys, contexts and ciphertext redact ordinary formatting, JSON and structured
 logging. `Key.Secret()`, `Ciphertext.Encoded()` and decrypted `secret.String.Reveal()`

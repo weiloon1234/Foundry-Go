@@ -99,9 +99,9 @@ ENVIRONMENT=production ACTION=down CONFIRM=yes make deploy
 ENVIRONMENT=production ACTION=up CONFIRM=yes make deploy
 ```
 
-Both actions show status and require confirmation. The active application must be
-built on Foundry-Go v0.22.0 or later, register `application.MaintenanceCommands()`
-in its CLI registry, and configure a shared non-null `maintenance.store`.
+Both actions show status and require confirmation. Register
+`application.MaintenanceCommands()` in the active application's CLI registry
+and configure a shared non-null `maintenance.store`.
 The commands publish to that store, so other applications sharing the same
 maintenance namespace also pause or resume. The tools read the live shared
 record through `maintenance:status`, including changes made directly with artisan.
@@ -174,9 +174,8 @@ without it refuses with `rollback_declaration_missing` before stopping services;
 deploy a current release instead. Rollback cannot reconstruct a declaration from
 a supplied topology or the current release.
 
-The first fresh successful feature deploy after `ACTION=tools-plan` and
-`ACTION=tools-apply` can remove old host release directories. A fresh rollback
-review returns `rollback_payload_absent` when its target directory is gone.
+Each fresh successful feature deploy can remove older host release directories.
+A fresh rollback review returns `rollback_payload_absent` when its target directory is gone.
 Deploy that source again to restore the payload. See [feature release retention](deployment-releases.md#feature-release-retention).
 
 Config changes, encryption key rotation, and rollback preserve enablement. They
@@ -329,8 +328,8 @@ with `ACTION=tools-plan` and `ACTION=tools-apply`. Like `config-keys` and `sync`
 
 ### Server shell
 
-Upgrade the host to the current tool generation with `ACTION=tools-plan` and `ACTION=tools-apply`
-before first use. Build and deploy a release on Foundry-Go v0.22.0 or later, then run:
+If the installed tools need an update, follow the [tool upgrade procedure](deployment-releases.md#tool-protocol-and-upgrades).
+With a release deployed on the host, run:
 
 ```sh
 ENVIRONMENT=production ACTION=shell make deploy
@@ -350,14 +349,16 @@ keeps deploys and restarts working.
 
 ## Host report
 
-`ACTION=report make deploy` runs `foundry-host-report`, which only reads. Every
-item in `problems` needs a look. `complete` is false when there are any. Unknown
+`ACTION=report make deploy` runs `foundry-host-report` without changing the selected
+release or services. A privileged feature report can prepare the console binding
+descriptor for its application probes. Every item in `problems` needs a look.
+`complete` is false when there are any. Unknown
 values are `null`, never zero or false.
 
 | Field | Source | Problem codes |
 | --- | --- | --- |
 | `host.failed_units` | systemd failed units, at most 32 | `units_failed`, `failed_units_unavailable` |
-| `host.network.public_listeners` | TCP ports listening off loopback | `unexpected_public_listener` for anything but 22, 80 and 443; `network_unavailable` |
+| `host.network.public_listeners` | TCP ports listening off loopback, excluding verified confined sockets | `unexpected_public_listener` for a socket outside the declared public listener inventory and ports 22, 80 and 443, or `network_unavailable` if the observation fails |
 | `host.network.firewall` | `ufw status`, root only | None: a cloud firewall cannot be seen from the host |
 | `host.ssh` | `sshd -T`, root only: password login and root login settings | `ssh_password_login` |
 | `host.resources` | Memory and disk | `memory_low` under 10% available; `disk_low` under 10% or 2 GiB available |

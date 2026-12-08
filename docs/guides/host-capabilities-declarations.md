@@ -217,10 +217,9 @@ argv, environment, or rendered-config binding references. Each lookup returns
 an owned address slice. The process retains its startup snapshot, and changed
 bindings restart consumers through the existing deployment lifecycle.
 
-Role-binding schema 1 adds an optional `public_listeners` collection. The writer
-omits it when empty, preserving descriptors and digests for existing bindings.
-A v0.32.0 binary can read a new descriptor that has no public listener bindings.
-Upgrade the consuming binary before declaring a public listener binding.
+Role-binding schema 1 includes an optional `public_listeners` collection. The
+writer omits it when empty. A consuming binary must support this collection
+before you declare a public listener binding.
 
 `SharedDirectory(name)` returns a disposable shared-file binding described in [shared file directories](host-capabilities-shared-directories.md).
 

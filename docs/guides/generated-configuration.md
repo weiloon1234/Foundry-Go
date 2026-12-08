@@ -62,8 +62,9 @@ queue selection. Edit that help on the original Go field, then regenerate. This
 Go documentation does not change the configuration schema or runtime defaults.
 
 Run `foundry generate --dir ./path/to/settings`; use `--check` in verification.
-The generator uses its existing ownership manifest, atomic publication, complete
-Go type check and recovery protocol. Do not hand-edit generated files.
+The generator uses its ownership manifest, atomic publication, complete Go type
+check and recovery protocol. Keep Foundry declarations in files without platform
+suffixes or build constraints. Do not hand-edit generated files.
 
 It emits `SettingsConfigSchema()` and `SettingsConfigKeys()`. The latter includes
 `keys.HTTP.Timeout`, whose `Set` accepts `time.Duration` and returns an override
@@ -252,7 +253,8 @@ type Settings struct {
 For this declaration, generation adds `SettingsPublicConfig() []config.PublicSetting`.
 Pass its result to `manifest.Sources.PublicConfig` when building the contract
 manifest, as the [client consumer](../../tests/fixtures/consumer/clientcontracts/contracts.go)
-does. This exports setting metadata, not loaded server values. Secret fields,
+does. The manifest exports setting metadata and requires each setting name to
+be a JavaScript identifier, including valid Unicode identifiers. Secret fields,
 secret groups and secret/password types cannot be public.
 
 The client tag also accepts the bare `optional` flag, `fallback`, a positive `max`

@@ -156,10 +156,10 @@ or encryption keys independently.
 
 ## Feature release retention
 
-Apply host tools with `ACTION=tools-plan` and `ACTION=tools-apply` before using a
-pin that carries this change. Tools apply removes zero release directories. The
-first fresh successful feature deploy can start removing the backlog. Each pass
-keeps the newest `retention.server_releases` canonical directories by version,
+If the host runs an older bundle, update it with `ACTION=tools-plan` and
+`ACTION=tools-apply` before deploying. Release retention runs after a fresh
+successful feature deploy. Each pass keeps the newest `retention.server_releases`
+canonical directories by version,
 then protects the current, previous and last-attempt releases and releases used
 by managed readers. Those readers include installed and loaded services, held
 and continuing copies, in-flight starts, boot and open, and unfinished or

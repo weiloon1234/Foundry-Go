@@ -32,7 +32,17 @@ Cancelling the `Run` context (for example on SIGINT/SIGTERM through `signal.Noti
 
 Shutdown cancels work, waits for boot and managed tasks, then closes resources once in reverse acquisition order. Cleanup errors are combined with task errors and remain discoverable through `errors.Is`/`errors.As`; `Shutdown` also returns a boot failure. Panic payloads are not put into framework errors.
 
-`WithShutdownTimeout` (default `DefaultShutdownTimeout`, 25 seconds) is one budget that starts when shutdown begins and covers the stop delay, kernel drain and every cleanup; cleanups share its remaining deadline. `Run` waits for this budget and reports `fault.Timeout` ("application shutdown is still pending") only when work outlives it. Keep kernel drain periods, such as the HTTP `ShutdownTimeout` grace, below it; configured assembly rejects budgets that leave no room for cleanup. `WithStopDelay(d)` adds a lame-duck period to a requested shutdown of a running application: `State` reports `Stopping` (readiness fails) while kernels keep serving, then admission closes and kernels drain. Kernel completion or failure stops immediately.
+`WithShutdownTimeout` (default `DefaultShutdownTimeout`, 25 seconds) is one budget
+that starts when shutdown begins and covers the stop delay, kernel drain and
+every cleanup. Cleanups share its remaining deadline. Shutdown reports
+`fault.Timeout` if it exceeds that deadline, even if it completes. `Run` reports
+"application shutdown is still pending" if work continues beyond the deadline
+and a margin of one tenth of the budget, capped at one second. Keep kernel drain
+periods, such as the HTTP `ShutdownTimeout` grace, below the budget. Configured
+assembly rejects budgets that leave no room for cleanup. `WithStopDelay(d)` adds
+a lame-duck period to a requested shutdown of a running application. `State`
+reports `Stopping` (readiness fails) while kernels keep serving, then admission
+closes and kernels drain. Kernel completion or failure stops immediately.
 
 `app.Shutdown(ctx)` bounds the caller's wait. If a callback ignores cancellation, the application stays `Stopping`; it does not close dependencies underneath that callback or falsely report `Stopped`. Cleanup coordination continues after a caller times out. Inspect `PendingTasks`, wait on `Done`, or call `Shutdown` again. An executable may impose process termination; the framework never terminates its host.
 

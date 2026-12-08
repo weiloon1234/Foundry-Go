@@ -80,7 +80,7 @@ that column, and it enables sorting, filtering, export, and (for `Text` and
 
 Every row field must be bound once, whether or not it is displayed. A field that
 the query selects but the table does not show, such as the primary key, is
-declared with `datatable.Hidden(w.ID, models.Admins.Key())` for a model column, or
+declared with `datatable.Hidden(w.ID, MemberModels.Key())` for a model column, or
 `datatable.HiddenSelected(w.LotID, selected)` for a joined or computed
 expression. `HiddenSelected` accepts only the `ScanWith` option. A hidden field
 is not part of the table's column metadata and does not count against
@@ -862,7 +862,7 @@ query omits the table's ordering. `table.SimpleQuery(...)` returns
 count; use it when a total is not needed. `table.Count(...)` applies the same
 filters and authorization with one unordered count query. Pagination is
 validated for all three; count represents the complete matching result. The
-default `MaxOffset` of 10,000 rows (page 500 at 20 rows) bounds deep offset
+default `MaxOffset` of 10,000 rows (page 501 at 20 rows per page) bounds deep offset
 scans; use filters or an export beyond it. Failed queries return no partial
 page. Direct Go callers retain ownership of request slices until the operation
 returns.
@@ -919,9 +919,9 @@ columns become typed cells when exactly representable: integers with at most
 15 significant digits (format `0`), decimals that round-trip through a
 spreadsheet number, finite floats,
 booleans, dates (`yyyy-mm-dd`) and date-times (`yyyy-mm-dd hh:mm:ss`) from
-1900-03-01 to 9999-12-31. Date-times are written as wall time in the export's
-presentation time zone, since spreadsheets store no zone. Longer integers (such
-as 16-digit identifiers), decimals, other dates, and enumerations stay
+1900-03-01 to 9999-12-31. Date-times use the export's presentation time zone
+and are truncated to milliseconds. Local date-times keep their wall time.
+Longer integers, decimals that cannot round-trip, other dates, and enumerations stay
 exact inline text. Formulas, macros, hyperlinks, external links and a growing
 shared-string table are absent. XML escaping and OOXML literal-escape handling
 preserve text and carriage returns. The ZIP has a fixed number of parts and
@@ -1060,8 +1060,9 @@ stops admission, cancels both operation groups and closes every completed
 artifact that is still open: its reads report `fault.Closed` and its file is
 removed. Completed artifacts use no borrowed dependency, so shutdown never
 waits for their owners; the context bounds the caller's wait for callbacks.
-Separate `DoneQueries`/`DoneExports` signals report actual exit. Self-shutdown
-from an active table callback or export delivery fails before either group is
+Separate `DoneQueries` and `DoneExports` signals track query exit and export drain.
+`DoneExports` closes after generation exits and artifact removal completes.
+Self-shutdown from an active table callback or export delivery fails before either group is
 partially canceled.
 
 Contract export and its check mode refuse label keys missing from an enabled locale and its supported parents. See [contract label findings](developer-tooling-and-testing.md#contract-labels) for the fix.
