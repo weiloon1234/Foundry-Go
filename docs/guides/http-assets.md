@@ -297,9 +297,8 @@ func Runtime(siteName string) foundryhttp.SPARuntime {
 Here `stdhttp.Request` is the standard library request. Bind service dependencies
 before serving requests. The loader receives the original method, headers and
 request context, including an existing CSP nonce. It must be concurrency-safe,
-honor cancellation, and neither mutate nor retain the borrowed request. Register
-the DTO in the application's contract export as before; this hook creates no API
-endpoint and does not add the DTO to exports automatically.
+honor cancellation, and neither mutate nor retain the borrowed request. If the browser needs a generated decoder, register the DTO in the application's
+contract export.
 
 `SPAConfig.Validate` validates an enabled descriptor. A zero `Runtime` retains the
 existing static behavior. Configuration is copied by `DefineSPARuntime`; descriptor

@@ -54,8 +54,8 @@ outside this path. A refusal reports its specific code and retains the blocker.
 To recover an affected production instance, use the application's deploy
 configuration:
 
-1. Pin the application to a Foundry-Go release at the current tools generation, so its client
-   and the host tools both carry `ACTION=reconcile`, and review the host tool upgrade:
+1. Pin a Foundry-Go release whose deploy tools support `ACTION=reconcile`, then
+   review the host tool upgrade.
 
    ```sh
    ENVIRONMENT=production ACTION=tools-plan make deploy
@@ -159,11 +159,10 @@ Every start of a feature unit writes one admission receipt under
 `/run/foundry/admission/<instance>/admitted/<unit>/`, one runtime pin under
 `/run/foundry/runtime-pins/<instance>/<unit>/`, and, for an executable role, one
 prepared view under `/run/foundry/services/<instance>/<resolution>/<unit>/invocations/`.
-The admission of the next start of the same unit removes the receipt, pin and view of
-every earlier start whose executor is proven gone, so a healthy host keeps at most two
-receipts per unit however many times the unit restarts. A view stays only while the
-`current` link of the resolution the start runs under selects it, so a unit holds at most
-two receipts, pins and views, however many deploys change its resolution. The same
+At the next start of that unit, admission reaps earlier receipts, pins and views
+whose executors are proven gone, except the view selected by the starting
+resolution's `current` link and its associated records. When cleanup succeeds
+under normal systemd ordering, a start keeps at most two sets of records. The same
 admission removes the `/run/foundry/services/<instance>/<resolution>/<unit>/` base of every older
 resolution that is not the start's own, not the selected one, not an origin of the unit in
 the retained records of the selected or previous resolution, and that no kept receipt, pin or
@@ -333,9 +332,9 @@ takes precedence over a map refusal.
 - `removal_failed` means a detached tree deletion or final sync failed, or the copied-map helper did not return a successful count.
 - `collector_error` means an unexpected exception interrupted collection or its startup.
 
-Apply the tools with `ACTION=tools-plan` and `ACTION=tools-apply` before the first
-deploy with a pin that carries them: a host whose tools do not carry this cleanup never removes receipts. A host
-that already refuses at the bound recovers without a reboot:
+If the host tools lack receipt cleanup, apply the bundle that provides it with
+`ACTION=tools-plan` and `ACTION=tools-apply` before deploying with the updated pin.
+To recover a host that reached the bound under those tools, follow these steps.
 
 1. `ACTION=tools-apply` of the bundle that carries this cleanup. It starts and stops
    nothing, and renders every feature unit with that bundle's helper.

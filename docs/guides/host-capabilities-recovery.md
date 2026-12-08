@@ -49,8 +49,7 @@ dependencies remain refused. Each selected custom role receives systemd
 back the effective unit policy and verifies attached ingress and egress cgroup BPF
 programs before dispatch. Missing support, permissions or matching policy refuses
 with `network_confinement`. Only IPv4/IPv6 loopback is allowed; public routes stay
-closed. HTTP rehearsal behaves as for an ordinary application, and legacy rehearsal is
-unchanged. The systemd policy follows the
+closed. The systemd policy follows the
 [IP filtering contract](https://www.freedesktop.org/software/systemd/man/255/systemd.resource-control.html#IPAddressAllow=).
 
 The recovery owner accepts the existing typed `RecoveryPublicBinding` through its

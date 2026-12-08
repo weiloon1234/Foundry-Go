@@ -30,8 +30,8 @@ return foundryhttp.ApplyMiddleware(router,
 Origins include the scheme and port. Hostname casing and default ports normalize
 through the shared `ParseOrigin` implementation. At least one origin or pattern
 is required; each list contains at most 256 entries. Repeated normalized origins, opaque `null`
-origins and invalid authorities reject assembly. A canonical origin must also
-appear in the allowed list. It changes generated links for accepted aliases,
+origins and invalid authorities reject assembly. A canonical origin must match
+an allowed origin or pattern. It changes generated links for accepted aliases,
 without redirecting requests or asserting that a connection used HTTPS.
 
 Unlisted or malformed request origins receive a shared 400 response before route
@@ -117,8 +117,8 @@ supplies both IP and origin processing.
 For a proxy that overwrites single headers, use `XForwardedOriginHeaders()` for
 `X-Forwarded-Proto` plus `X-Forwarded-Host`, or `ProxyOriginHeaders(scheme, host)`
 for custom names. Both values are required and repeated fields/comma lists are
-rejected. Independently appended legacy lists do not prove that host, scheme and
-IP entries describe the same hop. Use RFC Forwarded for origin chains.
+rejected. Independent `X-Forwarded-*` lists cannot establish that host, scheme
+and IP describe the same hop. Use RFC Forwarded for origin chains.
 
 If the proxy preserves the native public Host and only supplies a scheme, use
 `ProxySchemeHeader("X-Forwarded-Proto")`. The first present declared source wins;

@@ -60,7 +60,7 @@ The field type selects the codec automatically:
 | Ordinary or named signed/unsigned integer | `IntegerPath[T]()` |
 | Ordinary or named boolean | `BoolPath[T]()` |
 | Ordinary or named `float32`/`float64` | `FloatPath[T]()` |
-| Generated enum | `TextPath[T, *T]()` using generated membership validation |
+| Generated enum | `EnumPath[T, *T](descriptor)` using the generated enum descriptor |
 | A complete text codec | `TextPath[T, *T]()` using its existing methods |
 
 A text codec implements `MarshalText() ([]byte, error)` and

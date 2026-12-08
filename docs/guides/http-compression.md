@@ -42,7 +42,7 @@ config.Encoders = []foundryhttp.CompressionEncoder{
 Gzip levels and Brotli quality/window values have distinct Go types. Invalid
 levels, windows, duplicates or zero declarations fail middleware assembly.
 The defaults prefer Brotli quality 4 with a 1 MiB window, then gzip's fastest
-level. This does not use the upstream experimental WriterV2 API.
+level.
 
 `MinBytes` defaults to 1024 and may be 0–65536. The middleware buffers at most
 that many application bytes before selecting streaming compression. Large

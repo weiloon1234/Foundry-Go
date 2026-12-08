@@ -176,7 +176,7 @@ afterward; it accepts actor middleware only.
 `pagination.DefaultMaximumPage` (10,000) and relative links. Set `NumberParam`,
 `SizeParam`, `DefaultSize`, `MaximumSize` and `MaximumPage` once per endpoint.
 The maximum size cannot exceed `orm.MaxPageSize`. `MaximumPage` bounds how deep
-an OFFSET scan a client can request (at most `MaximumPage × MaximumSize` skipped
+an OFFSET scan a client can request (at most `(MaximumPage - 1) × MaximumSize` skipped
 rows); zero selects the default, and a deeper page fails validation with a 422 at
 `/query/page`. Navigation omits a `next` link beyond the bound. Use
 [cursor pagination](http-cursor-pagination.md) for unbounded traversal. Invalid
@@ -231,9 +231,9 @@ served without `ApplyMiddleware` answers such routes with a shared 500.
 Two opt-in `Config` fields add navigation for page-number UIs. `EdgeLinks` adds
 `first` and, for numbered pages, `last` (page `max(last_page, 1)`). `PageWindow`
 (at most `pagination.MaximumPageWindow`, 10) adds `window`: the numbered pages up
-to that distance on each side of the current page, clipped to 1 and `last_page`,
-each as `{"page": n, "url": "..."}`. A request beyond the last page has an empty
-window. Both are absent from the wire when disabled, so existing clients keep
+to that distance on each side of the current page, clipped to 1 and
+`max(last_page, 1)`, each as `{"page": n, "url": "..."}`. The window is empty
+when it reaches no valid page. Both are absent from the wire when disabled, so existing clients keep
 the same envelope. No link points beyond `MaximumPage`: a deeper `last` is
 omitted and the window stops at the bound. Simple pages have no count and only
 receive `first`; cursor pages receive neither.

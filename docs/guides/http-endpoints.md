@@ -147,9 +147,9 @@ rejects a request before endpoint entry has not used these dependencies.
 appropriate private/no-store cache policy. High-cardinality device or tenant
 hints can reduce cache reuse.
 
-Header declarations do not change CORS. Browser applications must explicitly
-include permitted names in `CORSConfig.Headers`; preflight middleware retains
-its configured origin, method and header policy. Required header checks run on
+Header declarations do not change CORS. Browser applications must include
+permitted names in `CORSConfig.Headers` or use `AnyHeaders`. Preflight middleware
+applies its configured origin, method and header policy. Required header checks run on
 actual requests, not preflights. Browser restrictions may also prevent sending
 otherwise valid HTTP headers.
 
@@ -234,9 +234,9 @@ Content-Length, unset when chunked). Nothing is buffered in advance. A request
 whose Content-Type does not match a declared media type, or whose encoding is not
 identity, is 415 before any hook runs; a declared length above
 `EndpointLimits.Raw.Bytes` (default 2 MiB) is 413. Reads stop at that limit and
-the route body limit; read errors are framework errors the handler can return
-as-is (413 oversized, 408 too slow, 400 broken transfer). The body closes when
-the handler returns. Preparation, authorization and validation receive it but
+the route body limit. The handler can return classified read errors as-is (413
+oversized, 408 when the request context has ended, 400 for other transfer
+failures). The `RawBody` reader stops accepting reads when the endpoint returns. Preparation, authorization and validation receive it but
 must not read it. For large uploads raise `EndpointLimits.Raw.Bytes`, the route's
 `BodyLimit` and `Timeout` together. OpenAPI publishes binary content per
 media type, and the TypeScript client sends a `Blob`, `ArrayBuffer`, typed array
@@ -436,10 +436,11 @@ completed, and the request fails with 503; the client obtains a fresh credential
 A deadline while the
 request body, query or multipart form is still being read or decoded returns
 408 `request_timeout`, because the client was too slow. A deadline after
-decoding (preparation, authorization, validation, an unclassified handler error
-or opening a file source) is the server's own budget and returns 503
-`unavailable`. Timeout responses do not reverse domain work that has already
-committed.
+decoding that interrupts preparation, authorization, validation or a file-source
+open is the server's own budget and returns 503
+`unavailable`. A handler error that wraps a context deadline or cancellation
+also maps to 503 unless an explicit HTTP classification takes precedence.
+Timeout responses do not reverse domain work that has already committed.
 
 Responses are encoded and checked against their declaration before success
 headers are written. Encoding failures return a safe internal error without

@@ -72,7 +72,7 @@ Description returns independent schema snapshots, and request handling does
 not invoke the factory again.
 
 Custom values require a value encoder and a supported native decoder on their
-pointer. Both legacy JSON/text methods and [native streaming JSON value methods](http-streaming-json.md)
+pointer. Both standard JSON and text methods and [native streaming JSON value methods](http-streaming-json.md)
 are supported. Pointer-only encoders are rejected because native map elements
 and top-level values are not addressable. [Typed map-key contracts](http-json-map-keys.md)
 have separate native method and identity rules. Arbitrary Go codec logic does

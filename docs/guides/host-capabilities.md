@@ -12,9 +12,8 @@ boot admission, reports, logs and whole-instance stop are integrated.
 This guide describes topology schema 2 and profile schema 3. Topology schema 1
 remains supported for ordinary applications. Systemd enablement
 is authoritative. The application declarations and binding API are compatible.
-Every feature in this guide is available to hosts and clients at the floor, including
-outbound PROXY protocol, managed Cloudflare DNS, numbered copies, copy-scoped secrets,
-and config trees. A deployment selection stores the protocol client floor as its
+Use tools that carry the declared features. The protocol floor is a minimum generation,
+and an installed bundle can need a same-generation update. A deployment selection stores the protocol client floor as its
 `minimum_generation`; only recovery compares that stored value with a generation: it refuses, with `host_upgrade_required`, an archive whose stored value is above the host tools generation.
 Tools upgrades advance and verify the boot coordinator before publishing any of
 these registry or profile shapes. A stale pin refuses application-state writes.

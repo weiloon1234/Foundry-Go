@@ -6,9 +6,9 @@ What a feature instance (topology schema 2, profile schema 3) supports and refus
 ## Capabilities and limitations
 
 Feature execution fails explicitly when an unsupported operation is requested.
-It does not fall back to the legacy lifecycle. Feature instances support
+Feature instances support
 service-secret intake and delivery, configuration changes and holds, rollback to
-feature or legacy releases, release reactivation, maintenance down/up, backup
+feature or standard releases, release reactivation, maintenance down/up, backup
 configuration and runs, restore drills and replacement-host recovery. The
 following are limitations; unsupported lifecycle operations return
 `capability_unavailable`.
@@ -21,8 +21,8 @@ following are limitations; unsupported lifecycle operations return
 | Role and copy scope | Only `restart`, `stop` and `logs` take a `ROLE`/`COPY` scope; dependency and maintenance checks still apply. |
 | Automatic reconciliation of interrupted lifecycle operations | Unresolved cleanup blocks later starts. Explicit `reconcile` can release a proven closed full-instance health failure to stopped; other interruptions still require investigation. |
 | Bundle ABI without package-version evidence | Bundle consumers must use package executables with one matching observed service package version. An artifact executable cannot supply this ABI proof. |
-| Feature release, artifact and helper retention | A fresh successful deploy can remove up to four eligible old release directories. Artifacts, helper bundles and upgrade journals stay on the host. See [feature release retention](deployment-releases.md#feature-release-retention) and [start receipt cleanup](host-capabilities-troubleshooting.md#start-receipts-and-their-cleanup). |
-| Host capacity changes involving features | Capacity changes are unsupported for feature instances. Legacy neighbors keep their supported operations. |
+| Feature release, artifact and helper retention | A fresh successful deploy can remove up to four eligible release directories and up to eight eligible copied source-map keys. Artifacts, helper bundles and upgrade journals stay on the host. See [feature release retention](deployment-releases.md#feature-release-retention) and [start receipt cleanup](host-capabilities-troubleshooting.md#start-receipts-and-their-cleanup). |
+| Host capacity changes involving features | Capacity changes are unsupported for feature instances. Standard instances keep their supported operations. |
 
 ### Operator commands
 
@@ -113,7 +113,7 @@ Application configuration changes use the application's `config:inspect` and
 reconciliation. A known published revision whose startup fails is `failed_applied`.
 After independent cleanup proves closure, a corrective revision can proceed;
 ordinary starts remain held meanwhile. Unknown publication or cleanup outcomes
-still require reconciliation. Rollback to legacy uses its schema-1 runtime
+still require reconciliation. Rollback to a standard release uses its schema-1 runtime
 descriptor and current credentials while retaining sticky feature admission.
 Service secrets remain private for later roll-forward.
 
@@ -204,9 +204,8 @@ precede the advance only while application state remains unchanged.
 On hosts with selected feature instances, run `tools-plan` and `tools-apply`
 with the updated tools. Apply rewrites the coordinator and opener for ready
 instances and reloads systemd. A later activation with a launch also rewrites
-the units using the selected tools. The old behavior can persist until the new
-bundle and loaded unit graph are both in place. A helper already dispatched
-continues with its invocation pin.
+the units using the selected tools. The updated boot behavior takes effect once the host selects the bundle and loads
+its unit definitions. A helper already dispatched continues with its invocation pin.
 
 Before bootstrap, prepare the existing SSH, PostgreSQL/Redis and HTTP certificate
 inputs described in the deployment guide. Public TCP additionally needs an active,

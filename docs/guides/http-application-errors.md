@@ -33,8 +33,7 @@ type QueueFailure struct {
 
 A scope can specify the complete JSON failure body for its typed operations.
 Declare each source once in `MapFailures(target, firstSource, ...)`. Map all 17
-built-in HTTP codes and the five idempotency codes, even if this scope currently
-has no idempotent endpoint. Use `IdempotencySource` for a canonical idempotency
+built-in HTTP codes and the five idempotency codes in every policy. Use `IdempotencySource` for a canonical idempotency
 code on either side of a mapping. The target may also be a built-in HTTP code or
 a plain application declaration. Built-in and idempotency spellings are reserved.
 
@@ -347,8 +346,10 @@ error's static floor: its envelope with empty details and the depth required by
 the details schema. Larger payloads and localized messages can still exceed the
 limits at runtime. The encoder reserves envelope work from the shared Steps budget.
 Manifest readers repeat the relevant checks, including for hand-made documents.
-Status 401 cannot carry details because auth transports may discard its body and
-retry. Keep authentication failures separate from business conflicts.
+Status 401 cannot carry details. The authenticated TypeScript transport may
+discard a 401 body and replay the request when it receives a bare `Bearer`
+challenge in `WWW-Authenticate`. Keep authentication failures separate from
+business conflicts.
 
 <a id="recipe-client-narrowing"></a>
 ## Client narrowing

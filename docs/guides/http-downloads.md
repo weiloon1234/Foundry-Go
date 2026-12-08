@@ -60,9 +60,9 @@ Content-Disposition includes a safe ASCII fallback and UTF-8 filename.
 
 `DownloadFrom` accepts a `func(context.Context) (DownloadContent, error)`.
 `DownloadContent.Body` requires `io.ReadSeekCloser`; unseekable streams are a
-separate transport capability. The callback is deferred, including when the
-handler returns an error. Returning `Download` never opens or buffers its source
-at route construction time.
+separate transport capability. Foundry calls the source after a successful
+handler result. Returning `Download` keeps the source unopened until response
+preparation.
 
 A source owns resources until its callback returns. It must release anything it
 opened if it panics/exits before returning. On return, ownership of a non-nil

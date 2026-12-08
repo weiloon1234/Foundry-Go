@@ -71,7 +71,8 @@ fields need no registration. Its native text methods remain responsible for
 parsing and formatting. Keys must round-trip to exactly the original name, and
 two names cannot decode to the same Go identity. The native map rules apply:
 string keys bypass text encoding, text decoding takes precedence over integer
-parsing, and JSON value methods do not supply legacy map-key codecs.
+parsing, and a custom map key uses native text methods even when its type
+also has JSON value methods.
 
 Key validation precedes DTO hydration. Failure returns a zero DTO and a `key`
 issue at the containing map's path, excluding the rejected name. Response
