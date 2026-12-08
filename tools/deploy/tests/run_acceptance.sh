@@ -72,7 +72,7 @@ containers="$local_tools/containers.py"
 if ((upgrade)); then
   [[ -f "$tests/acceptance_upgrade.py" ]] || { echo 'Missing upgrade acceptance driver' >&2; exit 2; }
 fi
-for required in acceptance_host.py acceptance_nginx.py acceptance_foreign.py acceptance_roles.py acceptance_backup.py acceptance_recover.py acceptance_edge.py acceptance_support.py acceptance_http.py acceptance_diagnostics.py acceptance_phase.py acceptance_uploads.py; do
+for required in acceptance_host.py acceptance_nginx.py acceptance_foreign.py acceptance_roles.py acceptance_backup.py acceptance_recover.py acceptance_edge.py acceptance_support.py acceptance_http.py acceptance_diagnostics.py acceptance_phase.py acceptance_uploads.py acceptance_package_upgrade.py; do
   [[ -f "$tests/$required" ]] || { echo "Missing integrated fixture: $required" >&2; exit 2; }
 done
 if [[ -n "${ACCEPTANCE_LOG_DIR:-}" ]]; then
@@ -163,6 +163,7 @@ ACCEPTANCE_APP_BUCKET=app-$token
 ACCEPTANCE_BACKUP_BUCKET=backup-$token
 ACCEPTANCE_SCHEDULE_MESSAGE=${ACCEPTANCE_SCHEDULE_MESSAGE:-acceptance schedule completed}
 ACCEPTANCE_SECRET_CONFIG_KEYS=${ACCEPTANCE_SECRET_CONFIG_KEYS:-}
+FOUNDRY_ACCEPTANCE_PACKAGE_MEASURE=${FOUNDRY_ACCEPTANCE_PACKAGE_MEASURE:-}
 EOF
 python3 "$containers" ca "$certs" >"$logs/tls-setup.log" 2>&1
 printf 'ubuntu=%s\nplatform=%s\nmode=%s\nupgrade=%s\ns3=%s\n' "$ubuntu" "$platform" "$mode" "$upgrade" "$s3_image" >"$logs/run.txt"
@@ -331,6 +332,14 @@ fi
 phase host /verification/deploy/tests/acceptance_host.py \
   --archive /var/lib/foundry-acceptance-f4a/input.tar.gz --redis-source /verification/foundry-go \
   ${host_phase[@]+"${host_phase[@]}"}
+if [[ "$mode" == fresh && "${FOUNDRY_ACCEPTANCE_PACKAGE_MEASURE:-}" == 1 ]]; then
+  measure_status=0
+  phase package-measure /verification/deploy/tests/acceptance_package_upgrade.py || measure_status=$?
+  if [[ -n "${logs:-}" && -f "$logs/package-measure.log" ]]; then
+    grep '^MEASURE ' "$logs/package-measure.log" || true
+  fi
+  ((measure_status == 0)) || exit "$measure_status"
+fi
 phase roles /verification/deploy/tests/acceptance_roles.py --archive /var/lib/foundry-acceptance-f4a/input.tar.gz
 phase capacity /verification/deploy/tests/acceptance_capacity.py
 phase backup /verification/deploy/tests/acceptance_backup.py
