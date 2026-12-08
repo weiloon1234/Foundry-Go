@@ -83,9 +83,6 @@ admin := foundryhttp.Authenticated(endpoint, adminGuard, foundryhttp.AllOf(found
 return admin.Handle(createPage)
 ```
 
-The existing typed functions and handler contracts remain the API. The request
-runtime is unchanged.
-
 <a id="staged-routes"></a>
 ## The rule
 
@@ -115,7 +112,7 @@ secured := foundryhttp.Authenticated(endpoint, access, foundryhttp.AllOf(foundry
 return foundryhttp.IdempotentAuthenticated(secured, store, definition)
 ```
 
-`route` is the public `http.Route[http.NoPath]`; `endpoint` is the guarded endpoint assembled above. Use `query = http.EmptyQuery()`, `body = SavePageBody()`, and `response = PageResponse(200)`. `showPage` and `createPage` are `service.Show` and `service.Create`; `pathValue` and `queryValue` are `http.NoPath{}` and `http.NoQuery{}`.
+`route` is the public `http.Route[http.NoPath]`. Build `endpoint` from a separate guarded route with `http.DefineEndpoint(guardedRoute, query, body, response)`. Use `query = http.EmptyQuery()`, `body = SavePageBody()`, and `response = PageResponse(200)`. `showPage` and `createPage` are `service.Show` and `service.Create`. `pathValue` and `queryValue` are `http.NoPath{}` and `http.NoQuery{}`.
 
 Inputs: `ctx context.Context`, `adminGuard foundryhttp.GuardBinding[Admin]`, `manage auth.AccessScopes[Admin]`.
 

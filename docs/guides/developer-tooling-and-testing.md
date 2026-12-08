@@ -153,9 +153,9 @@ cache. Reading a released recipe needs no compiler or renderer.
 Guides teach only the current API. The retired-name ledger in
 [`internal/retirement/denied.json`](../../internal/retirement/denied.json) records
 retired names, each with either `replacement` text or `noReplacement: true`.
-Diagnostics print the replacement or say that none exists. An entry marked
-the qualified spelling of an entry (package name, dot, retired name) is always refused, in framework
-and application documents. A bare retired name is refused only in the framework's own
+Diagnostics print the replacement or say that none exists. Both framework and
+application checks refuse a retired entry's qualified spelling (package name, dot,
+retired name). A bare retired name is refused only in the framework's own
 documents, and only when no current top-level export (function, type, alias, constant
 or variable) of any importable package has that name, read from the recorded
 inventory, even a package unrelated to the retired owner: a bare word cannot be
@@ -218,9 +218,8 @@ of `CHANGELOG.md`, so a heading without the baseline, or the baseline without th
 heading, fails. `database/orm/testdata/public-methods.txt` stays
 a separate record for `database/orm`, written by its method-surface test for the host
 platform: it pins the complete value and pointer method sets with promoted members,
-the parameter names of each method and the `orm.operation` shapes. The inventory
-now also records method, field and embedded-field signatures, but not parameter
-names or computed method sets.
+the parameter names of each method and the `orm.operation` shapes. The export
+inventory records method, field and embedded-field signatures.
 
 <a id="api-comments"></a>
 ## Comment the framework's caller inputs
@@ -248,8 +247,8 @@ follows **who supplies the value**, not the route by which a type is reached.
   reaches is walked as application-supplied, since an application writes the handlers and
   implementations of the public callback and interface types.
 - A struct's exported fields are required when the struct is supplied by the application
-  at least once. A struct that only the framework supplies is a result type and is not
-  required yet. The fields of an unexported struct are required only when an application
+  at least once. The rule exempts structs supplied only by the framework. The
+  fields of an unexported struct are required only when an application
   can set them, as promoted fields of an embedded struct of a reachable struct; a
   parameter of an unexported struct type requires nothing.
 
@@ -450,8 +449,8 @@ go tool foundry docs bindings --language typescript --dir .
 ```
 
 `docs render` writes the bound blocks of the application's documents from their source
-regions, byte for byte outside the replaced block bodies, and nothing else. It is all or
-nothing. It first runs the binding check of `docs check`, and when any document has any
+regions and preserves every byte outside the replaced block bodies.
+It first runs the binding check of `docs check`, and when any document has any
 finding other than a block that differs from its source (an unbound fence, an unknown
 tag, indented code, a refused or unreadable source, a missing region, an empty or invalid
 `worked-example` region) it writes nothing, prints every finding and exits non-zero. When
@@ -459,10 +458,11 @@ a document binds a Go source it also proves, with one offline `go list` of the m
 that the source belongs to a package, before it writes anything: `docs render` needs the Go
 toolchain then, and an application whose documents bind no Go source needs none. It then prepares the new content of every document and opens every
 target for writing, a regular file inside the module, before it writes the first; a
-target that cannot be written stops it with nothing changed. A failure while writing,
-which no check can exclude across several files, names the documents already written and
-the one that failed; running it again finishes the work. It prints "rendered" only after
-every document was written. `docs render --check` reports what `docs check` reports for
+target that cannot be written stops it before replacement. The renderer replaces
+each file atomically and checks for edits made since it loaded that file before
+replacing it. A write failure or conflict names the documents already written and
+the one that failed. Rerun the command after resolving the failure. It prints
+"rendered" after all replacements succeed. `docs render --check` reports what `docs check` reports for
 bindings (path policy, regions, equality, the worked-example region, Go membership) and
 changes nothing. `docs bindings --language go|typescript` prints the source files the
 documents bind in that language (`typescript` includes TSX): one module-root-relative,
@@ -718,8 +718,8 @@ characters inside cells, so data cannot forge rows or columns.
 Commands are rejected while application maintenance is paused. Declare an
 operational command with `Command.AllowDuringMaintenance()`, or run one invocation
 with the leading `--during-maintenance` flag (`app --during-maintenance migrate`);
-draining still rejects both. `application.MaintenanceCommands()` returns the `down`
-and `up` declarations (see [production operations](production-operations.md)), and
+draining still rejects both. `application.MaintenanceCommands()` returns the `down`,
+`up`, and `maintenance:status` declarations (see [production operations](production-operations.md)), and
 `application.AboutCommand(name, settings)` prints the framework version, Go
 toolchain, platform, namespace, timezone, enabled kernels and configured service
 drivers (names and driver kinds only; hosts, users and credentials are omitted) as a
@@ -1345,10 +1345,9 @@ successful `main` run then saves a fresh copy keyed by its commit
 (`.github/actions/save-go-cache`), keeping only the build cache entries that run
 used, so the cache follows the current source instead of growing. Pull requests
 and tags only restore, so they cannot evict `main`'s caches from the repository's
-10 GB cache budget. Every cold `go vet ./...`
-compile stays under 2 GB peak RSS (largest: `database/orm` at 1.82 GB and
-`database/orm/rows` at 1.54 GB), so the 7 GB macOS runners use default parallel
-compilation without `GOFLAGS=-p=1`; see the [CI budget](developer-resource-measurements.md#developer-and-ci-budgets).
+10 GB cache budget. The macOS runners use default parallel compilation.
+See the [CI budget](developer-resource-measurements.md#developer-and-ci-budgets)
+for the dated cold-compile measurements.
 Both `Makefile` and CI configure canonical `GOFLAGS` containing `-trimpath -gcflags=all=-dwarf=false`, omitting compiler DWARF from development and test archives.
 Make preserves caller-provided `-gcflags`; use `GOFLAGS=-gcflags=all=-dwarf=true make test` to restore DWARF.
 For Delve, run `GOFLAGS=-gcflags=all=-dwarf=true dlv debug ./cmd/artisan` separately from devserver so Delve supplies its debug flags without devserver's `-ldflags=-w`.

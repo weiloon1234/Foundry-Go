@@ -40,10 +40,10 @@ failed distributed coordination to an uncoordinated loader or memory adapter.
 
 A miss first joins the existing bounded local fill registry. Its selected owner
 acquires the fill lease, rechecks the cache, then loads only if it is still absent.
-While another instance owns the lease, the fill re-reads the cache at the lease
-manager's `PollInterval` (with jitter) between lease attempts, so a value published
-elsewhere is returned as soon as it appears, even while a slow loader still holds
-the lease.
+While another instance owns the lease, the fill re-reads the cache between lease
+attempts. The delay varies between half the lease manager's `PollInterval` and
+that interval, capped by the remaining wait. A re-read can find a value while
+another loader still holds the lease.
 Within one store, followers share the owner's encoded result and each decode an
 independent snapshot. A hit does not acquire a lease.
 
@@ -78,10 +78,11 @@ expensive loaders.
 `MaxFills` and `MaxFillWaiters` retain the local registry bounds. The shared lease
 manager also limits active acquisitions, remote waiters and owned callback scopes;
 a full manager queues briefly and then returns `fault.Overloaded`. Contention with
-zero wait returns `fault.Conflict`. A waiter whose loader starts before
-its wait expires becomes the loader with its own load timeout. A waiter whose
-loader has not started when the wait expires returns `fault.Timeout`, which
-wraps `context.DeadlineExceeded`. Errors never cause implicit loader fallback.
+zero wait and a cache miss returns `fault.Conflict`. A waiter that acquires the
+lease rechecks the cache. If the cache still misses, the loader starts only
+within the contention wait and then uses its own load timeout. Expired contention
+waits return `fault.Timeout` wrapping `context.DeadlineExceeded`.
+Errors never cause implicit loader fallback.
 
 A canceled local caller, owner or follower, releases only its wait; the detached
 fill keeps its lease until the loader exits. Propagate the supplied context into

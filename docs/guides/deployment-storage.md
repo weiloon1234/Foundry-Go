@@ -16,10 +16,10 @@ The command writes, reads, compares, and deletes a random 32-byte object on ever
 configured disk, one disk at a time. Each bucket briefly contains an object named
 `foundry-deploy-probe/<32 random hex characters>` within the disk's namespace.
 When the upload returns a version ID, the probe deletes that exact version.
-Write, read, and delete share a 20-second budget per disk. Failed reads and
-unversioned writes with applied or unknown outcomes get a separate 10-second
-cleanup attempt. An ambiguous write on a version-capable disk leaves version
-inspection and removal to the operator.
+Write, read, and delete share a 20-second budget per disk. A failed read, a
+payload mismatch, or an unconfirmed write on a disk without version support
+gets a separate 10-second cleanup attempt. An ambiguous write on a
+version-capable disk leaves version inspection and removal to the operator.
 The probe boots only storage infrastructure, without opening database or Redis
 connections.
 
@@ -43,9 +43,9 @@ builder with web serving disabled, then call the public helper:
 return application.ProbeStorage(ctx, builder, output)
 ```
 
-The helper writes one JSON object, including failures, and returns a non-usage
-error if any disk fails. Keep stdout for this report. Exit status 2 tells the
-deploy tool that the command is unavailable.
+After startup, the helper writes one JSON object with all disk outcomes and
+returns a non-usage error if any disk fails. Keep stdout for this report. Exit
+status 2 tells the deploy tool that the command is unavailable.
 
 ## R2 attachments
 

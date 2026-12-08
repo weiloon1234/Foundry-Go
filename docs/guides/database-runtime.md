@@ -55,10 +55,10 @@ These SQL strings, arguments, and scan destinations are explicit runtime boundar
 <a id="no-raw-policy"></a>
 ### Find raw SQL calls
 
-From the application module, `go tool foundry lint --no-raw ./...` reports every
-call, tests included, to an explicit raw SQL API: `database.ScanOne`,
-`database.ReadQuery`, `database.ForEach`, `database.Exec`, `database.Query`,
-`database.QueryRead`, `orm.Raw`, `orm.WhereRaw`, `rows.Raw` and `expr.Raw`
+From the application module, `go tool foundry lint --no-raw ./...` checks calls,
+including those in tests, to explicit raw SQL APIs. These include `database.ScanOne`,
+`database.ReadQuery`, `database.ForEach`, the database methods `Exec`, `Query`
+and `QueryRead`, and `orm.Raw`, `orm.WhereRaw`, `rows.Raw`, `expr.Raw`
 or `expr.RawWithCodec`, including the same methods called through an interface
 and function values with a matching signature. A finding is
 `file:line:column: [raw-sql] symbol: raw SQL call; use a typed model or projection
@@ -230,8 +230,8 @@ Direct infrastructure assembly offers `infrastructure.WithQueryObserver`.
 A nil or repeated observer is rejected before startup. Each application retains
 its own borrowed callback; callbacks are not global or composed implicitly.
 
-The existing `database.QueryObserver` contract applies: callbacks run synchronously,
-must be fast, must not query the database or retain the context, and their panics
-are contained. Events expose SQL text and structural metadata, never bound
-arguments. Raw SQL literals remain part of SQL text; use parameters for private
+The `database.QueryObserver` callback runs synchronously. It must return promptly
+and must not query the database or retain the context. The pool waits for it during
+shutdown and contains panics and `runtime.Goexit`. Events expose SQL text and
+structural metadata without bound arguments. Raw SQL literals remain part of SQL text; use parameters for private
 values. Statements using transactions and sessions retain their pool observer.

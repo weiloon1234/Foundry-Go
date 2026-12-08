@@ -6,7 +6,8 @@ The optional `uploads` profile: declaring routes and limits, provisioning the fi
 ## Large-upload ingress
 
 The environment profile accepts an optional `uploads` object.
-Install the bundle with reviewed `tools-plan` and `tools-apply` before bootstrap.
+On an existing host, apply any required bundle update with reviewed
+`tools-plan` and `tools-apply` before bootstrap.
 The tool upgrade alone does not enable a route or modify an active application's
 configuration. Declare upload resources before the instance's first configuration.
 Changing an already configured instance's upload allocation requires a separate
@@ -126,8 +127,7 @@ Provision five distinct, writable ext4 or XFS filesystems at
 Use dedicated, fully allocated block volumes with capacity reserved underneath
 the filesystem. Thin provisioning is not compliant: overcommit breaks the
 per-pool capacity guarantee, so one pool can exhaust storage promised to another.
-This version supports sized volumes;
-project-quota provisioning is not implemented. Separate directories or bind mounts
+The planner requires sized volumes. Separate directories or bind mounts
 on one filesystem do not qualify. Planning never formats, mounts, or resizes a
 volume, and it refuses missing, read-only, aliased, or oversized mounts.
 

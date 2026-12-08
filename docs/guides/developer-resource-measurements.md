@@ -35,9 +35,8 @@ environment values, disables user Go environment configuration and automatic
 toolchain selection, and uses ordinary native compiler defaults. `-mod=readonly`
 controls dependency changes; it does not change compiler optimization.
 
-Format-3 candidates add a separate Go-way consumer for package/source acceptance.
-The release measurement profiles remain the following three, as in format 2.
-Historical format-1 candidates have ordinary/full only and remain supported:
+Format-3 candidates include a separate Go-way consumer for package and source acceptance.
+The runner measures the following profiles when present in the candidate:
 
 - **Ordinary:** one persisted model with named ID, scalar, nullable and binary
   fields, typed assignments, predicates/aggregate and a small linked command.
