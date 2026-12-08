@@ -442,8 +442,10 @@ joins the deletion transaction. The deletion and extension changes are atomic,
 and a parent rollback keeps the data and suppresses file deletion. Through
 another connection, cleanup starts a separate store transaction after the
 deletion commits. It checks that the owner is still absent before deleting the
-extension data. An owner created again under the same key between the check and
-the delete can lose the old extension data. Give new owners fresh keys.
+extension data and again before it commits. An owner created again under the same
+key after that last check starts without the earlier owner's extension data and
+attachment files; what the new owner itself writes is kept. Give new owners fresh
+keys.
 A rolled-back deletion schedules nothing. By default cross-pool cleanup is process-local after-commit
 work: a failure is returned as the committed deletion's after-commit error, and a
 crash before it runs leaves orphans for the inspection and pruning commands below.

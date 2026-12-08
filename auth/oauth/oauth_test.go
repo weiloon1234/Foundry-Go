@@ -84,6 +84,13 @@ func (s signer) sign(t *testing.T, header map[string]any, claims map[string]any)
 	return input + "." + segment(signature)
 }
 
+// jwksHold holds one JWKS request: started closes when it arrives; it answers
+// after release closes. A nil release holds it until the client gives up.
+type jwksHold struct {
+	started chan struct{}
+	release chan struct{}
+}
+
 // fakeProvider is an httptest OpenID Connect and GitHub-style provider.
 type fakeProvider struct {
 	server     *httptest.Server
@@ -94,7 +101,7 @@ type fakeProvider struct {
 	idToken    func(nonce string) string
 	nonces     map[string]string // code -> nonce
 	emails     int               // status for /user/emails
-	jwksBlock  chan struct{}     // next JWKS request waits for client cancellation, guarded by mu
+	jwksHold   *jwksHold         // next JWKS request is held, guarded by mu
 	jwksFail   atomic.Bool       // answer /jwks with a 500
 }
 
@@ -111,18 +118,23 @@ func (f *fakeProvider) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/jwks":
 		f.jwksCalls.Add(1)
+		f.mu.Lock()
+		hold := f.jwksHold
+		f.jwksHold = nil
+		f.mu.Unlock()
+		if hold != nil {
+			close(hold.started)
+			select {
+			case <-hold.release:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		if f.jwksFail.Load() {
 			w.WriteHeader(500)
 			return
 		}
 		f.mu.Lock()
-		if blocked := f.jwksBlock; blocked != nil {
-			f.jwksBlock = nil
-			f.mu.Unlock()
-			close(blocked)
-			<-r.Context().Done()
-			return
-		}
 		keys := make([]map[string]string, len(f.keys))
 		for i, key := range f.keys {
 			keys[i] = key.jwk()
@@ -453,7 +465,70 @@ func TestFailedJWKSRefreshCountsTowardRefreshFloor(t *testing.T) {
 	}
 }
 
-func TestCallerCanceledJWKSFetchDoesNotThrottleSignIns(t *testing.T) {
+// jwksRig drives sign-ins against a fake provider whose signing key it controls.
+type jwksRig struct {
+	t      *testing.T
+	f      *fakeProvider
+	now    *testkit.Clock
+	client *oauth.Client
+	codes  atomic.Int32
+}
+
+func newJWKSRig(t *testing.T) *jwksRig {
+	t.Helper()
+	f := newFakeProvider(t)
+	now := testkit.NewClock(time.Now())
+	client, err := oauth.NewClient(googleLike(f), outbound(t, f.server), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &jwksRig{t: t, f: f, now: now, client: client}
+}
+
+func (r *jwksRig) useKey(key signer) {
+	r.f.mu.Lock()
+	defer r.f.mu.Unlock()
+	r.f.keys = []signer{key}
+	r.f.idToken = func(nonce string) string { return key.sign(r.t, nil, claimsAt(r.now.Now(), nonce)) }
+}
+
+func (r *jwksRig) hold(release chan struct{}) chan struct{} {
+	started := make(chan struct{})
+	r.f.mu.Lock()
+	r.f.jwksHold = &jwksHold{started: started, release: release}
+	r.f.mu.Unlock()
+	return started
+}
+
+func (r *jwksRig) complete(ctx context.Context) error {
+	authorization, err := r.client.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	callback, err := oauth.ParseCallback(r.f.authorize(r.t, authorization.URL, fmt.Sprintf("code-%d", r.codes.Add(1))))
+	if err != nil {
+		return err
+	}
+	_, err = r.client.Complete(ctx, authorization.Pending, callback)
+	return err
+}
+
+// start runs a sign-in that stops at the held JWKS request and returns its result channel.
+func (r *jwksRig) start(ctx context.Context, started chan struct{}) chan error {
+	first := make(chan error, 1)
+	go func() { first <- r.complete(ctx) }()
+	select {
+	case <-started:
+	case err := <-first:
+		r.t.Fatal("first sign-in did not reach JWKS", err)
+	}
+	return first
+}
+
+// A caller that gives up while the provider is answering still completes the
+// shared fetch: it gets its own context error and the next caller is served
+// from the cache without another provider request.
+func TestCallerCanceledJWKSFetchCompletesAndFeedsTheCache(t *testing.T) {
 	old, rotated := rsaSigner(t, "old"), rsaSigner(t, "rotated")
 	for _, tc := range []struct {
 		name           string
@@ -464,68 +539,128 @@ func TestCallerCanceledJWKSFetchDoesNotThrottleSignIns(t *testing.T) {
 		{name: "caller deadline", deadline: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFakeProvider(t)
-			now := testkit.NewClock(time.Now())
-			client, err := oauth.NewClient(googleLike(f), outbound(t, f.server), now)
-			if err != nil {
-				t.Fatal(err)
-			}
-			useKey := func(key signer) {
-				f.mu.Lock()
-				defer f.mu.Unlock()
-				f.keys = []signer{key}
-				f.idToken = func(nonce string) string { return key.sign(t, nil, claimsAt(now.Now(), nonce)) }
-			}
-			complete := func(ctx context.Context, code string) error {
-				authorization, err := client.Begin(ctx)
-				if err != nil {
-					return err
-				}
-				callback, err := oauth.ParseCallback(f.authorize(t, authorization.URL, code))
-				if err != nil {
-					return err
-				}
-				_, err = client.Complete(ctx, authorization.Pending, callback)
-				return err
-			}
+			r := newJWKSRig(t)
 			if tc.warm {
-				useKey(old)
-				if err := complete(t.Context(), "prime"); err != nil {
+				r.useKey(old)
+				if err := r.complete(t.Context()); err != nil {
 					t.Fatal(err)
 				}
-				now.Advance(2 * time.Minute)
+				r.now.Advance(2 * time.Minute)
 			}
-			useKey(rotated)
-			started := make(chan struct{})
-			f.mu.Lock()
-			f.jwksBlock = started
-			f.mu.Unlock()
+			r.useKey(rotated)
+			release := make(chan struct{})
+			started := r.hold(release)
 			var ctx context.Context
 			var cancel context.CancelFunc
 			if tc.deadline {
-				ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+				ctx, cancel = context.WithTimeout(t.Context(), 200*time.Millisecond)
 			} else {
 				ctx, cancel = context.WithCancel(t.Context())
 			}
 			defer cancel()
-			first := make(chan error, 1)
-			go func() { first <- complete(ctx, "first") }()
-			select {
-			case <-started:
-			case err := <-first:
-				t.Fatal("first sign-in did not reach JWKS", err)
-			}
-			if !tc.deadline {
+			first := r.start(ctx, started)
+			if tc.deadline {
+				<-ctx.Done()
+			} else {
 				cancel()
 			}
+			close(release)
 			if err := <-first; ctx.Err() == nil || !errors.Is(err, ctx.Err()) {
 				t.Fatal("first sign-in lost its own context error", err)
 			}
-			calls := f.jwksCalls.Load()
-			if err := complete(t.Context(), "second"); err != nil || f.jwksCalls.Load() != calls+1 {
-				t.Fatal("healthy sign-in did not fetch its own keys", err, f.jwksCalls.Load())
+			calls := r.f.jwksCalls.Load()
+			if err := r.complete(t.Context()); err != nil || r.f.jwksCalls.Load() != calls {
+				t.Fatal("second sign-in was not served from the fetched keys", err, r.f.jwksCalls.Load(), calls)
 			}
 		})
+	}
+}
+
+// A provider failure seen by a cancelled starter is recorded: the refresh floor
+// refuses another fetch and the next caller gets the recorded failure.
+func TestCallerCanceledFailedJWKSFetchCountsTowardRefreshFloor(t *testing.T) {
+	old, rotated := rsaSigner(t, "old"), rsaSigner(t, "rotated")
+	r := newJWKSRig(t)
+	r.useKey(old)
+	if err := r.complete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r.now.Advance(2 * time.Minute)
+	r.useKey(rotated)
+	r.f.jwksFail.Store(true)
+	release := make(chan struct{})
+	started := r.hold(release)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first := r.start(ctx, started)
+	cancel()
+	close(release)
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Fatal("first sign-in lost its own context error", err)
+	}
+	if err := r.complete(t.Context()); err == nil || errors.Is(err, context.Canceled) {
+		t.Fatal("second sign-in did not get the recorded provider failure", err)
+	}
+	if calls := r.f.jwksCalls.Load(); calls != 2 {
+		t.Fatal("failed fetch did not count toward the refresh floor: endpoint calls", calls)
+	}
+}
+
+// A provider that never answers ends at the fetch deadline, which is recorded as
+// a provider failure that the refresh floor applies to.
+func TestJWKSFetchDeadlineIsRecordedAsProviderFailure(t *testing.T) {
+	rotated := rsaSigner(t, "rotated")
+	r := newJWKSRig(t)
+	r.useKey(rotated)
+	oauth.SetKeyFetchTimeout(r.client, 100*time.Millisecond)
+	started := r.hold(nil)
+	first := r.start(t.Context(), started)
+	notCallerTimeout := func(err error, who string) {
+		t.Helper()
+		if err == nil {
+			t.Fatal(who, "sign-in succeeded without provider keys")
+		}
+		if !errors.Is(err, fault.Timeout) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			t.Fatal(who, "sign-in did not get a provider timeout fault", err)
+		}
+	}
+	notCallerTimeout(<-first, "first")
+	notCallerTimeout(r.complete(t.Context()), "second")
+	if calls := r.f.jwksCalls.Load(); calls != 1 {
+		t.Fatal("timed-out fetch did not count toward the refresh floor: endpoint calls", calls)
+	}
+	r.now.Advance(time.Minute)
+	if err := r.complete(t.Context()); err != nil || r.f.jwksCalls.Load() != 2 {
+		t.Fatal("refresh did not recover at the end of the floor", err)
+	}
+}
+
+// Many concurrent callers share one provider request even when the starter gives up.
+func TestConcurrentJWKSCallersShareOneFetchWhenStarterIsCanceled(t *testing.T) {
+	r := newJWKSRig(t)
+	r.useKey(rsaSigner(t, "key"))
+	release := make(chan struct{})
+	started := r.hold(release)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first := r.start(ctx, started)
+	const waiters = 8
+	results := make(chan error, waiters)
+	for range waiters {
+		go func() { results <- r.complete(t.Context()) }()
+	}
+	cancel()
+	close(release)
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Fatal("starter lost its own context error", err)
+	}
+	for range waiters {
+		if err := <-results; err != nil {
+			t.Fatal("waiting sign-in failed", err)
+		}
+	}
+	if calls := r.f.jwksCalls.Load(); calls != 1 {
+		t.Fatal("concurrent callers sent more than one provider request", calls)
 	}
 }
 

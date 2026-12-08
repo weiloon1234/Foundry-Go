@@ -39,15 +39,15 @@ type ObjectLocator interface {
 	Locate(ObjectKey) (ObjectAddress, error)
 }
 
-func (d *Disk) address(ctx context.Context, key ObjectKey) (ObjectAddress, error) {
+func (d *Disk) address(ctx context.Context, op Operation, key ObjectKey) (ObjectAddress, error) {
 	if err := key.Validate(); err != nil {
 		return ObjectAddress{}, err
 	}
 	locator, ok := d.backend.(ObjectLocator)
 	if !ok {
-		return ObjectAddress{}, newFailure(Unsupported, MoveOperation, Unchanged, nil)
+		return ObjectAddress{}, newFailure(Unsupported, op, Unchanged, nil)
 	}
-	op, release, err := d.begin(ctx, MoveOperation)
+	operation, release, err := d.begin(ctx, op)
 	if err != nil {
 		return ObjectAddress{}, err
 	}
@@ -57,8 +57,29 @@ func (d *Disk) address(ctx context.Context, key ObjectKey) (ObjectAddress, error
 	if err == nil {
 		_, err = NewObjectAddress(result.store, result.object)
 	}
-	if err = finish(MoveOperation, op, err, Unchanged); err != nil {
+	if err = finish(op, operation, err, Unchanged); err != nil {
 		return ObjectAddress{}, err
 	}
 	return result, nil
+}
+
+// sameObject reports whether both backends locate source and target at one
+// physical object. A backend without ObjectLocator cannot be compared and
+// reports false.
+func (d *Disk) sameObject(ctx context.Context, op Operation, source ObjectKey, destination *Disk, target ObjectKey) (bool, error) {
+	if _, ok := d.backend.(ObjectLocator); !ok {
+		return false, nil
+	}
+	if _, ok := destination.backend.(ObjectLocator); !ok {
+		return false, nil
+	}
+	sourceAddress, err := d.address(ctx, op, source)
+	if err != nil {
+		return false, err
+	}
+	targetAddress, err := destination.address(ctx, op, target)
+	if err != nil {
+		return false, err
+	}
+	return sourceAddress == targetAddress, nil
 }

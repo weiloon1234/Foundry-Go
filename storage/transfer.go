@@ -123,7 +123,10 @@ type ServerCopier interface {
 // slot on each disk. A streamed copy holds a read stream on the source disk and
 // an operation slot on the destination. Source close failures after a
 // successful publication report Applied. The returned object is zero on any
-// failure; reconcile uncertain writes by key.
+// failure; reconcile uncertain writes by key. A copy of an object onto itself
+// fails with Invalid and Unchanged, before any I/O: the same disk and key, or two
+// disks whose adapters implement ObjectLocator and report the same object
+// address (for example one managed local directory opened through a symlink).
 func (d *Disk) CopyTo(ctx context.Context, source ObjectKey, destination *Disk, target ObjectKey, options CopyOptions) (StoredObject, error) {
 	if err := d.Validate(); err != nil {
 		return StoredObject{}, err
@@ -138,6 +141,11 @@ func (d *Disk) CopyTo(ctx context.Context, source ObjectKey, destination *Disk, 
 		return StoredObject{}, err
 	}
 	if options.Source.Range.IsSet() || d == destination && source == target {
+		return StoredObject{}, newFailure(Invalid, CopyOperation, Unchanged, nil)
+	}
+	if same, err := d.sameObject(ctx, CopyOperation, source, destination, target); err != nil {
+		return StoredObject{}, err
+	} else if same {
 		return StoredObject{}, newFailure(Invalid, CopyOperation, Unchanged, nil)
 	}
 	if err := options.Destination.Validate(destination.config.MaxObjectBytes); err != nil {
@@ -272,11 +280,11 @@ func (d *Disk) MoveTo(ctx context.Context, source ObjectKey, destination *Disk, 
 	if !d.capabilities.ConditionalRead || !d.capabilities.ConditionalDelete {
 		return result, newFailure(Unsupported, MoveOperation, Unchanged, nil)
 	}
-	sourceAddress, err := d.address(ctx, source)
+	sourceAddress, err := d.address(ctx, MoveOperation, source)
 	if err != nil {
 		return result, err
 	}
-	targetAddress, err := destination.address(ctx, target)
+	targetAddress, err := destination.address(ctx, MoveOperation, target)
 	if err != nil {
 		return result, err
 	}
