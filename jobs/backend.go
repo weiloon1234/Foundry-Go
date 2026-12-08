@@ -231,6 +231,11 @@ type Backend interface {
 	JobRenew(context.Context, Key, Ownership, time.Duration) (LeaseStatus, error)
 	// JobFinish applies result only for the current live reservation and returns the state
 	// and reason actually applied. With a nil error, an empty state and NoReason report loss of ownership.
+	// One finish without ownership returns Failed with the recorded reason instead: the
+	// job is terminally Failed because this same reservation's lease expired at a limit
+	// (AttemptLimit or DeliveryLimit), and it is reported to that reservation once, so a
+	// later finish with it gets the empty state. A backend that keeps returning the empty
+	// state there is still correct; the worker then does not record that failure.
 	JobFinish(context.Context, Key, Ownership, Result) (State, Reason, error)
 	// JobCancel requests cancellation only for the matching target.
 	JobCancel(context.Context, Key, Target) (bool, error)

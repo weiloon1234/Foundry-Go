@@ -26,17 +26,23 @@ func WithWorkerLogger(logger *slog.Logger) WorkerOption {
 	}
 }
 
-func (w *Worker) logAttempt(ctx context.Context, envelope Envelope, attempt, retries uint32, result Result, committed bool, diagnostic fault.Diagnostic) {
+func (w *Worker) logAttempt(ctx context.Context, envelope Envelope, attempt, retries uint32, result, applied Result, diagnostic fault.Diagnostic) {
 	logger := w.logger.Load()
 	if logger == nil || !w.config.FailureLog {
 		return
 	}
-	if committed && (result.State == Succeeded || result.Reason == RateLimited || result.Reason == CancelRequested || result.Reason == WorkerStopped && result.State != Failed) {
-		return
-	}
+	committed := applied.State != ""
 	level := slog.LevelWarn
 	message := "job attempt failed"
-	if result.State == Failed || !committed {
+	if committed && (result.State == Succeeded || result.Reason == RateLimited || result.Reason == CancelRequested || result.Reason == WorkerStopped && result.State != Failed) {
+		if applied.State != Failed {
+			return
+		}
+		// The queue failed the job at its lease limit before this attempt's
+		// result was confirmed: reason is the queue's, requested_state the attempt's.
+		level, message = slog.LevelError, "job completion unconfirmed: queue failed the job at its lease limit"
+		result.Reason = applied.Reason
+	} else if result.State == Failed || !committed {
 		level = slog.LevelError
 	}
 	if !committed {

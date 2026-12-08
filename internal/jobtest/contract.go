@@ -37,6 +37,7 @@ func Run(t *testing.T, fixtureWithRetention func(*testing.T, int) Fixture) {
 	t.Run("workflow-completion-failure", func(t *testing.T) { completionFailure(t, makeFixture) })
 	t.Run("workflow-limits", func(t *testing.T) { workflowLimits(t, makeFixture) })
 	t.Run("operations", func(t *testing.T) { operations(t, makeFixture) })
+	t.Run("failure-sink-after-lease-expiry", func(t *testing.T) { failureSinkAfterLeaseExpiry(t, makeFixture) })
 	t.Run("ownership-and-identity", func(t *testing.T) {
 		f := makeFixture(t)
 		ctx := t.Context()

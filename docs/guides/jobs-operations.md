@@ -350,7 +350,16 @@ different applications or job namespaces.
 
 Recording is bounded by `OperationTimeout`, logged as a backend failure
 when it fails and never changes the job's outcome; a crash between finalization
-and recording can miss an entry.
+and recording can miss an entry. A failure is recorded when a worker's finish
+confirms it, including a finish that arrives after the job's lease expired at an
+attempt or delivery limit (the queue then reports the failure to that lease
+once). It is not recorded when no worker returns for the job, for example when
+the process died during the final attempt; the queue's failed record still
+exists until retention removes it. For a failure reported after the lease
+expired, the reason is the queue's (`AttemptLimit` or `DeliveryLimit`) whatever the
+attempt itself concluded, the handler may have run to completion, and `Exceptions`
+includes the returning attempt's own error although the queue's record does not
+count it. Recording stays at most once.
 
 `Store.List` pages entries newest first by `(failed_at, id)` (safe metadata,
 never payloads). `Page.Next` is an `archive.Cursor` carrying the last entry's
