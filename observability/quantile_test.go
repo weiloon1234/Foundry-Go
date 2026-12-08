@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/weiloon1234/Foundry-Go/attribution"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"strings"
 	"testing"
 	"time"
 )
@@ -80,5 +81,122 @@ func TestStructuredSamplesReuseValidatedCollectors(t *testing.T) {
 	samples[0].Name = "changed"
 	if r.CollectSamples()[0].Name == "changed" {
 		t.Fatal("sample aliases owner")
+	}
+}
+
+func TestStructuredSamplesRefuseCollectorsClaimingBuiltInFamilies(t *testing.T) {
+	r, err := New(DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RegisterCollector("builtin.claim", func(w *MetricWriter) {
+		w.Counter("foundry_operations_total", "claimed by a collector", 5)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, sample := range r.CollectSamples() {
+		if sample.Name == "foundry_operations_total" {
+			t.Fatalf("a collector claimed a built-in family in the structured samples: %+v", sample)
+		}
+	}
+	if failures := r.Snapshot().CollectorFailures; failures != 1 {
+		t.Fatalf("collector failures = %d, want 1 for the refused claim", failures)
+	}
+}
+
+func TestScrapeAndStructuredSamplesRefuseTheSameBuiltInFamilies(t *testing.T) {
+	for _, family := range builtinFamilies {
+		r, err := New(DefaultConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		name, kind := family.name, family.kind
+		if err := r.RegisterCollector("claim", func(w *MetricWriter) {
+			if kind == "counter" {
+				w.Counter(name, "claimed", 1)
+			} else {
+				w.Gauge(name, "claimed", 1)
+			}
+		}); err != nil {
+			if kind == "histogram" {
+				continue
+			}
+			t.Fatal(err)
+		}
+		for _, sample := range r.CollectSamples() {
+			if sample.Name == name && sample.Help == "claimed" {
+				t.Errorf("%s: structured samples accepted a claimed built-in family", name)
+			}
+		}
+		var text strings.Builder
+		if err := r.WritePrometheus(&text); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(text.String(), "claimed") {
+			t.Errorf("%s: scrape accepted a claimed built-in family", name)
+		}
+		if r.collectorFailures.Load() < 1 {
+			t.Errorf("%s: claim not counted as a collector failure", name)
+		}
+	}
+}
+
+func TestOrdinaryCollectorNameAppearsInScrapeAndStructuredSamples(t *testing.T) {
+	r, err := New(DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RegisterCollector("ordinary", func(w *MetricWriter) { w.Gauge("ordinary_value", "ordinary", 3) }); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, sample := range r.CollectSamples() {
+		found = found || sample.Name == "ordinary_value" && sample.Value == 3
+	}
+	var text strings.Builder
+	if err := r.WritePrometheus(&text); err != nil {
+		t.Fatal(err)
+	}
+	if !found || !strings.Contains(text.String(), "ordinary_value 3") {
+		t.Fatalf("ordinary collector missing: structured %v, scrape %v", found, strings.Contains(text.String(), "ordinary_value 3"))
+	}
+}
+
+func TestBuiltInFamilyTableEqualsTheFoundryFamiliesOfAScrape(t *testing.T) {
+	r, err := New(DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, span, err := r.Start(context.Background(), Operation{Kind: HTTP, Name: "users.list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	span.End(Result{Status: 200})
+	var text strings.Builder
+	if err := r.WritePrometheus(&text); err != nil {
+		t.Fatal(err)
+	}
+	foreign := &exposition{families: make(map[string]*metricFamily)}
+	writeRuntimeMetrics(foreign)
+	writeProcessMetrics(foreign)
+	scraped := map[string]bool{}
+	for _, line := range strings.Split(text.String(), "\n") {
+		if fields := strings.Fields(line); len(fields) == 4 && fields[0] == "#" && fields[1] == "TYPE" && foreign.families[fields[2]] == nil {
+			scraped[fields[2]] = true
+		}
+	}
+	table := map[string]bool{}
+	for _, family := range builtinFamilies {
+		table[family.name] = true
+	}
+	for name := range scraped {
+		if !table[name] {
+			t.Errorf("scrape writes %s, which builtinFamilies does not list", name)
+		}
+	}
+	for name := range table {
+		if !scraped[name] {
+			t.Errorf("builtinFamilies lists %s, which the scrape does not write", name)
+		}
 	}
 }
