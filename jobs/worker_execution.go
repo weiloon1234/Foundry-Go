@@ -73,7 +73,7 @@ func (w *Worker) process(run workerRun, key Key, reservation Reservation, reserv
 		}
 		span.EndWithDiagnostic(observability.Result{Outcome: outcome}, diagnostic)
 		if logAttempt {
-			w.logAttempt(parent, envelope, state.number, reservation.Retries, state.completion, state.applied.State != "", diagnostic)
+			w.logAttempt(parent, envelope, state.number, reservation.Retries, state.completion, state.applied, diagnostic)
 		}
 		if state.applied.State == Failed && len(w.sinks) > 0 {
 			exceptions := reservation.Exceptions

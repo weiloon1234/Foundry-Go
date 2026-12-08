@@ -32,7 +32,15 @@ func (FailedJob) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("failed job
 // example a durable archive (jobs/archive). It runs as an owned callback bounded
 // by the worker's OperationTimeout; its error is logged and never changes the
 // job's outcome. Recording is at most once per confirmed failure: a crash
-// between finalization and recording can miss an entry.
+// between finalization and recording can miss an entry. A failure is confirmed
+// by a worker's finish, including a finish that arrives after the job's lease
+// expired at an attempt or delivery limit. It is not recorded when no worker
+// returns for the job (for example the process died during the final attempt);
+// the queue's failed record remains until retention removes it. For a failure
+// reported after the lease expired, Reason is the queue's (AttemptLimit or
+// DeliveryLimit) whatever the attempt itself concluded, the handler may have run
+// to completion, and Exceptions includes the returning attempt's own error
+// although the queue's record does not count it.
 type FailureSink interface {
 	// RecordFailure records a confirmed terminal failure without changing its queue outcome.
 	RecordFailure(context.Context, FailedJob) error

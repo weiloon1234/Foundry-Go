@@ -185,6 +185,10 @@ func (b *Backend) reap(now time.Time) {
 			if r.State == jobs.Reserved {
 				item.abandoned++
 			}
+			// A limit failure keeps the lease's owner so that lease's own late
+			// finish is told once what the queue decided; every other
+			// transition clears it.
+			holder := item.owner
 			switch {
 			case r.CancellationRequested:
 				b.transition(item, jobs.Cancelled, jobs.CancelRequested, now)
@@ -192,8 +196,10 @@ func (b *Backend) reap(now time.Time) {
 				// Repeated expiry before start (for example a payload that
 				// crashes its process while decoding) must not redeliver forever.
 				b.transition(item, jobs.Failed, jobs.DeliveryLimit, now)
+				item.owner = holder
 			case r.Attempts >= r.Envelope.Policy().Attempts:
 				b.transition(item, jobs.Failed, jobs.AttemptLimit, now)
+				item.owner = holder
 			default:
 				r.AvailableAt = now
 				b.transition(item, jobs.Waiting, jobs.LeaseExpired, now)
@@ -480,7 +486,7 @@ func (b *Backend) JobFinish(ctx context.Context, key jobs.Key, proof jobs.Owners
 	defer release()
 	item, ok := b.owned(key, proof)
 	if !ok {
-		return "", jobs.NoReason, nil
+		return b.reportLimitFailure(key, proof)
 	}
 	if result.Refund && item.record.State == jobs.Running && item.record.Attempts > 0 {
 		item.record.Attempts--
@@ -504,6 +510,21 @@ func (b *Backend) JobFinish(ctx context.Context, key jobs.Key, proof jobs.Owners
 	b.transition(item, state, reason, now)
 	b.evict()
 	return state, reason, nil
+}
+
+// reportLimitFailure tells the lease the queue failed at a limit what happened,
+// once. Every other finish without ownership gets the empty state.
+func (b *Backend) reportLimitFailure(key jobs.Key, proof jobs.Ownership) (jobs.State, jobs.Reason, error) {
+	item, ok := b.entries[address{key, proof.ID()}]
+	if !ok || item.record.State != jobs.Failed || item.owner != proof.Owner() || len(item.record.History) == 0 {
+		return "", jobs.NoReason, nil
+	}
+	last := item.record.History[len(item.record.History)-1]
+	if last.State != jobs.Failed || last.Reason != jobs.AttemptLimit && last.Reason != jobs.DeliveryLimit {
+		return "", jobs.NoReason, nil
+	}
+	item.owner = lease.Owner{}
+	return jobs.Failed, last.Reason, nil
 }
 
 // JobCancel requests exact-target cancellation; waiting and blocked jobs become terminal immediately.

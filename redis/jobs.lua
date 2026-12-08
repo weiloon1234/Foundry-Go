@@ -358,12 +358,15 @@ local function expire(r)
     if r and (r.state == 'reserved' or r.state == 'running') and r.expiry <= now then
         local unstarted = r.state == 'reserved'
         if unstarted then r.abandoned = (r.abandoned or 0) + 1 end
+        -- A limit failure keeps the lease's owner so that lease's own late finish
+        -- is told once what the queue decided; every other transition clears it.
+        local holder = r.owner
         if r.cancelled then transition(r, 'cancelled', 'cancel_requested')
         elseif unstarted and r.abandoned >= math.max(r.maximum, limits.delivery_floor) then
             -- Repeated expiry before start (for example a payload that crashes
             -- its process while decoding) must not redeliver forever.
-            transition(r, 'failed', 'delivery_limit')
-        elseif r.attempts >= r.maximum then transition(r, 'failed', 'attempt_limit')
+            transition(r, 'failed', 'delivery_limit'); r.owner = holder
+        elseif r.attempts >= r.maximum then transition(r, 'failed', 'attempt_limit'); r.owner = holder
         else r.available = now; transition(r, 'waiting', 'lease_expired') end
     end
     if r and r.workflow then
@@ -704,6 +707,13 @@ else
             r.abandoned = nil
             transition(r, state, reason)
             result.state = state; result.reason = reason
+        elseif r and r.state == 'failed' and r.owner ~= '' and r.owner == request.owner then
+            -- The queue failed this very lease at a limit: report it once.
+            local last = r.history[#r.history]
+            if last and last.state == 'failed' and (last.reason == 'attempt_limit' or last.reason == 'delivery_limit') then
+                r.owner = ''; dirty[r.id] = true
+                result.state = 'failed'; result.reason = last.reason
+            end
         end
     else return {-2} end
 end

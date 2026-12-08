@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Behaviour change.** A job the queue failed because a worker's own lease expired at the attempt or delivery limit now reaches the `FailureSink` (the handler may have run to completion; the recorded reason is the queue's) (the failed-job archive) when that worker's finish arrives. The queue reports `Failed` with its reason to that lease once, where it returned the empty state before. A failure is still not recorded when no worker returns for the job (for example the process died during the final attempt); recording stays at most once. No stored layout, key or exported declaration changes: the Redis record keeps its existing `owner` string on such a failed record, which a v1.0.0 process reads as before.
+
 ## v1.0.0 — 2026-12-08
 
 - **Stable line.** v1 is the stable line. v1.0.0 has the runtime source of v0.69.0: no API, behaviour, migration or deploy tools change, so moving to it is a pin change. From v1.0.0 a patch release carries corrections only, a minor release adds compatible additions, and breaking changes are collected into the next major release with a migration guide. A correction may still refuse input that an earlier release accepted with a wrong result; its entry starts with `Input rejection.`, `Behaviour change.`, `Security fix.` or `Data-loss fix.`. See [release lines](docs/compatibility.md#release-lines) and the supported versions in [SECURITY.md](SECURITY.md).
