@@ -26,6 +26,5 @@ covered by `TestPostgresLookupWritesChooseOneLifecycleBranch` and the framework'
 `TestLookupExistingSkipsUnchosenDraftAndRetrieval`. Read SQL and bindings compare
 against `testdata/legacy-read.json`, captured through the old API at `0ada5ac7`.
 
-Group's model directive, generated output and legacy `groupReads` factory remain
-only for lane D's `reference_natural_key` negative, which still calls
-`Group.FoundryReference`. The native application uses ORM declarations exclusively.
+The `Group` model directive generates `Groups` with a natural `Code` key and
+the named retrieval factory.

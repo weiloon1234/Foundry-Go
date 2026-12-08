@@ -35,14 +35,14 @@ projection records have their own codec and do not trigger model retrieval.
 Eager-loading requests remain excluded from record adaptation.
 
 `TransactionOf(record)` explicitly lifts an ordinary record.
-`LockedRecord(modelQuery.ForUpdate())` retains a model lock and its wait policy.
+`rows.LockedRecord(orm.Lock(modelQuery))` retains a model lock and its wait policy.
 `AsTransaction[Tag](record, name)` gives the transaction record an alias, and
 `TransactionScope(alias)` exposes its fields. These types have no ordinary source
 getters and cannot convert to ordinary records or aliases.
 
 ```go
 claim := rows.AsTransaction[claimed](
-    rows.LockedRecord(Orders.Query().ForUpdate().SkipLocked()), "claim")
+    rows.LockedRecord(orm.Lock(Orders.Query()).SkipLocked()), "claim")
 scope := rows.TransactionScope(claim)
 complete := rows.SelectTransactionRecord(claim, scope)
 items, err := complete.All(ctx, tx) // requires *database.Tx
@@ -59,10 +59,8 @@ transaction-only `All`. SQL, record metadata and executor kind travel in one
 private getter; promoted methods cannot borrow a different source's eligibility.
 No capability token is passed to application callbacks.
 
-CTEs, recursive CTEs, sets and result cursors build on these adapters in later
-Stage 6c slices. Pagination, count/first/stream terminals, scalar transaction
-reads and explicit projection lock clauses also remain for those slices.
-Transaction joins/correlation/LATERAL belong to 6b4 after the 6c foundations.
+See [CTEs and sets](composition.md), [read terminals](results.md) and
+[transaction composition](transactions.md) for the operations on these adapters.
 
 A model can carry an ad-hoc relation aggregate without adding a model slot:
 

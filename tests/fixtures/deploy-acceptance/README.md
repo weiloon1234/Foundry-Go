@@ -4,8 +4,8 @@ This independent application supplies the archive for the deploy tool's systemd
 container acceptance. Its module uses `v0.0.0` with a local replacement for native
 tooling. The acceptance builder packages this checkout into a private module proxy
 and rewrites only an isolated fixture copy to require that candidate without a
-replacement. One archive serves both the published generation-9 baseline tools and
-the candidate in the upgrade phase. It is not a starter application.
+replacement. One archive serves both the published baseline selected by
+`run_ci_acceptance.sh` and the candidate in the upgrade phase.
 
 The topology declares HTTP, one Redis worker consuming `first` and `second`, and
 a scheduler that logs `acceptance schedule completed` every ten seconds. The
@@ -102,9 +102,8 @@ and clears the flat readiness markers before each held-readiness scenario.
 The fixture mirrors Starter's typed `/health/live` (`{"status":"ok"}`) and
 `/health/ready` (`{"ready":true}`) responses with `Cache-Control: no-store`.
 Readiness uses the diagnostics runtime, including lifecycle and the fixture's
-fail/hold probe. The built-in `/ready` route registers that runtime without a
-custom provider that would make job inventory opaque. Its separate
-`{"status":"ready"}` wire shape is also accepted by the deploy tool.
+fail/hold probe. The built-in `/ready` route also uses that runtime and returns
+`{"status":"ready"}`. The deploy tool probes `/health/ready`.
 
 The CLI delegates configuration, jobs operations, Redis grants, storage
 probes, database migration and seeding to their public framework owners. The
@@ -112,16 +111,16 @@ probes, database migration and seeding to their public framework owners. The
 Its migration creates `acceptance_fixture`; its idempotent seed inserts one fixture
 row. It never resets a database.
 
-The console contract was compared with Starter: `config:check` returns
+`config:check` returns
 `{"valid":true}` without booting services; `config:inspect` reports sources only;
 storage probes use `application.ProbeStorage`; migration and seed commands use the
 database command owner with JSON output. Worker startup requires the configured explicit
 connection. Scheduler output matches the runner's expected message and maximum
 interval.
 
-Schedules are declared only when `app.scheduler.enabled` is true, matching
-Starter and allowing replacement-host rehearsal to disable the scheduler while
-still validating the full application graph with `config:check`.
+Schedules are declared only when `app.scheduler.enabled` is true. A
+replacement-host rehearsal can disable the scheduler and still validate the
+application graph with `config:check`.
 
 Fixture development, from this directory:
 

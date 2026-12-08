@@ -8,8 +8,7 @@ Run it only after source generation and milestone verification. Follow the
 [release checklist](../../docs/release-checklist.md) and
 [measurement procedure](../../docs/guides/developer-resource-measurements.md).
 Root go.mod owns the Go requirement; `make docs-check` keeps this module aligned.
-The dependency version uses the patched x/mod revision already selected by the
-approved vulnerability scanner. Checksums are retained in go.sum.
+The module's `go.mod` selects the x/mod version. Checksums are retained in `go.sum`.
 
 `make release-tools-check` from the repository root runs packaging and harness
 tests; the target is part of `make verify`. Preparation requires a new private

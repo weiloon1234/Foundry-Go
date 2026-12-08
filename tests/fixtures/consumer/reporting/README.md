@@ -28,8 +28,8 @@ remain explicit SQL in integration fixtures.
 Model structs and relation declarations are handwritten; model directives generate the typed tables. Each table declares its row
 selections through its columns and returns only its base source. The source goldens
 compile each table's real Query statements with `datatable.Compile`
-(`source_golden_test.go`), and the operator identity golden keeps legacy calls as
-an independent compatibility oracle; neither is a runtime fallback.
+(`source_golden_test.go`), and the operator identity test checks the current identity against a frozen
+observation.
 
 `examples_columns.go` holds the guide's compiled examples for a request-dependent
 column, `ScanWith`, `HiddenSelected` on a joined expression and a `DistinctSource`

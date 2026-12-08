@@ -13,4 +13,4 @@ synthesis leaves the caller's key omitted. Invalid and empty batches assert that
 no transaction opens; `orm.MaxInsertRows` supplies the shared insert bound.
 
 PostgreSQL tests remain opt-in through the existing fixture helper. The model
-generation directive is removed; scenarios and compiler negatives use the ORM.
+directive generates `ExcludedRecords`. Scenarios and compiler negatives use the ORM.

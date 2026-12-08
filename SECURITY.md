@@ -5,7 +5,7 @@
 | Version | Support |
 | --- | --- |
 | v1, newest release | Security and other corrections |
-| v0.x | Not supported. Move to v1.0.0, which has the runtime source of v0.69.0 |
+| v0.x | Upgrade to the newest v1 release for support |
 
 A correction ships in a new v1 patch or minor release, never by changing a
 published tag; pin the newest v1 release to receive it. After a later major is

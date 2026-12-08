@@ -2,7 +2,7 @@
 
 `Members` is the published ORM table. All mutated fields use Input carriers,
 including same-type input/storage pairs: Email and Nickname use string, Attempts
-uses int, and State uses the existing generated enum. `Nickname.SetNull()` preserves
+uses int, and State uses the existing generated enum. `orm.SetNull(Members.Nickname)` preserves
 SQL NULL; omission is the absence of an assignment. Stored-value predicates do not
 invoke a mutator.
 
@@ -11,11 +11,10 @@ invoke a mutator.
 existing `DisplayEmail` and `DisplayNickname` result types. Dependent adapters can
 migrate without changing model, enum, key or response identities.
 
-The generated APIs and directives remain for downstream cutovers. The stored-change
-PostgreSQL test now uses ORM comparison and persisted field changes; remaining
-legacy operation tests remain executable until their package cutover.
+Model directives generate the typed table. The stored-change PostgreSQL test
+uses ORM comparison and persisted field changes.
 
 CRUD, reusable conflict literals, proposed values, stored change snapshots and
 reference/provenance assertions now exercise ORM. SQL calculations cannot bypass a
 Go mutator; explicit accessors still produce presentation values without altering
-stored identity. Generated declarations remain for the shared retirement barrier.
+stored identity. 

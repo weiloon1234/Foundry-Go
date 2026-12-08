@@ -353,7 +353,9 @@ source local key, intermediate first key, intermediate second key, target foreig
 key. Both key pairs and the intermediate owner must match. Intermediates retain
 their scopes. A singular descriptor's `OfMany(orders...)`, `LatestOfMany()` and
 `OldestOfMany()` select one target per parent through `DISTINCT ON`, with a primary
-key tie-breaker. `OfMany` requires an order; latest and oldest use the primary key.
+key tie-breaker. `OfMany` requires an order. `LatestOfMany` and `OldestOfMany` honor
+earlier relation orders, then use descending or ascending primary-key order,
+respectively, if the primary key is absent from those orders.
 
 `model.MorphName` and `model.Morphable` define the persisted discriminator contract.
 `MorphOneOf` and `MorphManyOf` filter targets by the source's declared name.
@@ -476,7 +478,7 @@ candidate. Use the transaction supplied to after hooks for durable outbox/audit
 writes: in-memory after-commit work is not crash durable.
 
 Set writes skip per-model hooks, observers and change capture. A declaration with
-hooks or observers requires `WithoutModelHooks(Orders.Query()).UpdateAll(...)`
+hooks or observers requires `orm.UpdateAll(ctx, tx, orm.WithoutModelHooks(Orders.Query()), assignments...)`
 (and likewise delete/force-delete); unknown executor wrappers require this explicit
 acknowledgement too. Per-model writes reject the acknowledgement. `InsertMany`
 retains its existing bulk semantics: no per-model hooks/observers.
@@ -681,19 +683,18 @@ removed, err := orm.Detach(ctx, db, UserRelations.Groups, user, group)
 
 `AttachMany`, `SyncWithoutDetaching`, `Toggle`, `DetachMany`, `DetachAll` and
 `UpdatePivot` cover bounded bulk operations. `Sync` accepts separate create and
-update assignment slices; a nil update leaves retained links unchanged. Endpoint
-keys and morph discriminators fill omitted assignments. Explicit assignments and
-hooks may change them, but inserted pivots must satisfy the relation's endpoint
-and filter postconditions. Attach permits duplicate existing links; constraints
-remain the migration's responsibility. Target inputs are deduplicated by refreshed
-relation keys in input order. Nullable keys use their stored value type even when
-assignment inputs differ. If a pivot key or morph discriminator has a distinct
-mutator input, supply that typed assignment explicitly: its stored key cannot
-synthesize an input. Missing distinct inputs fail before pivot hooks and mutation
-SQL. Explicit assignments and hook replacements run the
-mutator once; typed draft getters retain the original input type.
-Single Attach rechecks both original endpoint identities and their scopes after
-pivot hooks, inside the same transaction.
+update assignment slices. A nil update leaves retained links unchanged. The
+relation supplies both endpoint keys and rejects endpoint assignments in create
+and update drafts. It uses the stored key directly when a pivot key has a distinct
+mutator input. An omitted morph discriminator uses the relation default unless the
+field has a distinct mutator input, which requires an explicit assignment.
+Explicit assignments and hook replacements run the mutator once. Typed draft
+getters retain the input type. Hooks must preserve the selected target. Batch
+attachment checks the stored pivot against the relation filters and source key.
+Single `Attach` rechecks both original endpoint identities and their scopes
+after pivot hooks, inside the same transaction. Target inputs are deduplicated
+by refreshed relation keys in input order. Attach permits duplicate existing
+links when the database constraints allow them.
 
 Writes refresh and share-lock endpoint identities, skip retrieval callbacks and
 retain global scopes, target filters, pivot filters and soft-delete visibility.
@@ -757,8 +758,10 @@ update timestamps copy the normalized proposed instant. A skipped conflict has n
 returned model; batch result order does not map results to input positions.
 
 `policy.Where(...)` conditions the update using the stored row. Destination global
-scopes also constrain DO UPDATE. An unconditional update suppressed by those scopes
-returns a conflict error and rolls back the whole batch. Inserts remain unfiltered.
+scopes and soft-delete visibility also constrain DO UPDATE. When an
+unconditional update has effective visibility predicates, a missing returned
+row causes `fault.Conflict` and rolls back the batch. A trigger can also suppress
+a row. Inserts remain unfiltered.
 Conflicting repeated update targets are PostgreSQL errors. Caller transactions use
 the existing savepoint behavior; reconciliation failures retain typed candidates
 in `WriteError`.
@@ -1068,7 +1071,7 @@ returning no row distinguishes visible bound rejection (`ErrBoundExceeded`) from
 Projection callbacks use `rows.EachRead(ctx, db, rows.Read(report), consume)`. They receive one
 fully decoded value at a time while rows remain open. Callback errors stop further
 decoding and close the result; values already consumed remain consumed if a later
-decode or close fails. Use `report.All` when the caller needs an all-or-error slice.
+decode or close fails. Use `rows.Read(report).All(ctx, db)` when the caller needs an all-or-error slice.
 
 ## Advisory validation lookups
 

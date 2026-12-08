@@ -1,7 +1,8 @@
 # Transaction joins, subqueries and LATERAL
 
-Use `TransactionOf(ModelRecord(query))` for an ordinary model or projection record,
-or `LockedRecord(query.ForUpdate())` to retain a model lock. Name each input with
+Use `rows.TransactionOf(rows.ModelRecord(query))` for an ordinary model and
+`rows.TransactionOf(rows.RecordOf(projection))` for a projection.
+Use `rows.LockedRecord(orm.Lock(query))` to retain a model lock. Name each input with
 `AsTransaction[Tag](record, "alias")`; use `TransactionScope(alias)` for its fields.
 `TransactionInnerJoin`, `TransactionLeftJoin`, `TransactionRightJoin`,
 `TransactionFullJoin` and `TransactionCrossJoin` preserve each input's filters,
@@ -70,5 +71,5 @@ individually with reasons; a new mutually convertible pair requires review.
 The guard matches nested and concrete generic arguments, including declarations
 with different parameter counts, then checks both conversions with `go/types`.
 Aggregate wrappers, JSON field capabilities, model-reading lookups and insert/update
-mappings have distinct private phases. Input-carrier layout exceptions are marked
-`pending: lane B roles slice`; these are tracked gaps until the typed roles land.
+mappings have distinct private phases. The guard checks input-role conversions
+separately for each input family.
