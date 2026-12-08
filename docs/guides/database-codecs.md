@@ -90,7 +90,12 @@ Text decoded by `WallTime()` and `LocalDateTime()` can contain at most six fract
 
 Unit tests check width/representation failures, nullable states, enum validation, failed-scan destination preservation, buffer ownership and temporal meaning. Decimal arithmetic is compared with `math/big.Rat`, including a targeted fuzz run. Independent consumer tests require compiler failures for wrong ID owners, wrong codec values, float decimal mutations and text operators on decimals.
 
-`make test-postgres` verifies exact round trips for every built-in family, including high-precision numeric, UUIDs, all temporal values, named scalar values, SQL NULL and present zero. It also rejects stored overflow, invalid generated enums and unsupported numeric representations without replacing destinations. The independent consumer additionally exercises these codecs through complete native ORM model reads.
+`make test-postgres` exercises exact round trips for high-precision numeric values,
+UUIDs, dates, times, timestamps, named scalar values, SQL NULL and present zero.
+It also checks rejection of stored overflow, invalid generated enums and
+unsupported numeric representations without replacing destinations. The
+independent consumer additionally exercises these codecs through complete native
+ORM model reads.
 
 ## Binary ownership
 

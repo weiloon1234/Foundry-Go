@@ -26,9 +26,9 @@ func OrderReadScopes() (auth.AccessScopes[models.User], error) {
 }
 ```
 
-Names follow Foundry's semantic identifier grammar: lowercase ASCII letters,
-digits, dots, underscores and hyphens, at most 128 bytes. Wildcards have no special
-meaning and are rejected. A set contains at most `auth.MaxAccessScopes` (128)
+Names start with a lowercase ASCII letter or digit. The remaining characters
+may also include dots, underscores and hyphens. Names are at most 128 bytes.
+Wildcards are rejected. A set contains at most `auth.MaxAccessScopes` (128)
 unique declarations. Duplicate/invalid declarations return ordinary errors.
 A scope name has one meaning: `auth.NewAccessScopes` refuses a repeated name,
 and removing duplicates by name before calling it hides two declarations that
@@ -136,7 +136,7 @@ shows the open case and what the compiler says when the rule is missing.
 A private realtime channel (`websocket.Private`, `websocket.OwnedRooms` or `notifications.DefineRealtime`) of a token guard names its scope with `.WithAccessScopes(...)` for the same reason, and its handshake ticket route names the same scope ([WebSocket channels](websocket.md#recipe-authorize-rooms)).
 The endpoint's inspection metadata
 includes `Authentication.RequiredScopes`; returned metadata is a detached copy.
-This metadata is also available for later client-contract generation.
+Client-contract export includes these requirements in the route metadata.
 
 Optional anonymous endpoints do not accept `Scopes`. A session guard's credentials
 carry no scopes, so registration refuses `http.Scopes(...)` on its routes: name

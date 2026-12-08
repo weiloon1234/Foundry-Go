@@ -62,8 +62,8 @@ and explicit semantic hints through the same contract.
 
 `AuthenticationInfo.AnyOf` exports a nonempty `any_of` array. Each branch contains
 `required_scopes`, `required_permissions`, or both. Every name within a branch is
-required; one complete branch admits the request. Legacy declarations retain
-their flat fields, and a declaration cannot contain both forms. The manifest rejects
+required. One complete branch admits the request. A single `AllOf` rule exports
+flat fields. A declaration cannot contain both forms. The manifest rejects
 invalid names, duplicates, empty branches and excessive requirement totals.
 Projections and raw-route inspection preserve the same grouped metadata.
 
@@ -89,7 +89,7 @@ prove that a browser may perform an operation. The server still evaluates curren
 permissions and resource policies.
 
 Regenerate saved manifests, OpenAPI and TypeScript with the same framework pin.
-This release's reader accepts only version 14; earlier manifests must be regenerated.
+The reader accepts manifest version 14.
 
 ## Generate the client
 
@@ -913,16 +913,17 @@ client's origin, origin-relative links (sent to `baseURL`), permanent links when
 the route permits them, and declared ignored parameters such as `utm_source`.
 It never creates signatures or exports signing keys.
 
-`APIError` carries the declared status, code and decoded framework error envelope.
+`APIError` carries the status, code and decoded error body, if present. The body
+uses the framework envelope or the operation's declared strict error shape.
 `ContractError` reports invalid inputs, unexpected statuses and malformed network
 payloads. A failure found after the server answered (an undeclared status, a
 malformed error envelope, wrong media type or a body, file or event stream that
 breaks its contract) is its subclass `ResponseContractError`, carrying the received
-`status` (0 when the transport reported no usable status). The request may already
-have taken effect, so reconcile before retrying; a plain `ContractError` from the
-SDK's own input checks means nothing was sent. An intermediary
+`status` (0 when the transport reported no integer status). The request may already
+have taken effect, so reconcile before retrying. Input checks that run before the
+transport throw `ContractError` without sending a request. An intermediary
 returning HTML or a mismatched error code/status cannot silently become a typed DTO. Transport failures remain transport failures. No
-automatic mutation retries occur. A cache adapter must resolve a JSON `304` to
+automatic mutation retries occur in `createClient` itself. A cache adapter must resolve a JSON `304` to
 its stored representation and successful status before returning it to the SDK.
 
 Forward every request field. `redirect` is `"manual"` for redirect operations and
@@ -936,7 +937,7 @@ A redirect operation (`RedirectResponse`) returns `RedirectResult<S>`:
 `{ status, location }`, where `location` is the relative target on the server's
 origin; the SDK never follows it and rejects absolute or scheme-relative targets.
 Browser `fetch` hides a manual redirect (an `opaqueredirect` with status 0); the
-SDK reports that as a `ContractError` with code `opaque_redirect`, so call
+SDK reports that as a `ResponseContractError` with code `opaque_redirect`, so call
 redirect operations from server-side or native clients, or navigate the browser
 to the endpoint directly.
 
@@ -946,7 +947,8 @@ with `for await`; the response closes when iteration ends, or call `close()`.
 Event data decodes tolerantly within `limits.Response`. Framing follows
 `EventSource` (comments ignored, CR/LF/CRLF lines, an unterminated final event
 discarded). The SDK does not reconnect; pass the last `id` as a `last-event-id`
-call header to resume.
+call header to resume. A HEAD operation using this response contract closes the
+response and returns `undefined`.
 
 A raw request body (`RawRequestBody`) takes `{ data, mediaType }`. `data` is a
 `Blob`, `ArrayBuffer`, typed array or `ReadableStream<Uint8Array>`; `mediaType` is
@@ -979,9 +981,8 @@ ordinary HTTP authentication; the WebSocket adapter must honor the server's
 origin and authentication policy.
 
 Manifest version 14 carries realtime protocol 2, and `realtimeSubprotocol` is
-`foundry.v2`. Regenerate the client with the same framework pin: a client generated
-for protocol 1 cannot connect, and `subscribe()` resolves to a result object, not the
-members array it resolved to before (see [subscribe results](#recipe-realtime-resume)).
+`foundry.v2`. Regenerate the client with the same framework pin.
+`subscribe()` resolves to a [result object](#recipe-realtime-resume).
 
 A browser that authenticates with bearer tokens cannot set `Authorization` on a
 WebSocket. Fetch a single-use ticket from the application's guarded ticket
@@ -1819,6 +1820,6 @@ Allocated bytes describe allocation volume, not peak memory.
 Inbound idempotency uses the [same runtime policy](idempotent-operations.md) for its
 required typed client key and safe outcomes.
 
-For optional draft state and form subscriptions, see the
-[framework-neutral controller](client-forms.md). It reuses these codecs, validation
-reports and calls. No React or Vue module is generated; ordinary direct calls and the core package are independent of UI libraries, and a UI adapter is application code.
+For forms, the generated [field binder](client-forms.md) uses the same
+descriptors and validation metadata. The application owns the form values and
+any UI adapter.

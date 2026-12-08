@@ -197,7 +197,8 @@ OpenAPI publishes `x-foundry-presentation` and marks password fields `writeOnly`
 File field descriptors compose `limits.accept` from the declared MIME types and
 file extensions independently. An extension-only constraint such as `csv`
 produces `.csv` without requiring a MIME constraint. `limits.maxBytes` carries
-the declared upload size limit.
+the upload size limit when it fits a JavaScript safe integer. Conditional rules
+do not contribute to either control limit.
 
 ## Validation and compatibility
 
@@ -207,24 +208,23 @@ server-only rules remain incomplete on the client even when `issues` is empty.
 No implicit transforms, parsing into floating point, mutation retries or state
 management are added.
 
-Presentation metadata was introduced in manifest **version 7**. The current version
-is owned by [`contract/manifest/document.go`](../../contract/manifest/document.go). Regenerate saved manifests,
-OpenAPI and TypeScript together using the same framework/tool revision. Older
-formats are rejected explicitly. Existing direct client calls remain available.
+The accepted manifest version is defined in
+[`contract/manifest/document.go`](../../contract/manifest/document.go).
+Regenerate saved manifests, OpenAPI and TypeScript together using the same
+framework pin. Direct client calls remain available.
 [Form bindings](client-forms.md) read the same descriptors; the form keeps its
 values, and the binder state it creates (`formFieldState()`) belongs to that form
 instance: the descriptors of the rows and map entries it binds are kept there,
 so a closed form keeps none.
 
-## Starter adoption
+## Adopt descriptors
 
-After a reviewed framework revision is published, pin that same revision for the
-runtime and generator. Regenerate Go output, the current manifest, OpenAPI and the
-TypeScript client together, then rebuild the existing ESM package. A package that
-exports the generated module directly also exports these new descriptor APIs.
-Review explicit schema-type imports if a name collides with a new SDK declaration.
+Pin the same framework release for the runtime and generator. Regenerate Go
+output, the manifest, OpenAPI and the TypeScript client together, then rebuild
+the ESM package. A package that exports the generated entry directly also
+exports its descriptor APIs.
 
 Add domain presentation tags and locale messages in the application's Go
 declarations; keep separate request and response views. Extend the installed
 package's tests with typed field lookup, actual descriptor calls and validation
-incompleteness. The framework's acceptance covers its own consumers; it does not replace the starter's upgrade checks.
+incompleteness.

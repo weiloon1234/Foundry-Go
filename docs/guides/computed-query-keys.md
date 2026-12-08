@@ -22,8 +22,8 @@ func Buckets() rows.Query[models.User, BucketCount] {
 }
 ```
 
-`rows.GroupBy` appends keys. Duplicate/zero keys and
-ungrouped selections fail compilation. Grouping by a CASE result does not make
+`rows.GroupBy` appends keys. Duplicate or zero keys and
+ungrouped selections fail SQL compilation. Grouping by a CASE result does not make
 its input columns independently selectable; compiler validation does not infer
 functional dependencies from primary keys.
 

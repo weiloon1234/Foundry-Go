@@ -843,9 +843,10 @@ domain transaction when processing must survive a crash.
 
 ## Social login
 
-`auth/oauth` adds "Sign in with Google/GitHub": the authorization-code flow with
-PKCE, state and nonce, OpenID Connect ID-token verification and a typed profile
-that the application maps to its own user before issuing a session or token.
+`auth/oauth` supports Google and GitHub sign-in through the authorization-code
+flow with PKCE and state. Google uses an OpenID Connect ID token verified with a
+nonce. GitHub loads the user profile with the provider access token. The
+application maps the typed profile to its own user before issuing a session or token.
 See [social login](social-login.md).
 
 ## Security events and operations

@@ -86,7 +86,7 @@ if err != nil {
 `Date(instant)` and `Local(instant)` extract typed calendar values. `Location()`
 returns an owned `*time.Location` for standard Go APIs. `TimeZone()` returns the
 typed name. `dates.In("America/New_York")` returns a new service using the same
-clock, without modifying the original. Direct composition uses
+clock and an error if the zone is invalid. Direct composition uses
 `temporal.NewService(clock, zone)`.
 
 Parsing honors an explicit RFC3339 offset before using the default zone. Local

@@ -150,7 +150,9 @@ Impersonation within one browser guard uses the session binding's
 session cookie without revoking the actor's session, and
 `browser.StopImpersonating(ctx, support)` ends it and stages the actor's own
 session again under a fresh secret, with its original expiry (clearing the cookie
-when the actor's session has ended). Add
+when the actor's session has ended). Only the request that consumes the live
+impersonation credential can resume the actor. The actor must sign in again if
+the original credential rotated, expired or was revoked. Add
 `http.ActorMiddleware[User](browser.RefuseImpersonation())` to routes that change
 credentials, email, MFA factors or the account, or that mint tokens; they then
 reject impersonation sessions with 403 before decoding (minting through
