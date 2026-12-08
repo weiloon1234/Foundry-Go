@@ -91,10 +91,9 @@ config.Extra = []foundryhttp.ResponseHeader{
 Names use the shared HTTP token validation. Values reject control bytes except
 horizontal tab and are bounded to 8,192 bytes. Configurations allow at most 64
 extra headers and 32 KiB of declared fields. Repeated names are rejected after
-canonicalization. The typed security-policy fields and HTTP framing/hop headers
-cannot be supplied through `Extra`. Arbitrary header-specific languages in custom
-values are explicit native extensions; they are not inferred or validated as CSP,
-cookies or other higher-level contracts.
+canonicalization. `Extra` always reserves HSTS, frame, referrer, nosniff, XSS
+filtering, and HTTP framing and hop-by-hop headers. Custom values pass through
+without CSP, cookie, or other header-specific validation.
 
 Configuration is copied when declared. `SecurityHeadersConfig.Validate` checks it
 without starting a server; middleware construction rejects invalid declarations.

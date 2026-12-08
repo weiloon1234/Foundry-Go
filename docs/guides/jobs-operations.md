@@ -58,9 +58,9 @@ Timeouts cancel context; they cannot terminate a handler that ignores cancellati
 Its slot and owned dependencies remain live until actual exit. Backend failures
 (including Redis client overload) never stop the worker. Reservation loops log a
 redacted diagnostic, back off with jitter up to `FailureBackoff`, and retry.
-With failure logging enabled, the heartbeat logs the first failure in each
-streak of failed renewals. The framework does not silently switch backends.
-A renewal error keeps retrying until the lease would really have expired.
+With failure logging enabled, the heartbeat allows one renewal-failure log in
+flight and skips additional logs while it is pending. After a renewal error,
+the heartbeat retries within the last confirmed lease window.
 A lost lease cancels only its own handler while the other reservation loops keep running.
 
 On shutdown the worker drains: it stops reserving, lets admitted handlers finish
@@ -103,9 +103,10 @@ channels own file rotation and retention. Attempt logs are emitted after finaliz
 a custom logger panic/Goexit cannot turn completed work into another execution.
 A log handler used by workers must not block. Use the configured
 [asynchronous sinks](logging.md#asynchronous-sinks) for slow destinations.
-The heartbeat waits for renewal-failure logging before finalization can proceed.
-A blocked log handler can let the reservation expire before the worker confirms
-completion, and it retains the worker slot and shutdown ownership until it returns.
+Renewal and expiry cancellation continue while a renewal-failure log is blocked.
+Finalization waits for that log to return, so the reservation can expire before
+the worker confirms completion. The worker keeps its slot and shutdown ownership
+through the wait.
 
 For domain-specific diagnostics use `jobs.Middleware[Payload].Failed` with
 `Definition.DeclareWith`, or `application.JobWith` in configured assembly. The
@@ -338,12 +339,12 @@ stores each envelope as its original transport bytes (bounded by
 `jobs.MaxEnvelopeBytes` before writing), so `Store.Retry` decodes exactly what
 the queue carried. After the queue confirms that it applied `jobs.Failed`,
 the worker records the complete envelope (payload included), queue,
-reason, attempts, exceptions and manual-retry cycle. Drain old archive-writing
-workers, apply `000003_scope_failed_jobs_to_queue`, and restart the workers on
-the new version immediately. The migration keeps existing rows and makes the
-archive unique per queue, execution and cycle. If an old worker finalizes a
-failed job after the migration, it logs the archive error and leaves the failure
-unarchived. A new worker on the old schema has the same failure.
+reason, attempts, exceptions and manual-retry cycle. Drain archive-writing
+workers whose archive uses an execution-and-cycle unique key before applying
+`000003_scope_failed_jobs_to_queue`. Start workers that write with the
+queue-scoped key after applying it. The migration keeps existing rows and makes
+the archive unique per queue, execution and cycle. A worker whose write does
+not match the schema logs the archive error and leaves the failure unarchived.
 
 One archive serves one job namespace. Use separate archive tables for
 different applications or job namespaces.
@@ -363,8 +364,8 @@ count it. Recording stays at most once.
 
 `Store.List` pages entries newest first by `(failed_at, id)` (safe metadata,
 never payloads). `Page.Next` is an `archive.Cursor` carrying the last entry's
-position, so continuing never repeats or skips entries even when that entry was
-pruned meanwhile; pass it as `ListOptions.After` with the same `Name` filter
+position. The cursor still works if that entry was pruned. Pass it as
+`ListOptions.After` with the same `Name` filter
 (`archive.ParseCursor` restores a printed cursor).
 `Store.Retry` re-dispatches an entry as a new job through
 `Dispatcher.Redispatch` (fresh execution ID, immediate availability, no
@@ -393,7 +394,6 @@ Envelopes live only in the separate envelope hash. Mutable records with an
 embedded `envelope` field are invalid. Independent malformed records can be
 quarantined after the existing bounded ownership proof; malformed workflow
 members fail closed. Quarantine preserves raw evidence until operator resolution.
-Neither old layout handling nor an automatic conversion path is provided.
 
 These records have no automatic Redis TTL. Terminal retention runs during queue
 operations; unfinished jobs and members of unfinished workflows can remain
@@ -404,8 +404,8 @@ shapes. See the [queue policy](../../jobs/queue_config.go) and
 ## Rollout and limits
 
 Every envelope uses format 3, as described in [job trace envelopes](job-trace-rollout.md).
-Queue policy identities remain unchanged. Current sparse records without retry
-metadata use cycle zero. Lua validates history array elements before any mutation,
+Sparse records without retry metadata use cycle zero. Lua validates history
+array elements before any mutation,
 and every record read requires its stored or staged envelope.
 
 Mutable records and history entries accept only their exact canonical field
@@ -425,5 +425,3 @@ There is no queue dashboard, autoscaling controller or automatic failed-workflow
 recovery. The framework owns queue execution and the reusable operator commands;
 the boilerplate supplies domain declarations, configuration and the CLI entry point.
 
-Removing the [Redis retention delay](#defaults-and-concurrency) is deferred to a
-separate layout upgrade that prevents older writers from using the new layout.

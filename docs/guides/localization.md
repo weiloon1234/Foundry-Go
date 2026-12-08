@@ -132,8 +132,8 @@ locales, 1,024 catalog files, 4,096 directory entries per directory, 1 MiB per
 file, 16 MiB aggregate catalog data, 10,000 message declarations, 64 parameters
 and 64 KiB per template/result. Inputs and metadata are copied.
 
-Every load and catalog error is `fault.Invalid` and names the locale, file and
-key where known, with a fixed reason, for example
+Catalog validation errors use `fault.Invalid` with the locale, file and key where
+known and a fixed reason. One example is
 `invalid localization catalog (locale "ms", file "ms/cart.json", key "cart.items"): placeholder "nmae" is not a declared parameter`.
 A duplicate key names the file that first defined it. Coordinates are quoted as
 bounded ASCII; template text, JSON values and argument values are never included.
@@ -279,8 +279,8 @@ return resolver.WithResolvedLocale(ctx, recipient)
 
 `ContextLocale` uses a locale recorded by `WithLocale`. `Preferred` adapts an
 explicit or stored preference under an application source name (a semantic
-identifier; `context`, `accept_language` and `default` are reserved). A stored
-locale that is no longer supported falls back to its nearest supported parent or
+identifier; `context`, `accept_language` and `default` are reserved). An unsupported
+stored locale falls back to its nearest supported parent or
 defers to the next step. A malformed stored ID such as `en_US` is treated as no
 preference: the step defers and `Resolution.Ignored` names the first such step,
 so one bad profile value never breaks that user's requests. Normalize input with

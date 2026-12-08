@@ -57,11 +57,13 @@ out forever. `lockout.Limits` therefore counts these windows per attempt:
 | `Address` | client IP, any account | off; opt in with `value.Set(lockout.DefaultAddressPolicy())` (100 failures / 15 min, lock 15 min) |
 
 An attempt is denied when any window is locked at admission or completion, with
-the longest retry delay. The verifier runs once, and a failure counts in every
-admitted window. The backend checks the current address lock and completes the
-pair and account windows in one operation. A locked address leaves all three
-windows unchanged. With an open address ceiling, a successful verifier can
-clear the pair and account windows subject to their revision checks. The address
+the longest retry delay. The verifier runs once after admission. A failed
+verification completes the admitted windows individually. For a successful
+verification with an address ceiling, the backend checks the current address
+lock and completes the pair and account windows in one operation. A locked
+address leaves all three windows unchanged on that path. With an open address
+ceiling, a successful verifier can clear the pair and account windows subject to
+their revision checks. The address
 counter and expiry remain in place.
 Each enabled ceiling must be at least the per-client threshold. IPv6 clients
 are grouped per /64 network, like `http.RateLimitByIP`.

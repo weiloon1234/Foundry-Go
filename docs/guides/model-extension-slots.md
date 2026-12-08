@@ -294,8 +294,9 @@ then remaining supported locales. Empty text is a present value.
 `attachments.One.Get` and `metadata.Value.Get` return the optional value and a
 loaded flag. `attachments.Many` exposes `Get`, `Len` and ordered `All`.
 Attachment handles derive `PublicURL`, `PublicURLs`, `URL`, `TemporaryURL` and
-`VariantURL` from loaded values without database or storage I/O. Authorize access
-before creating links; script-capable files retain the download-only default.
+`VariantURL` from loaded values without fetching those rows or objects again.
+Signing can retrieve cloud credentials. Authorize access before creating links.
+Script-capable files retain the download-only default.
 Slots refuse implicit JSON serialization. Map loaded values into explicit DTOs.
 
 <a id="recipe-write-slots"></a>

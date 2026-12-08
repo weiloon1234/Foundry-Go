@@ -202,6 +202,7 @@ typed stream whose handler completed after its deadline is a reported 503, never
 an empty 200. A client disconnect or the route deadline ends the stream normally; a producer
 error, a contained panic or an invalid event aborts the connection, which is
 logged with a redacted diagnostic. The TypeScript client returns an
-`EventStreamResult<T>`: iterate it once with `for await`, receiving frozen
-`{ id?, name, data, retry? }` events whose data is decoded tolerantly, or call
-`close()`; pass `Last-Event-ID` in the call headers to resume.
+`EventStreamResult<T>`. Iterate it once with `for await` to receive frozen
+`{ id?, name, data, retry? }` events, or call `close()`. The client decodes event
+data tolerantly by default. Pass `Last-Event-ID` in the call headers to resume.
+A successful declared HEAD operation releases the response and returns `undefined`.

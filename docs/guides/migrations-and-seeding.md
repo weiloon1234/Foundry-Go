@@ -59,9 +59,8 @@ By default, each statement must be valid inside a PostgreSQL transaction. Use se
 A column that holds a `//foundry:enum` often carries a `CHECK` constraint that lists
 the enum's values in SQL: `CHECK (status IN ('draft','published'))`, or
 `CHECK (roles <@ '["reader","editor"]'::jsonb)` for a JSON array of cases. The Go enum is
-the source of truth; the migration holds a copy that nothing at compile time ties to it.
-An enum case added without a migration compiles and passes every check that needs no
-database, and the database then rejects the value at run time.
+the source of truth. The Go compiler does not check whether a migration's list
+accepts an added enum case.
 
 `foundry models check` closes that gap without a database. For every model field whose
 type is an enum, or a `value.Nullable`, `value.JSON`, slice or array of one, it finds the
@@ -104,7 +103,8 @@ type Document struct {
 
 ### Add an enum case
 
-A new case always needs a new migration. An applied migration is immutable: its checksum
+A new case needs a migration when the column should accept it and a live
+constraint rejects it. An applied migration is immutable. Its checksum
 covers its SQL, so editing the list inside it is drift, and a helper that renders the list
 from the enum when the definition is built would change an old migration the day the next
 case is added. The new migration writes the constraint again, with every case, as a
@@ -123,7 +123,8 @@ literal:
    cases, declare them with `values=` on the field instead (see below) and run
    `foundry generate`: the option is part of the model's declaration, so the generated
    output is stale until it is regenerated.
-4. Run `foundry models check ./...` again. The newest list now equals the enum.
+4. Run `foundry models check ./...` again to check the live constraints against
+   the enum cases declared for the column.
 
 <!-- compiled-source: tests/fixtures/consumer/enumlists/migrations.go#enum-list-new-migration -->
 ```go
@@ -235,8 +236,8 @@ unreadable constraint that the migration does not drop keeps it.
 The other direction is checked too. The check first evaluates the column's constraints with
 the column set to a value that equals none of their literals (every `=`, `IN` and `<@`
 membership test is false for it, every `<>` and `NOT IN` true, an ordering or range test
-unreadable): unless that is definitely false the column is open, any value can be stored, and
-nothing is reported. When it is false the column is closed to a list, and each literal that
+unreadable). The check reports extra literals only if a constraint definitely
+rejects that value. In that case the column is closed to a list, and each literal that
 a membership test compares it with, that is not an enum case, is a finding at the model
 field, "holds X, which is not an enum case", unless the constraints reject it or depend on a
 test the rule cannot read for it. So `status <> 'archived' OR n > 1` and
@@ -291,9 +292,8 @@ Other findings and what is not one:
   migration with the same two statements.
 - A column that deliberately holds fewer cases declares them on the field with
   `foundry:"values=Draft|Published"`, naming the cases by their Go constant names, then
-  runs `foundry generate`. Every constraint must then reject each case the tag leaves out
-  and admit the named ones, so a new enum case does not touch the column, and a case the
-  database admits but the tag leaves out is still found. The option is refused on a field
+  runs `foundry generate`. Every constraint must admit the named cases. The
+  column's constraints together must reject each case the tag leaves out. The option is refused on a field
   that holds no enum, with a name that is not a case, and when it names every case. See
   [enum columns and their lists](model-declarations.md#recipe-enum-narrowing).
 - A table is identified by schema and name: a table written without a schema is in
@@ -343,12 +343,13 @@ already did, and a constraint written after the block does not.
 <a id="recipe-register-migration"></a>
 ## Register every migration
 
-A migration that exists but is missing from the application's list is neither run nor
-noticed. `foundry models check` reports each migration function that is never used outside
+A migration missing from the application's registry does not run.
+`foundry models check` reports each migration function that is never used outside
 another migration's literal (the `Requires` of a later migration does not register it). A
 migration function has no parameters and its body is `return migrate.Definition{...}`, or
-one local declared from the literal and returned unchanged. A call registers it, and so
-does a reference to the function as a value, as in `[]func() migrate.Definition{M2}`:
+one local declared from the literal and returned unchanged. The check treats a call
+or a reference to the function as a value, as in `[]func() migrate.Definition{M2}`,
+as evidence that the application registers it.
 
 ```text
 migrations.go:38:6: [migration-unregistered] migration Forgotten (app/006_forgotten): is never listed with the application's other migrations, so it never runs; add Forgotten() to the list of migrate.Definition values the application registers, or delete the file. Foundry guide: migrations-and-seeding#recipe-register-migration
@@ -388,7 +389,7 @@ func ApplyMigrations(ctx context.Context, runner *migrate.Postgres) (migrate.Run
 }
 ```
 
-Constructing the runner performs no I/O. `Status` only reads committed history; an absent history table yields pending definitions without creating a table or taking a migration lock. `Up` acquires a session advisory lock, rereads and validates history, then selects executable pending definitions. When work remains, it ensures its history namespace and executes each selected definition according to its declared mode. The default commits SQL and history in one transaction. It never synchronizes schema during ordinary application boot.
+Constructing the runner performs no I/O. `Status` reads history and progress in one read-only snapshot. An absent history table needs no table creation or migration lock. `Up` acquires a session advisory lock, rereads and validates history, then selects executable pending definitions. When work remains, it ensures its history namespace and executes each selected definition according to its declared mode. The default commits SQL and history in one transaction. It never synchronizes schema during ordinary application boot.
 
 All cooperating runners must use the same configured history schema and table. Defaults are `foundry_ops.schema_migrations`, a 30-second lock wait, 50-millisecond polling, five-second cleanup, at most 10,000 history records, a 10-second `StatementLockTimeout` and no `StatementTimeout`. An optional `SearchPath` names one schema that `Up`, `Rollback` and `Reconcile` set as their session `search_path` (followed by `pg_temp`, as a scoped pool does), so unqualified migration SQL creates and alters objects in that schema; empty keeps the connection's own path. History and progress tables are always schema-qualified.
 
@@ -529,7 +530,7 @@ func RunDatabaseCommand(ctx context.Context, settings application.Settings, args
 }
 ```
 
-Each `infrastructure.MigrationTarget` names a connection (blank selects the default) and a schema (blank selects the connection's primary schema, or `public` for an unscoped connection). `DatabaseSettings.MigrationGroups` is the one resolution used by `Build`, `RunDatabaseCommand` and the PostgreSQL testkit. Targets addressing the same primary host, port, database and schema share one history, so they merge: a repeated identical definition collapses, a conflicting one fails, and each group must be a valid `migrate` registry. An undetected alias, such as a second hostname for one server, still shares the history table; the runner's drift check then refuses to apply rather than guessing.
+Each `infrastructure.MigrationTarget` names a connection (blank selects the default) and a schema (blank selects the connection's primary schema, or `public` for an unscoped connection). `DatabaseSettings.MigrationGroups` is the one resolution used by `Build`, `RunDatabaseCommand` and the PostgreSQL testkit. Targets addressing the same primary host, port, database and schema share one history. An identical repeated definition collapses, a conflicting one fails, and each group must be a valid `migrate` registry. A configured alias whose primary endpoint and schema match the group can select that history even if the alias supplies no definitions. An undetected alias, such as a second hostname for one server, still shares the history table. The runner refuses to apply when the histories disagree.
 
 For migration and seeding, `RunDatabaseCommand` opens only the selected
 connection's primary pool and closes it before returning. Providers stay

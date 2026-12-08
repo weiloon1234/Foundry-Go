@@ -133,8 +133,9 @@ and actual gopls completion/hover/definition scenarios exercise typed usage.
 `locks.ForceRelease(ctx, id)` removes a lease whatever its owner and reports
 whether one existed. Use it to repair metadata that ordinary operations reject as
 corrupt (for example a Redis lease key without expiry, left by manual intervention)
-or to break ownership after confirming the owning process is gone. The current
-holder is not notified; it loses ownership at its next renewal or protected write.
+or to break ownership after confirming the owning process is gone. It removes
+ownership immediately. The holder learns of the loss when a renewal or
+authority-checked write fails.
 Backends opt in through `lease.ForceBackend`; memory and Redis implement it.
 
 `locks.Export(guard)` hands a live explicit guard to another process as a typed
@@ -146,9 +147,10 @@ atomically replaces the token's owner secret with a fresh one at the authority a
 renews the lease, then returns an explicit guard for the new owner. Restoring the
 same token again (an at-least-once job retry or a redelivered message) returns
 `lease.ErrLost` instead of creating a second holder, as does an expired, released
-or replaced lease. If the restore's reply is lost, the fresh owner is released
-once and the token stays consumed. A token cannot be restored into another
-family. Backends opt in through `lease.TransferBackend`; memory and Redis
+or replaced lease. If the restore's reply is lost, Foundry makes one conditional
+cleanup attempt for the fresh owner. If the transfer applied, the token is spent.
+A token cannot be restored into another family. Backends opt in through
+`lease.TransferBackend`. Memory and Redis
 implement it.
 
 `lease.DefineSemaphore(name, codec, slots)` bounds concurrent holders of each

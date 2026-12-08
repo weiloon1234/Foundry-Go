@@ -2,7 +2,8 @@
 
 Custom values can implement Go's `MarshalJSONTo` and `UnmarshalJSONFrom`
 protocols and expose a typed `JSONContract` value method. Generated DTOs discover
-that method automatically. Legacy JSON/text methods remain supported.
+that method automatically. Custom values can also use ordinary JSON and text
+marshal methods.
 
 The [StreamLabel consumer](../../tests/fixtures/consumer/httpdto/stream.go) keeps
 its stored representation private. Its contract returns
@@ -39,7 +40,8 @@ func (v *StreamLabel) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 ```
 
 Foundry reuses the installed Go decoder and its native method precedence.
-Streaming methods take precedence over corresponding legacy value methods.
+Streaming methods take precedence over the corresponding non-streaming value
+methods.
 Native `errors.ErrUnsupported` fallback is supported only under Go's rules:
 a method cannot consume input or write output and then request fallback.
 A streaming decoder must consume exactly one value.

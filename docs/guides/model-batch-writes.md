@@ -52,7 +52,7 @@ func removeMembers(ctx context.Context, tx *database.Tx) ([]hooks.Member, error)
 
 `DeleteEach` soft-deletes configured models and physically deletes ordinary models. `RestoreEach` selects deleted rows while retaining explicit predicates. `ForceDeleteEach` requires the exact table's `SoftDeletable[M]` token and preserves the query's visibility. `OnlyTrashed()` is appropriate when removing already deleted models.
 
-Ordinary deletion always selects active rows; `OnlyTrashed().DeleteAll` and the equivalent per-model selection cannot delete an already deleted row. Soft deletion returns stored post-write models, restoration returns restored models, and physical deletion returns pre-write models.
+Ordinary deletion always selects active rows. Passing an `OnlyTrashed()` query to `orm.DeleteAll` or `orm.DeleteEach` cannot delete an already deleted row. Soft deletion returns stored post-write models, restoration returns restored models, and physical deletion returns pre-write models.
 
 ## Atomicity and concurrency
 

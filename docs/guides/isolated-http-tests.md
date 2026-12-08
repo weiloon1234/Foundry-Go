@@ -152,17 +152,19 @@ Every test running under `t.Parallel()` must maintain strict isolation across th
 |---|---|
 | **Database Schema** | Allocate a unique schema with `pgtest.Isolate(t)` and bind it via `pgapp.Bind` / `pgapp.On(scope, ...)`. Handlers execute within their isolated schema; never query unscoped public tables. |
 | **Redis & Keyspace** | Set a unique namespace on `settings.Services.Namespace.Environment` (e.g. `scope.Schema()`). Never run `FLUSHDB` or `FLUSHALL`. |
-| **HTTP Ports** | Bind exclusively to ephemeral ports via `settings.HTTP.Server.Address = "127.0.0.1:0"`. Obtain the assigned port dynamically via `app.HTTPReady(ctx)` or `httptest.NewTLSServer`. |
+| **HTTP Ports** | Bind exclusively to ephemeral ports via `settings.HTTP.Server.Address = "127.0.0.1:0"`. Obtain the assigned port dynamically via `app.HTTPReady(ctx)`. For a native TLS test server, use `NewTLSServer` from the standard library's `net/http/httptest` package. |
 | **Storage & Uploads** | Use test-owned temporary directories via `t.TempDir()`. Never write to static or shared filesystem paths. |
 | **Clock** | Inject `testkit.NewClock(time)` via `application.WithClock(source)`. Advance application time deterministically via `source.Advance(...)`; never call `time.Sleep`. |
-| **Environment Variables** | **Never call `t.Setenv` or `os.Setenv` in parallel tests.** Mutating process-wide environment variables causes data races and triggers Go test panics. Configure settings through typed `Settings` structs or CLI options. |
+| **Environment Variables** | **Never call `t.Setenv` or `os.Setenv` in parallel tests.** The environment is shared by the whole process, and the testing package rejects `t.Setenv` in tests with parallel execution or a parallel ancestor. Configure settings through typed `Settings` structs or CLI options. |
 | **Global State** | Do not mutate package-level variables, `http.DefaultClient`, or `slog.SetDefault`. Pass test-owned clients and loggers explicitly. |
 
 ### Marking a test serial
 
 If a test genuinely requires process-wide environment variable mutations or unshareable host state (such as testing CLI commands that read `os.Environ` directly, or spawning external daemon processes), mark the test as serial simply by **omitting `t.Parallel()`**.
 
-Go executes all serial tests sequentially first, before executing parallel tests. Serial tests still acquire a concurrency slot through `Environment.Start`, ensuring safe connection bounds while running in complete isolation from parallel suites.
+Within one test binary, top-level parallel tests wait for top-level serial tests
+to finish. Parallel subtests wait for their parent to return. Serial tests also
+acquire a concurrency slot through `Environment.Start`.
 
 <a id="recipe-schema-cleanup"></a>
 ## Pool scope and retained data
@@ -262,11 +264,3 @@ test-owned storage. See [attachments](attachments.md) for creating and loading f
 attachmentstest.RemoveBackingObject(t, manager, file)
 ```
 
-## Acceptance evidence
-
-The recorded native checks include full verification,
-PostgreSQL/race integration, typed compiler failures and real gopls completion.
-Three local SELECT 1 samples had median checkout times of 25.5 microseconds unscoped
-and 75.1 microseconds scoped, with 32 and 57 allocations respectively. The extra
-round trip applies once per checkout, not to each statement within one transaction.
-These are local microbenchmarks, not whole-application throughput promises.

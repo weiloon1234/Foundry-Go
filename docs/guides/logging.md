@@ -91,8 +91,6 @@ sink's worker and stops before the file and lock close.
 
 ## Failure handling
 
-Rotation and retention never drop a record:
-
 - A failed cleanup (for example an unreadable directory or more than 10,000
   entries) is counted and retried after 1 minute, doubling up to 1 hour. Records
   keep being written. A cleanup failure at startup does not prevent startup.

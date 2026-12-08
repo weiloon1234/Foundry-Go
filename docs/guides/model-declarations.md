@@ -14,7 +14,8 @@
 <a id="recipe-declare-table"></a>
 ## Declare a model and generate its table
 
-Write a defined, nongeneric struct in a non-test Go file. Attach
+Write a defined, nongeneric struct in a non-test Go file with a portable name
+and no build constraints. Attach
 `//foundry:model table=users var=Users key=ID` to its type documentation. The three
 required options name the SQL table, generated table variable and persisted key
 field. Directive options are separated by spaces; `foundry` tag options use commas.
@@ -337,7 +338,7 @@ there is no query-path hashing. `generate --check` covers generated output and
 ownership in addition to these two guards. It prints one `[generated-stale]` line per
 stale file and a closing `scope:` line: run `foundry generate` with the same `--dir`
 and `--recursive` that the check used. Run it in the gate alongside
-`foundry models check`; the latter checks declaration spelling, not freshness.
+`foundry models check` for declaration rules and enum constraints.
 
 <a id="diagnose-declarations"></a>
 ## Diagnose a wrong declaration
