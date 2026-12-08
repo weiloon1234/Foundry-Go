@@ -26,7 +26,7 @@ Acceptance requires compiled Dart output and transport contract tests against th
 
 ## Backup and certificate failure alerts
 
-Status: proposed and deferred by the owner on 2026-11-05. Nothing is implemented, and three decisions below are open.
+Status: proposed and deferred. Nothing is implemented, and three decisions below are open.
 
 Backups run from systemd timers, a differential daily at 05:00 UTC and a full on Sunday at 02:00 UTC. Certificate renewal runs from its own timer. No deploy tool code sends an alert: `backup_stale`, `backup_failed`, `units_failed` and `certificate_expiring` appear only when someone runs `ACTION=report`.
 

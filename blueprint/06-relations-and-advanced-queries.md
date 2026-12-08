@@ -3,8 +3,7 @@
 ## Purpose and prerequisites
 
 Prerequisite: [05](05-typed-model-and-query-core.md). Preserve model, scope,
-cardinality, key and result typing through relationships and reporting. Stage 8
-removes generated relation/projection namespaces; the contracts below now belong
+cardinality, key and result typing through relationships and reporting. The contracts below belong
 to native declarations and shared compilation/execution owners.
 
 ## Boundaries and contracts

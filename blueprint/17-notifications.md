@@ -12,8 +12,7 @@ A notification descriptor binds its payload type, version and available channel 
 
 The delivered implementation uses explicit typed declarations and a
 borrowed manager; see [the guide](../docs/guides/notifications.md) and
-[consumer fixture](../tests/fixtures/consumer/notifying/orders.go). This supersedes
-the earlier implicit global-dispatch sketch. Current explicit usage:
+[consumer fixture](../tests/fixtures/consumer/notifying/orders.go). Explicit usage:
 
 ```go
 report, err := orders.Send(ctx, manager, user.FoundryReference(),
@@ -38,5 +37,3 @@ Realtime publication must target the recipient's authorized guard/model/key room
 ## Acceptance
 
 Compile-test wrong recipient/payload combinations. Test cross-model key collisions, read ownership, preferences, partial channel failure, retry deduplication, after-commit rollback, revoked/deleted recipients, queue serialization, and private notification subscriptions. Apply the [common gate](README.md#common-completion-gate).
-
-Milestone 17 passed [native verification and consumer review](00-master-architecture-and-parity.md#milestone-17-verification-and-consumer-review).

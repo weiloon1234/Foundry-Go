@@ -43,7 +43,7 @@ fixture and real gopls/compiler gates; finish the native full gate.
 
 ## Implementation layout and concrete contracts
 
-C04 describes configured assembly. The master owns acceptance status.
+C04 describes configured assembly. The master owns status.
 
 ### Named resources
 
@@ -133,7 +133,7 @@ Zero-listener delivery succeeds. Inline failures retry with the stable
 Ordinary `events.RegisterOutbox` remains the direct composition path. The
 [event guide](../../docs/guides/events.md#durable-events-with-applicationnew) and
 [independent consumer](../../tests/fixtures/consumer/eventqueries/configured_outbox_postgres_test.go)
-own the executable usage/behavior; the master records current acceptance.
+own the executable usage and behavior.
 
 ### Acceptance batch
 
@@ -144,5 +144,5 @@ shared coordination, native Redis/PostgreSQL, persistent typed actors, mail/HTTP
 protocol behavior and owned logging. Extend generated-configuration/compiler/gopls
 fixtures and user guides. Only after the whole source/test/documentation batch is
 complete run generation and compilation, collect failures, fix them together and
-complete the final native gate. C05 still owns final packaging, performance and
+complete the final native gate. C05 owns final packaging, performance and
 the full-change re-audit.

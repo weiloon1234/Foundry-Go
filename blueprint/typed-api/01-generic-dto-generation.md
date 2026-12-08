@@ -5,10 +5,9 @@ Status belongs to the [master](../00-master-architecture-and-parity.md#typed-api
 
 ## Problem and consumer contract
 
-Before T01, [discovery](../../internal/generate/discover.go) rejected a directly
-annotated generic DTO, although concrete generic identities and pagination worked.
-Applications should declare a reusable envelope once and receive a typed descriptor
-for each concrete use without hand-maintaining properties in `contract.Schema`.
+Applications declare a reusable generic envelope once in their own Go source
+with `//foundry:dto` and receive a typed descriptor for each concrete use
+without hand-maintaining properties in `contract.Schema`.
 
 Implemented consumer shape:
 

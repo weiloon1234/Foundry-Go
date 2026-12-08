@@ -38,49 +38,28 @@ Shutdown stops new reservations, cancels/drains running jobs within bounds, and 
 
 Test wrong payload compilation, atomic reservations across workers, crash/redelivery, stale ownership, heartbeats, context-aware and context-ignoring handlers, retry limits, uniqueness expiry, rate limits, priorities, chain ordering, partial batch failure, outbox rollback/publication crash, and shutdown. Verify no durable message depends on ephemeral request state. Apply the [common gate](README.md#common-completion-gate).
 
+## Delivered behavior
 
-## Implementation checkpoint
-
-Milestone 12 is accepted after native verification and consumer/source review.
 The [jobs guide](../docs/guides/jobs.md) owns current contracts.
 
-Implemented: typed capture/dispatch, queue bounds, memory/Redis authorities,
-ownership fencing, heartbeat/drain, typed middleware and shared quota admission,
+Typed capture/dispatch, queue bounds, memory/Redis authorities, ownership
+fencing, heartbeat/drain, typed middleware and shared quota admission,
 uniqueness windows, atomic single-queue chains/batches, cancellation and bounded
-history/listing. The shared outbox has an additive progress migration and a
-SKIP LOCKED publisher; job IDs survive acknowledgement gaps. Event publication
-uses an ordinary framework-owned job and exposes typed delivery IDs to listeners.
-Modules preserve infrastructure ownership. Independent consumer fixtures,
-compiler-rejection cases and actual-gopls probes are present.
+history/listing implement this milestone. The shared outbox has an additive
+progress migration and a `SKIP LOCKED` publisher; job IDs survive
+acknowledgement gaps. Event publication uses an ordinary framework-owned job and
+exposes typed delivery IDs to listeners. Modules preserve infrastructure
+ownership.
 
 Deliberate contracts: workflows use one queue authority; no cross-queue atomicity
 is claimed. Redis durability is conditional on its configured persistence/failover
 policy. Memory cannot publish an outbox. Unknown publication outcomes retry stable
 IDs only within a documented retention window. No exactly-once effect is promised.
 
-Native verification on 2026-09-16, Go 1.27.1 darwin/arm64:
+## Source parity
 
-- Full `make verify` passed with required existing PostgreSQL/Redis and real gopls:
-  root/consumer vet and tests, 818 rejected invalid API cases, 313 editor probes,
-  six generated behavior documentation notices, current generation and docs.
-- Job, memory, event, outbox, Redis and foundation races passed, along with the
-  independent background consumer race check. Final Redis races passed after the
-  last eligibility precision fix.
-- A final `make verify` passed in 16.4 seconds with unaffected checks cached;
-  recorded implementation/test source hashes matched afterward.
-- Review regressions cover batch cancellation/retention, workflow capacity reuse,
-  fractional Redis corruption without mutation, large workflow transport, quota
-  admission, priority fairness, lost ownership and sub-millisecond eligibility.
-
-Private logs and source manifests are under `.cache/milestone12-jobs/`. Tests use
-isolated Redis keys and retained PostgreSQL schemas; no database reset was used.
-Milestones 13–24 and the final framework-wide audit remain required; 25 is deferred.
-
-## Source parity and consumer review
-
-Reviewed `src/jobs/mod.rs`, `src/jobs/backend.rs` and `src/kernel/worker.rs` against
-the delivered Go sources. Go transport is independently versioned; applications
-retain concrete payloads and constructor-injected services.
+Go transport is independently versioned; applications retain concrete payloads
+and constructor-injected services.
 
 | Rust behavior | Go contract |
 | --- | --- |
@@ -96,8 +75,6 @@ retain concrete payloads and constructor-injected services.
 
 Independent consumer code declares `Welcome`, its descriptor and a handler that
 calls an injected domain service. Queue transitions, serialization, retries,
-workflow progress and kernel ownership stay in Foundry. Compiler cases preserve
-payload, identity, uniqueness and middleware ownership; editor probes inspect the
-actual generic dispatch, workflow and module APIs. Editor/compiler execution
-passed the milestone gate. Framework maintenance command composition and
-additional test-harness conveniences remain owned by milestones 23/24.
+workflow progress and kernel ownership stay in Foundry. Framework maintenance
+command composition and additional test-harness conveniences belong to
+milestones 23/24.

@@ -36,11 +36,10 @@ milestone 21; no independent TypeScript schema generator is introduced here.
 
 ## Failure behavior
 
-The 2026-10-08 request-classification correction reuses `http.BadRequest` for
-client-input rejection while retaining `fault.Invalid` inspection. Declaration,
-configuration, source and output-limit failures remain server errors. This fixes
-consumer handlers that otherwise had to treat every invalid fault as client
-input; the authenticated reporting query fixture returns errors unchanged.
+Client-input rejection uses `http.BadRequest` while retaining `fault.Invalid`
+inspection, so consumer handlers do not have to treat every invalid fault as
+client input; the authenticated reporting query fixture returns errors unchanged.
+Declaration, configuration, source and output-limit failures remain server errors.
 The [datatable guide](../docs/guides/datatable.md) owns the exact runtime contract.
 
 Reject unknown columns, unsupported operators and invalid scalar values before SQL. Prevent expensive unbounded requests with row/filter/depth limits. Exports must apply exactly the same authorization and soft-delete scope as interactive queries.
@@ -51,13 +50,10 @@ Protect spreadsheet output from formula injection under a documented escaping po
 
 Compile-test wrong row/projection/column ownership. Test malicious sort/filter input, joined fields, enum/nullable/decimal filters, stable pagination, scoped counts, unauthorized export, CSV escaping/formula injection, XLSX limits, cancellation and query-count/memory bounds. Apply the [common gate](README.md#common-completion-gate).
 
-
-## Delivered behavior and verification
+## Delivered behavior
 
 Typed declarations, handwritten row projections with separate generated DTO contracts, strict bounded requests,
 scoped pages/counts/exports, WHERE/HAVING and relation filters, joined/grouped
-reports, CSV/XLSX artifacts and existing HTTP/jobs/storage adapters passed native
-milestone 19 verification. The [recorded evidence](00-master-architecture-and-parity.md#milestone-19-verification-and-consumer-review)
-includes consumer, compiler/editor/generation, concurrency, fuzz, resource bounds
-and corrections. Locale catalogs remain milestone 20 and the shared manifest
-emitter remains milestone 21; their minimum typed contribution contracts exist.
+reports, CSV/XLSX artifacts and HTTP/jobs/storage adapters implement this
+milestone. Locale catalogs belong to milestone 20 and the shared manifest
+emitter belongs to milestone 21; their minimum typed contribution contracts exist.

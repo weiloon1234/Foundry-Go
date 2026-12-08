@@ -36,7 +36,6 @@ projection declarations follow the [native declaration guide](../docs/guides/mod
 Independent compiler fixtures reject wrong model owners, field values and model
 IDs through native ORM declarations. DTO and transport fixtures separately cover
 retained generated contracts. Editor probes exercise their concrete signatures.
-The former generated query/draft prototype is historical evidence in the master.
 The current model generator emits ORM declarations and two stale guards: a
 structural conversion checked by Go and an ordered field/tag fingerprint checked
 at declaration time. Directive comments require `generate --check`.
@@ -53,9 +52,9 @@ Generate into a temporary staging area, validate all outputs, and replace owned 
 
 Provide `foundry agent complete`, `hover`, and `definition` with workspace, existing context file, and symbol/position inputs. Completion probes use unsaved LSP overlays, never source-file edits. Responses include structured JSON and readable text. Use the consumer's module graph and pinned Foundry version; do not return a static catalog pretending to be semantic completion.
 
-Pin a compatible gopls as a development tool after approval. Generator output remains usable in ordinary Go editors without the Foundry agent command. [gopls](https://go.dev/gopls/)
+Pin a compatible gopls as a development tool. Generator output remains usable in ordinary Go editors without the Foundry agent command. [gopls](https://go.dev/gopls/)
 
-[tools/gopls.version](../tools/gopls.version) owns the development-tool pin. `make gopls-install` installs that version into the workspace's ignored `bin/`. Real completion, hover, and definition tests pass against the independent consumer.
+[tools/gopls.version](../tools/gopls.version) owns the development-tool pin. `make gopls-install` installs that version into the workspace's ignored `bin/`.
 
 ## Delivered generation and tooling
 

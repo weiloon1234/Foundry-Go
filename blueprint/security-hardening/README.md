@@ -1,10 +1,9 @@
 # Security hardening continuation
 
-Implementation and verification are accepted in the [master](../00-master-architecture-and-parity.md).
-
-Implement the 2026-09-23 security review as one acceptance scope. The [master](../00-master-architecture-and-parity.md) owns
-status. S01 and G01–G04 are all required; conditional priorities in the review do
-not remove them from this user-authorized implementation.
+Status: implemented and accepted; delivery and verification are recorded in
+[CHANGELOG.md](../../CHANGELOG.md) (the [master](../00-master-architecture-and-parity.md)
+has no separate S01/G01–G04 rows). This continuation covers S01 and G01–G04 as
+one acceptance scope, and all five items are required.
 
 | Item | Required behavior | Evidence |
 | --- | --- | --- |

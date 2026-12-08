@@ -148,6 +148,3 @@ application exposes `Features.Idempotency` and `Services.Idempotency()`. Its
 store/migrations join the shared persistence target list. The manifest owns
 required key and replay metadata for OpenAPI and TypeScript. See the
 [concrete consumer guide](../../docs/guides/idempotent-operations.md).
-
-Implementation, tests and docs were completed before compilation. Native
-acceptance, cost measurements and the complete gate passed; see the master.

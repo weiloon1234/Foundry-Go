@@ -1,8 +1,7 @@
 # Typed APIs and complete HTTP application tests
 
-This continuation follows the Foundry-Go source assessment requested on 2026-09-18.
-Its objective is Laravel-like developer convenience with concrete Go types, native
-IDE support and measured runtime/build costs.
+This continuation provides Laravel-like developer convenience with concrete Go
+types, native IDE support and measured runtime/build costs.
 
 The [master](../00-master-architecture-and-parity.md#typed-api-delivery) owns status.
 This directory owns design and acceptance contracts. Read in order:
@@ -64,7 +63,6 @@ During each logical milestone pause, simplify duplicated logic and ownership by
 source review. T07 additionally requires verification, one complete re-audit of all
 implementation in this series, fixes/improvements and final-source verification.
 
-This blueprint delivery itself uses documentation/link/numbering checks and source
-review only. Implementation gates must not be reported as run merely because the
-plan names them. Deferred providers or tests need explicit status and cannot count
-as acceptance evidence.
+Implementation gates must not be reported as run merely because the plan names
+them. Deferred providers or tests need explicit status and cannot count as
+acceptance evidence.

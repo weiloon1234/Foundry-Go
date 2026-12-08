@@ -1,9 +1,8 @@
 # Consumer startup and typed configuration
 
-This continuation builds the consumer experience on the accepted framework
-foundation. It implements the direction agreed on 2026-09-17: small application
-bootstrap code, framework-owned infrastructure, typed Go contracts, named services
-with automatic defaults, and native IDE completion.
+This continuation builds the consumer experience on the framework foundation:
+small application bootstrap code, framework-owned infrastructure, typed Go
+contracts, named services with automatic defaults, and native IDE completion.
 
 The [master](../00-master-architecture-and-parity.md#consumer-startup-delivery)
 owns status. This directory owns the detailed contracts. This remains a framework project: executable consumer

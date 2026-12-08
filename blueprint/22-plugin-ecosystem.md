@@ -36,7 +36,7 @@ Partial boot failure closes only successfully started resources in reverse depen
 
 Test dependency cycles/missing versions, duplicate route/job/service identifiers, explicit overrides, config isolation, direct feature registration, partial-boot cleanup, shutdown order, asset ownership/path confinement and versioned migrations. Build independent fixture modules with public imports and without workspace-only resolution. Apply the [common gate](README.md#common-completion-gate).
 
-## Delivered implementation and acceptance
+## Delivered implementation
 
 The [plugin guide](../docs/guides/plugins.md) describes the current source contract:
 typed manifests and semantic compatibility, the existing foundation lifecycle,
@@ -48,8 +48,4 @@ Independent [base](../tests/fixtures/plugin_base/README.md) and
 [dependent](../tests/fixtures/plugin_dep/README.md) plugin modules are consumed by
 the existing application fixture with `GOWORK=off`. Test sources cover direct
 runtime use, PostgreSQL history, compiler rejection, editor discovery and guarded
-publication/recovery. The complete source phase preceded all compilation/tests.
-Native `make verify`, independent ordinary/race modules, real PostgreSQL history,
-worker/event/route execution, full publisher races and bounded path/manifest fuzzing
-passed. All 903 compiler-rejection cases and 357 editor scenarios passed, including
-ten and seven plugin additions respectively. Consumer experience was reviewed.
+publication/recovery.

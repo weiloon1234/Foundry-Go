@@ -1,38 +1,29 @@
 # 18 — Imaging and model extensions
 
-## Runtime loading follow-up — 2026-10-04
+## Native backend runtime loading
 
-The user requested native image APIs in ordinary builds, with runtime errors or
-startup warnings when libvips is absent. The implementation replaces custom
-build-tag/link-time selection with runtime loading, makes `AutoBackend` the
-default, retains explicit portable/required-native modes and exposes `NativeError`.
-The cgo bridge uses opaque native objects and checks the ABI before initialization;
-no libvips development headers or pkg-config are required to build. CGO-disabled
-binaries retain the portable path. Missing-library consumers use isolated processes
-so installed native libraries never need to be removed or renamed.
+Runtime loading exposes native image APIs in ordinary builds, with runtime
+errors or startup warnings when libvips is absent. `AutoBackend` is the default:
+compatible installed libvips capabilities are discovered and used automatically,
+while the portable engine is the fallback when discovery fails and the explicit
+mode when discovery is disabled. Explicit portable and required-native modes
+remain available, and `NativeError` reports missing or unusable native runtimes.
+The cgo bridge uses opaque native objects and checks the ABI before
+initialization; no libvips development headers or pkg-config are required to
+build. CGO-disabled binaries retain the portable path. Missing-library consumers
+use isolated processes so installed native libraries never need to be removed or
+renamed. Native execution is verified on macOS arm64; the other platform loader
+branches are not executed by this repository's runs.
 
-Status: accepted. Ordinary native and CGO-disabled builds, installed/missing/
-invalid-library consumers, runtime and consumer races, PostgreSQL attachments,
-real gopls, compiler contracts and final `make verify` all passed. The consumer
-binary has no libvips link dependency and builds without pkg-config. All 158
-source fingerprints match.
-Native execution was verified on macOS arm64; other platform loader branches
-remain unexecuted here. Earlier expansion evidence below remains historical.
+## Imaging capabilities
 
-## Imaging expansion — 2026-10-03
+Consumers keep Foundry types, immutable plans, configured application ownership
+and attachment integration.
 
-The requested continuation expands the existing public `imaging` package toward
-Intervention Image coverage. The original milestone below is historical; it does
-not establish acceptance of this continuation. Consumers keep Foundry types,
-immutable plans, configured application ownership and attachment integration.
-
-The user approved a portable default engine plus an optional libvips backend.
-Native installation is opt-in. Capabilities must describe actual backend support,
+Native installation is opt-in. Capabilities describe actual backend support,
 including separate read/write, animation and color-management support; selecting
-an unsupported capability must fail explicitly. Existing portable deployments
-must continue to build without native libraries.
-
-Implementation and acceptance proceed in coherent stages:
+an unsupported capability fails explicitly. Portable deployments build without
+native libraries.
 
 1. Everyday editing: proportional/exact downsize and enlargement, positioned
    fill/crop, padding and canvas changes, resampling selection, arbitrary rotation,
@@ -48,57 +39,22 @@ Implementation and acceptance proceed in coherent stages:
    JPEG XL and SVG rasterization where installed libvips supports them), color
    management, metadata policy, smart cropping and backend capabilities. Preserve
    bounded work and lifecycle ownership and test portable and native builds.
-5. Consumer/attachment integration and final audit: reusable variants, failure
-   paths, API documentation, compiler/editor contracts, relevant fuzz/race/backend
-   checks and `make verify` against the final source. Record actual evidence here.
+5. Consumer/attachment integration: reusable variants, failure paths, API
+   documentation, compiler/editor contracts and relevant fuzz/race/backend checks.
 
 Ordinary upscaling is resampling. AI super-resolution requires a separately chosen
 model/runtime and is not implied by resize or sharpen; evaluate that extension
 separately instead of claiming reconstructed detail from interpolation.
 
-Status: stage 1 editing is accepted. Pixel/limit regressions, the complete
-imaging race suite, bounded geometry fuzzing (37,066 executions), real imaging
-editor probes, independent consumer/compiler checks and PostgreSQL attachment
-variant checks passed. Both the initial and final `make verify` gates passed
-(exit 0), including the source audit corrections. Stage 2 text/drawing also passed
-`make verify`, imaging races, 72,129 text/path fuzz cases, five real editor probes,
-consumer/compiler checks, PostgreSQL attachment checks and visual output review.
-Stage 3 now includes accepted GIF/APNG preservation and format capability
-snapshots: `make verify`, races, 332,702 animation fuzz cases, six editor probes,
-consumer/compiler checks, persisted animated attachment variants and independent
-Pillow decoding all passed. Portable AVIF still/sequence input is also accepted:
-`make verify`, imaging races, 724,045 container fuzz cases, independent consumers,
-persisted PostgreSQL variants, CGO-disabled builds and 26 independently decoded
-fixtures passed. Exact high-depth preservation and decoded timeline checks are
-covered. PNG/APNG compression and AVIF speed/independent alpha quality controls
-also passed final `make verify`, races, consumer/compiler/editor and PostgreSQL
-checks. Encoder auditing fixed ignored writer failures and mismatched WebP
-container/coded dimensions; 543,771 WebP header fuzz cases passed. Portable
-WebP animation is also accepted: final `make verify` (including the complete
-real-gopls suite), imaging races, 943,806 header/pipeline fuzz cases, CGO-disabled
-builds, independent Pillow/libwebp decoding and PostgreSQL variants passed.
-The audit corrected VP8 video-range conversion/chroma interpolation and added
-padded macroblock/fixed encoder scratch admission. Portable lossy WebP is now accepted too: the approved codec replacement passed
-full `make verify` with PostgreSQL and real-gopls, imaging races, 208,840 encoder
-fuzz cases, CGO-disabled builds and independent libwebp decoding. Typed mode,
-quality and method controls apply to stills and every animation frame; lossless
-remains the default. The audit corrected codec RIFF padding and JPEG color-range
-handling. Stages 4–5 are now accepted. Libvips 8.18.7 and pkgconf 3.0.7 are installed;
-the optional backend passed native/portable builds, HEIF/JP2/JXL/SVG round trips,
-ICC/metadata and smart-crop checks, configured consumers, upload dimensions,
-PostgreSQL attachments, races and editor/compiler contracts. The final parser
-audit passed 294,038 fuzz executions. Native writers probe actual encoding and ICC
-round trips; unsupported metadata preservation rejects explicitly. The final full
-`make verify` passed with PostgreSQL and real gopls, and all 157 final source and
-fixture fingerprints match.
+Typed WebP mode, quality and method controls apply to stills and every animation
+frame; lossless remains the default. Native writers probe actual encoding and ICC
+round trips; unsupported metadata preservation rejects explicitly.
 
-The configured consumer now exercises enlargement/padding through
-`application.New` and `Services.Image()` over authenticated HTTP, verifies
-persisted pixels and confirms that application shutdown closes its engine.
-The focused PostgreSQL race test, real editor probe, consumer generation freshness
-and documentation checks passed. The completed native consumer also exercises
-configured ownership, smart cropping, ICC conversion and borrowed upload dimension
-validation. Attachment variants share the engine's detected media and capabilities.
+The configured consumer exercises enlargement/padding through `application.New`
+and `Services.Image()` over authenticated HTTP, configured ownership, smart
+cropping, ICC conversion and borrowed upload dimension validation, and
+application shutdown closes its engine. Attachment variants share the engine's
+detected media and capabilities.
 
 ## Purpose and prerequisites
 
@@ -140,7 +96,7 @@ Translation locale IDs are typed and validated through an injected locale catalo
 
 Test collection ownership/type mismatch, cardinality, simultaneous replacements, failed storage/commit/delete, orphan reconciliation, cancellation, media limits, malformed images, transform output, typed metadata decoding, translation fallback, eager-load query counts, soft-deleted owners and idempotent reference seeding. Apply the [common gate](README.md#common-completion-gate).
 
-## Delivered behavior and verification
+## Delivered behavior
 
 Delivered packages include `imaging`, `attachments`, `extensions`, `metadata`,
 `translations`, `settings`, `countries` and the shared `i18n` locale contract.
@@ -151,25 +107,9 @@ versioned migrations. [Image details](../docs/guides/imaging.md),
 current boundary. The independent `profiles` consumer demonstrates policy and
 transactional lifecycle composition.
 
-The original image milestone supported the default input/output formats,
-including output-only AVIF and lossless WebP; the expansion above supersedes
-that AVIF input boundary. Codec round trips across all eight output formats and image limits passed
-focused verification. Attachment cleanup preserves uncertain writes for explicit
-settlement, pins acknowledged objects and separates committed ownership from
-cleanup failure. Read-only provider orphan inspection never assumes that age
-alone authorizes deletion. `DetachKeepFile` records deliberate retention and
-transfers cleanup responsibility explicitly. Country seeding preserves
-application-managed activation, conversion rate and default choices.
-
-Written acceptance cases cover typed policy/identity, detected media and image
-output, batch/localized query counts, concurrent replacement, failed storage,
-hook/commit rejection, both outcomes of a lost commit acknowledgement, retained
-files, cancellation with actual callback lifetime, owner lifecycle rollback,
-orphan paging, and real PostgreSQL/outbox/Redis worker retry. Compiler rejection,
-actual editor probes and generation targets are registered. Dependencies and
-framework/consumer generation are complete. Focused root and independent
-consumer tests, all 15 new compiler failures and seven actual editor probes
-passed. The test/fix phase corrected translation cleanup beyond 1,000 rows,
-UUID orphan pagination, and empty-reader progress handling. Source and consumer
-review, focused races, bounded image fuzzing and the final full native milestone
-gate passed. See [the recorded evidence](00-master-architecture-and-parity.md#milestone-18-verification-and-consumer-review).
+Attachment cleanup preserves uncertain writes for explicit settlement, pins
+acknowledged objects and separates committed ownership from cleanup failure.
+Read-only provider orphan inspection never assumes that age alone authorizes
+deletion. `DetachKeepFile` records deliberate retention and transfers cleanup
+responsibility explicitly. Country seeding preserves application-managed
+activation, conversion rate and default choices.
