@@ -159,15 +159,17 @@ including absent optional fields. It does not persist `Vary` as a replayable
 application response header. See [typed request headers](http-endpoints.md#typed-request-headers)
 for CORS configuration and unsigned-header behavior on signed URLs.
 
-JSON/empty success responses on POST, PUT, PATCH and DELETE are supported.
+POST, PUT, PATCH and DELETE support JSON or empty responses with a single
+success status.
 Inputs may be JSON, URL-encoded forms or empty. Multipart/files/streams, credential
 issuance and session mutation are outside this contract. Optional anonymous identity
 has no implicit scope; use required authentication or a verified provider adapter.
 The ordinary session adapter may authenticate, but mutation is disabled before
 its mutation callback can run.
 
-`WithHeaders` may prepare `Location`, `Content-Language` and `ETag` inside the
-transaction. Values and duplicates are bounded/validated. Exact response bytes,
+`IdempotentHeaders` and its authenticated adapters can prepare `Location`,
+`Content-Language` and `ETag` inside the transaction. The operation validates the
+values and rejects duplicates. Exact response bytes,
 status and these application headers are persisted before commit. Compression and
 incidental security/request headers are regenerated on delivery. Cookies,
 credentials, framing and request/trace headers cannot be stored. Foundry applies
@@ -193,7 +195,7 @@ outside Foundry's assembly remain the caller's responsibility.
 | Business/encoding/storage failure before commit | Claim, business and outbox roll back together |
 | Commit acknowledgment unknown | Reconcile on primary or declared 503; never rerun immediately |
 | Known commit with later operational failure | Preserve/publish committed result and report the failure |
-| Current authorization denies replay | Current safe 401/403; no protected stored response |
+| Current authentication, binding or authorization denies replay | Current safe error, such as 401, 403 or a bound-resource 404. The stored response stays private. |
 | Changed result contract accepts stored bytes | Original success representation (compatible evolution) |
 | Stored hash/representation invalid or incompatible | Declared 503; no automatic re-execution |
 
@@ -294,9 +296,9 @@ export function submissionKey(): sdk.IdempotencyKey {
 }
 ```
 
-Pass the generated operation as `send`, for example
-`(request) => api.ordersCreate(request)`. The generated client exposes no flag that
-marks a failure as safe to retry, so the recipe retries only a network failure (the
+Pass a function that calls your generated operation as `send`. The generated
+client exposes no flag that marks a failure as safe to retry, so the recipe retries
+only a network failure (the
 `TypeError` that `fetch` rejects with) or a response timeout (`TimeoutError`), sending
 the unchanged request with the same key. A server answer (`APIError`, or a response
 that breaks the contract) and an abort are thrown as they are; adapt the test to your

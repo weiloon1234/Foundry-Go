@@ -116,7 +116,7 @@ if err != nil {
 return sessions.CompleteMFA(ctx, pending, factor, session.IssueOptions{})
 ```
 
-`Tokens.CompleteMFA` has the same shape with `token.IssueOptions[User]`. Choose
+`Tokens.CompleteMFA` has the same shape with `token.IssueOptions[Account]`. Choose
 remember/refresh/scope options from server policy. The declared scope ceiling
 still applies. `Verifier` performs no I/O and is not a proof; no reusable full
 proof escapes completion. See the actual [consumer functions](../../tests/fixtures/consumer/multifactor/completion.go).
@@ -267,9 +267,9 @@ the configured database, schema and the [application key ring](encryption.md#app
 `Services.MFA()` returns it and `mfa.Config.Issuer` defaults to the application
 name. Enabling MFA without application encryption keys fails the build.
 
-`store.ReencryptStale(ctx, cursor, limit, bindings...)` re-encrypts up to 256 stored
-factors per call under the active key. Pass the complete set of `mfa.Factors`
-bindings for the store's namespace, as `mfa.RotationBinding` values. Use the
+`store.ReencryptStale(ctx, cursor, limit, bindings...)` examines up to 256 stored
+factors per call for re-encryption under the active key. Pass the complete set of
+`mfa.Factors` bindings for the store's namespace as `mfa.RotationBinding` values. Use the
 same bindings for each batch. Empty sets and bindings from a different namespace
 return `fault.Invalid`. Factors from other namespaces sharing the table are
 untouched. The operation needs neither a password nor a model lookup.

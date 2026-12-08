@@ -135,8 +135,8 @@ Handler failures are recorded on the job and never returned from `Dispatch`. A
 job released with a delay (admission, rate limit, retry backoff) runs on a later
 dispatch through the same dispatcher, or on `Dispatcher.RunPending(ctx, queue)`,
 once due. A dispatch made by a running handler executes after that handler
-returns and before the outer dispatch returns; one inline run executes at most
-`jobs.MaxInlineJobs` attempts.
+returns and before the outer dispatch returns. One inline run processes at most
+`jobs.MaxInlineJobs` reservations, including jobs that fail before starting an attempt.
 
 `redis.NewJobBackend(existingClient, jobs.DefaultQueueConfig())` borrows the
 existing framework Redis client. It creates no separate driver or connection
@@ -159,9 +159,11 @@ quarantine progress writes nothing. See the
 queue rejects enqueue with `jobs.ErrQueueFull` (`fault.Overloaded`, retryable)
 and never evicts unfinished work. Terminal records kept for deduplication and
 inspection are bounded separately by `MaxRetained` (default 65536) and their own
-`MaxBytes` budget; beyond either bound the oldest terminal records (then the
-oldest finished workflows) are evicted, and until `Retention` after completion
-otherwise. Quarantine preserves uncertain charges indefinitely and can exceed
+`MaxBytes` budget. Under retention pressure the backends normally evict the
+oldest independent terminal records first, then the oldest finished workflows.
+Redis can defer independent expiry or evict a finished workflow first when it
+cannot prove independence. See [retention limits](jobs-operations.md#defaults-and-concurrency).
+Quarantine preserves uncertain charges indefinitely and can exceed
 these retention bounds or consume live capacity. Healthy terminal records do not
 consume live capacity. Redis
 limits apply per queue; the memory authority's limits apply to its whole
@@ -287,6 +289,8 @@ remain; the memory and Redis backends count exceptions per record
 (`Record.Exceptions`, reset by a manual retry). `Options.RetryUntil` (or
 `Policy.RetryUntil`) is an absolute deadline. A job that reaches it before its
 attempt starts releases its reservation and fails with reason `retry_expired`.
+The worker checks the deadline again after `Before` middleware, before calling
+the handler.
 A failed attempt whose retry would
 become available after it is final. `Unique[P].UntilProcessing` releases the
 uniqueness window when the job's first attempt starts, so another job with the
@@ -340,13 +344,7 @@ runs if any member failed or was cancelled. A failed or individually cancelled
 batch completion sets `WorkflowStatus.Failed` and releases catch. The workflow
 releases finally once. An untriggered catch ends cancelled with reason
 `not_triggered`. Cancelling the whole workflow cancels both callbacks. A
-workflow finishes once its callbacks are terminal too. Workflows with callbacks carry transport
-fields that older workers and publishers do not understand; upgrade every worker and publisher before dispatching them.
-
-At upgrade time, a Redis batch in flight can report `Failed=false` until
-settlement, and a catch job the previous version already cancelled when it
-released finally stays cancelled. Batches created after the upgrade mark
-failed or individually cancelled completions as failures and release catch.
+workflow finishes once its callbacks are terminal too.
 
 `workflow.Status(ctx, dispatcher)` (or `Dispatcher.WorkflowStatus`) reports
 `jobs.WorkflowStatus`: `Total`, `Pending`, `Processed`, `Succeeded`, `FailedJobs`
@@ -382,8 +380,10 @@ transitions have already been committed. See [retry semantics](jobs-operations.m
 
 Custom queue backends implement `Backend.JobFinish` with a `(State, Reason, error)`
 return. Return the state and reason the backend applied, or an empty state and
-`NoReason` if the reservation lost ownership. The worker calls failure sinks only
-after the backend confirms `Failed`. A cancellation that wins finalization
+`NoReason` if the reservation lost ownership. The backend can also report a
+recorded `Failed` with `AttemptLimit` or `DeliveryLimit` once to the reservation
+whose lease expired at that limit. The worker calls failure sinks only after
+the backend confirms `Failed`. A cancellation that wins finalization
 returns `Cancelled` and `CancelRequested`.
 
 <a id="recipe-enqueue-job"></a>
@@ -474,9 +474,9 @@ publication attempts. Multiple publishers normally skip each other's locked rows
 
 A crash after queue acceptance but before SQL commit republishes the same execution
 identity. Set queue retention (and `MaxRetained`) beyond the maximum
-publication/recovery window. A job whose name/version is not yet registered in
-the publishing process stays pending and retries with backoff, as during a
-rolling deploy.
+publication/recovery window. If the publishing process lacks the job's registered
+name and version, the row stays pending and retries within the publisher's
+configured retry budget.
 The publisher retains failed rows and bounded reason classifications; optional
 `Observe` receives private delivery errors in process after a confirmed commit.
 `Result.Committed` is true even when transaction cleanup returns a typed

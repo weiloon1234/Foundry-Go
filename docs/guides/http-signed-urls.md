@@ -58,7 +58,7 @@ return preview.URL(ctx, publicOrigin,
 
 `preview.Handle` requires the same concrete path, query, body and response types as `Preview.Handle`.
 Raw routes use `foundryhttp.SignedRouteURL(foundryhttp.SignRoute(route, signer), ctx, origin, path, expiresAt)` and
-`HandleRaw`. Neither API accepts an arbitrary untyped query map.
+`HandleSignedRaw`. Neither API accepts an arbitrary untyped query map.
 
 The same signed descriptor generates links and registers verification. Reusing
 the original unsigned descriptor for registration deliberately creates an
@@ -144,8 +144,8 @@ Foundry appends two reserved parameters in this order:
 ?expires=1789387260&signature=v1.rotation-key.base64url-hmac
 ```
 
-An existing application query precedes these parameters with `&`. The signature
-is always last. Declaring `expires` or `signature` as a signed endpoint's domain
+An existing application query precedes these parameters with `&`. The signer
+appends the signature last. Declaring `expires` or `signature` as a signed endpoint's domain
 query field fails registration, including optional fields that happen to be absent.
 
 Expiry is required unless the descriptor opts into permanent links, and is measured in whole Unix seconds. Generation rejects an
@@ -154,17 +154,19 @@ Verification rejects at `now >= expires`. Removing a previous key invalidates
 its links; a rotation set signs new links with its active key and verifies retained
 previous keys. Cookie and URL MAC purposes are distinct.
 
-Duplicate or encoded aliases of reserved parameters, noncanonical reserved values,
-malformed query escapes, extra data after the signature and changed path/query
-spelling fail verification. Reordering repeated values or changing `+` to `%20`
+After removing declared ignored parameters, verification rejects duplicate or
+encoded aliases of reserved parameters, noncanonical reserved values, malformed
+query escapes, data after the signature, and changes to path or query spelling.
+Reordering repeated values or changing `+` to `%20`
 invalidates the link even if another URL parser considers them equivalent.
 Generation preserves the original descriptor's escaping; it never normalizes a
 signed query after authentication. URI equivalence has several levels; this
 framework deliberately authenticates the exact path/query representation.
 [RFC 3986, comparison](https://www.rfc-editor.org/rfc/rfc3986#section-6)
 
-The complete absolute URL is bounded by `MaxSignedURLBytes` (64 KiB); at most
-`MaxSignedURLQueryPairs` (1024) query slots include the signing envelope.
+The complete absolute URL is bounded by `MaxSignedURLBytes` (64 KiB).
+The `MaxSignedURLQueryPairs` limit (1024) includes the signing envelope and
+applies after verification removes declared ignored parameters.
 Typed endpoint query limits also apply to the decoded application query.
 Malformed, expired, tampered and retired-key links share a 403 error response;
 internal clock/configuration failures remain server errors. The internal

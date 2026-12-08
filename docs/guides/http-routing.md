@@ -45,8 +45,9 @@ return foundryhttp.RouteURL(MemberShow, MemberPath{Member: member.ID})
 Here `Member` is the consumer's model, `model` is Foundry's model package and
 `foundryhttp` aliases Foundry's HTTP package. An ID owned by a different model
 cannot be assigned to `MemberPath.Member`. Another concrete path type cannot be
-passed to `MemberShow.URL` or its handler. Zero model IDs are rejected at runtime;
-decoding an ID does not fetch its model or authorize access.
+passed to `foundryhttp.RouteURL` for `MemberShow` or to its handler. The path codec
+rejects zero model IDs at runtime. Decoding an ID does not fetch its model or
+authorize access.
 
 ## Explicit registration
 

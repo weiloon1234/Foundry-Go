@@ -372,15 +372,15 @@ are decoded. Resampling intermediates can be larger than either
 input or final output and are included in the pixel/workspace checks.
 
 `WorkingBytes` is checked per pipeline phase, because each phase replaces the
-previous buffers: the retained encoded input plus the live pixel buffers of that
-phase. Per-pixel costs were measured on the engine's codecs:
+previous buffers. The admission calculation counts retained encoded input and
+the live pixel buffers for each phase.
 
 | Phase | Bytes per pixel |
 | --- | --- |
 | Decode | JPEG 20 (progressive coefficient blocks), WebP 12, PNG 9, GIF 6, TIFF and AVIF separately below, others 8 |
 | Decoded image | 8 for PNG/TIFF/AVIF, otherwise 4 |
 | Transform | input image + 4 per output pixel; resize/fit/blur add 8 per peak-canvas pixel, fill/padding add 12, sharpen adds 16 |
-| Encode | final image + WebP 128 lossless or 192 lossy (padded to 16×16 blocks), plus 16 MiB fixed workspace, AVIF 6, ICO 8, others 2; plus the owned `OutputBytes` allowance and 4 more with `Background` |
+| Encode | Final image, the `OutputBytes` allowance, and 4 more bytes per pixel with `Background`. Codec workspace adds 128 bytes per pixel for lossless WebP or 192 bytes per pixel after padding to 16×16 blocks for lossy WebP, plus 16 MiB for either mode. AVIF adds 6 bytes per pixel, ICO adds 8, and other formats add 2. |
 
 Resampling weights and filter pixel rows/columns are admitted in addition to
 canvas scratch. Their cost can dominate on very thin images; nearest-neighbor
@@ -399,10 +399,7 @@ canvases and selected sequence samples before calling the decoder. It reserves
 128 bytes per largest permitted coded pixel, 16 per potentially retained decoded
 pixel, gathered compressed bytes, three input-sized metadata/copy buffers and
 2 MiB of metadata workspace. This conservative AV1 allowance can reject large
-AVIF files before the general 25-megapixel limit. A representative alpha decode on Go
-1.27.1, darwin/arm64 (Apple M4 Max), allocated about 1.60 MiB at 64×64 and
-8.64 MiB at 1024×768; these are allocation measurements, not peak RSS or a
-worst-case proof. Resize after decoding cannot
+AVIF files before the general 25-megapixel limit. Resize after decoding cannot
 reduce the decoder's peak. Width/height and decoded sample counts must match
 the inspected container. Metadata has independent bounds of 8,192 boxes/entries,
 1,024 items and 16 tracks. `FirstFrame` for a sequence selects its first displayed
@@ -413,10 +410,9 @@ AVIF animation can be converted to GIF/APNG/WebP; AVIF encoding remains still-on
 The decoder applies matrix/range conversion; ICC conversion, HDR tone mapping
 and gain-map reconstruction are not part of this portable path.
 
-With the defaults, a 25-megapixel photo (the `Pixels` limit) is admitted for
-decoding in the JPEG/PNG/WebP/GIF/BMP/ICO codecs and for ordinary pipelines such
-as fit, rotate, adjustments or JPEG/PNG/AVIF re-encoding. TIFF admission also
-depends on the sample format and block size. A full-size 25-megapixel lossless WebP encode needs
+At the default 25-million-pixel limit, admission still depends on the format,
+the dimensions of each stage, and its workspace. TIFF admission also depends on
+the sample format and block size. A full-size 25-megapixel lossless WebP encode needs
 an admission allowance above 3 GiB and is rejected unless `WorkingBytes` is raised; resize first.
 Allow additional process memory for codec pools and garbage collection: `WorkingBytes`
 is admission accounting, not a heap quota. The WebP codec pools reusable buffers;
@@ -433,11 +429,11 @@ capacity until they exit. `Close(ctx)` cancels work and bounds the caller's wait
 `Done()` closes only after actual exit. A module waits for that exit before
 finishing shutdown.
 
-Dependency review used the standard image codecs plus
+The portable backend uses the standard image codecs plus
 [Go's supplementary image codecs](https://pkg.go.dev/golang.org/x/image),
 [GIFT transforms](https://github.com/disintegration/gift),
 [vpx portable WebP encoding](https://github.com/gen2brain/vpx), and
-[gav1d AVIF codec](https://github.com/gen2brain/gav1d). The reviewed versions are installed and aligned across the framework and its consumers.
+[gav1d AVIF codec](https://github.com/gen2brain/gav1d).
 
 ## Automatically discovered libvips runtime
 

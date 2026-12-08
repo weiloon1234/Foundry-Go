@@ -342,7 +342,7 @@ keep upload-picker metadata. These hints do not authorize a browser to skip
 server content checks. Regenerate the application's manifest and client outputs
 after replacing its rule declarations.
 
-Compose the new rules with `validation.Optional` for omitted uploads,
+Compose the rules with `validation.Optional` for omitted uploads,
 `validation.Required` for required parts, and `validation.Each` for collections. A
 present zero-byte upload remains distinct from an omitted value. Use
 `validation.FileMinSize(1)` when empty uploads must reject.
@@ -361,8 +361,9 @@ or reduces its reservation. Each request reserves one slot and the full
 
 `NewUploadPool` validates the absolute path, capacities, and existing private
 directory without creating files or claiming ownership. Construct pools and
-routes in every command, including `route:list`, `config:check`, and `queue:work`.
-These commands leave the directory unchanged. Reservations are unavailable until
+routes during application assembly, including when inspecting routes or running
+the application's `config:check` or `queue:work` command. These commands leave the
+directory unchanged. Reservations are unavailable until
 the framework HTTP server starts.
 
 Before accepting connections, the server claims every distinct pool referenced
@@ -370,8 +371,8 @@ by its router's `MultipartAdmission` routes. `ApplyMiddleware` preserves this
 inventory. Each framework server requires exclusive ownership, including within
 one process. After HTTP drain or startup failure, it closes only the pools it
 acquired.
-Existing application `pool.Close()` calls in `OnShutdown` remain valid because
-close is idempotent. No application wiring change is required.
+An application `pool.Close()` call in `OnShutdown` is safe because close is
+idempotent.
 
 `MultipartAdmission` applies `MultipartDirectory` with the pool's directory.
 Changing that directory afterward fails validation. Existing descriptors without
