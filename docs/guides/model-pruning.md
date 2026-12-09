@@ -21,7 +21,7 @@ func pruneMembers(ctx context.Context, db database.Transactor, cutoff time.Time)
 
 `prune.Lifecycle` invokes each model's ordinary deletion or force-deletion lifecycle. `prune.Mass` selects one SQL deletion per batch and acknowledges that hooks, observers and audit are skipped. Each batch locks candidates in primary-key order and owns a transaction. Direct `orm.PruneBatch` and `orm.ForcePruneBatch` expose the same bounded operation.
 
-The registry repeats until fewer than `BatchSize` models are removed or `MaxBatches` is reached. In the latter case `Count.Remaining` is true. Defaults allow 100 batches of 500 models per declaration. A later failure preserves earlier committed batches; `Result` reports committed removals and `StoppedAt`. Unknown commit outcomes are not counted as confirmed removal or retried automatically.
+The registry repeats until fewer than `BatchSize` models are removed or `MaxBatches` is reached. In the latter case `Count.Remaining` is true. Defaults allow 100 batches of 500 models per declaration. A later failure preserves earlier committed batches; `Result` reports `StoppedAt` and counts only batches that returned without error, so the failing batch is not counted even when its error confirms the commit (the total is a lower bound). Unknown commit outcomes are not counted as confirmed removal or retried automatically.
 
 ## Command
 

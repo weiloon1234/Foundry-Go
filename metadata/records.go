@@ -17,6 +17,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -165,12 +166,14 @@ func (k Key[M, K, V]) matchingKeys(ctx context.Context, m *Manager, input V) ([]
 
 // DeleteAll removes metadata for an active owner. Lifecycle cleanup uses Cleanup
 // instead, after the owner's ordinary DELETE/ForceDelete SQL has succeeded.
+// With an error, the count is 0 unless the error confirms the commit.
 func DeleteAll[M any, K comparable](ctx context.Context, m *Manager, owner extensions.Owner[M, K], reference model.Reference[M, K]) (int, error) {
 	if err := m.Validate(); err != nil {
 		return 0, err
 	}
 	count := 0
 	err := m.store.Write(ctx, func(ctx context.Context, tx *database.Tx) error {
+		count = 0
 		subject, err := owner.Lock(ctx, tx, m.store.Registry(), reference)
 		if err != nil {
 			return err
@@ -178,10 +181,10 @@ func DeleteAll[M any, K comparable](ctx context.Context, m *Manager, owner exten
 		count, err = deleteSubject(ctx, tx, subject)
 		return err
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return count, nil
+	return count, err
 }
 func deleteSubject(ctx context.Context, tx *database.Tx, subject extensions.Subject) (int, error) {
 	f := store.Metadata

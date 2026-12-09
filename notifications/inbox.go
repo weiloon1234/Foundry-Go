@@ -10,6 +10,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	store "github.com/weiloon1234/Foundry-Go/internal/notificationstore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -151,13 +152,16 @@ func (i Inbox[M, K]) UnreadCount(ctx context.Context) (int64, error) {
 	return count, err
 }
 
-// MarkRead returns false for both an absent ID and another recipient's ID.
-// Marking read repeatedly preserves the first read instant. MarkUnread clears it.
+// MarkRead returns false for both an absent ID and another recipient's ID; with
+// an error it returns true only when the error confirms the commit. Marking
+// read repeatedly preserves the first read instant. MarkUnread clears it.
 func (i Inbox[M, K]) MarkRead(ctx context.Context, id ID[M]) (bool, error) {
 	return i.mark(ctx, id, true)
 }
 
-// MarkUnread marks a recipient's notification unread through the inbox update operation.
+// MarkUnread marks a recipient's notification unread through the inbox update
+// operation; with an error it returns true only when the error confirms the
+// commit.
 func (i Inbox[M, K]) MarkUnread(ctx context.Context, id ID[M]) (bool, error) {
 	return i.mark(ctx, id, false)
 }
@@ -176,6 +180,7 @@ func (i Inbox[M, K]) mark(ctx context.Context, id ID[M], read bool) (bool, error
 	}
 	found := false
 	err = i.manager.within(ctx, func(tx *database.Tx) error {
+		found = false
 		q := i.rows(subject)
 		key := model.IDFromBytes[store.Inbox](id.Bytes())
 		optional, err := orm.FirstLocked(ctx, tx, orm.Lock(q).Where(orm.Eq(store.Inboxes.Key(), key)))
@@ -186,8 +191,8 @@ func (i Inbox[M, K]) mark(ctx context.Context, id ID[M], read bool) (bool, error
 		if !present {
 			return nil
 		}
-		found = true
 		if read == !row.ReadAt.IsNull() {
+			found = true
 			return nil
 		}
 		draft := []orm.Assignment[store.Inbox]{orm.SetNull(store.Inboxes.ReadAt)}
@@ -199,9 +204,10 @@ func (i Inbox[M, K]) mark(ctx context.Context, id ID[M], read bool) (bool, error
 			draft[0] = orm.Set(store.Inboxes.ReadAt, now)
 		}
 		_, err = orm.Update(ctx, tx, q, store.Inboxes.Key(), key, draft...)
+		found = err == nil
 		return err
 	})
-	return found && err == nil, err
+	return found && sqloutcome.ConfirmedOuterCommit(err), err
 }
 
 // Status includes non-inbox channels and terminal ineligibility. Like inbox

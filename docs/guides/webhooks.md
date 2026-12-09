@@ -435,7 +435,9 @@ verifiable by `webhook.Standard` above. `RotateSecret(ctx, endpoint)` adds a new
 current secret; previous secrets keep signing alongside it for
 `Config.SecretGrace` (24 hours by default). `RotateSecretWithGrace(ctx, endpoint,
 grace)` takes an explicit overlap, and zero revokes previous secrets at once. At
-most `MaxSigningSecrets` sign at a time.
+most `MaxSigningSecrets` sign at a time. With an error, `CreateEndpoint` returns
+the endpoint ID and secret, and `RotateSecret` and `RotateSecretWithGrace`
+return the new secret, only when the error confirms the commit.
 
 **Delivery and retries.** The job sends one attempt with no client retries and
 records it. A 2xx status succeeds even when the receiver sends a large body.
@@ -469,7 +471,8 @@ endpoints (naming one explicitly is a conflict) and counts committed replays
 only. `service.PruneDeliveries(ctx, olderThan, limit)` deletes up to
 `MaxPruneBatch` succeeded or failed deliveries, with their payloads, last
 updated more than `olderThan` (at least one hour) ago; pending ones are never
-pruned. Run it from an ordinary scheduled task. The `webhooks` command
+pruned. With an error, `ReplayFailed` and `PruneDeliveries` return 0 unless the
+error confirms the commit. Run it from an ordinary scheduled task. The `webhooks` command
 (`command.Declaration`) exposes `webhooks deliveries [--endpoint id] [--state
 failed] [--limit 50] [--format json]`, `webhooks replay --delivery id | --failed
 [--endpoint id] [--limit 100]` and `webhooks prune --older-than 720h [--limit

@@ -97,6 +97,12 @@ Unconfirmed rollback and uncertain commit also discard the physical connection. 
 
 Callback errors, panics, and Goexit are collected while later callbacks continue. A returned `database.Error` with `Outcome() == database.Committed` means persistence succeeded despite an after-commit/release failure. Do not retry the whole transaction on that error. These callbacks have no crash durability; durable job/event publication belongs to the transactional outbox (`outbox`).
 
+## Return values beside a transaction error
+
+Some operations own their transaction and report what they changed: a removal flag, a count, a one-time value or the changed record. Where the doc comment says "with an error, ... only when the error confirms the commit", the operation returns that report beside an error only when complete inspection of the error confirms `database.Committed`, and its zero value beside any other error (rolled back, rejected, unknown, or an error that cannot be inspected completely). This covers notification inbox changes and delivery resolution; audit, job-archive, capture-log and outbound webhook delivery pruning; outbound webhook endpoint registration, update, secret rotation and replay; settings removal and reconciliation; metadata and translation removal, orphan pruning and rescope. A multi-batch operation counts every batch whose commit is confirmed, so its count is a lower bound and never higher than what changed. Attachment reconciliation states its own rule on `ReconcileResult`.
+
+An operation that joins the caller's transaction through a savepoint returns its zero value on any error, because nothing has committed yet. Every other operation makes no promise about a value beside an error: treat it as unset. Examples are `countries.Seed`, attachment `Reorder`, and ORM prune batches, which carry a typed candidate inside `*orm.WriteError` instead. Credentials and authentication results always refuse on an error.
+
 ## Connection sessions
 
 `db.Session(ctx, func(session *database.Session) error { ... })` holds one physical connection across sequential operations and transactions. It is intended for infrastructure such as migration advisory locks. Ordinary requests use `DB` or `Tx`.

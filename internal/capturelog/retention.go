@@ -11,6 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/orm/rows"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -53,7 +54,8 @@ func (l *Log[S, M]) PrunePass(ctx context.Context) bool {
 // MaxRows (per partition value when the table has one), oldest first. Every
 // batch is one transaction holding the transaction-scoped retention lock; a
 // process that loses it stops with ErrRetentionBusy. It reports whether it
-// stopped at maxBatches.
+// stopped at maxBatches. With an error, the count covers only batches whose
+// commit is confirmed.
 func (l *Log[S, M]) Prune(ctx context.Context, cutoff temporal.DateTime, capped bool, batch, maxBatches int) (int64, bool, error) {
 	t := l.table
 	var removed int64
@@ -63,10 +65,12 @@ func (l *Log[S, M]) Prune(ctx context.Context, cutoff temporal.DateTime, capped 
 			n, err := l.pruneBatch(ctx, func(ctx context.Context, tx *database.Tx) (int64, error) {
 				return deleteBefore(ctx, tx, t, scope, before, batch)
 			})
+			if sqloutcome.ConfirmedOuterCommit(err) {
+				removed += n
+			}
 			if err != nil {
 				return false, err
 			}
-			removed += n
 			batches++
 			if n < int64(batch) {
 				return true, nil
@@ -126,6 +130,7 @@ func (l *Log[S, M]) pruneBatch(ctx context.Context, fn func(context.Context, *da
 	defer cancel()
 	var removed int64
 	err := l.Transaction(bounded, false, func(tx *database.Tx) error {
+		removed = 0
 		locked, err := l.Lock(bounded, tx)
 		if err != nil {
 			return err
@@ -133,9 +138,16 @@ func (l *Log[S, M]) pruneBatch(ctx context.Context, fn func(context.Context, *da
 		if !locked {
 			return ErrRetentionBusy
 		}
-		removed, err = fn(bounded, tx)
-		return err
+		n, err := fn(bounded, tx)
+		if err != nil {
+			return err
+		}
+		removed = n
+		return nil
 	})
+	if !sqloutcome.ConfirmedOuterCommit(err) {
+		return 0, err
+	}
 	return removed, err
 }
 

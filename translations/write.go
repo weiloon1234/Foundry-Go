@@ -13,6 +13,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/extensionrow"
 	store "github.com/weiloon1234/Foundry-Go/internal/extensionstore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
@@ -154,21 +155,21 @@ func upsertWithLocales[M any, K comparable](ctx context.Context, tx *database.Tx
 	return err
 }
 
-// Forget removes this field's translation for a locale and reports whether it was removed.
+// Forget removes this field's translation for a locale and reports whether it
+// was removed. With an error, it returns true only when the error confirms the
+// commit.
 func (f Field[M, K]) Forget(ctx context.Context, m *Manager, owner model.Reference[M, K], locale i18n.LocaleID) (bool, error) {
 	if err := f.check(m); err != nil {
 		return false, err
 	}
 	removed := false
 	err := m.store.Write(ctx, func(ctx context.Context, tx *database.Tx) error {
+		removed = false
 		var err error
 		removed, err = f.forget(ctx, tx, m, owner, locale)
 		return err
 	})
-	if err != nil {
-		return false, err
-	}
-	return removed, nil
+	return removed && sqloutcome.ConfirmedOuterCommit(err), err
 }
 
 // forget removes one supported locale's text after locking the owner in tx.

@@ -35,7 +35,8 @@ func InspectStale(ctx context.Context, m *Manager, owner extensions.OwnerName, c
 
 // Rescope moves one bounded page of stale translations into the owner's current
 // scope, preserving field, locale, text and creation time. Rows are verified and
-// locked first; an existing current-scope translation is never overwritten.
+// locked first; an existing current-scope translation is never overwritten. With
+// an error, the moved page is returned only when the error confirms the commit.
 func Rescope(ctx context.Context, m *Manager, owner extensions.OwnerName, cursor Cursor, limit int) (RescopePage, error) {
 	if err := m.Validate(); err != nil {
 		return RescopePage{}, err

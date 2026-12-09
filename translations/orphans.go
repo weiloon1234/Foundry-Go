@@ -48,7 +48,8 @@ func InspectOrphans(ctx context.Context, m *Manager, owner extensions.OwnerName,
 	return result, nil
 }
 
-// PruneOrphans prunes selected orphan keys through the extension maintenance operation.
+// PruneOrphans prunes selected orphan keys through the extension maintenance
+// operation. With an error, the count is 0 unless the error confirms the commit.
 func PruneOrphans(ctx context.Context, m *Manager, owner extensions.OwnerName, keys []string) (int, error) {
 	if err := m.Validate(); err != nil {
 		return 0, err

@@ -14,6 +14,7 @@ import (
 	store "github.com/weiloon1234/Foundry-Go/internal/extensionstore"
 	"github.com/weiloon1234/Foundry-Go/internal/extensionvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -212,21 +213,20 @@ func (k Key[M, K, V]) Get(ctx context.Context, m *Manager, owner model.Reference
 }
 
 // Forget locks the active owner and removes its value in the manager's transaction.
-// It reports whether a stored value was removed.
+// It reports whether a stored value was removed. With an error, it returns true
+// only when the error confirms the commit.
 func (k Key[M, K, V]) Forget(ctx context.Context, m *Manager, owner model.Reference[M, K]) (bool, error) {
 	if err := k.check(m); err != nil {
 		return false, err
 	}
 	removed := false
 	err := m.store.Write(ctx, func(ctx context.Context, tx *database.Tx) error {
+		removed = false
 		var err error
 		removed, err = k.forget(ctx, tx, m, owner)
 		return err
 	})
-	if err != nil {
-		return false, err
-	}
-	return removed, nil
+	return removed && sqloutcome.ConfirmedOuterCommit(err), err
 }
 
 // forget removes the key after locking the owner in tx.

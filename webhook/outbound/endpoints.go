@@ -14,6 +14,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/encryption"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	store "github.com/weiloon1234/Foundry-Go/internal/webhookstore"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
@@ -69,7 +70,9 @@ func endpointKey(id EndpointID) model.ID[store.Endpoint] {
 
 // CreateEndpoint registers an active endpoint and returns its first signing
 // secret ("whsec_" + base64). The secret is shown once: give it to the
-// receiver for verification; only its encrypted form is stored.
+// receiver for verification; only its encrypted form is stored. With an error,
+// the endpoint ID and secret are returned only when the error confirms the
+// commit.
 func (s *Service) CreateEndpoint(ctx context.Context, options EndpointOptions) (EndpointID, secret.String, error) {
 	if err := s.Validate(); err != nil {
 		return EndpointID{}, secret.String{}, err
@@ -85,9 +88,12 @@ func (s *Service) CreateEndpoint(ctx context.Context, options EndpointOptions) (
 	if err != nil {
 		return EndpointID{}, secret.String{}, err
 	}
+	var created EndpointID
 	var signing secret.String
 	err = s.calls.Run(ctx, "webhook endpoint registration", func(ctx context.Context) error {
 		return s.transaction(ctx, false, func(ctx context.Context, tx *database.Tx) error {
+			created = EndpointID{}
+			signing = secret.String{}
 			// Serialize registrations in this schema so the count sees the previous insert.
 			if _, err := tx.Exec(ctx, `SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 0))`, "foundry.webhook.outbound.endpoints:"+s.config.Schema); err != nil {
 				return err
@@ -106,18 +112,25 @@ func (s *Service) CreateEndpoint(ctx context.Context, options EndpointOptions) (
 			if _, err := orm.Insert(ctx, tx, store.Endpoints.Table, orm.Set(store.Endpoints.ID, id), orm.Set(store.Endpoints.URL, options.URL), orm.Set(store.Endpoints.Events, events), orm.Set(store.Endpoints.Active, true), orm.Set(store.Endpoints.CreatedAt, now), orm.Set(store.Endpoints.UpdatedAt, now)); err != nil {
 				return err
 			}
-			signing, err = s.addSecret(ctx, tx, id, now)
-			return err
+			secretValue, err := s.addSecret(ctx, tx, id, now)
+			if err != nil {
+				return err
+			}
+			created = model.IDFromBytes[Endpoint](id.Bytes())
+			signing = secretValue
+			return nil
 		})
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return EndpointID{}, secret.String{}, err
 	}
-	return model.IDFromBytes[Endpoint](id.Bytes()), signing, nil
+	return created, signing, err
 }
 
 // UpdateEndpoint replaces an endpoint's URL, subscriptions and active flag.
-// An inactive endpoint receives no new deliveries; pending ones fail.
+// An inactive endpoint receives no new deliveries; pending ones fail. With an
+// error, the updated endpoint is returned only when the error confirms the
+// commit.
 func (s *Service) UpdateEndpoint(ctx context.Context, id EndpointID, options EndpointOptions, active bool) (EndpointInfo, error) {
 	if err := s.Validate(); err != nil {
 		return EndpointInfo{}, err
@@ -135,6 +148,7 @@ func (s *Service) UpdateEndpoint(ctx context.Context, id EndpointID, options End
 	var result EndpointInfo
 	err = s.calls.Run(ctx, "webhook endpoint update", func(ctx context.Context) error {
 		return s.transaction(ctx, false, func(ctx context.Context, tx *database.Tx) error {
+			result = EndpointInfo{}
 			now, err := s.now()
 			if err != nil {
 				return err
@@ -147,6 +161,9 @@ func (s *Service) UpdateEndpoint(ctx context.Context, id EndpointID, options End
 			return err
 		})
 	})
+	if !sqloutcome.ConfirmedOuterCommit(err) {
+		return EndpointInfo{}, err
+	}
 	return result, err
 }
 
@@ -214,7 +231,8 @@ func (s *Service) RotateSecret(ctx context.Context, id EndpointID) (secret.Strin
 
 // RotateSecretWithGrace is RotateSecret with an explicit overlap. A zero
 // grace revokes previous secrets immediately. At most MaxSigningSecrets
-// secrets sign at a time.
+// secrets sign at a time. With an error, the new secret is returned only when
+// the error confirms the commit.
 func (s *Service) RotateSecretWithGrace(ctx context.Context, id EndpointID, grace time.Duration) (secret.String, error) {
 	if err := s.Validate(); err != nil {
 		return secret.String{}, err
@@ -225,6 +243,7 @@ func (s *Service) RotateSecretWithGrace(ctx context.Context, id EndpointID, grac
 	var signing secret.String
 	err := s.calls.Run(ctx, "webhook secret rotation", func(ctx context.Context) error {
 		return s.transaction(ctx, false, func(ctx context.Context, tx *database.Tx) error {
+			signing = secret.String{}
 			if _, err := orm.RequireLocked(ctx, tx, orm.Lock(store.Endpoints.Query()).Where(orm.Eq(store.Endpoints.Key(), endpointKey(id)))); err != nil {
 				return err
 			}
@@ -255,6 +274,9 @@ func (s *Service) RotateSecretWithGrace(ctx context.Context, id EndpointID, grac
 			return err
 		})
 	})
+	if !sqloutcome.ConfirmedOuterCommit(err) {
+		return secret.String{}, err
+	}
 	return signing, err
 }
 

@@ -20,11 +20,13 @@ const (
 )
 
 // BulkResult reports every notification ID in recipient order, grouped by
-// outcome. Stored batches committed. Unconfirmed is the batch whose
-// transaction failed: its commit outcome may be unknown, so reconcile those
-// IDs (for example with Inbox.Status or Manager.Deliveries) or retry them with
-// EnqueueManyWithIDs, which is idempotent per ID. NotAttempted lists IDs after
-// the failed batch that were never stored.
+// outcome. Stored holds batches whose transaction returned nil. Unconfirmed is
+// the batch that returned an error (whether it was refused before its
+// transaction started, rolled back, committed before a later failure, or has an
+// unknown outcome): reconcile those IDs (for example with Inbox.Status or
+// Manager.Deliveries) or retry them with EnqueueManyWithIDs, which is
+// idempotent per ID. NotAttempted lists IDs after the failed batch that were
+// never stored.
 type BulkResult[M any] struct {
 	Stored       []ID[M]
 	Unconfirmed  []ID[M]

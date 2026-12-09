@@ -251,7 +251,7 @@ func (s textSlot[M, K]) sync(ctx context.Context, owner M, input map[i18n.Locale
 }
 
 // forgetIn removes one supported locale's text inside tx and reports whether
-// a row existed.
+// a row existed. With an error it returns false.
 func (s textSlot[M, K]) forgetIn(ctx context.Context, tx *database.Tx, owner M, locale i18n.LocaleID) (bool, error) {
 	if tx == nil {
 		return false, invalid()
@@ -265,11 +265,15 @@ func (s textSlot[M, K]) forgetIn(ctx context.Context, tx *database.Tx, owner M, 
 	}
 	removed := false
 	err = m.write(ctx, tx, func(ctx context.Context, tx *database.Tx) error {
+		removed = false
 		var err error
 		removed, err = s.field.forget(ctx, tx, m, s.binding.Reference(owner), locale)
 		return err
 	})
-	return removed, err
+	if err != nil {
+		return false, err
+	}
+	return removed, nil
 }
 
 // forget is ForgetIn in the manager's own transaction.
@@ -282,6 +286,7 @@ func (s textSlot[M, K]) forget(ctx context.Context, owner M, locale i18n.LocaleI
 }
 
 // clearIn removes every locale of this field inside tx and returns the count.
+// With an error it returns 0.
 func (s textSlot[M, K]) clearIn(ctx context.Context, tx *database.Tx, owner M) (int, error) {
 	if tx == nil {
 		return 0, invalid()
@@ -295,11 +300,15 @@ func (s textSlot[M, K]) clearIn(ctx context.Context, tx *database.Tx, owner M) (
 	}
 	count := 0
 	err = m.write(ctx, tx, func(ctx context.Context, tx *database.Tx) error {
+		count = 0
 		var err error
 		count, err = s.field.clear(ctx, tx, m, s.binding.Reference(owner))
 		return err
 	})
-	return count, err
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 // clear is ClearIn in the manager's own transaction.

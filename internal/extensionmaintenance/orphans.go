@@ -10,6 +10,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/extensionrow"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
@@ -128,6 +129,7 @@ func Prune[R any](ctx context.Context, store *extensions.Store, owner extensions
 	}
 	count := 0
 	err = store.Write(ctx, func(ctx context.Context, tx *database.Tx) error {
+		count = 0
 		rows, err := table.Lock(ctx, tx, owner, scope, keys)
 		if err != nil {
 			return err
@@ -155,10 +157,10 @@ func Prune[R any](ctx context.Context, store *extensions.Store, owner extensions
 		}
 		return nil
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return count, nil
+	return count, err
 }
 func invalid() error {
 	return safeerror.NewFault(fault.Invalid, "invalid model extension maintenance request")
@@ -302,10 +304,12 @@ func Rescope[R any](ctx context.Context, store *extensions.Store, owner extensio
 	}
 	if apply {
 		err = store.Write(ctx, run)
-	} else {
-		err = store.Read(ctx, run)
+		if !sqloutcome.ConfirmedOuterCommit(err) {
+			return RescopePage{}, err
+		}
+		return result, err
 	}
-	if err != nil {
+	if err = store.Read(ctx, run); err != nil {
 		return RescopePage{}, err
 	}
 	return result, nil

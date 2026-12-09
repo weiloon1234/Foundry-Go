@@ -79,7 +79,8 @@ func (i Inbox[M, K]) MarkAllRead(ctx context.Context) (int, error) {
 }
 
 // Delete removes one inbox record of the current recipient. It returns false
-// for both an absent ID and another recipient's ID. The notification and its
+// for both an absent ID and another recipient's ID; with an error it returns
+// true only when the error confirms the commit. The notification and its
 // delivery states are kept, so a retry never recreates the record.
 func (i Inbox[M, K]) Delete(ctx context.Context, id ID[M]) (bool, error) {
 	if id.IsZero() {
@@ -96,11 +97,12 @@ func (i Inbox[M, K]) Delete(ctx context.Context, id ID[M]) (bool, error) {
 	}
 	deleted := false
 	err = i.manager.within(ctx, func(tx *database.Tx) error {
+		deleted = false
 		removed, err := orm.DeleteEach(ctx, tx, i.rows(subject).Where(orm.Eq(store.Inboxes.ID, model.IDFromBytes[store.Inbox](id.Bytes()))), 1)
-		deleted = len(removed) == 1
+		deleted = err == nil && len(removed) == 1
 		return err
 	})
-	return deleted && err == nil, err
+	return deleted && sqloutcome.ConfirmedOuterCommit(err), err
 }
 
 // MaxPruneBatch bounds the inbox records one PruneInbox transaction deletes.

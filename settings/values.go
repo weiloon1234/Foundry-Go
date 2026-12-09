@@ -7,6 +7,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	store "github.com/weiloon1234/Foundry-Go/internal/extensionstore"
 	"github.com/weiloon1234/Foundry-Go/internal/extensionvalue"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -159,8 +160,9 @@ func (k Key[V]) present(ctx context.Context, m *Manager, p Presentation, declare
 	})
 }
 
-// Remove removes the setting and reports whether a row was deleted, invalidating its cache around
-// the write.
+// Remove removes the setting and reports whether a row was deleted,
+// invalidating its cache around the write. With an error, it returns true only
+// when the error confirms the commit.
 func (k Key[V]) Remove(ctx context.Context, m *Manager) (bool, error) {
 	if err := k.check(m); err != nil {
 		return false, err
@@ -169,15 +171,13 @@ func (k Key[V]) Remove(ctx context.Context, m *Manager) (bool, error) {
 	defer m.invalidate(k.Name())
 	m.invalidate(k.Name())
 	err := m.store.Write(ctx, func(ctx context.Context, tx *database.Tx) error {
+		removed = false
 		q, f := store.Settings.Query(), store.Settings
 		rows, err := orm.DeleteEach(ctx, tx, q.Where(orm.Eq(f.Name, string(k.Name()))), 1)
-		removed = len(rows) == 1
+		removed = err == nil && len(rows) == 1
 		return err
 	})
-	if err != nil {
-		return false, err
-	}
-	return removed, nil
+	return removed && sqloutcome.ConfirmedOuterCommit(err), err
 }
 
 // Get finds and decodes the setting, returning an absent optional when missing.

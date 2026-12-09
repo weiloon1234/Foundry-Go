@@ -209,7 +209,8 @@ func (s TextHandle[M, K]) Forget(ctx context.Context, owner M, locale i18n.Local
 	return s.core.forget(ctx, unsafe.Pointer(&owner), locale)
 }
 
-// ForgetIn removes stored text inside the caller transaction.
+// ForgetIn removes stored text inside the caller transaction; with an error it
+// returns false.
 // Example: slot.ForgetIn(ctx,tx,article,locale).
 func (s TextHandle[M, K]) ForgetIn(ctx context.Context, tx *database.Tx, owner M, locale i18n.LocaleID) (bool, error) {
 	if s.core == nil {
@@ -227,7 +228,8 @@ func (s TextHandle[M, K]) Clear(ctx context.Context, owner M) (int, error) {
 	return s.core.clear(ctx, unsafe.Pointer(&owner))
 }
 
-// ClearIn removes stored text inside the caller transaction.
+// ClearIn removes stored text inside the caller transaction; with an error it
+// returns 0.
 // Example: slot.ClearIn(ctx,tx,article).
 func (s TextHandle[M, K]) ClearIn(ctx context.Context, tx *database.Tx, owner M) (int, error) {
 	if s.core == nil {
