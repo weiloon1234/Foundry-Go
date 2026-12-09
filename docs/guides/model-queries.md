@@ -148,7 +148,9 @@ explicit loading; ordinary field access never queries.
 ## Diagnostic and resource boundaries
 
 `orm.Compile` validates declarations, scopes and bounded SQL construction without
-connecting. Explicit `Statement.SQL()` and `Arguments()` disclose SQL and values;
+connecting. `orm.CompileLocked` does the same for a query wrapped by `orm.Lock`
+or another locked-read constructor, which `orm.Compile` does not accept. Explicit
+`Statement.SQL()` and `Arguments()` disclose SQL and values;
 argument slices are copied. Ordinary formatting redacts retained bound data,
 including nested wrappers. Structural identifiers/windows and hydrated results
 are not secrets covered by that redaction contract.

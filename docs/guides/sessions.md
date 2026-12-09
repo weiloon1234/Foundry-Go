@@ -184,7 +184,11 @@ re-verifying the password with `login.Confirm(ctx, user, password)`, call
 `web.ConfirmCurrent(ctx)` to record `ConfirmedAt`. Then
 `web.RequireConfirmed(ctx, 15*time.Minute)` returns `auth.ConfirmationRequired`
 (HTTP 403) unless that session confirmed within the window, checked against the
-backend's clock rather than the scope's cached metadata.
+backend's clock rather than the scope's cached metadata. Both calls use the
+optional `session.ConfirmationBackend` (`Confirm` and `ConfirmedWithin`), which
+the PostgreSQL backend supplies; with a backend that lacks it they return
+`fault.Invalid` when they reach the capability check. Only a custom adapter
+author implements it.
 
 `web.WithObserver(observer)` returns a binding sharing the same guard that reports
 `auth.EventLogin` after full issuance or MFA completion, `auth.EventLogout` for

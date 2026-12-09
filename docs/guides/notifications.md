@@ -295,7 +295,10 @@ in the observed state: `ResolveDelivered` (confirmed acceptance),
 so a process that was still active cannot overwrite the decision. Resolve
 `Running` only after confirming its process is gone; resending risks a duplicate
 if the provider did accept. `Manager.Deliver(ctx, notificationID)` then attempts
-every retryable channel now, as the delivery job does. Register
+every retryable channel now, as the delivery job does. Operator tooling that
+receives a delivery ID as text (the command's `--id` and `--after` flags do)
+restores it with `notifications.ParseDeliveryID`, which validates the text but
+grants no authority: authorize the caller separately. Register
 `notifications/command.Declaration` in the application's CLI registry:
 
 ```sh

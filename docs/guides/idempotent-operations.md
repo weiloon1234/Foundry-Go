@@ -203,6 +203,11 @@ The core `Operation[I,R].Run` returns `Result[R]` plus error. A result with
 `Committed()==true` can accompany an operational error after commit or successful
 reconciliation; report that error while preserving the outcome. `Value` retains R,
 `Encoded` returns owned stored bytes, and diagnostics redact keys/scopes/results.
+`Result.FailureSource()` returns the idempotency `Code` (`BadKey`, `Mismatch`,
+`InProgress`, `Capacity` or `Unavailable`) and `true` for a classified
+idempotency rejection. It returns `("", false)` when no source is recorded,
+including for handler errors. Strict HTTP presentation uses the source to map
+uncommitted failures.
 Raw request input is never persisted, only its domain-separated digest. Stored
 response content still requires ordinary database access control and retention.
 
