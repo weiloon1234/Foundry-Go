@@ -12,6 +12,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	store "github.com/weiloon1234/Foundry-Go/internal/attachmentstore"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/internal/storageio"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/storage"
@@ -19,7 +20,9 @@ import (
 )
 
 // ReconcileResult reports durable operation state, cleanup attempt count and a safe
-// failure classification.
+// failure classification. On a transaction error, reconciliation reports the
+// committed row after a confirmed commit, the last observation after rollback,
+// or only Operation when the commit outcome is unknown or no row was read yet.
 type ReconcileResult struct {
 	Operation OperationID
 	State     State
@@ -29,6 +32,36 @@ type ReconcileResult struct {
 
 func status(row store.File) ReconcileResult {
 	return ReconcileResult{Operation: operationID(row.ID), State: State(row.State), Attempts: row.Attempts, Failure: row.LastFailure}
+}
+
+// reconcileWrite keeps the last locked observation until the outer transaction
+// confirms the candidate. The incoming row covers failures before lock acquisition.
+func (m *Manager) reconcileWrite(ctx context.Context, previous store.File, change func(context.Context, *database.Tx, store.File) (store.File, error)) (store.File, error) {
+	var candidate store.File
+	err := m.store.Write(ctx, func(ctx context.Context, tx *database.Tx) error {
+		row, err := orm.RequireLocked(ctx, tx, orm.Lock(store.Files.Query()).Where(orm.Eq(store.Files.Key(), previous.ID)))
+		if err != nil {
+			return err
+		}
+		previous = row
+		updated, err := change(ctx, tx, row)
+		if err == nil {
+			candidate = updated
+		}
+		return err
+	})
+	if candidate.ID.IsZero() {
+		return previous, err
+	}
+	if sqloutcome.ConfirmedOuterCommit(err) {
+		return candidate, err
+	}
+	switch transactionOutcome(err) {
+	case database.RolledBack, database.NoCommit:
+		return previous, err
+	default:
+		return store.File{ID: previous.ID}, err
+	}
 }
 
 // Reconcile cleans retired or abandoned stored uploads, preserving ready and retained
@@ -52,35 +85,33 @@ func (m *Manager) Reconcile(ctx context.Context, id OperationID) (ReconcileResul
 // reconcile only deletes a known published object of a completed storage write.
 // Moving Stored to Cleanup fences finalization in every process before I/O.
 func (m *Manager) reconcile(ctx context.Context, id model.ID[store.File], allowStored bool) (ReconcileResult, error) {
-	var row store.File
-	err := m.store.Write(ctx, func(ctx context.Context, tx *database.Tx) error {
-		var err error
-		row, err = orm.RequireLocked(ctx, tx, orm.Lock(store.Files.Query()).Where(orm.Eq(store.Files.Key(), id)))
-		if err != nil {
-			return err
-		}
+	return m.reconcileFile(ctx, store.File{ID: id}, allowStored)
+}
+
+func (m *Manager) reconcileFile(ctx context.Context, previous store.File, allowStored bool) (ReconcileResult, error) {
+	id := previous.ID
+	row, err := m.reconcileWrite(ctx, previous, func(ctx context.Context, tx *database.Tx, row store.File) (store.File, error) {
 		if _, err := m.validateRow(row); err != nil {
-			return err
+			return row, err
 		}
 		switch State(row.State) {
 		case Ready, Cleaned, Retained:
-			return nil
+			return row, nil
 		case Writing, Uncertain:
-			return attachmentFailure(fault.Conflict, "upload needs explicit writer and storage settlement")
+			return row, attachmentFailure(fault.Conflict, "upload needs explicit writer and storage settlement")
 		case Stored:
 			now, err := m.store.Now()
 			if err != nil {
-				return err
+				return row, err
 			}
 			if !allowStored || m.isWriting(id) || now.UTC().Sub(row.UpdatedAt.UTC()) < m.config.StoredGrace {
-				return attachmentFailure(fault.Conflict, "stored upload is still reserved for publication")
+				return row, attachmentFailure(fault.Conflict, "stored upload is still reserved for publication")
 			}
-			row, err = orm.Update(ctx, tx, store.Files.Query(), store.Files.Key(), id, orm.Set(store.Files.State, string(CleanupPending)), orm.Set(store.Files.LastFailure, "publication_abandoned"), orm.Set(store.Files.UpdatedAt, now))
-			return err
+			return orm.Update(ctx, tx, store.Files.Query(), store.Files.Key(), id, orm.Set(store.Files.State, string(CleanupPending)), orm.Set(store.Files.LastFailure, "publication_abandoned"), orm.Set(store.Files.UpdatedAt, now))
 		case CleanupPending:
-			return nil
+			return row, nil
 		default:
-			return invalid()
+			return row, invalid()
 		}
 	})
 	if err != nil {
@@ -119,26 +150,20 @@ func (m *Manager) reconcile(ctx context.Context, id model.ID[store.File], allowS
 	}
 	journalCtx, cancel := m.cleanupContext(ctx)
 	defer cancel()
-	var result ReconcileResult
-	journalErr := m.store.Write(journalCtx, func(ctx context.Context, tx *database.Tx) error {
-		current, err := orm.RequireLocked(ctx, tx, orm.Lock(store.Files.Query()).Where(orm.Eq(store.Files.Key(), id)))
-		if err != nil {
-			return err
-		}
+	final, journalErr := m.reconcileWrite(journalCtx, row, func(ctx context.Context, tx *database.Tx, current store.File) (store.File, error) {
 		if _, err := m.validateRow(current); err != nil {
-			return err
+			return current, err
 		}
 		if current.State == string(Cleaned) {
-			result = status(current)
 			deleteErr = nil
-			return nil
+			return current, nil
 		}
 		if current.State != string(CleanupPending) || current.ETag != row.ETag || current.ObjectVersion != row.ObjectVersion {
-			return invalid()
+			return current, invalid()
 		}
 		now, err := m.store.Now()
 		if err != nil {
-			return err
+			return current, err
 		}
 		attempts := current.Attempts
 		if attempts < math.MaxUint32 {
@@ -150,17 +175,12 @@ func (m *Manager) reconcile(ctx context.Context, id model.ID[store.File], allowS
 		} else {
 			draft = append(draft, orm.Set(store.Files.LastFailure, "storage_delete_failed"))
 		}
-		current, err = orm.Update(ctx, tx, store.Files.Query(), store.Files.Key(), id, draft...)
-		if err != nil {
-			return err
-		}
-		result = status(current)
-		return nil
+		return orm.Update(ctx, tx, store.Files.Query(), store.Files.Key(), id, draft...)
 	})
 	if journalErr != nil {
-		return status(row), joinFailures(deleteErr, journalErr)
+		return status(final), joinFailures(deleteErr, journalErr)
 	}
-	return result, deleteErr
+	return status(final), deleteErr
 }
 
 // attachmentDelete is only for validated attachment keys whose cleanup/tombstone
@@ -327,29 +347,22 @@ func (m *Manager) settle(ctx context.Context, target model.ID[store.File], polic
 	if policy.automatic {
 		marker = "automatic_settlement"
 	}
-	var row store.File
-	err := m.store.Write(ctx, func(ctx context.Context, tx *database.Tx) error {
-		var err error
-		row, err = orm.RequireLocked(ctx, tx, orm.Lock(store.Files.Query()).Where(orm.Eq(store.Files.Key(), target)))
-		if err != nil {
-			return err
-		}
+	row, err := m.reconcileWrite(ctx, store.File{ID: target}, func(ctx context.Context, tx *database.Tx, row store.File) (store.File, error) {
 		if _, err := m.validateRow(row); err != nil {
-			return err
+			return row, err
 		}
 		if row.State != string(Writing) && row.State != string(Uncertain) {
-			return attachmentFailure(fault.Conflict, "upload does not require settlement")
+			return row, attachmentFailure(fault.Conflict, "upload does not require settlement")
 		}
 		if policy.automatic && row.UpdatedAt.UTC().After(policy.cutoff.UTC()) {
-			return attachmentFailure(fault.Conflict, "upload is too recent for automatic settlement")
+			return row, attachmentFailure(fault.Conflict, "upload is too recent for automatic settlement")
 		}
 		now, err := m.store.Now()
 		if err != nil {
-			return err
+			return row, err
 		}
 		// Fence the original writer: it can no longer pin or record this intent.
-		row, err = orm.Update(ctx, tx, store.Files.Query(), store.Files.Key(), target, orm.Set(store.Files.State, string(Uncertain)), orm.Set(store.Files.WriterID, m.writer), orm.Set(store.Files.LastFailure, marker), orm.Set(store.Files.UpdatedAt, now))
-		return err
+		return orm.Update(ctx, tx, store.Files.Query(), store.Files.Key(), target, orm.Set(store.Files.State, string(Uncertain)), orm.Set(store.Files.WriterID, m.writer), orm.Set(store.Files.LastFailure, marker), orm.Set(store.Files.UpdatedAt, now))
 	})
 	if err != nil {
 		return status(row), err
@@ -375,20 +388,16 @@ func (m *Manager) settle(ctx context.Context, target model.ID[store.File], polic
 		}
 		if !verified {
 			// Ambiguous storage stays Uncertain for an operator; never guess.
-			return m.markAmbiguous(ctx, target, result)
+			return m.markAmbiguous(ctx, row)
 		}
 	}
-	err = m.store.Write(ctx, func(ctx context.Context, tx *database.Tx) error {
-		current, err := orm.RequireLocked(ctx, tx, orm.Lock(store.Files.Query()).Where(orm.Eq(store.Files.Key(), target)))
-		if err != nil {
-			return err
-		}
+	final, err := m.reconcileWrite(ctx, row, func(ctx context.Context, tx *database.Tx, current store.File) (store.File, error) {
 		if current.State != string(Uncertain) || current.WriterID != m.writer {
-			return attachmentFailure(fault.Conflict, "upload settlement changed concurrently")
+			return current, attachmentFailure(fault.Conflict, "upload settlement changed concurrently")
 		}
 		now, err := m.store.Now()
 		if err != nil {
-			return err
+			return current, err
 		}
 		draft := []orm.Assignment[store.File]{orm.Set(store.Files.UpdatedAt, now), orm.Set(store.Files.LastFailure, "")}
 		if absent {
@@ -398,23 +407,19 @@ func (m *Manager) settle(ctx context.Context, target model.ID[store.File], polic
 		}
 		current, err = orm.Update(ctx, tx, store.Files.Query(), store.Files.Key(), target, draft...)
 		if err != nil {
-			return err
+			return current, err
 		}
 		if !absent {
 			if err := queue.enqueue(ctx, tx, operationID(target)); err != nil {
-				return err
+				return current, err
 			}
 		}
-		result = status(current)
-		return nil
+		return current, nil
 	})
-	if err != nil {
-		return status(row), err
+	if err != nil || absent {
+		return status(final), err
 	}
-	if absent {
-		return result, nil
-	}
-	return m.reconcile(ctx, target, false)
+	return m.reconcileFile(ctx, final, false)
 }
 
 // matchesIntent proves a present object is exactly this intent's upload. The
@@ -456,26 +461,16 @@ func (m *Manager) matchesIntent(ctx context.Context, disk *storage.Disk, key sto
 	}
 	return true, nil
 }
-func (m *Manager) markAmbiguous(ctx context.Context, target model.ID[store.File], fallback ReconcileResult) (ReconcileResult, error) {
-	result := fallback
-	err := m.store.Write(ctx, func(ctx context.Context, tx *database.Tx) error {
-		current, err := orm.RequireLocked(ctx, tx, orm.Lock(store.Files.Query()).Where(orm.Eq(store.Files.Key(), target)))
-		if err != nil {
-			return err
-		}
+func (m *Manager) markAmbiguous(ctx context.Context, row store.File) (ReconcileResult, error) {
+	final, err := m.reconcileWrite(ctx, row, func(ctx context.Context, tx *database.Tx, current store.File) (store.File, error) {
 		if current.State != string(Uncertain) || current.WriterID != m.writer {
-			return attachmentFailure(fault.Conflict, "upload settlement changed concurrently")
+			return current, attachmentFailure(fault.Conflict, "upload settlement changed concurrently")
 		}
 		now, err := m.store.Now()
 		if err != nil {
-			return err
+			return current, err
 		}
-		current, err = orm.Update(ctx, tx, store.Files.Query(), store.Files.Key(), target, orm.Set(store.Files.LastFailure, "settlement_ambiguous"), orm.Set(store.Files.UpdatedAt, now))
-		if err != nil {
-			return err
-		}
-		result = status(current)
-		return nil
+		return orm.Update(ctx, tx, store.Files.Query(), store.Files.Key(), row.ID, orm.Set(store.Files.LastFailure, "settlement_ambiguous"), orm.Set(store.Files.UpdatedAt, now))
 	})
-	return result, err
+	return status(final), err
 }
