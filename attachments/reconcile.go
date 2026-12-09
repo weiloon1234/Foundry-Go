@@ -22,7 +22,7 @@ import (
 // ReconcileResult reports durable operation state, cleanup attempt count and a safe
 // failure classification. On a transaction error, reconciliation reports the
 // committed row after a confirmed commit, the last observation after rollback,
-// or only Operation when the commit outcome is unknown.
+// or only Operation when the commit outcome is unknown or no row was read yet.
 type ReconcileResult struct {
 	Operation OperationID
 	State     State
