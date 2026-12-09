@@ -250,7 +250,28 @@ phase() {
 # Refresh before foreign ownership/audit capture; production package planning
 # deliberately never changes the repository view underneath its reviewed plan.
 # Model the documented operator step: the tool never upgrades installed packages.
-docker exec "$host" sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade' >"$logs/package-index.log" 2>&1
+refresh_packages() {
+  local target=$1 log=$2
+  docker exec "$target" sh -eu -c '
+attempt=1
+for pause in 10 20 40 60 0; do
+  if apt-get update -qq; then
+    break
+  else
+    status=$?
+  fi
+  if [ "$pause" -eq 0 ]; then
+    echo "apt-get update failed on attempt $attempt/5 (exit $status)"
+    exit "$status"
+  fi
+  echo "apt-get update failed on attempt $attempt/5 (exit $status); retrying in ${pause}s"
+  sleep "$pause"
+  attempt=$((attempt + 1))
+done
+DEBIAN_FRONTEND=noninteractive apt-get -y upgrade
+' >"$log" 2>&1
+}
+refresh_packages "$host" "$logs/package-index.log"
 phase foreign-baseline /verification/deploy/tests/acceptance_foreign.py baseline --mode "$mode"
 baseline_done=1
 recovery_target() {
@@ -273,7 +294,7 @@ recovery_target() {
   docker exec "$recovery_host" chmod 644 /usr/local/share/ca-certificates/acceptance-root.crt
   docker exec "$recovery_host" chmod 600 /var/lib/foundry-acceptance-f4a/ca.key
   docker exec "$recovery_host" update-ca-certificates >"$logs/$recovery_mode-trust.log" 2>&1
-  docker exec "$recovery_host" sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade' >"$logs/$recovery_mode-packages.log" 2>&1
+  refresh_packages "$recovery_host" "$logs/$recovery_mode-packages.log"
   if ((feature_preview)); then
     docker exec "$recovery_host" apt-get install -y --no-install-recommends ufw iptables nftables >"$logs/$recovery_mode-ufw.log" 2>&1
   fi
@@ -296,7 +317,7 @@ if ((feature_preview)); then
   python3 "$containers" boot "$operator_host" "$certs" >"$logs/operator-start.log" 2>&1
   docker exec "$operator_host" mkdir -m 700 -p /var/lib/foundry-acceptance-f4a
   docker cp "$archive" "$operator_host:/var/lib/foundry-acceptance-f4a/input.tar.gz" >"$logs/operator-archive.log" 2>&1
-  docker exec "$operator_host" sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade' >"$logs/operator-packages.log" 2>&1
+  refresh_packages "$operator_host" "$logs/operator-packages.log"
   docker exec --env-file "$operator_env" "$operator_host" python3 -B \
     /verification/deploy/tests/acceptance_phase.py /verification/deploy/tests/acceptance_operator.py \
     --prepare-fixture >"$logs/operator-fixture.log" 2>&1

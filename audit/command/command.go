@@ -155,6 +155,9 @@ func (c Command) Run(ctx context.Context, scope *audit.Scope, now clock.Clock, o
 	} else if count, err = scope.CountBefore(ctx, cutoff); err != nil {
 		return err
 	}
+	if selected != nil {
+		area = audit.Area(selected.Name())
+	}
 	report := result{Area: area, Applied: c.apply}
 	if c.apply {
 		report.Removed = count
@@ -162,9 +165,6 @@ func (c Command) Run(ctx context.Context, scope *audit.Scope, now clock.Clock, o
 		report.Matching = count
 	}
 	var writeErr error
-	if selected != nil {
-		area = audit.Area(selected.Name())
-	}
 	switch {
 	case c.json:
 		writeErr = json.NewEncoder(output).Encode(report)

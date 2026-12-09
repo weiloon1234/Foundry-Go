@@ -2,6 +2,7 @@ package audit_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -665,6 +666,102 @@ func TestAuditPruneCommandWithoutAreaUsesTheRecorderDefaultNotTheInheritedContex
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAuditPruneCommandTextAndJSONReportTheSameArea(t *testing.T) {
+	db, namespace, within := auditSchema(t, len(audit.Migrations()))
+	recorder := newRecorder(t)
+	scope, err := audit.NewScope(db, namespace, recorder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := audit.Define[approved]("record.pruned", 1)
+	ctx := t.Context()
+	accounts, err := audit.WithArea(ctx, "accounts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := within(ctx, func(tx *database.Tx) error {
+		for range 2 {
+			if _, err := action.Record(ctx, tx, recorder, approved{Labels: []string{}}); err != nil {
+				return err
+			}
+		}
+		if _, err := action.Record(accounts, tx, recorder, approved{Labels: []string{}}); err != nil {
+			return err
+		}
+		// Fixture age setup only, in this owned schema; no system clock mutation.
+		_, err := tx.Exec(ctx, `UPDATE foundry_audit SET created_at = '2000-01-01T00:00:00Z'::timestamptz`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now, err := temporal.NewDateTime(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixed := fixedClock(now.UTC())
+	run := func(t *testing.T, args ...string) string {
+		t.Helper()
+		parsed, err := command.Parse(args, &strings.Builder{})
+		if err != nil {
+			t.Fatal(args, err)
+		}
+		var out strings.Builder
+		if err := parsed.Run(ctx, scope, fixed, &out); err != nil {
+			t.Fatal(args, err)
+		}
+		return out.String()
+	}
+	type jsonReport struct {
+		Area     string `json:"area"`
+		Applied  bool   `json:"applied"`
+		Matching int64  `json:"matching"`
+		Removed  int64  `json:"removed"`
+	}
+	decode := func(t *testing.T, raw string) jsonReport {
+		t.Helper()
+		var got jsonReport
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatalf("invalid JSON %q: %v", raw, err)
+		}
+		return got
+	}
+
+	for _, tc := range []struct {
+		name     string
+		extra    []string
+		wantArea string
+		wantRows int64
+	}{
+		{"default area", nil, "test.audit", 2},
+		{"explicit accounts area", []string{"--area", "accounts"}, "accounts", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := append([]string{"audit", "prune", "--before", "2020-01-01T00:00:00Z"}, tc.extra...)
+			textOut := run(t, base...)
+			jsonOut := run(t, append(append([]string{}, base...), "--format", "json")...)
+
+			wantPrefix := "area=" + tc.wantArea + " "
+			if !strings.HasPrefix(textOut, wantPrefix) {
+				t.Fatalf("text output %q did not start with %q", textOut, wantPrefix)
+			}
+			got := decode(t, jsonOut)
+			if got.Area != tc.wantArea || got.Applied || got.Matching != tc.wantRows || got.Removed != 0 {
+				t.Fatalf("dry-run JSON = %+v (raw %q), want area=%q applied=false matching=%d removed=0", got, jsonOut, tc.wantArea, tc.wantRows)
+			}
+
+			applyJSONOut := run(t, append(append([]string{}, base...), "--apply", "--format", "json")...)
+			applied := decode(t, applyJSONOut)
+			if applied.Area != tc.wantArea || !applied.Applied || applied.Removed != tc.wantRows {
+				t.Fatalf("apply JSON = %+v (raw %q), want area=%q applied=true removed=%d", applied, applyJSONOut, tc.wantArea, tc.wantRows)
+			}
+			applyTextOut := run(t, append(append([]string{}, base...), "--apply")...)
+			if applyTextOut != "area="+tc.wantArea+" removed=0\n" {
+				t.Fatalf("apply text output = %q, want %q", applyTextOut, "area="+tc.wantArea+" removed=0\n")
+			}
+		})
 	}
 }
 

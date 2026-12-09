@@ -635,10 +635,21 @@ def failed_deploy_state(output, mode, failed, good, operation):
         raise Failure("Failed deploy status does not prove the expected health failure/recovery") from None
 
 
+def apt_update_retry_script(refresh_command):
+    return (
+        "attempt=1; for pause in 10 20 40 60 0; do "
+        f"if {refresh_command}; then break; else status=$?; fi; "
+        'if [ "$pause" -eq 0 ]; then echo "apt-get update failed on attempt $attempt/5 (exit $status)"; exit "$status"; fi; '
+        'echo "apt-get update failed on attempt $attempt/5 (exit $status); retrying in ${pause}s"; '
+        'sleep "$pause"; attempt=$((attempt + 1)); done'
+    )
+
+
 def cloud_config(public_key):
     # No acceptance packages or service suppression in the guest. Missing
     # droplet stock packages are installed by cloud-init, before operator work.
-    stock = """set -eu
+    stock = (
+        """set -eu
 for package in fwupd packagekit; do
   if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then
     echo "STOCK $package present"
@@ -647,9 +658,10 @@ for package in fwupd packagekit; do
     missing="$missing $package"
   fi
 done
-apt-get update -qq
-if [ -n "$missing" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y $missing; fi
 """
+        + apt_update_retry_script("apt-get update -qq")
+        + '\nif [ -n "$missing" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y $missing; fi\n'
+    )
     flags = "FOUNDRY_DISPOSABLE_HOST=1\nFOUNDRY_ACCEPTANCE_SYNTHETIC_CERT=1\n"
     config = {
         "users": [{"name": "acceptance-operator", "shell": "/bin/bash", "lock_passwd": True,
@@ -942,9 +954,12 @@ class Run:
             self.check_manager_environment()
             self.remote("cloud-init", "sudo -n cloud-init status --wait --long", timeout=900, publish=True)
             # Prepare the host as the deployment guide tells operators: current packages, then reboot if required.
-            self.remote("host-upgrade", "sudo -n env DEBIAN_FRONTEND=noninteractive sh -c "
-                        "'apt-get -o DPkg::Lock::Timeout=600 update && apt-get -o DPkg::Lock::Timeout=600 -y upgrade'",
-                        timeout=1500, publish=True)
+            upgrade_script = (
+                apt_update_retry_script("apt-get -o DPkg::Lock::Timeout=600 update")
+                + "; apt-get -o DPkg::Lock::Timeout=600 -y upgrade"
+            )
+            self.remote("host-upgrade", "sudo -n env DEBIAN_FRONTEND=noninteractive sh -eu -c "
+                        + shlex.quote(upgrade_script), timeout=1500, publish=True)
             if self.remote("reboot-required", "test -e /var/run/reboot-required && echo yes || echo no",
                            publish=True)[1].strip() == "yes":
                 subprocess.run([*self.ssh, "sudo -n systemctl reboot"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)

@@ -439,6 +439,7 @@ python3() {
 }
 docker() { :; }
 phase_on() { :; }
+refresh_packages() { :; }
 """ + setup + '\nrecovery_target recovery-host "$mode"\n', "recovery-setup",
                     str(self.root), str(containers.ASSETS / "containers.py"), mode],
                     capture_output=True, text=True, check=True, timeout=5)
