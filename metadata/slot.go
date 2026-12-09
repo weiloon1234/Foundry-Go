@@ -207,6 +207,7 @@ func (s valueSlot[M, K, V]) save(ctx context.Context, owner M, input V) error {
 }
 
 // forgetIn removes owner's value inside tx and reports whether one existed.
+// With an error it returns false.
 func (s valueSlot[M, K, V]) forgetIn(ctx context.Context, tx *database.Tx, owner M) (bool, error) {
 	if tx == nil {
 		return false, invalid()
@@ -220,11 +221,15 @@ func (s valueSlot[M, K, V]) forgetIn(ctx context.Context, tx *database.Tx, owner
 	}
 	removed := false
 	err = m.store.Join(ctx, tx, func(ctx context.Context, tx *database.Tx) error {
+		removed = false
 		var err error
 		removed, err = s.key.forget(ctx, tx, m, s.binding.Reference(owner))
 		return err
 	})
-	return removed, err
+	if err != nil {
+		return false, err
+	}
+	return removed, nil
 }
 
 // forget is ForgetIn in the manager's own transaction.

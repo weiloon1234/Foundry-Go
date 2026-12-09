@@ -88,8 +88,13 @@ type Count struct {
 	Remaining bool `json:"remaining,omitempty"`
 }
 
-// Result lists committed removals. StoppedAt names the declaration whose
-// batch failed; earlier batches, including its own, remain committed.
+// Result lists removals from batches that returned without error. StoppedAt
+// names the declaration whose batch failed; earlier batches, including its own,
+// remain committed. The failing batch is not counted even when its error
+// confirms the commit, so with a database pool the total is a lower bound of
+// what was removed. A context cancelled between batches returns the counts so
+// far without StoppedAt. Inside a caller's transaction every count is
+// provisional until that transaction commits.
 type Result struct {
 	Counts    []Count `json:"counts"`
 	StoppedAt *Name   `json:"stopped_at,omitempty"`
@@ -97,7 +102,8 @@ type Result struct {
 
 // Run prunes the selected declarations (all when none are named) in name
 // order, batch by batch, until a batch removes fewer than BatchSize models or
-// MaxBatches is reached. A failure stops the run and reports confirmed work.
+// MaxBatches is reached. A failure stops the run; counts cover only batches
+// that returned without error (see Result).
 func (r *Registry) Run(ctx context.Context, db database.Transactor, options Options, selected ...Name) (Result, error) {
 	if ctx == nil || db == nil {
 		return Result{}, safeerror.NewFault(fault.Invalid, "pruning requires a context and database")

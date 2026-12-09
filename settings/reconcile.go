@@ -8,6 +8,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/database/orm/rows"
 	store "github.com/weiloon1234/Foundry-Go/internal/extensionstore"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 )
 
 // Reconciliation reports what Reconcile changed, or which stored settings it
@@ -29,7 +30,8 @@ type Reconciliation struct {
 // processes, and treat an error as a startup failure. An incompatible version
 // fails with fault.Conflict, lists the settings in Incompatible and writes
 // nothing, instead of letting every later Get fail. It reads presentation
-// columns first and loads one value at a time for upgrades.
+// columns first and loads one value at a time for upgrades. With an error,
+// Upgraded and Presented are populated only when the error confirms the commit.
 func Reconcile(ctx context.Context, m *Manager) (Reconciliation, error) {
 	if err := m.Validate(); err != nil {
 		return Reconciliation{}, err
@@ -107,6 +109,9 @@ func Reconcile(ctx context.Context, m *Manager) (Reconciliation, error) {
 		return nil
 	})
 	if err != nil {
+		if sqloutcome.ConfirmedOuterCommit(err) {
+			return result, err
+		}
 		return Reconciliation{Incompatible: result.Incompatible}, err
 	}
 	return result, nil

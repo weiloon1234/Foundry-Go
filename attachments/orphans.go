@@ -11,6 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/i18n"
 	store "github.com/weiloon1234/Foundry-Go/internal/attachmentstore"
 	"github.com/weiloon1234/Foundry-Go/internal/extensionmaintenance"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
@@ -80,9 +81,11 @@ func (m *Manager) PruneOrphans(ctx context.Context, owner extensions.OwnerName, 
 	err := m.calls.Run(ctx, "attachment orphan pruning", func(ctx context.Context) error {
 		var scheduled []model.ID[store.File]
 		count, err := extensionmaintenance.Prune(ctx, m.store, owner, keys, m.orphanTable(queue, &scheduled))
-		outcome := transactionOutcome(err)
-		if err != nil && outcome != database.Committed {
-			if outcome == database.Unknown {
+		confirmed := sqloutcome.ConfirmedOuterCommit(err)
+		// A confirmed commit with no pruned row is not evidence that this prune
+		// ran: the error may carry another transaction's outcome.
+		if err != nil && (!confirmed || count == 0) {
+			if outcome := transactionOutcome(err); !confirmed && (outcome == database.Unknown || outcome == database.Committed) {
 				result.Publication = PublicationUnknown
 			}
 			return err

@@ -167,17 +167,23 @@ func (c Command) Run(ctx context.Context, queue outbound.Queue, out io.Writer) e
 		}
 		return nil
 	case "replay":
-		count := 1
-		var err error
 		if c.failed {
-			count, err = queue.ReplayFailed(ctx, c.endpoint, c.limit)
-		} else {
-			err = queue.Replay(ctx, c.delivery)
-		}
-		if err != nil {
+			count, err := queue.ReplayFailed(ctx, c.endpoint, c.limit)
+			if err != nil && count == 0 {
+				return err
+			}
+			if writeErr := c.report(out, "replayed", count); writeErr != nil {
+				if err == nil {
+					return writeErr
+				}
+				return safeerror.Join("operation failed", err, writeErr)
+			}
 			return err
 		}
-		return c.report(out, "replayed", count)
+		if err := queue.Replay(ctx, c.delivery); err != nil {
+			return err
+		}
+		return c.report(out, "replayed", 1)
 	case "prune":
 		// Repeat bounded batches so each transaction holds its locks briefly.
 		total := 0

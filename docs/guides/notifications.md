@@ -187,7 +187,8 @@ collide. Parsing or retyping an ID cannot grant access.
 `List(ctx, orm.PageRequest, unreadOnly)` returns bounded pages of `Record[M]`.
 Decode a record through its database channel and build the application's declared
 HTTP response DTO; records do not implicitly serialize their private payload.
-`MarkRead`/`MarkUnread` return false for both absent and foreign IDs. Repeating
+`MarkRead`/`MarkUnread` return false for both absent and foreign IDs, and with an
+error return true only when the error confirms the commit. Repeating
 `MarkRead` preserves the original read instant. `MarkAllRead(ctx)` marks every
 unread record of the current recipient read in bounded transactions (up to 500
 rows each) until a batch finds no unread records. It returns the number of rows
@@ -198,7 +199,8 @@ outcome, or an error that cannot be inspected completely is not. The count is
 never higher than the rows changed, and calling again is safe. Records marked
 read by another call keep their first read instant.
 `Delete(ctx, id)` removes one of the current recipient's records (false for
-absent or foreign IDs); the notification and its delivery states are kept, so a
+absent or foreign IDs; with an error it returns true only when the error confirms
+the commit); the notification and its delivery states are kept, so a
 retry never recreates it. Pagination count and rows use
 separate read-committed queries, so concurrent changes may affect their snapshots.
 

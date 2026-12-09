@@ -162,13 +162,21 @@ func (c Command) Run(ctx context.Context, manager *notifications.Manager, output
 		return nil
 	case "resolve":
 		changed, err := manager.ResolveDelivery(ctx, c.id, c.state, c.resolution)
-		if err != nil {
+		if err != nil && !changed {
 			return err
 		}
+		var writeErr error
 		if c.json {
-			return json.NewEncoder(output).Encode(resolved{ID: c.id.String(), Changed: changed})
+			writeErr = json.NewEncoder(output).Encode(resolved{ID: c.id.String(), Changed: changed})
+		} else {
+			_, writeErr = fmt.Fprintf(output, "%s\tchanged=%t\n", c.id.String(), changed)
 		}
-		_, err = fmt.Fprintf(output, "%s\tchanged=%t\n", c.id.String(), changed)
+		if err == nil {
+			return writeErr
+		}
+		if writeErr != nil {
+			return safeerror.Join("operation failed", err, writeErr)
+		}
 		return err
 	case "deliver":
 		statuses, err := manager.Deliver(ctx, c.notification)

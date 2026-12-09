@@ -17,6 +17,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 )
@@ -165,20 +166,22 @@ func (f Field[M, K]) matchingKeys(ctx context.Context, m *Manager, locale i18n.L
 }
 
 // Clear clears this field's translations for the owner in a write transaction.
+// With an error, the count is 0 unless the error confirms the commit.
 func (f Field[M, K]) Clear(ctx context.Context, m *Manager, reference model.Reference[M, K]) (int, error) {
 	if err := f.check(m); err != nil {
 		return 0, err
 	}
 	count := 0
 	err := m.store.Write(ctx, func(ctx context.Context, tx *database.Tx) error {
+		count = 0
 		var err error
 		count, err = f.clear(ctx, tx, m, reference)
 		return err
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return count, nil
+	return count, err
 }
 
 // clear removes every locale of the field after locking the owner in tx.
@@ -191,13 +194,16 @@ func (f Field[M, K]) clear(ctx context.Context, tx *database.Tx, m *Manager, ref
 	return deleteRows(ctx, tx, store.Translations.Query().Where(orm.Eq(fields.Scope, subject.Scope), orm.Eq(fields.SubjectKey, subject.Key), orm.Eq(fields.Field, string(f.Name()))))
 }
 
-// DeleteAll locks the owner and deletes all its translations in a write transaction.
+// DeleteAll locks the owner and deletes all its translations in a write
+// transaction. With an error, the count is 0 unless the error confirms the
+// commit.
 func DeleteAll[M any, K comparable](ctx context.Context, m *Manager, owner extensions.Owner[M, K], reference model.Reference[M, K]) (int, error) {
 	if err := m.Validate(); err != nil {
 		return 0, err
 	}
 	count := 0
 	err := m.store.Write(ctx, func(ctx context.Context, tx *database.Tx) error {
+		count = 0
 		subject, err := owner.Lock(ctx, tx, m.store.Registry(), reference)
 		if err != nil {
 			return err
@@ -205,10 +211,10 @@ func DeleteAll[M any, K comparable](ctx context.Context, m *Manager, owner exten
 		count, err = deleteSubject(ctx, tx, subject)
 		return err
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return count, nil
+	return count, err
 }
 func deleteSubject(ctx context.Context, tx *database.Tx, subject extensions.Subject) (int, error) {
 	f := store.Translations

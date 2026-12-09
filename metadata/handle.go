@@ -144,7 +144,8 @@ func (s ValueHandle[M, K, V]) Forget(ctx context.Context, owner M) (bool, error)
 	return s.core.forget(ctx, unsafe.Pointer(&owner))
 }
 
-// ForgetIn removes the stored value in the caller transaction.
+// ForgetIn removes the stored value in the caller transaction; with an error it
+// returns false.
 // Example: slot.ForgetIn(ctx,tx,article).
 func (s ValueHandle[M, K, V]) ForgetIn(ctx context.Context, tx *database.Tx, owner M) (bool, error) {
 	if s.core == nil {

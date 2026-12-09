@@ -145,7 +145,8 @@ a failure on every later read. Run it after migrations when starting serve and
 worker processes, and treat an error as a boot failure. In one transaction it
 persists declared upgrades and refreshes declaration-owned presentations. If any
 row is incompatible it writes nothing, returns `fault.Conflict`, and lists the
-setting names in `Reconciliation.Incompatible`. It reads presentation columns
+setting names in `Reconciliation.Incompatible`. With an error, `Upgraded` and
+`Presented` are populated only when the error confirms the commit. It reads presentation columns
 first and loads one value at a time for upgrades. Upgrade functions are
 application code: keep them deterministic and free of I/O; panics are contained.
 
@@ -194,4 +195,5 @@ is `mail`, including keys without a stored row. Decode with
 I/O, and reading a key that was not selected is an error. `Load` and `LoadGroup`
 apply `MaxLoadBytes` to the combined JSON bytes of cached and newly loaded records.
 The same limit applies when every selected record is cached. `Remove` returns
-whether a row was deleted and is safe to repeat.
+whether a row was deleted (with an error, true only when the error confirms the
+commit) and is safe to repeat.

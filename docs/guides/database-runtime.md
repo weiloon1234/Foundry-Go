@@ -97,6 +97,12 @@ Unconfirmed rollback and uncertain commit also discard the physical connection. 
 
 Callback errors, panics, and Goexit are collected while later callbacks continue. A returned `database.Error` with `Outcome() == database.Committed` means persistence succeeded despite an after-commit/release failure. Do not retry the whole transaction on that error. These callbacks have no crash durability; durable job/event publication belongs to the transactional outbox (`outbox`).
 
+## Return values beside a transaction error
+
+Some operations own their transaction and report what they changed: a removal flag, a count, a one-time value or the changed record. Where an operation's doc comment says its result is returned "only when the error confirms the commit", the report comes back beside an error only when complete inspection of that error confirms `database.Committed`. After a rollback, a rejected commit, an unknown outcome or an error that cannot be inspected completely, the report of that transaction is left out. Operations that say this are the notification inbox changes and delivery resolution; audit, job-archive, capture-log and outbound webhook delivery pruning; outbound webhook endpoint registration, update, secret rotation and replay; settings removal and reconciliation; metadata and translation removal, orphan pruning and rescope.
+
+An operation that works in several transactions keeps what its earlier confirmed batches reported, so its count is a lower bound and never higher than what changed. The metadata and translation handle methods that run inside the caller's transaction (`ForgetIn`, `ClearIn`) return their zero value on any error, because nothing has committed yet. For every other operation, read its own doc comment: a value beside an error means only what that comment says. Credentials and authentication results always refuse on an error.
+
 ## Connection sessions
 
 `db.Session(ctx, func(session *database.Session) error { ... })` holds one physical connection across sequential operations and transactions. It is intended for infrastructure such as migration advisory locks. Ordinary requests use `DB` or `Tx`.

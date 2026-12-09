@@ -50,6 +50,7 @@ func InspectOrphans(ctx context.Context, m *Manager, owner extensions.OwnerName,
 
 // PruneOrphans locks exact inspected row keys and rechecks current owners,
 // including soft-deleted models. Existing and foreign rows remain untouched.
+// With an error, the count is 0 unless the error confirms the commit.
 func PruneOrphans(ctx context.Context, m *Manager, owner extensions.OwnerName, keys []string) (int, error) {
 	if err := m.Validate(); err != nil {
 		return 0, err
@@ -112,7 +113,8 @@ func InspectStale(ctx context.Context, m *Manager, owner extensions.OwnerName, c
 
 // Rescope moves one bounded page of stale rows into the owner's current scope,
 // preserving name, version, value and creation time. Each row is verified and
-// locked first; a conflicting current-scope row is never overwritten.
+// locked first; a conflicting current-scope row is never overwritten. With an
+// error, the moved page is returned only when the error confirms the commit.
 func Rescope(ctx context.Context, m *Manager, owner extensions.OwnerName, cursor Cursor, limit int) (RescopePage, error) {
 	if err := m.Validate(); err != nil {
 		return RescopePage{}, err

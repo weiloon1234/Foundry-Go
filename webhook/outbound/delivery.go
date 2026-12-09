@@ -23,6 +23,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 	"github.com/weiloon1234/Foundry-Go/internal/httpcapture"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	store "github.com/weiloon1234/Foundry-Go/internal/webhookstore"
 	"github.com/weiloon1234/Foundry-Go/jobs"
 	"github.com/weiloon1234/Foundry-Go/model"
@@ -550,7 +551,8 @@ func (q Queue) Replay(ctx context.Context, id DeliveryID) error {
 // ReplayFailed re-enqueues up to limit failed deliveries of active endpoints,
 // optionally of one endpoint, in one transaction and reports how many were
 // replayed. Deliveries of inactive endpoints are skipped; naming an inactive
-// endpoint explicitly is a conflict. The count covers committed work only.
+// endpoint explicitly is a conflict. The count covers committed work only: with
+// an error it is 0 unless the error confirms the commit.
 func (q Queue) ReplayFailed(ctx context.Context, endpoint value.Optional[EndpointID], limit int) (int, error) {
 	if err := q.Validate(); err != nil {
 		return 0, err
@@ -594,10 +596,10 @@ func (q Queue) ReplayFailed(ctx context.Context, endpoint value.Optional[Endpoin
 			return nil
 		})
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return count, nil
+	return count, err
 }
 func (q Queue) reset(ctx context.Context, tx *database.Tx, row store.Delivery) error {
 	endpoint, err := orm.Require(ctx, tx, store.Endpoints.Query().Where(orm.Eq(store.Endpoints.Key(), row.EndpointID)))
@@ -666,7 +668,8 @@ const MaxPruneBatch = 10000
 // PruneDeliveries deletes up to limit succeeded or failed deliveries (with
 // their stored payloads) last updated more than olderThan ago, and reports how
 // many were deleted. Pending deliveries are never pruned. Run it from an
-// ordinary scheduled task until it returns fewer than limit.
+// ordinary scheduled task until it returns fewer than limit. With an error, the
+// count is 0 unless the error confirms the commit.
 func (s *Service) PruneDeliveries(ctx context.Context, olderThan time.Duration, limit int) (int, error) {
 	if err := s.Validate(); err != nil {
 		return 0, err
@@ -677,6 +680,7 @@ func (s *Service) PruneDeliveries(ctx context.Context, olderThan time.Duration, 
 	count := 0
 	err := s.calls.Run(ctx, "webhook delivery pruning", func(ctx context.Context) error {
 		return s.transaction(ctx, false, func(ctx context.Context, tx *database.Tx) error {
+			count = 0
 			now, err := s.now()
 			if err != nil {
 				return err
@@ -691,12 +695,15 @@ func (s *Service) PruneDeliveries(ctx context.Context, olderThan time.Duration, 
 				return err
 			}
 			deleted, err := orm.DeleteAll(ctx, tx, store.Deliveries.Query().Where(orm.In(f.ID, ids...), orm.In(f.State, string(Succeeded), string(Failed))))
+			if err != nil {
+				return err
+			}
 			count = int(deleted)
-			return err
+			return nil
 		})
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return count, nil
+	return count, err
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	store "github.com/weiloon1234/Foundry-Go/internal/notificationstore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
@@ -94,7 +95,9 @@ const (
 )
 
 // ResolveDelivery applies a resolution only while the delivery is still in the
-// expected Running or Uncertain state; changed=false means it moved meanwhile.
+// expected Running or Uncertain state; changed=false with a nil error means it
+// was not in that state, while false beside an error establishes nothing. With
+// an error, changed is true only when the error confirms the commit.
 // It also invalidates the running claim, so a process that was still active
 // cannot overwrite the decision. Resolve Running only after confirming its
 // process is gone: a live call may still reach the provider. Resend risks a
@@ -133,7 +136,7 @@ func (m *Manager) ResolveDelivery(ctx context.Context, id DeliveryID, expected S
 		changed = err == nil
 		return err
 	})
-	return changed, err
+	return changed && sqloutcome.ConfirmedOuterCommit(err), err
 }
 
 // Deliver attempts every retryable channel of one stored notification now, as

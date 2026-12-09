@@ -123,12 +123,14 @@ func RunRescope(ctx context.Context, options Options, out io.Writer, rescope fun
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			page, err := rescope(ctx, options.owner, cursor, options.pageSize, options.apply)
-			if err != nil {
-				return err
+			page, runErr := rescope(ctx, options.owner, cursor, options.pageSize, options.apply)
+			hasPage := len(page.Rows) > 0 || len(page.Conflicts) > 0 || len(page.Missing) > 0 || len(page.Undeclared) > 0
+			if runErr != nil && (!options.apply || !hasPage) {
+				return runErr
 			}
+			var writeErr error
 			if options.json {
-				err = json.NewEncoder(out).Encode(struct {
+				writeErr = json.NewEncoder(out).Encode(struct {
 					Applied    bool                         `json:"applied"`
 					Rows       []extensionmaintenance.Stale `json:"rows"`
 					Conflicts  []string                     `json:"conflicts"`
@@ -137,7 +139,7 @@ func RunRescope(ctx context.Context, options Options, out io.Writer, rescope fun
 				}{options.apply, page.Rows, page.Conflicts, page.Missing, page.Undeclared})
 			} else {
 				for _, row := range page.Rows {
-					if _, err = fmt.Fprintf(out, "%s\t%s\n", row.Key, row.Target); err != nil {
+					if _, writeErr = fmt.Fprintf(out, "%s\t%s\n", row.Key, row.Target); writeErr != nil {
 						break
 					}
 				}
@@ -146,15 +148,21 @@ func RunRescope(ctx context.Context, options Options, out io.Writer, rescope fun
 					marker string
 				}{{page.Conflicts, "conflict"}, {page.Missing, "missing"}, {page.Undeclared, "undeclared"}} {
 					for _, key := range left.keys {
-						if err != nil {
+						if writeErr != nil {
 							break
 						}
-						_, err = fmt.Fprintf(out, "%s\t%s\n", key, left.marker)
+						_, writeErr = fmt.Fprintf(out, "%s\t%s\n", key, left.marker)
 					}
 				}
 			}
-			if err != nil {
-				return err
+			if runErr != nil {
+				if writeErr != nil {
+					return safeerror.Join("operation failed", runErr, writeErr)
+				}
+				return runErr
+			}
+			if writeErr != nil {
+				return writeErr
 			}
 			if page.Next.IsZero() {
 				return nil
