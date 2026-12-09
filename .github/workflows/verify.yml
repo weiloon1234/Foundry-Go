@@ -158,7 +158,9 @@ jobs:
     needs: changes
     if: ${{ github.event_name != 'pull_request' && needs.changes.outputs.deploy == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.scenario == 'recovery' && 90 || 60 }}
+    # The acceptance step keeps its own limit (75 or 50 minutes). The job allows 55 more for
+    # the runner's package installation, which has taken over 40 minutes on a slow mirror.
+    timeout-minutes: ${{ matrix.scenario == 'recovery' && 130 || 105 }}
     strategy:
       fail-fast: false
       matrix:
