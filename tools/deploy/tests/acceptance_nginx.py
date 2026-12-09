@@ -85,7 +85,8 @@ def workers(host):
             stat = Path(f"/proc/{child}/stat").read_text().rsplit(")", 1)[1].split()
             generation[child] = stat[19]
             draining |= b"shutting down" in command
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
+            # A worker can exit between the listing and the read (ESRCH from an open /proc file).
             draining = True
     return generation, draining
 
