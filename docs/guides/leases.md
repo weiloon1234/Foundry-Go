@@ -37,6 +37,11 @@ failures through `errors.Is`. A zero wait tries once: contention is `false, nil`
 A positive wait that expires returns `context.DeadlineExceeded`. Network/server
 errors stop acquisition immediately; they are never converted into contention.
 
+`WithLifetime(ctx, lifetime, key, ttl, wait, fn)` uses `ctx` for acquisition and
+`lifetime` for ownership after handoff. It waits for `fn` to exit and for the
+owner-conditional cleanup attempt, and reports cleanup errors. A nil `lifetime`
+returns `fault.Invalid`.
+
 ## Explicit scopes
 
 `TryAcquire(ctx, id, ttl)` returns `(*lease.Guard, bool, error)`. `Acquire` adds a

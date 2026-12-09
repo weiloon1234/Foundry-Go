@@ -469,3 +469,6 @@ through the endpoint's own JSON contracts when declared; an example that fails
 its contract, or an example for a non-JSON payload, makes `ValidateEndpoint` fail. The
 encoded bytes appear as `PayloadInfo.Example`. Client exports publish both, as
 described in [client contracts](client-contracts.md#operation-documentation-examples-and-servers).
+Pass `http.InvalidEndpointOption(cause)` to `ConfigureEndpoint` to retain a
+construction failure for validation. It preserves an error already recorded on
+the route, and a nil cause records an invalid declaration.

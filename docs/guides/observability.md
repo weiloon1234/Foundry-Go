@@ -361,7 +361,9 @@ panics and `runtime.Goexit` remain isolated and classified as callback failures.
 ## Route windows and security observations
 
 `http.NewRequestMetrics(512)` constructs a bounded `RequestObserver`; register
-it with `Builder.ObserveHTTP`. `Snapshot` returns owned cumulative histograms;
+it with `Builder.ObserveHTTP`, which uses `http.WithRequestObserver`. For a
+standalone server, pass that option to `http.Prepare`; server preparation rejects
+a nil observer and permits at most 16. `Snapshot` returns owned cumulative histograms;
 `Drain` atomically returns and resets an interval. The opt-in
 [persisted telemetry feature](persisted-telemetry.md) owns bounded collection,
 PostgreSQL history, incidents, and reads. Applications can also persist intervals

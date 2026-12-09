@@ -145,6 +145,14 @@ or opening a transaction; requests then resolve without revalidating. A direct
 revalidating each level. Custom resolver errors preserve private causes;
 response classification follows the endpoint's existing error declarations.
 
+`modelbinding.ValidateResolver(resolver)` runs that declaration check on its own
+without invoking the lookup; for `ByKey` it calls the supplied query's `Validate`
+method, so a test can reject a bad resolver early. `modelbinding.DescribeEndpoint(endpoint)` and
+`modelbinding.DescribeAuthenticatedEndpoint(endpoint)` validate a model-binding
+endpoint the same way and return its transport `http.EndpointInfo`; the stored
+model never becomes a request or response DTO. Both `Handle` methods already
+perform the corresponding checks, so these are for tooling and tests.
+
 
 ## Typed authentication composition
 

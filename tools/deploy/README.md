@@ -166,6 +166,11 @@ make docs-check
 ```
 
 The default suite uses temporary instance state and process/service fakes.
+To reproduce a readiness test that fails only on a slow or loaded runner, run
+`python3 -B readiness_stress.py --repeat 4 --output /tmp/readiness-stress test_services`
+from `tools/deploy/tests`. The script splits the repetitions across four tasks in a
+pool of up to four workers and starts two CPU-burning processes. `--repeat` must be
+at least 4 and `--output` must name a directory that does not exist yet.
 Real-systemd contracts are opt-in locally and run in framework CI.
 The same [Verify and security workflow](../../.github/workflows/verify.yml) runs
 container acceptance on native amd64 Ubuntu 24.04 runners for pushes that change

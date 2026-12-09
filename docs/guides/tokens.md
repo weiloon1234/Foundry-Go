@@ -364,7 +364,13 @@ grant. It consumes the old generation and creates both new hashes atomically.
 The previous access token keeps authenticating until its own access expiry or
 `AccessGrace` after the refresh, whichever comes first (default 30 seconds; zero
 disables it; at most the renewable access lifetime), so requests already in flight
-with it do not fail. Older access tokens stop authenticating. Only the current and
+with it do not fail. With a positive grace, the optional
+`token.GraceBackend` capability, which the PostgreSQL backend provides, makes
+`LookupWithin` accept a live current access token and also its immediate
+predecessor within the grace window and before its own expiry. The guard uses
+ordinary `Lookup` when the backend lacks the capability or the grace is zero;
+only a custom backend author needs to know the interface. Older access tokens
+stop authenticating. Only the current and
 previous generations are kept as rows; older refresh digests move to a compact
 consumed set in the same transaction. Replaying any consumed refresh token revokes
 the entire family, including its current successor. That revocation commits
