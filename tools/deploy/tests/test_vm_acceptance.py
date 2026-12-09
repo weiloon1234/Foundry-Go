@@ -191,6 +191,7 @@ class VMAcceptanceTests(unittest.TestCase):
             self.assertNotIn(forbidden, commands)
         self.assertIn("fwupd packagekit", commands)
         self.assertIn("dpkg-query", commands)
+        self.assertIn(vm.apt_update_retry_script("apt-get update -qq"), seed["runcmd"][0][2])
         self.assertIn("apt-get install", commands)
 
     def test_both_fixture_profiles_expand_all_placed_units(self):
@@ -1244,6 +1245,75 @@ class RecoveryTests(unittest.TestCase):
                 self.assertLess(commands.index("boot-diagnostic-ended"), commands.index("stock-packages"))
                 if reboot == "yes":
                     self.assertLess(commands.index("settle"), commands.index("boot-diagnostic-ended"))
+
+    def test_boot_host_upgrade_retries_package_index_refresh(self):
+        import shlex
+        import subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run, commands, qemus, notes, patches = self.boot_harness(root, lambda *_a, **_k: Mock(returncode=0, stderr=""))
+            scripts, timeouts = {}, {}
+            def remote(name, command, **kwargs):
+                commands.append(name)
+                scripts[name] = command
+                timeouts[name] = kwargs.get("timeout")
+                return (0, "no")
+            run.remote = remote
+            with patches[0], patches[1], patches[2]:
+                run.boot(root / "base.img", root / "key", "feature", port=2222)
+            self.assertEqual(timeouts["host-upgrade"], 1500)
+            tokens = shlex.split(scripts["host-upgrade"])
+            self.assertEqual(tokens[:-1], ["sudo", "-n", "env", "DEBIAN_FRONTEND=noninteractive", "sh", "-eu", "-c"])
+            inner = tokens[-1]
+            self.assertEqual(
+                inner,
+                vm.apt_update_retry_script("apt-get -o DPkg::Lock::Timeout=600 update")
+                + "; apt-get -o DPkg::Lock::Timeout=600 -y upgrade",
+            )
+            stub_dir = root / "stubs"
+            stub_dir.mkdir()
+            sleep_log = root / "sleeps"
+            apt_log = root / "apt-calls"
+            (stub_dir / "sleep").write_text(f'#!/bin/sh\necho "$1" >> {shlex.quote(str(sleep_log))}\n')
+            (stub_dir / "sleep").chmod(0o755)
+            (stub_dir / "apt-get").write_text(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$*" >> {shlex.quote(str(apt_log))}\n'
+                'case " $* " in\n'
+                '  *" update "*)\n'
+                '    n=$(cat "$COUNT_FILE" 2>/dev/null || echo 0)\n'
+                '    n=$((n + 1))\n'
+                '    echo "$n" > "$COUNT_FILE"\n'
+                '    if [ "$n" -le "$FAIL_TIMES" ]; then exit "$FAIL_CODE"; fi\n'
+                '    ;;\n'
+                'esac\n'
+            )
+            (stub_dir / "apt-get").chmod(0o755)
+            env_base = {**os.environ, "PATH": f"{stub_dir}:{os.environ['PATH']}"}
+            for fail_times, want_code, want_retrying, want_sleeps, want_apt_calls in (
+                (2, 0, 2, ["10", "20"], 4),
+                (99, 100, 4, ["10", "20", "40", "60"], 5),
+            ):
+                with self.subTest(fail_times=fail_times):
+                    for path in (sleep_log, apt_log, root / "count"):
+                        path.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        ["sh", "-eu", "-c", inner],
+                        env={**env_base, "COUNT_FILE": str(root / "count"),
+                             "FAIL_TIMES": str(fail_times), "FAIL_CODE": "100"},
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, want_code)
+                    lines = result.stdout.splitlines()
+                    self.assertEqual(sum("retrying" in line for line in lines), want_retrying)
+                    self.assertEqual(sleep_log.read_text().splitlines(), want_sleeps)
+                    apt_calls = apt_log.read_text().splitlines()
+                    self.assertEqual(len(apt_calls), want_apt_calls)
+                    if want_code == 0:
+                        self.assertEqual(apt_calls[-1], "-o DPkg::Lock::Timeout=600 -y upgrade")
+                    else:
+                        self.assertTrue(all("upgrade" not in call for call in apt_calls))
+                        self.assertIn("attempt 5/5 (exit 100)", lines[-1])
 
     def test_boot_diagnostic_lines_are_extracted_redacted_and_bounded(self):
         mark = vm.BOOT_DIAGNOSTIC_MARK

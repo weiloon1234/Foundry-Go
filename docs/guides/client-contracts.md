@@ -1798,22 +1798,22 @@ their existing names and tolerant decoding rules. Embedded runtime text is
 parsed once per process; each render owns its output and manifest snapshot.
 Surface selection and validation remain in `manifest.Project`.
 
-Recorded measurement (taken on or before 2026-10-19, the date these figures
-entered the repository): `make benchmark-typescript` (five one-second
-native samples on an Apple M4 Max, Go 1.27.1, darwin/arm64, `GOMAXPROCS=16`), medians:
+Recorded measurement (taken on 2026-12-10 at v1.0.4): `make benchmark-typescript`
+(five one-second native samples on an Apple M4 Max, Go 1.27.4, darwin/arm64,
+`GOMAXPROCS=16`), medians:
 
 | Workload | Median time |
 | --- | ---: |
-| Inlined client, 8 DTOs/16 routes | 0.360 ms |
-| Inlined client, 128 DTOs/256 routes | 3.501 ms |
-| Inlined client, 512-object chain | 2.632 ms |
-| Module renderer, small manifest | 0.434 ms |
-| Module renderer, large manifest | 3.638 ms |
-| Module renderer, eight surfaces | 24.397 ms |
-| Schema naming, 512-object chain | 0.382 ms |
-| Complete generation check, eight surfaces | 49.354 ms |
+| Inlined client, 8 DTOs/16 routes | 0.450 ms |
+| Inlined client, 128 DTOs/256 routes | 3.809 ms |
+| Inlined client, 512-object chain | 3.077 ms |
+| Module renderer, small manifest | 0.565 ms |
+| Module renderer, large manifest | 4.004 ms |
+| Module renderer, eight surfaces | 26.754 ms |
+| Schema naming, 512-object chain | 0.557 ms |
+| Complete generation check, eight surfaces | 53.151 ms |
 
-These are steady-state rendering measurements;
+These are steady-state measurements;
 CLI startup, first-use initialization and fresh-file publication are not timed.
 Allocated bytes describe allocation volume, not peak memory.
 
