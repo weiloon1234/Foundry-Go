@@ -23,6 +23,14 @@ type Export struct {
 
 func openArchive(t *testing.T) *archive.Store {
 	t.Helper()
+	store, _, _ := archiveFixture(t)
+	return store
+}
+
+// archiveFixture also returns the pool and the test's own schema, for tests that
+// prepare objects of that schema.
+func archiveFixture(t *testing.T) (*archive.Store, *database.DB, string) {
+	t.Helper()
 	db := pgtest.Open(t)
 	schema := pgtest.Namespace(t, db)
 	if err := db.Transaction(t.Context(), func(tx *database.Tx) error {
@@ -44,7 +52,7 @@ func openArchive(t *testing.T) *archive.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return store
+	return store, db, schema
 }
 
 func TestArchiveRecordsTerminalFailuresAndRedispatchesThem(t *testing.T) {
@@ -409,4 +417,53 @@ func mustCapture[P any](t *testing.T, definition jobs.Definition[P], payload P) 
 		t.Fatal(err)
 	}
 	return pending.Envelope()
+}
+
+// A deferred constraint trigger rejects the delete when the transaction commits,
+// after Prune's DELETE already reported removed rows. The transaction is rolled
+// back, so Prune must report no deleted entries with the error.
+func TestArchivePruneReportsNothingWhenTheDeleteIsRolledBack(t *testing.T) {
+	store, db, schema := archiveFixture(t)
+	definition := jobs.Define[Export]("reports.rolled_back", 1, jobs.DefaultPolicy("reports"))
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+	const entries = 3
+	for index := range entries {
+		failed := jobs.FailedJob{Queue: "reports", Envelope: mustCapture(t, definition, Export{Report: "rolled-back"}), Reason: jobs.HandlerFailed, Attempts: 1, FailedAt: base.Add(time.Duration(index) * time.Second)}
+		if err := store.RecordFailure(t.Context(), failed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Objects of this test's own schema only; the schema is removed after a passing test.
+	if err := db.Transaction(t.Context(), func(tx *database.Tx) error {
+		if _, err := tx.Exec(t.Context(), `SET LOCAL search_path TO "`+schema+`"`); err != nil {
+			return err
+		}
+		for _, statement := range []string{
+			`CREATE FUNCTION reject_archive_prune() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'archive prune rejected at commit' USING ERRCODE = '23505'; END $$`,
+			`CREATE CONSTRAINT TRIGGER reject_archive_prune AFTER DELETE ON foundry_failed_jobs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_archive_prune()`,
+		} {
+			if _, err := tx.Exec(t.Context(), statement); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Nothing is old enough, so nothing is deleted and the trigger never fires.
+	if deleted, err := store.Prune(t.Context(), base.Add(-time.Hour), 10); err != nil || deleted != 0 {
+		t.Fatalf("prune before every entry = %d, %v, want 0, nil", deleted, err)
+	}
+	deleted, err := store.Prune(t.Context(), time.Now().Add(time.Hour), 10)
+	var failure *database.Error
+	if err == nil || !errors.As(err, &failure) || failure.Outcome() != database.RolledBack {
+		t.Fatalf("Prune error = %v, want the rolled-back commit rejection", err)
+	}
+	if deleted != 0 {
+		t.Errorf("Prune reported %d deleted entries with a rolled-back transaction, want 0", deleted)
+	}
+	if page, err := store.List(t.Context(), archive.ListOptions{Name: "reports.rolled_back"}); err != nil || len(page.Entries) != entries {
+		t.Fatalf("entries after the rolled-back prune = %d, want %d (err %v)", len(page.Entries), entries, err)
+	}
 }

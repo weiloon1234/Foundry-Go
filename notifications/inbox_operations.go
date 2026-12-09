@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/orm/expr"
 	"github.com/weiloon1234/Foundry-Go/database/orm/rows"
 	store "github.com/weiloon1234/Foundry-Go/internal/notificationstore"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 )
@@ -19,7 +20,11 @@ const inboxBatch = 500
 // MarkAllRead marks every unread record of the current recipient read in
 // bounded transactions, oldest first, and returns the number changed. Records
 // that were already read keep their first read instant. A failed batch leaves
-// earlier committed batches in place.
+// earlier committed batches in place. On an error the count covers the batches
+// whose commit the returned error confirms: a batch that committed and then
+// failed in its connection release or an after-commit callback is counted; a
+// rolled-back batch, an unknown commit outcome, or an error that cannot be
+// inspected completely is not. The count is never higher than the rows changed.
 func (i Inbox[M, K]) MarkAllRead(ctx context.Context) (int, error) {
 	ctx, release, err := i.manager.begin(ctx)
 	if err != nil {
@@ -58,10 +63,15 @@ func (i Inbox[M, K]) MarkAllRead(ctx context.Context) (int, error) {
 			changed = len(updated)
 			return err
 		})
+		// A batch counts once its outer commit is confirmed, also when the
+		// transaction then returned an error (a failed connection release or
+		// after-commit callback): its rows are already read in the database.
+		if sqloutcome.ConfirmedOuterCommit(err) {
+			total += changed
+		}
 		if err != nil {
 			return total, err
 		}
-		total += changed
 		if empty {
 			return total, nil
 		}
@@ -98,9 +108,11 @@ const MaxPruneBatch = 10000
 
 // PruneInbox deletes up to limit inbox records created before cutoff across
 // every recipient, oldest first; readOnly keeps unread records. It returns the
-// number deleted; repeat until fewer than limit are deleted. The notifications
-// and their delivery states are kept, so retries never recreate a pruned
-// record. It is an operator operation: authorize its callers.
+// number deleted; with an error the number is 0 unless the error confirms the
+// commit. Stop on an error, otherwise repeat until fewer than limit are
+// deleted. The notifications and their delivery
+// states are kept, so retries never recreate a pruned record. It is an operator
+// operation: authorize its callers.
 func (m *Manager) PruneInbox(ctx context.Context, cutoff time.Time, readOnly bool, limit int) (int, error) {
 	if limit == 0 {
 		limit = 1000
@@ -132,5 +144,9 @@ func (m *Manager) PruneInbox(ctx context.Context, cutoff time.Time, readOnly boo
 		deleted = int(removed)
 		return err
 	})
+	// A rolled-back or uncertain transaction deleted nothing that is confirmed.
+	if !sqloutcome.ConfirmedOuterCommit(err) {
+		return 0, err
+	}
 	return deleted, err
 }

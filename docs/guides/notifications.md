@@ -191,7 +191,12 @@ HTTP response DTO; records do not implicitly serialize their private payload.
 `MarkRead` preserves the original read instant. `MarkAllRead(ctx)` marks every
 unread record of the current recipient read in bounded transactions (up to 500
 rows each) until a batch finds no unread records. It returns the number of rows
-it changed. Records marked read by another call keep their first read instant.
+it changed. On an error the count covers the batches whose commit the error
+confirms: a batch that committed and then failed to release its connection or
+run an after-commit callback is counted; a rolled-back batch, an unknown commit
+outcome, or an error that cannot be inspected completely is not. The count is
+never higher than the rows changed, and calling again is safe. Records marked
+read by another call keep their first read instant.
 `Delete(ctx, id)` removes one of the current recipient's records (false for
 absent or foreign IDs); the notification and its delivery states are kept, so a
 retry never recreates it. Pagination count and rows use
@@ -223,7 +228,10 @@ notification is stored at most once, and its delivery job ID is derived from it.
 
 `Manager.PruneInbox(ctx, cutoff, readOnly, limit)` deletes up to `limit` (at
 most 10,000) inbox records created before `cutoff` across recipients, oldest
-first, optionally only read ones; repeat until fewer than `limit` are deleted.
+first, optionally only read ones. Stop on an error; otherwise repeat until
+fewer than `limit` are deleted. With an error the count is 0 unless the error
+confirms the commit (the delete committed and a later release or callback
+failed).
 Notifications and delivery states are kept, so retries never recreate a pruned
 record. Migration `000002_add_inbox_prune_index` adds the supporting
 `(created_at, id)` index with `CREATE INDEX IF NOT EXISTS`, so a large inbox can

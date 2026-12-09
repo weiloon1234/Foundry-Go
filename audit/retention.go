@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/auditstore"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 )
 
@@ -71,7 +72,11 @@ func (r *Recorder) RetentionCutoff(now temporal.DateTime) (temporal.DateTime, er
 // PruneBefore repeatedly removes bounded batches of entries older than cutoff
 // from the selected area, each batch in its own transaction, until a batch
 // removes fewer than batch rows or ctx ends. It returns the rows removed by
-// committed batches, including when a later batch fails; rerunning is safe.
+// batches whose commit was confirmed, also when a later batch fails: a batch
+// that committed and then returned an error is counted when that error confirms
+// the commit; a rolled-back batch, an unknown commit outcome, or an error that
+// cannot be inspected completely is not. The count is never higher than the
+// rows removed. Rerunning is safe.
 // Call it only from an explicit, authorized maintenance operation.
 func (s *Scope) PruneBefore(ctx context.Context, cutoff temporal.DateTime, batch int) (int64, error) {
 	return s.prune(ctx, batch, func(tx *database.Tx, recorder *Recorder) (int64, error) {
@@ -138,10 +143,15 @@ func (s *Scope) prune(ctx context.Context, batch int, step func(*database.Tx, *R
 				return err
 			})
 		})
+		// A batch counts once its outer commit is confirmed, also when the
+		// transaction then returned an error (a failed connection release or
+		// after-commit callback): its rows are already removed.
+		if sqloutcome.ConfirmedOuterCommit(err) {
+			total += removed
+		}
 		if err != nil {
 			return total, err
 		}
-		total += removed
 		if removed < int64(batch) {
 			return total, nil
 		}

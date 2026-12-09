@@ -20,6 +20,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/jobarchive"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/jobs"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/temporal"
@@ -330,7 +331,9 @@ func (s *Store) Retry(ctx context.Context, dispatcher *jobs.Dispatcher, id ID) (
 const MaxPruneBatch = 10000
 
 // Prune deletes up to limit entries archived before cutoff, oldest first.
-// Repeat until fewer than limit are deleted.
+// It returns the number deleted; with an error the number is 0 unless the error
+// confirms the commit. Stop on an error, otherwise repeat until fewer than limit
+// are deleted.
 func (s *Store) Prune(ctx context.Context, cutoff time.Time, limit int) (int, error) {
 	if limit == 0 {
 		limit = 1000
@@ -352,5 +355,8 @@ func (s *Store) Prune(ctx context.Context, cutoff time.Time, limit int) (int, er
 		deleted = int(removed)
 		return err
 	})
+	if !sqloutcome.ConfirmedOuterCommit(err) {
+		return 0, err
+	}
 	return deleted, err
 }
