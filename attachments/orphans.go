@@ -81,9 +81,11 @@ func (m *Manager) PruneOrphans(ctx context.Context, owner extensions.OwnerName, 
 	err := m.calls.Run(ctx, "attachment orphan pruning", func(ctx context.Context) error {
 		var scheduled []model.ID[store.File]
 		count, err := extensionmaintenance.Prune(ctx, m.store, owner, keys, m.orphanTable(queue, &scheduled))
-		if err != nil && !sqloutcome.ConfirmedOuterCommit(err) {
-			outcome := transactionOutcome(err)
-			if outcome == database.Unknown || outcome == database.Committed {
+		confirmed := sqloutcome.ConfirmedOuterCommit(err)
+		// A confirmed commit with no pruned row is not evidence that this prune
+		// ran: the error may carry another transaction's outcome.
+		if err != nil && (!confirmed || count == 0) {
+			if outcome := transactionOutcome(err); !confirmed && (outcome == database.Unknown || outcome == database.Committed) {
 				result.Publication = PublicationUnknown
 			}
 			return err

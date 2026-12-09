@@ -25,8 +25,8 @@ const (
 // transaction started, rolled back, committed before a later failure, or has an
 // unknown outcome): reconcile those IDs (for example with Inbox.Status or
 // Manager.Deliveries) or retry them with EnqueueManyWithIDs, which is
-// idempotent per ID. NotAttempted lists IDs after the failed batch that were
-// never stored.
+// idempotent per ID. NotAttempted lists IDs after the failed batch that this
+// call did not try to store.
 type BulkResult[M any] struct {
 	Stored       []ID[M]
 	Unconfirmed  []ID[M]
