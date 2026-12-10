@@ -192,8 +192,18 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           test -r /dev/kvm && test -w /dev/kvm
-          sudo apt-get update -qq
-          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils age rclone
+          # The package mirror refuses a refresh now and then; that is not a finding about this source.
+          for attempt in 1 2 3 4 5; do
+            if sudo apt-get update -qq; then
+              break
+            fi
+            if [ "$attempt" = 5 ]; then
+              echo 'The package index could not be refreshed after 5 attempts.' >&2
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
+          sudo apt-get install -y -o Acquire::Retries=3 qemu-system-x86 qemu-utils cloud-image-utils age rclone
       - name: Real SSH ${{ matrix.scenario }} acceptance on Ubuntu VMs
         id: acceptance
         # Leave time for cleanup/artifact upload before the job deadline.
