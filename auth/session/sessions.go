@@ -11,6 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/authscope"
 	credentialcore "github.com/weiloon1234/Foundry-Go/internal/credential"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/temporal"
@@ -330,6 +331,7 @@ func (s *Sessions[M, K]) Rotate(ctx context.Context, credential secret.String) (
 }
 
 // Revoke hashes the credential and removes its session, reporting whether it existed.
+// With an error, it returns true only when the error confirms the commit.
 func (s *Sessions[M, K]) Revoke(ctx context.Context, credential secret.String) (bool, error) {
 	if err := s.Validate(); err != nil {
 		return false, err
@@ -340,18 +342,17 @@ func (s *Sessions[M, K]) Revoke(ctx context.Context, credential secret.String) (
 	}
 	var removed bool
 	err = s.store.execute(ctx, func(op context.Context) error {
+		removed = false
 		var err error
 		removed, err = s.store.backend.Revoke(op, s.address, hash)
 		return err
 	})
-	if err != nil {
-		return false, err
-	}
-	return removed, nil
+	return removed && sqloutcome.ConfirmedOuterCommit(err), err
 }
 
 // RevokeID removes a listed session belonging to this exact subject and guard.
 // The identifier is not authority; authorize the caller before choosing a subject.
+// With an error, it returns true only when the error confirms the commit.
 func (s *Sessions[M, K]) RevokeID(ctx context.Context, reference model.Reference[M, K], id ID[M]) (bool, error) {
 	if err := s.Validate(); err != nil {
 		return false, err
@@ -361,6 +362,7 @@ func (s *Sessions[M, K]) RevokeID(ctx context.Context, reference model.Reference
 	}
 	var removed bool
 	err := s.store.execute(ctx, func(op context.Context) error {
+		removed = false
 		identity, err := reference.Identity()
 		if err != nil {
 			return err
@@ -371,19 +373,18 @@ func (s *Sessions[M, K]) RevokeID(ctx context.Context, reference model.Reference
 		removed, err = s.store.backend.RevokeID(op, s.address, identity, id.value)
 		return err
 	})
-	if err != nil {
-		return false, err
-	}
-	return removed, nil
+	return removed && sqloutcome.ConfirmedOuterCommit(err), err
 }
 
 // RevokeAll removes the reference's sessions after checking provider ownership.
+// With an error, it returns the count only when the error confirms the commit.
 func (s *Sessions[M, K]) RevokeAll(ctx context.Context, reference model.Reference[M, K]) (uint64, error) {
 	if err := s.Validate(); err != nil {
 		return 0, err
 	}
 	var count uint64
 	err := s.store.execute(ctx, func(op context.Context) error {
+		count = 0
 		identity, err := reference.Identity()
 		if err != nil {
 			return err
@@ -395,10 +396,10 @@ func (s *Sessions[M, K]) RevokeAll(ctx context.Context, reference model.Referenc
 		count, err = s.store.backend.RevokeAll(op, s.address, identity)
 		return err
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return count, nil
+	return count, err
 }
 
 // List returns at most MaxSessions live sessions for this model identity. It

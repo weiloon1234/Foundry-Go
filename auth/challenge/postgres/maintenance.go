@@ -11,16 +11,19 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/challengestore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
 // Revoke locks the subject and removes its challenge, reporting whether one existed.
+// With an error, it returns true only when the error confirms the commit.
 func (b *Backend) Revoke(ctx context.Context, address challenge.Address, identity model.Identity) (bool, error) {
 	if _, err := address.SubjectKey(identity); err != nil {
 		return false, err
 	}
 	removed := false
 	err := b.within(ctx, func(tx *database.Tx) error {
+		removed = false
 		subject, present, err := lockSubject(ctx, tx, address, identity, false)
 		if err != nil || !present {
 			return err
@@ -42,14 +45,12 @@ func (b *Backend) Revoke(ctx context.Context, address challenge.Address, identit
 		removed = true
 		return nil
 	})
-	if err != nil {
-		return false, err
-	}
-	return removed, nil
+	return removed && sqloutcome.ConfirmedOuterCommit(err), err
 }
 
 // Prune deletes at most limit expired challenges after locking and rechecking each
-// candidate.
+// candidate. With an error, it returns the count only when the error confirms the
+// commit.
 func (b *Backend) Prune(ctx context.Context, address challenge.Address, limit int) (uint64, error) {
 	scope, err := address.Key()
 	if err != nil {
@@ -60,6 +61,7 @@ func (b *Backend) Prune(ctx context.Context, address challenge.Address, limit in
 	}
 	var removed uint64
 	err = b.within(ctx, func(tx *database.Tx) error {
+		removed = 0
 		now, err := b.now()
 		if err != nil {
 			return err
@@ -103,8 +105,8 @@ func (b *Backend) Prune(ctx context.Context, address challenge.Address, limit in
 		}
 		return nil
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return removed, nil
+	return removed, err
 }

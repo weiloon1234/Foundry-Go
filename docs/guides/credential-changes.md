@@ -55,7 +55,9 @@ never authorizes changing its credentials.
 The direct `sessions.RevokeAllIn(ctx, tx, modelReference)` and corresponding token
 method are available for explicit orchestration. Their counts are provisional.
 Ordinary `RevokeAll` retains its existing independent-transaction semantics and
-must not be used inside a credential-changing transaction.
+must not be used inside a credential-changing transaction. With an error,
+standalone `RevokeAll` returns its count only when the error confirms the
+commit; `RevokeAllIn` always returns 0 on error.
 
 ## Password verification cannot outlive a reset into a new credential
 

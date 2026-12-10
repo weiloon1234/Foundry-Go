@@ -5,12 +5,13 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
 )
 
 // Revoke hashes the access credential and removes its family, reporting whether it
-// existed.
+// existed. With an error, it returns true only when the error confirms the commit.
 func (t *Tokens[M, K]) Revoke(ctx context.Context, access secret.String) (bool, error) {
 	if err := t.Validate(); err != nil {
 		return false, err
@@ -21,14 +22,12 @@ func (t *Tokens[M, K]) Revoke(ctx context.Context, access secret.String) (bool, 
 	}
 	var removed bool
 	err = t.store.execute(ctx, func(op context.Context) error {
+		removed = false
 		var err error
 		removed, err = t.store.backend.Revoke(op, t.address, hash)
 		return err
 	})
-	if err != nil {
-		return false, err
-	}
-	return removed, nil
+	return removed && sqloutcome.ConfirmedOuterCommit(err), err
 }
 func (t *Tokens[M, K]) identity(reference model.Reference[M, K]) (model.Identity, error) {
 	identity, err := reference.Identity()
@@ -43,6 +42,7 @@ func (t *Tokens[M, K]) identity(reference model.Reference[M, K]) (model.Identity
 
 // RevokeID removes one family belonging to this exact model subject and guard.
 // Authorize the caller before supplying a subject; the ID is not authority.
+// With an error, it returns true only when the error confirms the commit.
 func (t *Tokens[M, K]) RevokeID(ctx context.Context, reference model.Reference[M, K], id ID[M]) (bool, error) {
 	if err := t.Validate(); err != nil {
 		return false, err
@@ -52,6 +52,7 @@ func (t *Tokens[M, K]) RevokeID(ctx context.Context, reference model.Reference[M
 	}
 	var removed bool
 	err := t.store.execute(ctx, func(op context.Context) error {
+		removed = false
 		identity, err := t.identity(reference)
 		if err != nil {
 			return err
@@ -59,19 +60,18 @@ func (t *Tokens[M, K]) RevokeID(ctx context.Context, reference model.Reference[M
 		removed, err = t.store.backend.RevokeID(op, t.address, identity, id.value)
 		return err
 	})
-	if err != nil {
-		return false, err
-	}
-	return removed, nil
+	return removed && sqloutcome.ConfirmedOuterCommit(err), err
 }
 
 // RevokeAll removes the reference's token families after checking provider ownership.
+// With an error, it returns the count only when the error confirms the commit.
 func (t *Tokens[M, K]) RevokeAll(ctx context.Context, reference model.Reference[M, K]) (uint64, error) {
 	if err := t.Validate(); err != nil {
 		return 0, err
 	}
 	var count uint64
 	err := t.store.execute(ctx, func(op context.Context) error {
+		count = 0
 		identity, err := t.identity(reference)
 		if err != nil {
 			return err
@@ -79,10 +79,10 @@ func (t *Tokens[M, K]) RevokeAll(ctx context.Context, reference model.Reference[
 		count, err = t.store.backend.RevokeAll(op, t.address, identity)
 		return err
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return count, nil
+	return count, err
 }
 
 // List returns bounded current-family metadata. An expired access credential can

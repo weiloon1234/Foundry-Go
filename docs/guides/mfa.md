@@ -84,7 +84,8 @@ replaces every recovery hash and revokes credentials in the same transaction.
 used to authorize it; it does not change policy or issue credentials. Retain old
 encryption keys until every factor has migrated.
 
-`Prune` removes at most 128 expired pending records, skipping locked rows. It never
+`Prune` removes at most 128 expired pending records, skipping locked rows. With
+an error, it returns the count only when the error confirms the commit. It never
 locks application models or deletes confirmed factors. Model deletion/orphan
 maintenance and protected operational orchestration remain separate integration
 work.

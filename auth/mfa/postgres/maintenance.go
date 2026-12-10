@@ -9,10 +9,12 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/mfastore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 )
 
 // Prune removes at most limit expired pending factors, skipping locked rows and
-// acquiring no model locks.
+// acquiring no model locks. With an error, it returns the count only when the
+// error confirms the commit.
 func (b *Backend) Prune(ctx context.Context, address mfa.Address, limit int) (uint64, error) {
 	scope, err := address.Key()
 	if err != nil {
@@ -23,6 +25,7 @@ func (b *Backend) Prune(ctx context.Context, address mfa.Address, limit int) (ui
 	}
 	var removed uint64
 	err = b.within(ctx, func(tx *database.Tx) error {
+		removed = 0
 		now, err := b.now()
 		if err != nil {
 			return err
@@ -49,8 +52,8 @@ func (b *Backend) Prune(ctx context.Context, address mfa.Address, limit int) (ui
 		}
 		return nil
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return removed, nil
+	return removed, err
 }

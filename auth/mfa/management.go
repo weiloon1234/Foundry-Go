@@ -7,6 +7,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -118,6 +119,7 @@ func (f *Factors[M, K]) Reencrypt(ctx context.Context, password auth.PasswordRes
 
 // Prune removes a bounded batch of expired, unconfirmed enrollments only.
 // Confirmed factors and application models are never deleted by maintenance.
+// With an error, it returns the count only when the error confirms the commit.
 func (f *Factors[M, K]) Prune(ctx context.Context, limit int) (uint64, error) {
 	if err := f.Validate(); err != nil {
 		return 0, err
@@ -127,15 +129,19 @@ func (f *Factors[M, K]) Prune(ctx context.Context, limit int) (uint64, error) {
 	}
 	var removed uint64
 	err := f.store.gate.Execute(ctx, func(op context.Context) error {
+		removed = 0
 		var err error
 		removed, err = f.store.backend.Prune(op, f.address, limit)
-		if err == nil && removed > uint64(limit) {
-			return safeerror.NewFault(fault.Invalid, "MFA prune exceeded its limit")
+		if removed > uint64(limit) {
+			if err == nil {
+				return safeerror.NewFault(fault.Invalid, "MFA prune exceeded its limit")
+			}
+			removed = 0
 		}
 		return err
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return removed, nil
+	return removed, err
 }

@@ -27,10 +27,11 @@ type Backend interface {
 	// removed records.
 	Rotate(context.Context, Address, Digest, Digest) (value.Optional[Record], error)
 	// Revoke removes the session identified by its credential digest and reports whether
-	// it existed.
+	// it existed. With an error, it returns true only when the error confirms the commit.
 	Revoke(context.Context, Address, Digest) (bool, error)
 	// RevokeID removes the subject's identified session and reports whether this
-	// call removed it.
+	// call removed it. With an error, it returns true only when the error confirms the
+	// commit.
 	RevokeID(context.Context, Address, model.Identity, model.ID[Record]) (bool, error)
 	// ConsumeID removes the subject's identified session only if it still carries the
 	// presented credential digest and is live, reporting whether this call removed it.
@@ -41,7 +42,8 @@ type Backend interface {
 	// true only when this call removed the row. Impersonation ends through it, so a
 	// request admitted before the credential rotated or expired consumes nothing.
 	ConsumeID(context.Context, Address, model.Identity, model.ID[Record], Digest) (bool, error)
-	// RevokeAll removes all of the subject's sessions, serializing with creation.
+	// RevokeAll removes all of the subject's sessions, serializing with creation. With
+	// an error, it returns the count only when the error confirms the commit.
 	RevokeAll(context.Context, Address, model.Identity) (uint64, error)
 	// List returns a bounded page of the subject's session records.
 	List(context.Context, Address, model.Identity, int) ([]Record, error)
@@ -107,6 +109,7 @@ type ResumptionBackend interface {
 // keep, under the same subject lock as creation. It returns the removed count.
 type SelectiveBackend interface {
 	// RevokeOthers removes every session of the subject except keep, returning the count.
+	// With an error, it returns the count only when the error confirms the commit.
 	RevokeOthers(context.Context, Address, model.Identity, model.ID[Record]) (uint64, error)
 }
 

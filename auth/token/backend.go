@@ -31,12 +31,14 @@ type Backend interface {
 	// revokes the family and returns omission.
 	Refresh(context.Context, Address, Digest, Digest, Digest) (value.Optional[Record], error)
 	// Revoke removes the token family identified by its credential digest and reports
-	// whether it existed.
+	// whether it existed. With an error, it returns true only when the error confirms
+	// the commit.
 	Revoke(context.Context, Address, Digest) (bool, error)
 	// RevokeID removes the subject's identified token family and reports whether it
-	// existed.
+	// existed. With an error, it returns true only when the error confirms the commit.
 	RevokeID(context.Context, Address, model.Identity, model.ID[Record]) (bool, error)
 	// RevokeAll removes all of the subject's token families, serializing with creation.
+	// With an error, it returns the count only when the error confirms the commit.
 	RevokeAll(context.Context, Address, model.Identity) (uint64, error)
 	// List returns a bounded page of the subject's token records.
 	List(context.Context, Address, model.Identity, int) ([]Record, error)
@@ -61,7 +63,8 @@ type GraceBackend interface {
 // omitted when no family matches. Expired families are removed too.
 type RefreshRevocationBackend interface {
 	// RevokeRefresh removes the family matching a current or consumed refresh digest and
-	// returns its subject, omitting unknown families.
+	// returns its subject, omitting unknown families. With an error, it returns the
+	// removed family's subject only when the error confirms the commit.
 	RevokeRefresh(context.Context, Address, Digest) (value.Optional[model.Identity], error)
 }
 
@@ -98,7 +101,7 @@ type TicketRecord struct {
 // keep, under the subject lock shared with issuance, and returns the count.
 type SelectiveBackend interface {
 	// RevokeOthers removes every token family of the subject except keep, returning the
-	// count.
+	// count. With an error, it returns the count only when the error confirms the commit.
 	RevokeOthers(context.Context, Address, model.Identity, model.ID[Record]) (uint64, error)
 }
 

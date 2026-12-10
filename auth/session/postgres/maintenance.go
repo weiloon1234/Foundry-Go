@@ -9,11 +9,12 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sessionstore"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
 // RevokeID locks the subject and removes the identified session, reporting whether it
-// existed.
+// existed. With an error, it returns true only when the error confirms the commit.
 func (b *Backend) RevokeID(ctx context.Context, address session.Address, identity model.Identity, id model.ID[session.Record]) (bool, error) {
 	if _, err := address.SubjectKey(identity); err != nil {
 		return false, err
@@ -23,6 +24,7 @@ func (b *Backend) RevokeID(ctx context.Context, address session.Address, identit
 	}
 	removed := false
 	err := b.within(ctx, func(tx *database.Tx) error {
+		removed = false
 		subject, present, err := lockSubject(ctx, tx, address, identity, false)
 		if err != nil || !present {
 			return err
@@ -45,10 +47,7 @@ func (b *Backend) RevokeID(ctx context.Context, address session.Address, identit
 		removed = true
 		return nil
 	})
-	if err != nil {
-		return false, err
-	}
-	return removed, nil
+	return removed && sqloutcome.ConfirmedOuterCommit(err), err
 }
 
 // ConsumeID removes the identified session only if, under the subject lock, it still
