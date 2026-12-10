@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.0.6 — 2026-12-10
+
+- **Behaviour change.** Removal reports in `auth` follow the commit, by the rule v1.0.5 introduced: a removal flag or count is returned beside an error only when the error confirms the commit, and the zero value beside any other error. Before, every one of these returned `false` or 0 with any error, so a logout or revocation that had committed was reported as not done when a late step failed (a failing after-commit callback or connection release).
+  - Sessions (`auth/session`, `auth/session/postgres`): `Revoke`, `RevokeID`, `RevokeAll`, `RevokeOthers`, `Logout`, `RevokeCurrent`.
+  - Tokens (`auth/token`, `auth/token/postgres`): `Revoke`, `RevokeID`, `RevokeAll`, `RevokeOthers`, `Logout`, `LogoutRefresh`, `RevokeCurrent`, and the backend's `RevokeRefresh` (the removed family's subject).
+  - Challenges (`auth/challenge`, `auth/challenge/postgres`, and `auth/passwordreset` and `auth/emailverification`, which pass them through): `Revoke`, `Prune`. MFA (`auth/mfa`, `auth/mfa/postgres`): `Prune`.
+  - `EventLogout` and `EventOtherDevicesLoggedOut` follow the report: they are sent for a removal that is confirmed committed also when the operation returns the late error. Before, an observer missed a logout that had happened. `RevokeOthers` beside an error returns its count and sends its event only when the count is above zero, because a zero count beside an error is not evidence that the revocation ran.
+  - The typed bindings apply the check themselves, so a value that an application-supplied backend returns beside an error is used only when that error confirms the commit.
+  - Not changed: everything that issues, rotates, refreshes, consumes or verifies a credential (`Create*`, `Rotate`, `Refresh`, `ResumeActor`, `IssueTicket`, challenge `Issue` and `Consume`, session `ConsumeID`, every MFA factor change) and `RevokeAllIn` inside the caller's transaction return their zero value with any error. A caller that reads the value only after checking the error sees no difference.
+- Documentation: the authentication guide lists `LogoutRefresh` among the operations that send `EventLogout`; `PruneExpired` of sessions and tokens says its total is a lower bound when it returns an error.
+- CI: the runner's own package-index refresh before installing the VM tools retries up to five times. The deploy tools bundle is unchanged from v1.0.3.
+
 ## v1.0.5 — 2026-12-10
 
 - **Behaviour change.** A result returned beside a transaction error now follows the commit. Operations that own their transaction and report what they changed (a removal flag, a count, a one-time value, the changed record) return that report beside an error only when the error confirms the commit, and their zero value beside any other error. Before, some claimed a change that a rejected or unknown commit had not made, and others reported nothing although the commit was confirmed and only a later step (a connection release or an after-commit callback) had failed.
