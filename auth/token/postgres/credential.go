@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/internal/tokenstore"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/temporal"
@@ -191,13 +192,15 @@ var _ token.RefreshRevocationBackend = (*Backend)(nil)
 
 // RevokeRefresh deletes the family of a current, previous or consumed refresh
 // digest in one transaction, locking its subject before the family like every
-// other writer. Expired families are removed as well.
+// other writer. Expired families are removed as well. With an error, it returns
+// the removed family's subject only when the error confirms the commit.
 func (b *Backend) RevokeRefresh(ctx context.Context, address token.Address, hash token.Digest) (value.Optional[model.Identity], error) {
 	if err := validateCredential(address, hash); err != nil {
 		return value.Optional[model.Identity]{}, err
 	}
 	var removed value.Optional[model.Identity]
 	err := b.within(ctx, func(tx *database.Tx) error {
+		removed = value.Optional[model.Identity]{}
 		subject, family, _, found, err := readCredential(ctx, tx, address, hash, true, true)
 		if err != nil {
 			return err
@@ -221,10 +224,10 @@ func (b *Backend) RevokeRefresh(ctx context.Context, address token.Address, hash
 		removed = value.Set(identity)
 		return nil
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return value.Optional[model.Identity]{}, err
 	}
-	return removed, nil
+	return removed, err
 }
 
 // retire keeps the family's current and immediately previous generations. Older
@@ -306,13 +309,15 @@ func (b *Backend) Refresh(ctx context.Context, address token.Address, old, acces
 }
 
 // Revoke removes the family matching the current or immediately previous access
-// generation and reports whether it existed.
+// generation and reports whether it existed. With an error, it returns true only
+// when the error confirms the commit.
 func (b *Backend) Revoke(ctx context.Context, address token.Address, hash token.Digest) (bool, error) {
 	if err := validateCredential(address, hash); err != nil {
 		return false, err
 	}
 	var removed bool
 	err := b.within(ctx, func(tx *database.Tx) error {
+		removed = false
 		subject, family, entry, present, err := readCredential(ctx, tx, address, hash, false, true)
 		if err != nil || !present {
 			return err
@@ -332,8 +337,5 @@ func (b *Backend) Revoke(ctx context.Context, address token.Address, hash token.
 		removed = true
 		return nil
 	})
-	if err != nil {
-		return false, err
-	}
-	return removed, nil
+	return removed && sqloutcome.ConfirmedOuterCommit(err), err
 }

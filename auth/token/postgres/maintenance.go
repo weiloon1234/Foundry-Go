@@ -8,12 +8,13 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/internal/tokenstore"
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
 // RevokeID locks the subject and removes the identified token family, reporting whether
-// it existed.
+// it existed. With an error, it returns true only when the error confirms the commit.
 func (b *Backend) RevokeID(ctx context.Context, address token.Address, identity model.Identity, id model.ID[token.Record]) (bool, error) {
 	if _, err := address.SubjectKey(identity); err != nil {
 		return false, err
@@ -23,6 +24,7 @@ func (b *Backend) RevokeID(ctx context.Context, address token.Address, identity 
 	}
 	var removed bool
 	err := b.within(ctx, func(tx *database.Tx) error {
+		removed = false
 		subject, present, err := lockSubject(ctx, tx, address, identity, false)
 		if err != nil || !present {
 			return err
@@ -45,10 +47,7 @@ func (b *Backend) RevokeID(ctx context.Context, address token.Address, identity 
 		removed = true
 		return nil
 	})
-	if err != nil {
-		return false, err
-	}
-	return removed, nil
+	return removed && sqloutcome.ConfirmedOuterCommit(err), err
 }
 
 // List reads the subject's live families with their current generation in one

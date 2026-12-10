@@ -32,9 +32,11 @@ type Backend interface {
 	// Consume locks and rechecks a live token, applies the action and removes the token in
 	// the same transaction. An absent or expired token is omitted.
 	Consume(context.Context, Address, Digest, func(context.Context, *database.Tx, Record) error) (value.Optional[Record], error)
-	// Revoke removes the subject's challenge and reports whether one existed.
+	// Revoke removes the subject's challenge and reports whether one existed. With an
+	// error, it returns true only when the error confirms the commit.
 	Revoke(context.Context, Address, model.Identity) (bool, error)
-	// Prune removes up to the supplied limit of expired challenges in the address.
+	// Prune removes up to the supplied limit of expired challenges in the address. With
+	// an error, it returns the count only when the error confirms the commit.
 	Prune(context.Context, Address, int) (uint64, error)
 }
 

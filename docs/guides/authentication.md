@@ -824,7 +824,7 @@ commit for persisted changes):
 | Kind | Reported by |
 | --- | --- |
 | `EventLogin` | `sessions`/`tokens` `.WithObserver`: full issuance and MFA completion |
-| `EventLogout` | `Logout`, `RevokeCurrent` |
+| `EventLogout` | `Logout`, `LogoutRefresh`, `RevokeCurrent` |
 | `EventOtherDevicesLoggedOut` | `RevokeOthers` (`EventOtherDevicesLoggedOut.Count` holds the revoked total) |
 | `EventFailed` | `PasswordLogin.WithObserver`; `Subject` only when an account matched |
 | `EventLockout` | `PasswordLogin.WithObserver` when a failure starts a lock |
@@ -837,7 +837,11 @@ the original actor in `Impersonator` for impersonation events and for events a
 session binding emits from an impersonation session (such as `EventLogout`), and
 the trusted request metadata; never a password, secret, hash, submitted login
 key or model snapshot. Observers run in process and cannot veto or undo the
-change; panics are contained. They are not durable delivery: publish an
+change; panics are contained. Beside an error, `Logout`, `LogoutRefresh`,
+`RevokeCurrent` and `RevokeOthers` return their removal report only when the
+error confirms the commit, and report the event under the same conditions as
+without an error (when an observer is configured; `RevokeOthers` beside an error
+also requires a count above zero). They are not durable delivery: publish an
 application event through the [transactional outbox](outbox.md) from the owning
 domain transaction when processing must survive a crash.
 

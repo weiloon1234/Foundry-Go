@@ -11,6 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/credential"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -289,12 +290,14 @@ func (f *Flow[M, K, P]) Consume(ctx context.Context, token Token[M, P], apply fu
 }
 
 // Revoke removes the reference's challenge after checking provider ownership.
+// With an error, it returns true only when the error confirms the commit.
 func (f *Flow[M, K, P]) Revoke(ctx context.Context, reference model.Reference[M, K]) (bool, error) {
 	if err := f.Validate(); err != nil {
 		return false, err
 	}
 	var removed bool
 	err := f.store.gate.Execute(ctx, func(op context.Context) error {
+		removed = false
 		identity, err := reference.Identity()
 		if err != nil {
 			return err
@@ -305,14 +308,12 @@ func (f *Flow[M, K, P]) Revoke(ctx context.Context, reference model.Reference[M,
 		removed, err = f.store.backend.Revoke(op, f.address, identity)
 		return err
 	})
-	if err != nil {
-		return false, err
-	}
-	return removed, nil
+	return removed && sqloutcome.ConfirmedOuterCommit(err), err
 }
 
 // Prune removes expired challenges within the flow's address, bounded by limit and
-// MaxPrune.
+// MaxPrune. With an error, it returns the count only when the error confirms the
+// commit.
 func (f *Flow[M, K, P]) Prune(ctx context.Context, limit int) (uint64, error) {
 	if err := f.Validate(); err != nil {
 		return 0, err
@@ -322,15 +323,19 @@ func (f *Flow[M, K, P]) Prune(ctx context.Context, limit int) (uint64, error) {
 	}
 	var removed uint64
 	err := f.store.gate.Execute(ctx, func(op context.Context) error {
+		removed = 0
 		var err error
 		removed, err = f.store.backend.Prune(op, f.address, limit)
-		if err == nil && removed > uint64(limit) {
-			return safeerror.NewFault(fault.Invalid, "challenge prune exceeded its limit")
+		if removed > uint64(limit) {
+			if err == nil {
+				return safeerror.NewFault(fault.Invalid, "challenge prune exceeded its limit")
+			}
+			removed = 0
 		}
 		return err
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return removed, nil
+	return removed, err
 }

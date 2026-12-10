@@ -8,6 +8,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	credentialruntime "github.com/weiloon1234/Foundry-Go/internal/credential"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
@@ -36,7 +37,8 @@ func (b *Backend) revokeAll(ctx context.Context, tx *database.Tx, address sessio
 }
 
 // RevokeOthers removes every session of the subject except keep, under the
-// subject lock. A missing subject has nothing to revoke.
+// subject lock. A missing subject has nothing to revoke. With an error, it
+// returns the count only when the error confirms the commit.
 func (b *Backend) RevokeOthers(ctx context.Context, address session.Address, identity model.Identity, keep model.ID[session.Record]) (uint64, error) {
 	if _, err := address.SubjectKey(identity); err != nil {
 		return 0, err
@@ -46,6 +48,7 @@ func (b *Backend) RevokeOthers(ctx context.Context, address session.Address, ide
 	}
 	var count uint64
 	err := b.within(ctx, func(tx *database.Tx) error {
+		count = 0
 		subject, present, err := lockSubject(ctx, tx, address, identity, false)
 		if err != nil || !present {
 			return err
@@ -57,27 +60,29 @@ func (b *Backend) RevokeOthers(ctx context.Context, address session.Address, ide
 		count = uint64(max(result.RowsAffected, 0))
 		return nil
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return count, nil
+	return count, err
 }
 
 // RevokeAll atomically removes the subject's sessions and returns the count.
+// With an error, it returns the count only when the error confirms the commit.
 func (b *Backend) RevokeAll(ctx context.Context, address session.Address, identity model.Identity) (uint64, error) {
 	if _, err := address.SubjectKey(identity); err != nil {
 		return 0, err
 	}
 	var count uint64
 	err := b.within(ctx, func(tx *database.Tx) error {
+		count = 0
 		var err error
 		count, err = b.revokeAll(ctx, tx, address, identity)
 		return err
 	})
-	if err != nil {
+	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return 0, err
 	}
-	return count, nil
+	return count, err
 }
 
 // RevokeAllIn returns a provisional count: only the caller's outer transaction

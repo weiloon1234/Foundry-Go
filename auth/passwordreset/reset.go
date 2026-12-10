@@ -214,6 +214,7 @@ func (r *Reset[M, K]) consume(ctx context.Context, token Token[M], plain passwor
 }
 
 // Revoke removes the subject's reset challenge and reports whether one existed.
+// With an error, it returns true only when the error confirms the commit.
 func (r *Reset[M, K]) Revoke(ctx context.Context, reference model.Reference[M, K]) (bool, error) {
 	if err := r.Validate(); err != nil {
 		return false, err
@@ -221,7 +222,8 @@ func (r *Reset[M, K]) Revoke(ctx context.Context, reference model.Reference[M, K
 	return r.flow.Revoke(ctx, reference)
 }
 
-// Prune removes up to limit expired reset challenges.
+// Prune removes up to limit expired reset challenges. With an error, it returns
+// the count only when the error confirms the commit.
 func (r *Reset[M, K]) Prune(ctx context.Context, limit int) (uint64, error) {
 	if err := r.Validate(); err != nil {
 		return 0, err

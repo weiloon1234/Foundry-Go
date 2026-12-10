@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sessionstore"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -152,12 +153,14 @@ func (b *Backend) Rotate(ctx context.Context, address session.Address, old, next
 }
 
 // Revoke atomically deletes the session matching hash and reports whether it existed.
+// With an error, it returns true only when the error confirms the commit.
 func (b *Backend) Revoke(ctx context.Context, address session.Address, hash session.Digest) (bool, error) {
 	if err := validateCredential(address, hash); err != nil {
 		return false, err
 	}
 	removed := false
 	err := b.within(ctx, func(tx *database.Tx) error {
+		removed = false
 		subject, row, present, err := credential(ctx, tx, address, hash)
 		if err != nil || !present {
 			return err
@@ -171,8 +174,5 @@ func (b *Backend) Revoke(ctx context.Context, address session.Address, hash sess
 		removed = true
 		return nil
 	})
-	if err != nil {
-		return false, err
-	}
-	return removed, nil
+	return removed && sqloutcome.ConfirmedOuterCommit(err), err
 }

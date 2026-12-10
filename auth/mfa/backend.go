@@ -30,6 +30,7 @@ type Backend interface {
 	// transaction without retries.
 	Within(context.Context, Address, model.Identity, func(context.Context, *database.Tx) error, func(context.Context, *database.Tx, value.Optional[Record], temporal.DateTime) (Change, error)) (value.Optional[Record], error)
 	// Prune deletes at most limit expired pending factors without acquiring model locks.
+	// With an error, it returns the count only when the error confirms the commit.
 	Prune(context.Context, Address, int) (uint64, error)
 }
 

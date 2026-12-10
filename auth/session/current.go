@@ -7,6 +7,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/auth"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/secret"
 )
 
@@ -44,10 +45,12 @@ func (s *Sessions[M, K]) CurrentProof(ctx context.Context) (auth.Proof[M, K], er
 }
 
 // Logout revokes a presented session secret and reports EventLogout when it
-// removed a session. Browser adapters use it for the cookie's own logout.
+// removed a session. Browser adapters use it for the cookie's own logout. With
+// an error, it returns true and reports the event only when the error confirms
+// the commit.
 func (s *Sessions[M, K]) Logout(ctx context.Context, credential secret.String) (bool, error) {
 	removed, err := s.Revoke(ctx, credential)
-	if err == nil && removed && s.observer != nil {
+	if removed && s.observer != nil {
 		if info, current := s.Current(ctx); current == nil {
 			s.notify(ctx, auth.EventLogout, info, 0)
 		} else {
@@ -59,13 +62,15 @@ func (s *Sessions[M, K]) Logout(ctx context.Context, credential secret.String) (
 
 // RevokeCurrent revokes the session that authenticated this request, for API
 // logout on an authenticated route. It reports EventLogout when it removed it.
+// With an error, it returns true and reports the event only when the error
+// confirms the commit.
 func (s *Sessions[M, K]) RevokeCurrent(ctx context.Context) (bool, error) {
 	info, err := s.Current(ctx)
 	if err != nil {
 		return false, err
 	}
 	removed, err := s.RevokeID(ctx, info.Subject(), info.ID())
-	if err == nil && removed {
+	if removed {
 		s.notify(ctx, auth.EventLogout, info, 0)
 	}
 	return removed, err
@@ -74,7 +79,9 @@ func (s *Sessions[M, K]) RevokeCurrent(ctx context.Context) (bool, error) {
 // RevokeOthers revokes every other session of the current subject in this
 // guard while keeping the current one ("log out other devices"). It runs under
 // the subject lock shared with issuance and reports EventOtherDevicesLoggedOut.
-// Combine with the model's other credential stores for a full sign-out.
+// Combine with the model's other credential stores for a full sign-out. With an
+// error, it returns the count and reports the event only when the error confirms
+// the commit and at least one other session was revoked.
 func (s *Sessions[M, K]) RevokeOthers(ctx context.Context) (uint64, error) {
 	info, err := s.Current(ctx)
 	if err != nil {
@@ -90,6 +97,7 @@ func (s *Sessions[M, K]) RevokeOthers(ctx context.Context) (uint64, error) {
 	}
 	var count uint64
 	err = s.store.execute(ctx, func(op context.Context) error {
+		count = 0
 		identity, err := info.Subject().Identity()
 		if err != nil {
 			return err
@@ -99,11 +107,13 @@ func (s *Sessions[M, K]) RevokeOthers(ctx context.Context) (uint64, error) {
 		count, err = backend.RevokeOthers(op, s.address, identity, info.ID().value)
 		return err
 	})
-	if err != nil {
+	// A confirmed commit with no revoked session is not evidence that this
+	// revocation ran: the error may carry another transaction's outcome.
+	if err != nil && (count == 0 || !sqloutcome.ConfirmedOuterCommit(err)) {
 		return 0, err
 	}
 	s.notify(ctx, auth.EventOtherDevicesLoggedOut, info, count)
-	return count, nil
+	return count, err
 }
 
 // ConfirmCurrent records that the holder of the current session re-entered its
@@ -201,8 +211,9 @@ func (s *Sessions[M, K]) RequireConfirmed(ctx context.Context, within time.Durat
 
 // PruneExpired prunes expired sessions of this guard in batches of batch rows,
 // stopping after a short batch or maxBatches, and reports the rows removed.
-// Schedule it from the application calendar or the configured housekeeping
-// schedule; the auth package does not depend on the scheduler.
+// With an error, the total counts earlier completed batches and is a lower
+// bound. Schedule it from the application calendar or the configured
+// housekeeping schedule; the auth package does not depend on the scheduler.
 func (s *Sessions[M, K]) PruneExpired(ctx context.Context, batch, maxBatches int) (uint64, error) {
 	if batch < 1 || batch > MaxPageSize || maxBatches < 1 {
 		return 0, safeerror.NewFault(fault.Invalid, "invalid session prune bounds")

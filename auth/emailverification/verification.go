@@ -136,6 +136,7 @@ func (v *Verification[M, K]) Complete(ctx context.Context, token Token[M]) (M, e
 }
 
 // Revoke removes the subject's verification challenge and reports whether one existed.
+// With an error, it returns true only when the error confirms the commit.
 func (v *Verification[M, K]) Revoke(ctx context.Context, reference model.Reference[M, K]) (bool, error) {
 	if err := v.Validate(); err != nil {
 		return false, err
@@ -143,7 +144,8 @@ func (v *Verification[M, K]) Revoke(ctx context.Context, reference model.Referen
 	return v.flow.Revoke(ctx, reference)
 }
 
-// Prune removes up to limit expired verification challenges.
+// Prune removes up to limit expired verification challenges. With an error, it
+// returns the count only when the error confirms the commit.
 func (v *Verification[M, K]) Prune(ctx context.Context, limit int) (uint64, error) {
 	if err := v.Validate(); err != nil {
 		return 0, err
