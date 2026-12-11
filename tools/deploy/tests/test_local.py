@@ -1127,6 +1127,29 @@ class LocalDeploymentTests(unittest.TestCase):
             cli.bootstrap(project, profile, {}, False)
             self.assertEqual(cli.SSH.call_args.kwargs, {"first_contact": False})
 
+    def test_bootstrap_prints_a_warning_the_operator_side_already_printed_only_once(self):
+        project, profile = fixture()
+        host_id = profile["host"]["host_id"]
+        warning = {"kind": "warning", "code": "listener_unencrypted", "listener": "media.rtsp",
+                   "detail": "media.rtsp: unencrypted public TCP through nginx; the service must authenticate every client."}
+        change = {"kind": "change", "code": "nginx_edge_configuration", "detail": "Cloudflare real IP"}
+
+        class Remote(BootstrapRemote):
+            def request(self, action, request, tools=None):
+                result = super().request(action, request, tools)
+                if action == "bootstrap-plan":
+                    result["findings"] = json.loads(json.dumps([warning, change]))
+                return result
+
+        for announced, expected in (([warning], 0), ([], 1)):
+            with self.subTest(announced=announced):
+                errors = io.StringIO()
+                with self.bootstrap_context(Remote(host_id, registered=host_id)), contextlib.redirect_stderr(errors):
+                    cli.bootstrap(project, profile, {}, False, announced=announced)
+                lines = errors.getvalue().splitlines()
+                self.assertEqual(lines.count("warning: listener_unencrypted: " + warning["detail"]), expected)
+                self.assertEqual(lines.count("change: nginx_edge_configuration: Cloudflare real IP"), 1)
+
     def test_deploy_never_allows_first_contact(self):
         project, profile = fixture()
         remote = MagicMock()

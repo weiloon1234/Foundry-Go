@@ -534,7 +534,7 @@ def pending_bootstrap(project, profile):
     return path, binding
 
 
-def bootstrap(project, profile, settings, fresh):
+def bootstrap(project, profile, settings, fresh, *, announced=()):
     action = os.environ.get("ACTION") or ask("Bootstrap action (prepare / inspect)", "prepare")
     if action == "recover":
         return recover(project, profile, settings)
@@ -567,7 +567,8 @@ def bootstrap(project, profile, settings, fresh):
                 return
             plan = ssh.request("bootstrap-plan", request, remote)
             for finding in plan.get("findings", []):
-                say(f"{finding['kind']}: {finding['code']}: {finding['detail']}")
+                if finding not in announced:
+                    say(f"{finding['kind']}: {finding['code']}: {finding['detail']}")
                 if finding.get("persistent_projection"):
                     display({"persistent_projection": finding["persistent_projection"]})
             if not plan.get("ok") or any(f.get("kind") == "stop" for f in plan.get("findings", [])):
@@ -1516,11 +1517,12 @@ def main():
         profile, fresh = profile_config(environment, project)
         from topology import parse_topology
         topology = parse_topology(load_topology(ROOT), registered=True) if profile["schema"] == 3 else None
-        for finding in edge_findings(profile, TOOLS_ROOT / "lib", topology=topology):
-            if finding["kind"] == "warning":
-                say(f"warning: {finding['code']}: {finding['detail']}")
+        announced = [finding for finding in edge_findings(profile, TOOLS_ROOT / "lib", topology=topology)
+                     if finding["kind"] == "warning"]
+        for finding in announced:
+            say(f"warning: {finding['code']}: {finding['detail']}")
         if mode == "bootstrap":
-            bootstrap(project, profile, settings, fresh)
+            bootstrap(project, profile, settings, fresh, announced=announced)
         elif mode == "release":
             if os.environ.get("ACTION", "build") != "build":
                 raise LocalError("release ACTION must be build")

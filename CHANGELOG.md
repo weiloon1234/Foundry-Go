@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Deploy tools: a prepare review printed each operator-side warning (`listener_unencrypted`, `cloudflare_ranges_stale`) twice, once from the operator-side check and once from the server plan. It prints each once. The tools bundle is unchanged.
+- Guides: the server preparation block waits for first-boot initialization and for the apt lock; steps to mount a reused upload volume; the rebuilt-server procedure says where the `backup_repository_not_empty` refusal comes and that a rerun continues.
+
 ## v1.0.8 — 2026-12-11
 
 - Security: the framework toolchain is Go 1.27.5 for GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 (`net/http`, `mime/multipart`, `encoding/json`; denial of service by crafted input), and deploy builds gain a reviewed `golang:1.27.5` image pin. Applications set `go 1.27.5` in `go.mod` so production builds use it; the deploy builder selects its Go image from that line. `golang.org/x/net` is v0.64.0 (and `golang.org/x/crypto` v0.60.0, which it requires).
