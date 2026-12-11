@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.0.9 — 2026-12-12
 
 - Deploy tools: a prepare review printed each operator-side warning (`listener_unencrypted`, `cloudflare_ranges_stale`) twice, once from the operator-side check and once from the server plan. It prints each once. The tools bundle is unchanged.
 - Guides: the server preparation block waits for first-boot initialization and for the apt lock; steps to mount a reused upload volume; the rebuilt-server procedure says where the `backup_repository_not_empty` refusal comes and that a rerun continues.
