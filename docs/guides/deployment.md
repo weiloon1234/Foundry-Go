@@ -49,13 +49,17 @@ Foundry only installs new packages and refuses an apt transaction that would cha
 installed dependency. See [package installation](deployment-host-services.md#postgresql-redis-and-foreign-services).
 
 ```sh
-sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update &&
-sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -y --no-remove \
+if command -v cloud-init >/dev/null; then cloud-init status --wait || true; fi
+sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 update &&
+sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -y --no-remove -o DPkg::Lock::Timeout=600 \
   -o Dpkg::Options::=--force-confold -o APT::Get::Always-Include-Phased-Updates=true dist-upgrade &&
 apt list --upgradable
 ```
 
-The upgrade keeps locally modified configuration files. If an upgrade requires
+On a server created minutes ago, first-boot initialization (cloud-init) can
+still be using apt; the first line waits for it to finish. The lock timeout
+lets apt wait up to ten minutes for another package run, such as unattended
+upgrades. The upgrade keeps locally modified configuration files. If an upgrade requires
 removing a package, it stops so the operator can resolve the dependency.
 Resolve any remaining upgrades or holds before continuing. Reboot if required,
 then reconnect over SSH.
@@ -80,7 +84,7 @@ in their platform package plan.
   set -eu
   : "${SSH_CONNECTION:?Run this in the server SSH session}"
   ssh_port=${SSH_CONNECTION##* }
-  sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confold install ufw nftables
+  sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold install ufw nftables
   sudo -n ufw allow "${ssh_port}/tcp"
   sudo -n ufw default deny incoming
   sudo -n ufw default allow outgoing
@@ -490,7 +494,11 @@ instead; see [replacement-host recovery](deployment-recovery.md).
    with `backup_repository_not_empty`, directing you to supply an empty bucket
    or, if the path holds a previous server's backups, recover them onto a new
    empty server (`ACTION=recover` requires an empty server without a registry).
-   See [backups](deployment-backups.md).
+   The prepare review does not inspect the bucket, because the backup tool is
+   not installed yet; the refusal comes during apply, after PostgreSQL is
+   installed and before anything is written to the bucket. After emptying the
+   path, rerun the same prepare on the same server: it continues and keeps the
+   assigned `host.host_id`. See [backups](deployment-backups.md).
 6. **Mount upload volumes and remove old `data` directories**, if the profile
    declares `uploads`. All five pools must be mounted before planning; because
    the instance account does not exist yet during planning on a rebuilt server,
@@ -501,8 +509,8 @@ instead; see [replacement-host recovery](deployment-recovery.md).
    `data` child on each instance-owned pool (`request`, `attachment`,
    `staging`, `small`) before `make bootstrap`; a `proxy/data` directory that
    is mode `0700`, writable, and owned by an existing `www-data` passes and may
-   stay. See
-   [provision the upload filesystems](deployment-uploads.md#provision-the-upload-filesystems).
+   stay. To mount a volume that is already formatted, use the
+   [reused volume steps](deployment-uploads.md#mount-a-reused-upload-volume).
 7. **Run `ENVIRONMENT=<env> ACTION=prepare make bootstrap`** and supply the
    private bootstrap inputs. The tool assigns a new `host.host_id` and saves
    it to `deploy/environments/<env>.json`. For a production profile, commit

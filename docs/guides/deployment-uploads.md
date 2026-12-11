@@ -183,6 +183,26 @@ for upload_spec in proxy:64M request:3G attachment:2G staging:3G small:256M; do
 done
 ```
 
+<a id="mount-a-reused-upload-volume"></a>
+To mount a volume that already holds these five filesystems (a volume moved
+to a rebuilt server), skip the creation and formatting commands. If
+`/dev/<volume-group>/<pool>` is absent after attaching the volume, activate the
+group with `sudo vgchange -ay <volume-group>`. Then remove the old `data`
+directories as described below.
+
+```sh
+upload_instance='<registered-instance-name>'
+upload_vg='<existing-upload-volume-group>'
+for upload_pool in proxy request attachment staging small; do
+	upload_lv="/dev/$upload_vg/$upload_pool"
+	upload_mount="/var/lib/foundry/uploads/$upload_instance/$upload_pool"
+	sudo install -d -o root -g root -m 0755 "$upload_mount"
+	upload_uuid=$(sudo blkid -s UUID -o value "$upload_lv")
+	printf 'UUID=%s %s ext4 defaults,nodev,nosuid 0 2\n' "$upload_uuid" "$upload_mount" | sudo tee -a /etc/fstab
+	sudo mount "$upload_mount"
+done
+```
+
 Keep every parent directory root-owned and non-writable by group or others.
 Review `/etc/fstab` before rebooting. Planning uses `findmnt --mountpoint` to
 require each exact mount, a distinct device number, writable ext4 or XFS, and
