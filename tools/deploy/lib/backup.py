@@ -46,12 +46,16 @@ from contracts import unit_selection_names, unit_selection_identities
 from topology import ExecutableRole, parse_profile, parse_topology
 
 STANZA = "foundry"
+REPO_PATH = "/foundry"
 # A week of WAL can replay for a long time on a small host.
 DRILL_REPLAY_SECONDS = 3600
 # Foundry-owned paths only: never the distro /etc/pgbackrest or /var/lib/pgbackrest,
 # which a foreign pgBackRest may use and foundry-postgres cannot traverse.
 CONFIG_DIR = "/etc/foundry/pgbackrest"
 CONFIG = CONFIG_DIR + "/foundry.conf"
+_CANDIDATE_NAME = r"bootstrap-[0-9a-f]{32}\.conf"
+# Match published candidates and atomic_write's "." + name + "." + suffix temp files.
+CANDIDATE_CONFIG = re.compile(rf"(?:{_CANDIDATE_NAME}|\.{_CANDIDATE_NAME}\.[^/]+)")
 WORK = postgres.CLUSTER_HOME + "/pgbackrest"
 REPOSITORY = "/etc/foundry/backup/repository.json"
 BACKUP_LABEL = r"[0-9]{8}-[0-9]{6}F(?:_[0-9]{8}-[0-9]{6}[DI])?"
@@ -287,7 +291,7 @@ def _backrest(host, arguments, *, timeout=1800, config=None, user=None):
     registry = host.read_registry(missing=True)
     if registry and any(item.get("recovered_from", {}).get("mode") == "rehearsal"
                         for item in registry["instances"].values()):
-        require(arguments[-1] in {"info", "restore", "archive-get"},
+        require(arguments[-1] in {"info", "repo-ls", "restore", "archive-get"},
                 "rehearsal_read_only", "A rehearsal must never write to its source repository.")
     if user == "root":
         require(config is not None and arguments == ["--output=json", "info"],
@@ -360,6 +364,29 @@ def _info(host, *, config=None, allow_missing=False, inventory=False, user=None)
         return found[0] if inventory else backups
     except (ValueError, TypeError, KeyError, AttributeError):
         raise DeployError("backup_repository_unhealthy", "Cannot read the Foundry backup inventory.") from None
+
+
+def _repository_entries(host, *, config=None):
+    """List objects under REPO_PATH without decrypting repository metadata."""
+    try:
+        result = _backrest(host, ["--output=json", "repo-ls"], timeout=60, config=config)
+    except DeployError as error:
+        if error.code == "rehearsal_read_only":
+            raise
+        raise DeployError("backup_repository_unhealthy", "Cannot list the Foundry backup repository.") from None
+    try:
+        entries = json.loads(result.stdout)
+        require(isinstance(entries, dict), "backup_repository_unhealthy", "Invalid backup repository listing.")
+        children = {}
+        for name, details in entries.items():
+            require(isinstance(name, str) and isinstance(details, dict) and isinstance(details.get("type"), str),
+                    "backup_repository_unhealthy", "Invalid backup repository listing.")
+            if name == "." and details["type"] == "path":
+                continue
+            children[name] = details
+        return children
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise DeployError("backup_repository_unhealthy", "Cannot list the Foundry backup repository.") from None
 
 
 def _database_backup(host, kind):
@@ -993,6 +1020,69 @@ def _stop_drill(host, unit):
                         "backup_drill_cleanup_pending", "Drill cgroup still contains processes.")
 
 
+def _cleanup_stale_candidates(host, directory):
+    """Remove owned published/staged candidate configs without blocking on other entries."""
+    allowed_uids = None
+    if host.paths.root == Path("/"):
+        try:
+            allowed_uids = {0, pwd.getpwnam(postgres.cluster_owner()).pw_uid}
+        except KeyError:
+            return
+    try:
+        entries = list(directory.iterdir())
+    except OSError:
+        return
+    for item in entries:
+        if not CANDIDATE_CONFIG.fullmatch(item.name):
+            continue
+        try:
+            info = item.lstat()
+        except OSError:
+            continue
+        if (not stat.S_ISREG(info.st_mode)
+                or info.st_mode & 0o077
+                or (allowed_uids is not None and info.st_uid not in allowed_uids)):
+            continue
+        try:
+            item.unlink()
+        except OSError:
+            continue
+
+
+def _refuse_not_empty(repository):
+    raise DeployError(
+        "backup_repository_not_empty",
+        f"Backup repository bucket {repository['bucket']} path {REPO_PATH} is not empty; "
+        "supply an empty bucket; if the path holds a previous server's backups, recover them onto a new empty server.",
+    )
+
+
+def _require_empty_or_owned_repository(host, cluster, repository, *, allow_own_stanza=False):
+    """Prove REPO_PATH holds no objects, or holds a stanza readable with this host's saved passphrase."""
+    directory = check_path(host.paths.p(CONFIG_DIR), "directory")
+    _cluster_owned_directory(host, CONFIG_DIR)
+    _configuration_path(host)
+    _cleanup_stale_candidates(host, directory)
+    candidate = directory / ("bootstrap-" + uuid.uuid4().hex + ".conf")
+    # Placeholder cipher_pass satisfies config syntax for listing; own-stanza proof uses the saved passphrase.
+    config_repository = repository if allow_own_stanza else {**repository, "cipher_pass": "0" * 43}
+    try:
+        host.owned_write(candidate, _configuration(host, cluster, config_repository), mode=0o600,
+                         owner=postgres.cluster_owner(), group=postgres.cluster_owner())
+        if not _repository_entries(host, config=candidate):
+            return
+        if allow_own_stanza:
+            try:
+                _info(host, config=candidate, allow_missing=False)
+                return
+            except (DeployError, OSError):
+                pass
+        _refuse_not_empty(repository)
+    finally:
+        if candidate.exists():
+            candidate.unlink()
+
+
 def _bootstrap_repository_unused(host, registry, cluster, existing, corrected):
     """Require both untouched local history and an empty readable repository."""
     for item in registry["instances"].values():
@@ -1010,9 +1100,8 @@ def _bootstrap_repository_unused(host, registry, cluster, existing, corrected):
         return False
     # Use corrected credentials without selecting them for the live WAL archiver.
     # If the destination changes, the old destination must also be provably empty.
-    repositories = [corrected]
-    if any(existing[key] != corrected[key] for key in ("endpoint", "region", "bucket")):
-        repositories.insert(0, existing)
+    destination_changed = any(existing[key] != corrected[key] for key in ("endpoint", "region", "bucket"))
+    repositories = [existing, corrected] if destination_changed else [corrected]
     directory = check_path(host.paths.p(CONFIG_DIR), "directory")
     if not directory.exists():
         return False  # No safe pgBackRest control directory: preserve ambiguous partial state.
@@ -1020,20 +1109,25 @@ def _bootstrap_repository_unused(host, registry, cluster, existing, corrected):
     try:
         _cluster_owned_directory(host, CONFIG_DIR)
         _configuration_path(host)
+        _cleanup_stale_candidates(host, directory)
         for repository in repositories:
             host.owned_write(candidate, _configuration(host, cluster, repository), mode=0o600,
                              owner=postgres.cluster_owner(), group=postgres.cluster_owner())
+            if destination_changed and repository is corrected and _repository_entries(host, config=candidate):
+                _refuse_not_empty(corrected)
             if _info(host, config=candidate, allow_missing=True):
                 return False
         return True
-    except (DeployError, OSError):
+    except (DeployError, OSError) as error:
+        if isinstance(error, DeployError) and error.code == "backup_repository_not_empty":
+            raise
         return False  # Authentication, missing metadata and inspection failures do not prove emptiness.
     finally:
         if candidate.exists():
             candidate.unlink()
 
 
-def _stage_settings(host, registry, entry, cluster):
+def _stage_settings(host, registry, entry, cluster, *, on_first_create=None):
     intake = read_json(_private(host, host.paths.instance_config(entry["name"]) / "bootstrap-secrets.json"))
     require(intake.get("instance_id") == entry["profile"]["instance_id"], "backup_ownership", "Private backup intake belongs to another instance.")
     repository = intake.get("backup_s3")
@@ -1060,6 +1154,8 @@ def _stage_settings(host, registry, entry, cluster):
         require(not instance_changed, "backup_configuration_conflict", "Restore the repository before changing backup settings.")
         require(not host.paths.p(CONFIG).exists() and not registry.get("shared", {}).get("backup"),
                 "backup_repository_missing", "Restore the existing repository credentials and encryption key; never generate a replacement.")
+        if on_first_create is not None:
+            on_first_create(repository)
         _write_private(host, path, {**repository, "cipher_pass": secrets.token_urlsafe(48),
                                     "host_id": registry["host_id"], "cluster_token": cluster["ownership_token"]})
     _write_private(host, existing_instance, record)
@@ -1136,7 +1232,7 @@ def _configuration(host, cluster, repository, *, work=None):
             "The WAL repository requires HTTPS; give the MinIO fixture a trusted TLS endpoint.")
     port = endpoint.port or 443
     return ("# Foundry owned pgBackRest repository\n[global]\n"
-            "repo1-type=s3\nrepo1-path=/foundry\n"
+            f"repo1-type=s3\nrepo1-path={REPO_PATH}\n"
             f"repo1-s3-endpoint={endpoint.hostname}\nrepo1-storage-port={port}\n"
             "repo1-storage-verify-tls=y\n"
             f"repo1-s3-bucket={repository['bucket']}\nrepo1-s3-region={repository['region']}\n"
@@ -1261,10 +1357,31 @@ def configure(host: Host, registry: dict, entry: dict) -> None:
     require_writable(host)
     cluster = _cluster(host, registry)
     with _repository_lock(host):
-        _stage_settings(host, registry, entry, cluster)
-        packages.install_missing(host, ["pgbackrest", "age", "rclone"])
-        for path in (CONFIG_DIR, WORK):
-            _cluster_owned_directory(host, path)
+        config_dir = check_path(host.paths.p(CONFIG_DIR), "directory")
+        if config_dir.exists():
+            _cluster_owned_directory(host, CONFIG_DIR)
+            _configuration_path(host)
+            _cleanup_stale_candidates(host, config_dir)
+        prepared, verified = False, False
+        def prepare_tools():
+            nonlocal prepared
+            if prepared:
+                return
+            packages.install_missing(host, ["pgbackrest", "age", "rclone"])
+            for path in (CONFIG_DIR, WORK):
+                _cluster_owned_directory(host, path)
+            prepared = True
+        def ensure_empty_destination(repository):
+            nonlocal verified
+            prepare_tools()
+            _require_empty_or_owned_repository(host, cluster, repository)
+            verified = True
+        # Until registry["shared"]["backup"] exists, list REPO_PATH before stanza-create
+        # and accept non-empty paths only when readable with this host's saved passphrase.
+        _stage_settings(host, registry, entry, cluster, on_first_create=ensure_empty_destination)
+        prepare_tools()
+        if not verified and not registry.get("shared", {}).get("backup"):
+            _require_empty_or_owned_repository(host, cluster, _repository_settings(host), allow_own_stanza=True)
         _install_configuration(host, cluster)
         _backrest(host, ["stanza-create"], timeout=300)
         registry["shared"]["backup"] = {"owner": "foundry"}

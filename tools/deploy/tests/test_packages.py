@@ -54,13 +54,23 @@ class PackageSimulationTests(unittest.TestCase):
         with self.assertRaises(DeployError) as error:
             packages._parse_simulation(output, before)
         self.assertEqual("package_plan_refused", error.exception.code)
+        self.assertIn("Update the server's packages, including phased updates.", error.exception.detail)
         self.assertIn("it would change installed packages: old-tool 1 -> removed, "
                       "perl-base 5.38.2-3.2build2 -> 5.38.2-3.2ubuntu0.2", error.exception.detail)
 
+    def test_unresolved_install_has_no_installed_package_update_advice(self):
+        host = Mock()
+        host.run.return_value = subprocess.CompletedProcess([], 100, "", "Unable to locate package")
+        with self.assertRaises(DeployError) as error:
+            packages._simulate(host, ["missing"], {})
+        self.assertEqual(error.exception.code, "package_plan_refused")
+        self.assertNotIn("phased updates", error.exception.detail)
+
     def test_unowned_pending_configuration_refuses(self):
-        with self.assertRaises(DeployError):
+        with self.assertRaises(DeployError) as error:
             packages._parse_simulation("Conf broken (1 Ubuntu)",
                                        {"broken": {"status": "install ok unpacked", "version": "1"}})
+        self.assertNotIn("phased updates", error.exception.detail)
 
     def test_owned_pending_configuration_requires_exact_approved_version(self):
         before = {"new": {"status": "install ok unpacked", "version": "1"}}

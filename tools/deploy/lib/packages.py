@@ -206,6 +206,7 @@ def _refuse(names, reason="Package transaction is not a pure new install", chang
     if changes:
         # Name the installed packages apt would change so an operator can update the server first.
         detail += "; it would change installed packages: " + ", ".join(f"{name} {changes[name]}" for name in sorted(changes))
+        detail += ". Update the server's packages, including phased updates."
     raise DeployError("package_plan_refused", detail)
 
 

@@ -204,7 +204,9 @@ class WiringHost(Host):
             if args == ["ufw", "status"]:
                 output = "Status: active\n"
             elif args == ["ufw", "reload"]:
-                self.firewall_live = {f: live_rules(self.public_profile.instance_id, f) for f in (4, 6)}
+                self.firewall_live = {
+                    f: live_rules(self.public_profile.instance_id, f, user_rules=self.paths.p(path).read_text())
+                    for f, path in ((4, "/etc/ufw/user.rules"), (6, "/etc/ufw/user6.rules"))}
             elif args[-1] == "--version":
                 output = "iptables v1.8.10 (legacy)\n"
             elif args[0].endswith("-save"):
@@ -225,6 +227,8 @@ class WiringHost(Host):
                 or args[0] in ("getent", "useradd") and args[-1] == "foundry-redis"
                 or args[:4] == ["ss", "-H", "-ltn", "sport"]):
             return self.redis_host.run(args, **kwargs)
+        if args == ["ufw", "status"]:
+            return subprocess.CompletedProcess(args, 0, "Status: inactive\n", "")
         if args[0] == "dpkg-query":
             if args[1] == "-S":
                 output = "jq: " + args[2]
@@ -1129,6 +1133,36 @@ class FeatureWiringTests(FeatureWiringFixture):
             self.request("activate", **arguments)
         self.assertEqual(error.exception.code, "package_locked")
         self.assertEqual(self.host.started, [])
+
+    def test_public_bootstrap_applies_reviewed_https_warning_without_opening_base_ports(self):
+        self.build_archive(public=True)
+        self.configure_firewall()
+        base_files = {}
+        for family, suffix in ((4, ""), (6, "6")):
+            self.host.firewall_live[family] = self.host.firewall_live[family].replace("--dport 443", "--dport 8443")
+            path = self.host.paths.p(f"/etc/ufw/user{suffix}.rules")
+            content = path.read_text().replace("--dport 443", "--dport 8443")
+            path.write_text(content)
+            base_files[path] = content
+        topology = self.topology.projection()
+        with patch.object(self.host, "owned_write", wraps=self.host.owned_write) as write:
+            plan = self.request("bootstrap-plan", topology=topology)
+            warning, = [item for item in plan["findings"] if item["code"] == "firewall_https_closed"]
+            self.assertEqual(warning["kind"], "warning")
+            write.assert_not_called()
+            with self.assertRaises(c.DeployError) as error:
+                self.request("bootstrap-apply", topology=topology, plan_token="0" * 64, confirm=True)
+            self.assertEqual(error.exception.code, "plan_changed")
+            write.assert_not_called()
+            result = self.request("bootstrap-apply", topology=topology, plan_token=plan["plan_token"], confirm=True)
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["provisioning"], "ready")
+            for call in write.call_args_list:
+                self.assertNotIn(call.args[0], base_files)
+        self.assertEqual({path: path.read_text() for path in base_files}, base_files)
+        for text in self.host.firewall_live.values():
+            self.assertNotIn("--dport 443 ", text)
+        self.assertFalse([cmd for cmd in self.host.commands if cmd[0] == "ufw" and cmd[1:] not in (["status"], ["reload"])])
 
     def test_bootstrap_confirmation_refuses_new_declared_public_listener(self):
         self.build_archive(public=True)

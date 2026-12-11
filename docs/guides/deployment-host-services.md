@@ -53,12 +53,10 @@ match both content and metadata.
 
 The tool installs distro packages only as pure new installs and never upgrades,
 reinstalls, or removes an installed package, so it cannot change a foreign service's
-dependencies. Before `make bootstrap` on a new server or `ACTION=recover` on a
-replacement, bring the server's installed packages up to date
-(`apt-get update && apt-get -y upgrade`, then reboot if required). Otherwise a cloud
-image older than the current archive can make a dependency upgrade necessary, and the
-plan is refused with `package_plan_refused`, naming each installed package apt would
-change and its versions.
+dependencies. Follow [Prepare a new server](deployment.md#prepare-a-new-server)
+before bootstrap or replacement-host recovery. A phased update left pending can
+still be needed by a new dependency. If apt proposes changing an installed
+package, `package_plan_refused` identifies the package and the versions involved.
 
 Foundry uses the distro PostgreSQL major for the supported Ubuntu release:
 16 on Ubuntu 24.04 and 18 on Ubuntu 26.04. Its cluster is `<major>/foundry`, with

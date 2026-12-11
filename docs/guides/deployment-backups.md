@@ -22,6 +22,26 @@ credentials from `/etc/foundry/pgbackrest/foundry.conf`, owned by `foundry-postg
 mode 0600. Every instance sharing
 the cluster must use the same repository and preserve its passphrase.
 
+One pgBackRest repository path (`/foundry`) belongs to one cluster; a replacement
+server either recovers that repository onto a new empty server with
+`ACTION=recover` or gets an empty bucket. Until the host's shared backup record
+exists in the registry, every `backup.configure` (and any pre-use destination
+change) lists `/foundry` without decrypting it: an empty path proceeds; a
+non-empty path with no saved repository settings refuses with
+`backup_repository_not_empty` before writing `/etc/foundry/backup/repository.json`;
+and a non-empty path with saved repository settings proceeds only if pgBackRest
+reads its stanza metadata with this host's saved passphrase, otherwise refusing
+with `backup_repository_not_empty` (naming the bucket and `/foundry`, directing
+the operator to supply an empty bucket or, if the path holds a previous server's
+backups, recover them onto a new empty server). A failed listing refuses
+conservatively: first creation and reruns return `backup_repository_unhealthy`,
+while a pre-use correction returns `backup_repository_conflict` (or
+`backup_configuration_conflict` when recipients also change). Once the shared
+backup record exists in the registry, later runs skip the listing. Encrypted key archives
+under `keys/<instance-id>/` use unique UUIDv4 object names checked individually
+on upload and are never auto-selected by listing, so objects left by another
+host or instance do not collide with or block new archives.
+
 The first successful deploy takes an initial full database backup and an encrypted
 key/config archive when backups are configured and no backup has completed. This
 runs after activation succeeds, for both standard and feature instances. Bootstrap

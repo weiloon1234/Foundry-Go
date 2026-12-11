@@ -11,7 +11,8 @@ def rule_file(stem, instance_id=None, family=4):
     prefix = "ufw" + suffix
     text = (ROOT / (stem + suffix + ".rules")).read_text()
     if stem == "user":
-        text = text.replace("### RULES ###", "### RULES ###\n-A " + prefix + "-user-input -p tcp --dport 22 -j ACCEPT")
+        allows = [f"-A {prefix}-user-input -p tcp --dport {port} -j ACCEPT" for port in (22, 80, 443)]
+        text = text.replace("### RULES ###", "\n".join(["### RULES ###", *allows]))
     if instance_id and stem == "before":
         chain = firewall.chain_name(instance_id)
         marker = "# Foundry network " + instance_id
@@ -21,7 +22,7 @@ def rule_file(stem, instance_id=None, family=4):
     return text
 
 
-def live_rules(instance_id, family=4, open_rules=()):
+def live_rules(instance_id, family=4, open_rules=(), *, user_rules=None):
     import firewall
     prefix = "ufw6" if family == 6 else "ufw"
     chains = {}
@@ -37,7 +38,8 @@ def live_rules(instance_id, family=4, open_rules=()):
     chains[prefix + "-logging-allow"] = []
     chains[prefix + "-track-output"] = [("-p", p, "-m", "conntrack", "--ctstate", "NEW", "-j", "ACCEPT") for p in ("tcp", "udp")]
     for stem in ("before", "after", "user"):
-        chains.update(firewall.parse_rules(rule_file(stem, instance_id, family))[0])
+        text = user_rules if stem == "user" and user_rules is not None else rule_file(stem, instance_id, family)
+        chains.update(firewall.parse_rules(text)[0])
     for direction in ("input", "output", "forward"):
         chains[prefix + "-before-" + direction].append(("-j", prefix + "-user-" + direction))
     chains[firewall.chain_name(instance_id)] = list(open_rules)

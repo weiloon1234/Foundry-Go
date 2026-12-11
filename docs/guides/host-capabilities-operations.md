@@ -207,14 +207,12 @@ instances and reloads systemd. A later activation with a launch also rewrites
 the units using the selected tools. The updated boot behavior takes effect once the host selects the bundle and loads
 its unit definitions. A helper already dispatched continues with its invocation pin.
 
-Before bootstrap, prepare the existing SSH, PostgreSQL/Redis and HTTP certificate
-inputs described in the deployment guide. Public TCP additionally needs an active,
-dual-family, default-deny UFW configuration on the supported Ubuntu host layout.
-Preserve management access and the existing HTTP 80/443 policy. Bootstrap plans
-the nginx stream package/module and the declared packages; it does not enable or
-reset UFW, switch firewall backends, or remove foreign rules to make a plan pass.
-Inspect any ownership or firewall refusal instead of bypassing it.
+Before bootstrap, [prepare the new server](deployment.md#prepare-a-new-server)
+and supply the PostgreSQL/Redis and HTTP certificate inputs. Bootstrap plans
+the nginx stream module and declared packages. Review any firewall or ownership
+refusal before applying the plan.
 
+<a id="runtime-listener-rules"></a>
 Do **not** add a persistent `ufw allow 8554/tcp` rule: Foundry owns the listener's
 source-filtered runtime opening. It validates live and persistent rules, keeps
 persistent feature exposure closed, and opens only after admission and health.

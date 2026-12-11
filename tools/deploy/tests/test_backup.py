@@ -495,7 +495,7 @@ class BackupTests(unittest.TestCase):
                 patch.object(backup.packages, "install_missing") as install, \
                 patch.object(backup.postgres, "cluster_settings", return_value=dict(cluster)) as settings, \
                 patch.object(backup.postgres, "prepare") as prepare, \
-                patch.object(backup, "_backrest"):
+                patch.object(backup, "_backrest", return_value=subprocess.CompletedProcess([], 0, "{}\n", "")):
             backup.configure(self.host, self.registry, self.entry)
         install.assert_called_once_with(self.host, ["pgbackrest", "age", "rclone"])
         settings.assert_called_once_with(self.host, self.registry)
@@ -939,3 +939,380 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "backup_abandoned")
         self.assertEqual(read_json(path)["components"], journal["components"])
         command.assert_not_called()
+
+    def _write_instance_credentials(self):
+        path = self.host.paths.instance_config(self.entry["name"]) / "secrets.json"
+        self.host.owned_write(path, json.dumps({
+            "instance_id": self.entry["profile"]["instance_id"],
+            "database_password": "d" * 43, "redis_password": "r" * 43,
+        }), mode=0o600)
+
+    def _fresh_configure_fixture(self, *, endpoint=None):
+        cluster = self.cluster()
+        self._write_instance_credentials()
+        self.host.paths.p(backup.REPOSITORY).unlink()
+        backup._instance_settings_path(self.host, self.entry).unlink()
+        raw_s3 = {key: self.repository[key] for key in ("endpoint", "region", "bucket", "access_key_id", "secret_access_key")}
+        if endpoint is not None:
+            raw_s3["endpoint"] = endpoint
+        backup.runtime_config.initialize_bootstrap_secrets(self.host, self.entry, {
+            "backup_s3": raw_s3, "age_recipients": [RECIPIENT],
+            "cloudflare_dns_token": "dns-token-canary-" * 3,
+        })
+        return cluster
+
+    def test_first_configure_writes_settings_after_empty_listing_then_creates_stanza(self):
+        for listing in ("{}", '{".": {"type": "path"}}'):
+            with self.subTest(listing=listing):
+                self.setUp()
+                cluster = self._fresh_configure_fixture()
+                events = []
+                def backrest(host, arguments, **kwargs):
+                    if arguments == ["--output=json", "repo-ls"]:
+                        # Settings must not exist until the listing proves the path empty.
+                        self.assertFalse(self.host.paths.p(backup.REPOSITORY).exists())
+                        self.assertFalse(backup._instance_settings_path(self.host, self.entry).exists())
+                        events.append("repo-ls")
+                        return subprocess.CompletedProcess([], 0, listing + "\n", "")
+                    if arguments == ["stanza-create"]:
+                        self.assertTrue(self.host.paths.p(backup.REPOSITORY).exists())
+                        self.assertTrue(backup._instance_settings_path(self.host, self.entry).exists())
+                        self.assertTrue(self.host.paths.p(backup.CONFIG).exists())
+                        events.append("stanza-create")
+                    elif arguments == ["check"]:
+                        events.append("check")
+                    return subprocess.CompletedProcess([], 0, "", "")
+                with patch.object(backup, "_cluster", return_value=cluster), \
+                        patch.object(backup.packages, "install_missing") as install, \
+                        patch.object(backup.postgres, "cluster_settings", return_value=dict(cluster)), \
+                        patch.object(backup.postgres, "prepare") as prepare, \
+                        patch.object(backup, "_backrest", side_effect=backrest):
+                    backup.configure(self.host, self.registry, self.entry)
+                self.assertEqual(["repo-ls", "stanza-create", "check"], events)
+                install.assert_called_once_with(self.host, ["pgbackrest", "age", "rclone"])
+                prepare.assert_called_once()
+                saved = self.host.read_registry()
+                self.assertEqual(saved["shared"]["backup"]["stanza"], backup.STANZA)
+                self.assertEqual(saved["instances"][self.entry["profile"]["instance_id"]]["backup"]["destination_ref"], backup.CONFIG)
+                self.assertEqual([], list(self.host.paths.p(backup.CONFIG_DIR).glob("bootstrap-*.conf")))
+
+    def test_first_configure_refuses_foreign_repository_before_writing_settings_or_stanza(self):
+        cluster = self._fresh_configure_fixture()
+        calls = []
+        foreign = json.dumps({".": {"type": "path"}, "archive": {"type": "path"}, "backup": {"type": "path"}})
+        def backrest(host, arguments, **kwargs):
+            calls.append(list(arguments))
+            if arguments == ["--output=json", "repo-ls"]:
+                return subprocess.CompletedProcess([], 0, foreign + "\n", "")
+            raise AssertionError(f"unexpected pgBackRest command: {arguments}")
+        with patch.object(backup, "_cluster", return_value=cluster), \
+                patch.object(backup.packages, "install_missing"), \
+                patch.object(backup.postgres, "prepare") as prepare, \
+                patch.object(backup, "rebind") as rebind, \
+                patch.object(backup, "_backrest", side_effect=backrest), \
+                self.assertRaises(DeployError) as caught:
+            backup.configure(self.host, self.registry, self.entry)
+        self.assertEqual("backup_repository_not_empty", caught.exception.code)
+        self.assertIn(self.repository["bucket"], caught.exception.detail)
+        self.assertIn(backup.REPO_PATH, caught.exception.detail)
+        self.assertIn("empty bucket", caught.exception.detail)
+        self.assertIn("previous server's backups", caught.exception.detail)
+        self.assertIn("new empty server", caught.exception.detail)
+        for secret in (self.repository["access_key_id"], self.repository["secret_access_key"], self.repository["cipher_pass"]):
+            self.assertNotIn(secret, caught.exception.detail)
+        self.assertEqual([["--output=json", "repo-ls"]], calls)
+        prepare.assert_not_called()
+        rebind.assert_not_called()
+        self.assertFalse(self.host.paths.p(backup.REPOSITORY).exists())
+        self.assertFalse(backup._instance_settings_path(self.host, self.entry).exists())
+        self.assertFalse(self.host.paths.p(backup.CONFIG).exists())
+        self.assertNotIn("backup", self.host.read_registry()["shared"])
+        self.assertEqual([], list(self.host.paths.p(backup.CONFIG_DIR).glob("bootstrap-*.conf")))
+
+    def test_first_configure_refuses_listing_failure_conservatively_without_writing(self):
+        cases = (
+            ("command_failed", DeployError("command_failed", "provider-secret-canary")),
+            ("invalid_json", subprocess.CompletedProcess([], 0, "not-json", "")),
+            ("non_dict", subprocess.CompletedProcess([], 0, "[]", "")),
+            ("malformed_entry", subprocess.CompletedProcess([], 0, '{"archive": "path"}', "")),
+        )
+        for name, outcome in cases:
+            with self.subTest(case=name):
+                self.setUp()
+                cluster = self._fresh_configure_fixture()
+                def backrest(host, arguments, **kwargs):
+                    if isinstance(outcome, Exception):
+                        raise outcome
+                    return outcome
+                with patch.object(backup, "_cluster", return_value=cluster), \
+                        patch.object(backup.packages, "install_missing"), \
+                        patch.object(backup, "rebind") as rebind, \
+                        patch.object(backup, "_backrest", side_effect=backrest), \
+                        self.assertRaises(DeployError) as caught:
+                    backup.configure(self.host, self.registry, self.entry)
+                self.assertEqual("backup_repository_unhealthy", caught.exception.code)
+                self.assertNotIn("canary", caught.exception.detail)
+                rebind.assert_not_called()
+                self.assertFalse(self.host.paths.p(backup.REPOSITORY).exists())
+                self.assertFalse(backup._instance_settings_path(self.host, self.entry).exists())
+                self.assertFalse(self.host.paths.p(backup.CONFIG).exists())
+
+    def test_rerun_after_stanza_create_interrupted_before_registry_write_completes_from_disk(self):
+        cluster = self._fresh_configure_fixture()
+        calls = []
+        bucket_populated = [False]
+        fail_rebind = [True]
+        saved_cipher = [None]
+        non_empty = json.dumps({".": {"type": "path"}, "archive": {"type": "path"}, "backup": {"type": "path"}})
+        own_info = json.dumps([{"name": backup.STANZA, "status": {"code": 2}, "backup": []}])
+        def backrest(host, arguments, **kwargs):
+            calls.append(list(arguments))
+            if arguments == ["--output=json", "repo-ls"]:
+                return subprocess.CompletedProcess([], 0, (non_empty if bucket_populated[0] else "{}") + "\n", "")
+            if arguments == ["stanza-create"]:
+                bucket_populated[0] = True
+                return subprocess.CompletedProcess([], 0, "", "")
+            if arguments == ["--output=json", "info"]:
+                # Metadata decrypts only with this host's saved passphrase.
+                self.assertIn("repo1-cipher-pass=" + saved_cipher[0] + "\n", kwargs["config"].read_text())
+                return subprocess.CompletedProcess([], 0, own_info + "\n", "")
+            return subprocess.CompletedProcess([], 0, "", "")
+        def prepare_postgres(host, reg, **kwargs):
+            if fail_rebind[0]:
+                fail_rebind[0] = False
+                raise DeployError("backup_rebind_failed", "interrupted before registry write")
+        with patch.object(backup, "_cluster", return_value=cluster), \
+                patch.object(backup.packages, "install_missing"), \
+                patch.object(backup.postgres, "cluster_settings", return_value=dict(cluster)), \
+                patch.object(backup.postgres, "prepare", side_effect=prepare_postgres) as prepare, \
+                patch.object(backup, "_backrest", side_effect=backrest):
+            with self.assertRaises(DeployError) as caught:
+                backup.configure(self.host, self.registry, self.entry)
+            self.assertEqual("backup_rebind_failed", caught.exception.code)
+            saved_cipher[0] = backup._repository_settings(self.host)["cipher_pass"]
+            # Reload registry and entry from disk; shared backup record is absent on disk.
+            reloaded_registry = self.host.read_registry()
+            reloaded_entry = reloaded_registry["instances"][self.entry["profile"]["instance_id"]]
+            self.assertNotIn("backup", reloaded_registry["shared"])
+            backup.configure(self.host, reloaded_registry, reloaded_entry)
+        self.assertEqual([
+            ["--output=json", "repo-ls"], ["stanza-create"],
+            ["--output=json", "repo-ls"], ["--output=json", "info"], ["stanza-create"], ["check"],
+        ], calls)
+        self.assertEqual(2, prepare.call_count)
+        self.assertEqual(saved_cipher[0], backup._repository_settings(self.host)["cipher_pass"])
+        final_registry = self.host.read_registry()
+        self.assertEqual(final_registry["shared"]["backup"]["stanza"], backup.STANZA)
+        self.assertEqual(final_registry["instances"][self.entry["profile"]["instance_id"]]["backup"]["destination_ref"], backup.CONFIG)
+        self.assertEqual(self.host.load_state(reloaded_entry)["backup"]["policy"], backup.BACKUP_POLICY)
+        # Once registry["shared"]["backup"] exists on disk, a later configure skips listing.
+        calls.clear()
+        with patch.object(backup, "_cluster", return_value=cluster), \
+                patch.object(backup.packages, "install_missing"), \
+                patch.object(backup.postgres, "cluster_settings", return_value=dict(cluster)), \
+                patch.object(backup.postgres, "prepare"), \
+                patch.object(backup, "_backrest", side_effect=backrest):
+            again_registry = self.host.read_registry()
+            again_entry = again_registry["instances"][self.entry["profile"]["instance_id"]]
+            backup.configure(self.host, again_registry, again_entry)
+        self.assertEqual([["stanza-create"], ["check"]], calls)
+
+    def test_saved_settings_with_stray_object_and_no_stanza_refuses_before_stanza_create(self):
+        cluster = self._fresh_configure_fixture()
+        backup._stage_settings(self.host, self.registry, self.entry, cluster)
+        self.assertTrue(self.host.paths.p(backup.REPOSITORY).exists())
+        calls = []
+        stray = json.dumps({".": {"type": "path"}, "stray.txt": {"type": "file", "size": 5, "time": 1}})
+        missing_stanza = json.dumps([{"name": backup.STANZA, "status": {"code": 1}, "backup": []}])
+        def backrest(host, arguments, **kwargs):
+            calls.append(list(arguments))
+            if arguments == ["--output=json", "repo-ls"]:
+                return subprocess.CompletedProcess([], 0, stray + "\n", "")
+            if arguments == ["--output=json", "info"]:
+                return subprocess.CompletedProcess([], 0, missing_stanza + "\n", "")
+            raise AssertionError(f"unexpected pgBackRest command: {arguments}")
+        with patch.object(backup, "_cluster", return_value=cluster), \
+                patch.object(backup.packages, "install_missing"), \
+                patch.object(backup, "rebind") as rebind, \
+                patch.object(backup, "_backrest", side_effect=backrest), \
+                self.assertRaises(DeployError) as caught:
+            backup.configure(self.host, self.registry, self.entry)
+        self.assertEqual("backup_repository_not_empty", caught.exception.code)
+        self.assertEqual([["--output=json", "repo-ls"], ["--output=json", "info"]], calls)
+        rebind.assert_not_called()
+
+    def test_path_populated_between_interrupted_attempt_and_retry_is_refused(self):
+        cluster = self._fresh_configure_fixture()
+        calls = []
+        foreign_writer_arrived = [False]
+        def backrest(host, arguments, **kwargs):
+            calls.append(list(arguments))
+            if arguments == ["--output=json", "repo-ls"]:
+                listing = ({".": {"type": "path"}, "backup": {"type": "path"}}
+                           if foreign_writer_arrived[0] else {})
+                return subprocess.CompletedProcess([], 0, json.dumps(listing) + "\n", "")
+            if arguments == ["stanza-create"]:
+                raise DeployError("command_failed", "interrupted before stanza created")
+            if arguments == ["--output=json", "info"]:
+                raise DeployError("command_failed", "cipher header invalid")
+            raise AssertionError(f"unexpected pgBackRest command: {arguments}")
+        with patch.object(backup, "_cluster", return_value=cluster), \
+                patch.object(backup.packages, "install_missing"), \
+                patch.object(backup, "_backrest", side_effect=backrest):
+            with self.assertRaises(DeployError) as first:
+                backup.configure(self.host, self.registry, self.entry)
+            self.assertEqual("command_failed", first.exception.code)
+            self.assertTrue(self.host.paths.p(backup.REPOSITORY).exists())
+            foreign_writer_arrived[0] = True
+            reloaded_registry = self.host.read_registry()
+            reloaded_entry = reloaded_registry["instances"][self.entry["profile"]["instance_id"]]
+            with self.assertRaises(DeployError) as second:
+                backup.configure(self.host, reloaded_registry, reloaded_entry)
+        self.assertEqual("backup_repository_not_empty", second.exception.code)
+        self.assertEqual([
+            ["--output=json", "repo-ls"], ["stanza-create"],
+            ["--output=json", "repo-ls"], ["--output=json", "info"],
+        ], calls)
+
+    def test_changed_destination_before_first_use_refuses_unrelated_objects_under_path(self):
+        cluster = self.cluster()
+        self._write_instance_credentials()
+        self.host.paths.p(backup.CONFIG_DIR).mkdir(parents=True, mode=0o700, exist_ok=True)
+        backup._write_private(self.host, self.host.paths.p(backup.REPOSITORY),
+                              {**self.repository, "host_id": self.registry["host_id"], "cluster_token": cluster["ownership_token"]})
+        backup._install_configuration(self.host, cluster)
+        changed_s3 = {key: self.repository[key] for key in ("endpoint", "region", "bucket", "access_key_id", "secret_access_key")}
+        changed_s3["bucket"] = "other-used-bucket"
+        backup.runtime_config.initialize_bootstrap_secrets(self.host, self.entry, {
+            "backup_s3": changed_s3, "age_recipients": [RECIPIENT],
+            "cloudflare_dns_token": "dns-token-canary-" * 3,
+        })
+        before_repo = self.host.paths.p(backup.REPOSITORY).read_bytes()
+        before_conf = self.host.paths.p(backup.CONFIG).read_bytes()
+        unrelated = json.dumps({".": {"type": "path"}, "stray.txt": {"type": "file", "size": 5, "time": 1}})
+        def backrest(host, arguments, **kwargs):
+            text = kwargs["config"].read_text()
+            if arguments == ["--output=json", "info"]:
+                # pgBackRest reports no stanza (code 1, empty backup list) even though stray objects exist.
+                return subprocess.CompletedProcess([], 0, json.dumps([
+                    {"name": backup.STANZA, "status": {"code": 1}, "backup": []}]), "")
+            if arguments == ["--output=json", "repo-ls"]:
+                self.assertIn("repo1-s3-bucket=other-used-bucket", text)
+                return subprocess.CompletedProcess([], 0, unrelated + "\n", "")
+            raise AssertionError(f"unexpected pgBackRest command: {arguments}")
+        with patch.object(backup, "_cluster", return_value=cluster), \
+                patch.object(backup, "_backrest", side_effect=backrest), \
+                self.assertRaises(DeployError) as caught:
+            backup._stage_settings(self.host, self.registry, self.entry, cluster)
+        self.assertEqual("backup_repository_not_empty", caught.exception.code)
+        self.assertIn("other-used-bucket", caught.exception.detail)
+        self.assertIn(backup.REPO_PATH, caught.exception.detail)
+        self.assertEqual(before_repo, self.host.paths.p(backup.REPOSITORY).read_bytes())
+        self.assertEqual(before_conf, self.host.paths.p(backup.CONFIG).read_bytes())
+
+    def test_configure_corrected_destination_listing_failure_returns_conflict_and_preserves_disk(self):
+        cluster = self.cluster()
+        self._write_instance_credentials()
+        self.host.paths.p(backup.CONFIG_DIR).mkdir(parents=True, mode=0o700, exist_ok=True)
+        backup._write_private(self.host, self.host.paths.p(backup.REPOSITORY),
+                              {**self.repository, "host_id": self.registry["host_id"], "cluster_token": cluster["ownership_token"]})
+        backup._install_configuration(self.host, cluster)
+        changed_s3 = {key: self.repository[key] for key in ("endpoint", "region", "bucket", "access_key_id", "secret_access_key")}
+        changed_s3["bucket"] = "unreachable-new-bucket"
+        backup.runtime_config.initialize_bootstrap_secrets(self.host, self.entry, {
+            "backup_s3": changed_s3, "age_recipients": [RECIPIENT],
+            "cloudflare_dns_token": "dns-token-canary-" * 3,
+        })
+        paths = [self.host.paths.p(backup.REPOSITORY), self.host.paths.p(backup.CONFIG),
+                 backup._instance_settings_path(self.host, self.entry)]
+        before = [path.read_bytes() for path in paths]
+        calls = []
+        def backrest(host, arguments, **kwargs):
+            calls.append(list(arguments))
+            text = kwargs["config"].read_text()
+            if arguments == ["--output=json", "info"]:
+                self.assertIn("repo1-s3-bucket=" + self.repository["bucket"], text)
+                return subprocess.CompletedProcess([], 0, json.dumps([
+                    {"name": backup.STANZA, "status": {"code": 1}, "backup": []}]), "")
+            if arguments == ["--output=json", "repo-ls"]:
+                self.assertIn("repo1-s3-bucket=unreachable-new-bucket", text)
+                raise DeployError("command_failed", "provider-secret-canary")
+            raise AssertionError(f"unexpected pgBackRest command: {arguments}")
+        with patch.object(backup, "_cluster", return_value=cluster), \
+                patch.object(backup.packages, "install_missing"), \
+                patch.object(backup, "rebind") as rebind, \
+                patch.object(backup, "_backrest", side_effect=backrest), \
+                self.assertRaises(DeployError) as caught:
+            backup.configure(self.host, self.registry, self.entry)
+        self.assertEqual("backup_repository_conflict", caught.exception.code)
+        self.assertNotIn("canary", caught.exception.detail)
+        self.assertEqual([["--output=json", "info"], ["--output=json", "repo-ls"]], calls)
+        self.assertEqual(before, [path.read_bytes() for path in paths])
+        rebind.assert_not_called()
+        # Foreign-permission control directory refuses before removing any candidate file.
+        self.host.paths.p(backup.CONFIG_DIR).chmod(0o755)
+        candidate = self.host.paths.p(backup.CONFIG_DIR) / ("bootstrap-" + ("e" * 32) + ".conf")
+        self.host.owned_write(candidate, "private-file\n", mode=0o600)
+        with patch.object(backup, "_cluster", return_value=cluster), \
+                patch.object(backup, "_backrest") as backrest, \
+                self.assertRaises(DeployError) as foreign:
+            backup.configure(self.host, self.registry, self.entry)
+        self.assertEqual("backup_resource_conflict", foreign.exception.code)
+        self.assertTrue(candidate.exists())
+        backrest.assert_not_called()
+
+    def test_stale_candidate_configs_are_cleaned_under_lock_without_touching_unrelated_files(self):
+        cluster = self._fresh_configure_fixture()
+        directory = self.host.paths.p(backup.CONFIG_DIR)
+        directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+        published = directory / ("bootstrap-" + ("a" * 32) + ".conf")
+        staged = directory / (".bootstrap-" + ("b" * 32) + ".conf.abc12345")
+        non_private = directory / ("bootstrap-" + ("c" * 32) + ".conf")
+        target = self.host.paths.p("/etc/foundry/backup/symlink-target")
+        self.host.owned_write(target, "keep-target\n", mode=0o600)
+        symlink = directory / ("bootstrap-" + ("d" * 32) + ".conf")
+        symlink.symlink_to(target)
+        keep = directory / "operator-note.conf"
+        self.host.owned_write(published, "any-private-content\n", mode=0o600)
+        self.host.owned_write(staged, "staged-private-content\n", mode=0o600)
+        self.host.owned_write(non_private, "group-readable\n", mode=0o640)
+        self.host.owned_write(keep, "unrelated\n", mode=0o600)
+        # Even when shared backup is already registered (no new candidate created),
+        # configure cleans owned published and staged candidates without blocking on others.
+        backup._stage_settings(self.host, self.registry, self.entry, cluster)
+        self.registry["shared"]["backup"] = {"owner": "foundry"}
+        self.host.write_registry(self.registry)
+        with patch.object(backup, "_cluster", return_value=cluster), \
+                patch.object(backup.packages, "install_missing"), \
+                patch.object(backup.postgres, "cluster_settings", return_value=dict(cluster)), \
+                patch.object(backup.postgres, "prepare"), \
+                patch.object(backup, "_backrest", return_value=subprocess.CompletedProcess([], 0, "", "")):
+            backup.configure(self.host, self.registry, self.entry)
+        self.assertFalse(published.exists())
+        self.assertFalse(staged.exists())
+        self.assertTrue(non_private.exists())
+        self.assertTrue(symlink.is_symlink())
+        self.assertTrue(target.exists())
+        self.assertTrue(keep.exists())
+
+    def test_normalized_schemeless_and_dashboard_endpoints_reach_listing(self):
+        for raw_endpoint in ("r2.example.invalid", "https://r2.example.invalid/private-backups"):
+            with self.subTest(endpoint=raw_endpoint):
+                self.setUp()
+                cluster = self._fresh_configure_fixture(endpoint=raw_endpoint)
+                observed = []
+                def backrest(host, arguments, **kwargs):
+                    if arguments == ["--output=json", "repo-ls"]:
+                        observed.append(kwargs["config"].read_text())
+                        return subprocess.CompletedProcess([], 0, "{}\n", "")
+                    return subprocess.CompletedProcess([], 0, "", "")
+                with patch.object(backup, "_cluster", return_value=cluster), \
+                        patch.object(backup.packages, "install_missing"), \
+                        patch.object(backup.postgres, "cluster_settings", return_value=dict(cluster)), \
+                        patch.object(backup.postgres, "prepare"), \
+                        patch.object(backup, "_backrest", side_effect=backrest):
+                    backup.configure(self.host, self.registry, self.entry)
+                self.assertEqual(1, len(observed))
+                self.assertIn("repo1-s3-endpoint=r2.example.invalid\n", observed[0])
+                self.assertIn("repo1-storage-port=443\n", observed[0])
+                self.assertIn("repo1-s3-bucket=private-backups\n", observed[0])

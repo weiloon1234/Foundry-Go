@@ -123,6 +123,8 @@ class RotationTests(unittest.TestCase):
                     {"name": backup.STANZA, "status": {"code": 1}, "backup": []}]), "")
             if "corrected-secret-canary" not in text:
                 raise DeployError("command_failed", "provider-private-canary")
+            if arguments == ["--output=json", "repo-ls"]:
+                return subprocess.CompletedProcess([], 0, "{}\n", "")
             return subprocess.CompletedProcess([], 0, "", "")
         with patch.object(backup.packages, "install_missing"), patch.object(backup, "_cluster_owned_directory"), \
                 patch.object(backup, "rebind"), \

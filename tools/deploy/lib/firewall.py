@@ -14,8 +14,13 @@ import shlex
 from collections import Counter
 from copy import deepcopy
 
-from contracts import POSTGRES_PORT, REDIS_PORT, canonical_digest, check_path, contract_uuid, require
+from host import COMMAND_PATH, CommandTimeout, OperationTimeout
+from contracts import DeployError, POSTGRES_PORT, REDIS_PORT, canonical_digest, check_path, contract_uuid, require
 
+PREPARE_GUIDE = "See docs/guides/deployment.md#prepare-a-new-server."
+HTTPS_CLOSED = "firewall_https_closed"
+HTTPS_PORT = 443
+HTTP_PORTS = (80, HTTPS_PORT)
 TEMPLATES = Path(__file__).resolve().parents[1] / "server/templates"
 FILES = ("/etc/default/ufw", "/etc/ufw/ufw.conf", "/etc/ufw/before.rules", "/etc/ufw/user.rules",
          "/etc/ufw/after.rules", "/etc/ufw/before6.rules", "/etc/ufw/user6.rules", "/etc/ufw/after6.rules")
@@ -110,7 +115,7 @@ def reload_graph(files, family, settings):
     return _reload_tables(files, family, settings)["filter"]["chains"]
 
 
-def require_nft_layout(document, live, backends):
+def require_nft_layout(document, live, backends, *, inspect_family=None):
     """Account for every nft object against the complete iptables-save views.
 
     iptables-nft's compatibility decoder is the rule semantics authority. Reject
@@ -128,6 +133,8 @@ def require_nft_layout(document, live, backends):
         require(kind in ("table", "chain", "rule") and isinstance(obj, dict),
                 "firewall_unsupported", "Native nftables objects are outside the supported UFW layout.")
         family = {"ip": 4, "ip6": 6}.get(obj.get("family"))
+        if inspect_family is not None and family is not None and family != inspect_family:
+            continue
         table = obj.get("name") if kind == "table" else obj.get("table")
         require(family in live and backends[family] == "nf_tables" and table in live[family],
                 "firewall_unsupported", "Unrelated native nftables tables or conflicting backends are present.")
@@ -146,7 +153,7 @@ def require_nft_layout(document, live, backends):
                         and not {"dev", "flags"} & obj.keys(),
                         "firewall_unsupported", "Nftables base-chain policy or ordering differs from iptables.")
             else:
-                require((table != "filter" or name.startswith((_namespace(family) + "-", "fdy-")))
+                require((inspect_family is not None or table != "filter" or name.startswith((_namespace(family) + "-", "fdy-")))
                         and not {"type", "hook", "prio", "policy", "dev", "flags"} & obj.keys(),
                         "firewall_unsupported", "A native or separately hooked chain conflicts with UFW.")
             chains[family, table, name] = obj
@@ -268,6 +275,17 @@ def parse_rules(text):
     return tables["filter"]["chains"], tables["filter"]["policies"]
 
 
+def _destination_port_ranges(value):
+    ranges = []
+    for part in value.split(","):
+        require(re.fullmatch(r"[0-9]+(?::[0-9]+)?", part), "firewall_unsupported", "Unparseable destination port.")
+        lower, _, upper = part.partition(":")
+        lower, upper = int(lower), int(upper or lower)
+        require(0 <= lower <= upper <= 65535, "firewall_unsupported", "Invalid destination-port range.")
+        ranges.append((lower, upper))
+    return ranges
+
+
 def _auxiliary_rule(rule, ports):
     """Parse whole arguments: quoted comments cannot masquerade as port guards."""
     values = {"-p", "--protocol", "-m", "--match", "-s", "--source", "-d", "--destination",
@@ -301,14 +319,7 @@ def _auxiliary_rule(rule, ports):
             require(value in modules and not negated, "firewall_unsupported", "Unknown auxiliary match module.")
         elif option in ("--dport", "--destination-port", "--dports"):
             require(dports is None, "firewall_unsupported", "Ambiguous destination-port match.")
-            ranges = []
-            for part in value.split(","):
-                require(re.fullmatch(r"[0-9]+(?::[0-9]+)?", part), "firewall_unsupported", "Unparseable destination port.")
-                lower, _, upper = part.partition(":")
-                lower, upper = int(lower), int(upper or lower)
-                require(0 <= lower <= upper <= 65535, "firewall_unsupported", "Invalid destination-port range.")
-                ranges.append((lower, upper))
-            dports = (ranges, negated)
+            dports = (_destination_port_ranges(value), negated)
     require(target is not None, "firewall_unsupported", "Missing auxiliary firewall target.")
     disjoint = bool(protocol and not protocol[1] and protocol[0] not in ("tcp", "6", "all", "0"))
     if dports and not dports[1]:
@@ -432,9 +443,271 @@ def exposure_rules(instance_id, claims, bindings, family):
 
 def _ports(claims):
     ports = tuple(sorted({claim.socket.port for claim in claims}))
-    require(ports and not set(ports) & {22, 80, 443, POSTGRES_PORT, REDIS_PORT},
+    require(ports and not set(ports) & {22, *HTTP_PORTS, POSTGRES_PORT, REDIS_PORT},
             "firewall_scope", "Firewall ownership requires exclusive nonshared TCP ports.")
     return ports
+
+
+def ufw_status(result):
+    if result is not None and result.returncode == 0:
+        first = result.stdout.splitlines()[:1]
+        for status in ("active", "inactive"):
+            if first == ["Status: " + status]:
+                return status
+    return None
+
+
+def _http_rule(rule, port, family):
+    """Match a fresh external TCP connection to a local unicast address.
+
+    Return the jump target and its scope. A disjoint or logging rule has no target.
+    Unsupported matches can neither establish an allow nor prove closure.
+    """
+    # A saved xt_comment match has one opaque argument, including any spaces.
+    if "--comment" in rule:
+        pos = rule.index("--comment")
+        if pos < 2 or rule[pos - 2:pos] != ("-m", "comment") or pos + 1 >= len(rule):
+            raise ValueError("Unsupported HTTP firewall comment.")
+        rule = rule[:pos - 2] + rule[pos + 2:]
+    scope = "all"
+    log_only = False
+    i = 0
+    while i + 1 < len(rule):
+        option, value = rule[i:i + 2]
+        i += 2
+        if option == "-j":
+            if value in ("LOG", "NFLOG"):
+                return None, scope
+            if log_only or (i != len(rule) and not (value == "REJECT" and rule[i:-1] == ("--reject-with",))):
+                break
+            return value, scope
+        if option == "-p":
+            if value in ("udp", "icmp", "ipv6-icmp", "icmpv6", "esp", "ah", "igmp", "41", "2"):
+                return None, scope
+            if value not in ("tcp", "6", "all"):
+                break
+        elif option == "-i":
+            if value == "lo":
+                return None, scope
+            scope = "restricted"
+        elif option in ("-d", "--destination"):
+            destination = ipaddress.ip_network(value)
+            if (destination.version != family or destination.is_multicast or destination.is_unspecified
+                    or destination.is_loopback or str(destination) == "255.255.255.255/32"):
+                return None, scope
+            if destination.prefixlen:
+                scope = "restricted"
+        elif option == "-s":
+            source = ipaddress.ip_network(value)
+            if source.version != family or source.is_loopback or source.is_multicast or source.is_unspecified:
+                break
+            if source.prefixlen:
+                scope = "restricted"
+        elif option in ("--dport", "--dports", "--destination-port"):
+            if not any(low <= port <= high for low, high in _destination_port_ranges(value)):
+                return None, scope
+        elif option in ("--ctstate", "--state"):
+            states = set(value.split(","))
+            if states <= {"RELATED", "ESTABLISHED", "INVALID"}:
+                return None, scope
+            if "NEW" not in states:
+                break
+        elif option == "--dst-type":
+            if value in ("MULTICAST", "BROADCAST"):
+                return None, scope
+            if value != "LOCAL":
+                break
+        elif option == "-m":
+            # UFW's IPv6 routing-header deny cannot block an ordinary SYN.
+            if value == "rt" and rule[i:] == ("--rt-type", "0", "-j", "DROP"):
+                return None, scope
+            if value == "recent":
+                # Canonical UFW limit matches a fresh source below its hit count.
+                mask = "255.255.255.255" if family == 4 else "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+                for suffix in (("--rsource",), ("--mask", mask, "--rsource"), ("--rsource", "--mask", mask)):
+                    recent = ("--name", "DEFAULT", *suffix)
+                    if rule[i:] == ("--set", *recent):
+                        return None, "record-source"
+                    target = _namespace(family) + "-user-limit"
+                    if rule[i:] == ("--update", "--seconds", "30", "--hitcount", "6", *recent, "-j", target):
+                        return target, "repeat-source"
+                break
+            if value == "limit":
+                log_only = True
+            elif value not in ("addrtype", "tcp", "multiport", "conntrack", "state", "comment"):
+                break
+        elif option == "--comment" or (log_only and option in ("--limit", "--limit-burst")):
+            continue
+        else:
+            break
+    raise ValueError("Unsupported HTTP firewall match.")
+
+
+def _http_port_state(tables, port, family):
+    require_auxiliary_policy(tables, (port,))
+    chains, policies = tables["filter"]["chains"], tables["filter"]["policies"]
+    policy = policies.get("INPUT")
+    if policy not in ("ACCEPT", "DROP"):
+        return None
+    visited = {}
+
+    def walk(name, path):
+        if name in path or len(path) >= 32:
+            raise ValueError("Unsupported HTTP firewall jump.")
+        if name in visited:
+            return visited[name]
+        verdict = "RETURN"
+        recorded = False
+        for rule in chains[name]:
+            target, scope = _http_rule(rule, port, family)
+            if scope == "record-source":
+                if recorded:
+                    raise ValueError("Ambiguous HTTP rate limit.")
+                recorded = True
+            if target is None:
+                continue
+            if target in chains:
+                target = walk(target, (*path, name))
+                if target == "RETURN":
+                    continue
+            elif target not in ("ACCEPT", "DROP", "REJECT", "RETURN"):
+                raise ValueError("Unknown HTTP firewall target.")
+            if target == "REJECT":
+                target = "DROP"
+            if scope == "repeat-source":
+                if not recorded or target != "DROP":
+                    raise ValueError("Unsupported HTTP rate limit.")
+                continue
+            if scope == "restricted":
+                # Intersecting restrictions or an earlier conditional deny can
+                # shadow an allow. Only an unconditional ACCEPT proves openness.
+                verdict = "some-accept" if target == "ACCEPT" else None
+            else:
+                verdict = target
+            break
+        visited[name] = verdict
+        return verdict
+
+    verdict = walk("INPUT", ())
+    if verdict == "RETURN":
+        verdict = policy
+    if verdict in ("ACCEPT", "some-accept"):
+        return "open"
+    if verdict == "DROP" and policy == "DROP":
+        return "closed"
+    return None
+
+
+def _drop_layout(document, tables, family, backend):
+    """Keep the iptables hooks and foreign tables that can change their input.
+
+    Independent filter verdicts cannot reverse a DROP. An earlier hook can
+    redirect the port or change delivery before the filter ever sees it.
+    """
+    version = "ip" if family == 4 else "ip6"
+    foreign = {}
+    retained = []
+    for item in document["nftables"]:
+        if not isinstance(item, dict) or len(item) != 1:
+            return False
+        kind, obj = next(iter(item.items()))
+        if kind == "metainfo":
+            retained.append(item)
+            continue
+        if not isinstance(obj, dict) or kind not in ("table", "chain", "rule"):
+            return False
+        namespace = obj.get("family")
+        # Bridge and device hook priorities are outside the IP input pipeline.
+        if namespace not in ("ip", "ip6", "inet"):
+            return False
+        if namespace in ("ip", "ip6") and namespace != version:
+            continue
+        table = obj.get("name") if kind == "table" else obj.get("table")
+        if namespace == version and backend == "nf_tables" and table in tables:
+            retained.append(item)
+        else:
+            foreign.setdefault((namespace, table), []).append(item)
+    for items in foreign.values():
+        chains = [item["chain"] for item in items if "chain" in item]
+        early = any(c.get("hook") in ("ingress", "prerouting")
+                    or c.get("hook") == "input" and c.get("prio") <= TABLE_HOOKS["filter"]["INPUT"][1]
+                    for c in chains)
+        if early:
+            harmless = {"accept", "drop", "reject", "counter", "match", "log", "limit", "jump", "goto", "return"}
+            if any(not isinstance(expr, dict) or len(expr) != 1 or next(iter(expr)) not in harmless
+                   for item in items if "rule" in item for expr in item["rule"]["expr"]):
+                return False
+    require_nft_layout({"nftables": retained}, {family: tables}, {family: backend}, inspect_family=family)
+    return True
+
+
+def _nft_missing(host):
+    # command_unavailable also covers a nonexecutable file or a missing loader.
+    for directory in COMMAND_PATH.split(":"):
+        try:
+            host.paths.p(directory + "/nft").lstat()
+        except FileNotFoundError:
+            continue
+        except OperationTimeout:
+            raise
+        except OSError:
+            return False
+        return False
+    return True
+
+
+def http_port_states(host, status, *, time_left=lambda: 5):
+    """Observe TCP input per family. Only positive allows need complete nft evidence."""
+    if status != "active":
+        return None
+    states = {family: dict.fromkeys(map(str, HTTP_PORTS)) for family in ("ipv4", "ipv6")}
+    nft = None
+    try:
+        result = host.run(["nft", "-j", "list", "ruleset"], timeout=time_left())
+        if result.returncode or result.stderr.strip():
+            return states
+        nft = json.loads(result.stdout)
+        if not isinstance(nft, dict) or not isinstance(nft.get("nftables"), list):
+            return states
+    except OperationTimeout:
+        raise
+    except (CommandTimeout, OSError, ValueError, RecursionError):
+        return states
+    except DeployError as error:
+        if error.code != "command_unavailable" or not _nft_missing(host):
+            return states
+
+    for family, binary in ((4, "iptables"), (6, "ip6tables")):
+        try:
+            tables = _live_tables(host, binary, time_left())
+            complete = False
+            if nft is not None:
+                backend = _backend(host, binary, time_left())
+                try:
+                    require_nft_layout(nft, {family: tables}, {family: backend}, inspect_family=family)
+                    complete = True
+                except DeployError:
+                    if not _drop_layout(nft, tables, family, backend):
+                        continue
+            for port in HTTP_PORTS:
+                try:
+                    verdict = _http_port_state(tables, port, family)
+                    if verdict == "closed" or complete:
+                        states["ipv" + str(family)][str(port)] = verdict
+                except (DeployError, ValueError, RecursionError):
+                    pass
+        except OperationTimeout:
+            raise
+        except (DeployError, OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+    return states
+
+
+def closed_http_detail(states):
+    if states and all(states[family][str(HTTPS_PORT)] == "closed" for family in ("ipv4", "ipv6")):
+        return (f"Closed: IPv4 TCP {HTTPS_PORT}, IPv6 TCP {HTTPS_PORT}. The site is unreachable from the public side "
+                "unless traffic arrives another way. " + PREPARE_GUIDE)
+    return None
 
 
 def _network_policy(routes, addresses):
@@ -463,6 +736,22 @@ def _network_policy(routes, addresses):
             "addresses": ordered(interfaces)}
 
 
+def _backend(host, binary, timeout):
+    version = host.run([binary, "--version"], timeout=timeout).stdout
+    backend = re.search(r"\((legacy|nf_tables)\)", version)
+    require(backend is not None, "firewall_unsupported", "Unknown iptables backend.")
+    return backend.group(1)
+
+
+def _live_tables(host, binary, timeout):
+    response = host.run([binary + "-save"], timeout=timeout)
+    require(not response.stderr.strip() and not re.search(r"warning|incompatible|unsupported", response.stdout, re.I),
+            "firewall_unsupported", "The iptables compatibility decoder could not expose a complete ruleset.")
+    tables = parse_tables(response.stdout)
+    require("filter" in tables, "firewall_unsupported", "Missing filter table.")
+    return tables
+
+
 def observe(host, instance_id, claims, *, bindings=(), opened=False, integrated=True, retained_claims=()):
     """Read live policy, reload policy, interfaces/routes and other firewall owners."""
     chain = chain_name(instance_id)
@@ -475,7 +764,7 @@ def observe(host, instance_id, claims, *, bindings=(), opened=False, integrated=
     require(all(c.instance_id == instance_id and c.owner == "nginx" and c.socket.transport == "tcp" for c in claims),
             "firewall_scope", "The firewall observation must name one instance's TCP edge sockets.")
     status = host.run(["ufw", "status"], timeout=5).stdout
-    require(status.splitlines()[:1] == ["Status: active"], "firewall_inactive", "Configure and activate default-deny UFW explicitly.")
+    require(status.splitlines()[:1] == ["Status: active"], "firewall_inactive", "Activate default-deny UFW. " + PREPARE_GUIDE)
     files = {path: _read(host, path) for path in FILES}
     if integrated:
         for family, path in ((4, "/etc/ufw/before.rules"), (6, "/etc/ufw/before6.rules")):
@@ -489,7 +778,7 @@ def observe(host, instance_id, claims, *, bindings=(), opened=False, integrated=
             and settings.get("IPT_MODULES", "") == ""
             and settings.get("IPT_SYSCTL", "/etc/ufw/sysctl.conf") == "/etc/ufw/sysctl.conf",
             "firewall_default_deny", "UFW must persist dual-family default-deny without changing foreign built-ins.")
-    require(control.get("ENABLED", "").lower() == "yes", "firewall_inactive", "UFW must restore its closed policy at boot.")
+    require(control.get("ENABLED", "").lower() == "yes", "firewall_inactive", "Enable UFW at boot. " + PREPARE_GUIDE)
     for path, checksum in RELOAD_FILES.items():
         content = _read(host, path)
         require(hashlib.sha256(content.encode()).hexdigest() == checksum,
@@ -504,15 +793,8 @@ def observe(host, instance_id, claims, *, bindings=(), opened=False, integrated=
                     "Executable UFW reload hooks require a separately supported layout.")
     live, backends = {}, {}
     for family, binary in ((4, "iptables"), (6, "ip6tables")):
-        version = host.run([binary, "--version"], timeout=5).stdout
-        backend = re.search(r"\((legacy|nf_tables)\)", version)
-        require(backend is not None, "firewall_unsupported", "Unknown iptables backend.")
-        backends[family] = backend.group(1)
-        response = host.run([binary + "-save"], timeout=5)
-        require(not response.stderr.strip() and not re.search(r"warning|incompatible|unsupported", response.stdout, re.I),
-                "firewall_unsupported", "The iptables compatibility decoder could not expose a complete ruleset.")
-        tables = parse_tables(response.stdout)
-        require("filter" in tables, "firewall_unsupported", "Missing filter table.")
+        backends[family] = _backend(host, binary, 5)
+        tables = _live_tables(host, binary, 5)
         require_auxiliary_policy(tables, ports)
         chains, policies = tables["filter"]["chains"], tables["filter"]["policies"]
         require(policies.get("INPUT") == policies.get("FORWARD") == "DROP",

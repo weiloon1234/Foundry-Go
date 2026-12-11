@@ -192,6 +192,31 @@ mode-0700 `data` child and its service owner's ability to write. The tool does
 not inspect LVM's allocation type or the underlying provider's physical reserve;
 the administrator must establish the thick, non-overcommitted backing.
 
+All five upload pools must be mounted before planning (`upload_storage_missing`
+or `upload_storage_mount` otherwise). When a `data` directory already exists on
+a mounted pool, planning and provisioning accept it only if it is a mode-`0700`
+directory owned and writable by the pool's service identity (`www-data` for
+`proxy`, the instance account for the other four); otherwise they refuse with
+`upload_storage_ownership` (`Upload runtime storage must be owned and writable
+by its service identity.` or `Upload runtime directories require mode 0700.`).
+On a rebuilt empty server, the instance account does not exist yet during
+planning (bootstrap creates it during apply), so an existing `data` child on the
+four instance-owned pools (`request`, `attachment`, `staging`, `small`) fails
+with `upload_storage_ownership` whatever its numeric owner, and `proxy/data`
+also fails whenever `www-data` is absent or does not own it. Bootstrap never
+deletes or changes ownership of an existing `data` directory. At application
+startup, `data/.foundry-upload-owner` carries only the format string
+`foundry-upload-owner 2\n` (no instance ID) and a kernel lock; an unreadable or
+unwritable marker, an unknown format, or an unknown leftover entry refuses
+serving with `fault.Invalid`, and a live lock holder refuses with
+`fault.Conflict`. When reusing an upload volume from a replaced instance,
+confirm the replaced server is stopped and no needed local files remain, then
+remove `/var/lib/foundry/uploads/<instance>/<pool>/data` on each instance-owned
+pool (`request`, `attachment`, `staging`, `small`) before running
+`make bootstrap` so bootstrap creates fresh mode-`0700` `data` directories for
+the new account; a `proxy/data` directory that is mode `0700`, writable, and
+owned by an existing `www-data` passes and may stay.
+
 Runtime configuration comes from one derivation in
 [`uploads.py`](../../tools/deploy/lib/uploads.py):
 

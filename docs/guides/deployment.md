@@ -41,6 +41,71 @@ Read the row for your task and the file it names. Each file works alone and link
 | Custom services, host capabilities, numbered copies | [host-capabilities.md](host-capabilities.md) | application agent, operator |
 | Container and VM acceptance, bundle interfaces | [deployment-acceptance.md](deployment-acceptance.md) | contributor |
 
+## Prepare a new server
+
+On Ubuntu 24.04 or 26.04, update the installed packages before bootstrap or recovery.
+Use an SSH account with noninteractive sudo access.
+Foundry only installs new packages and refuses an apt transaction that would change an
+installed dependency. See [package installation](deployment-host-services.md#postgresql-redis-and-foreign-services).
+
+```sh
+sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update &&
+sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -y --no-remove \
+  -o Dpkg::Options::=--force-confold -o APT::Get::Always-Include-Phased-Updates=true dist-upgrade &&
+apt list --upgradable
+```
+
+The upgrade keeps locally modified configuration files. If an upgrade requires
+removing a package, it stops so the operator can resolve the dependency.
+Resolve any remaining upgrades or holds before continuing. Reboot if required,
+then reconnect over SSH.
+
+```sh
+if [ -f /var/run/reboot-required ]; then sudo -n reboot; fi
+```
+
+Configure UFW when the application declares public TCP listeners. UFW is
+recommended for other instances. Run the whole firewall block in one SSH session so it allows
+the management port before enabling UFW. For a CDN-only origin, replace the general
+443 allow below with one allow for each permitted CDN source range. The last
+field of `SSH_CONNECTION` is the server port for that connection. By default,
+`sudo -i` and `sudo bash` discard `SSH_CONNECTION`, so the block exits before
+making changes in those shells. Use dual-family UFW (`IPV6=yes` in `/etc/default/ufw`).
+Prepare review for public TCP listeners requires the `nft` executable from
+`nftables` before bootstrap installs any packages. The tools do not include it
+in their platform package plan.
+
+```sh
+(
+  set -eu
+  : "${SSH_CONNECTION:?Run this in the server SSH session}"
+  ssh_port=${SSH_CONNECTION##* }
+  sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confold install ufw nftables
+  sudo -n ufw allow "${ssh_port}/tcp"
+  sudo -n ufw default deny incoming
+  sudo -n ufw default allow outgoing
+  sudo -n ufw default deny routed
+  sudo -n ufw allow 443/tcp
+  sudo -n ufw --force enable
+  sudo -n ufw status verbose
+)
+```
+
+The HTTPS site needs TCP 443 on each address family its clients use. To serve
+the HTTP redirect as well, run `sudo -n ufw allow 80/tcp`. Certificate issuance and renewal use
+Cloudflare DNS. A cloud firewall must allow the same intended ports and source
+ranges. Foundry cannot inspect it from the host.
+
+Prepare refuses with `firewall_inactive` when declared public TCP listeners need
+active, boot-enabled UFW. Prepare warns with `firewall_https_closed` when active
+UFW drops direct inbound TCP 443 on both IPv4 and IPv6. This observation covers
+packets reaching the host's input filter on that port. A tunnel or redirect can
+deliver traffic another way, and the host cannot establish public reachability.
+Foundry never adds a persistent allow for its own listener ports.
+See [runtime listener rules](host-capabilities-operations.md#runtime-listener-rules).
+
+For large uploads, [provision the upload filesystems](deployment-uploads.md#provision-the-upload-filesystems).
+
 <a id="recipe-deploy"></a>
 ## Invocation
 
@@ -106,6 +171,19 @@ The commands publish to that store, so other applications sharing the same
 maintenance namespace also pause or resume. The tools read the live shared
 record through `maintenance:status`, including changes made directly with artisan.
 A release without `maintenance:status` is treated as serving.
+
+On a standard instance, `ACTION=down` and `ACTION=up` stop and start no systemd
+units: `http`, `worker`, and `scheduler` keep running and pause or resume new
+admission through the shared `maintenance.store` (HTTP returns 503, workers
+stop reserving new jobs, and the scheduler stops admitting new occurrences while
+already-admitted work finishes). On a feature instance, `ACTION=down`
+additionally stops and holds roles declared `maintenance: "stop"`, and
+`ACTION=up` restores only eligible copies that were running and remain enabled;
+a plain `ACTION=restart` while maintenance is active keeps applicable holds. To
+stop every application process for data maintenance, run
+`ACTION=stop CONFIRM=yes make deploy` without `ROLE`, then start declared roles
+again with `ACTION=restart CONFIRM=yes make deploy` (and `ACTION=up` first if
+shared maintenance is active on a feature instance so held copies start too).
 
 `down` accepts these optional environment variables; `up` rejects all of them
 when set, including empty values:
@@ -360,6 +438,7 @@ values are `null`, never zero or false.
 | `host.failed_units` | systemd failed units, at most 32 | `units_failed`, `failed_units_unavailable` |
 | `host.network.public_listeners` | TCP ports listening off loopback, excluding verified confined sockets | `unexpected_public_listener` for a socket outside the declared public listener inventory and ports 22, 80 and 443, or `network_unavailable` if the observation fails |
 | `host.network.firewall` | `ufw status`, root only | None: a cloud firewall cannot be seen from the host |
+| `host.network.http_ports` | Root only. Active UFW input policy for TCP 80 and 443 under `ipv4` and `ipv6`. Each port is `open`, `closed` or `null` when unknown. The field is `null` when UFW is inactive or unavailable. | `firewall_https_closed` when 443 is closed on both families for an instance with a current release or feature selection, outside rehearsal, whose recorded status is other than `stopped`. See [Prepare a new server](#prepare-a-new-server). |
 | `host.ssh` | `sshd -T`, root only: password login and root login settings | `ssh_password_login` |
 | `host.resources` | Memory and disk | `memory_low` under 10% available; `disk_low` under 10% or 2 GiB available |
 | root report, selected instance `boot_admission.boot`, `boot_admission.open` | Exact units’ `active_state`, `result`, `invocation_id` and `exec_main_start_timestamp_monotonic` (microseconds as a decimal string). Each phase’s `last_failure` is null or contains `error_code`, UTC `failed_at` and `boot_id`. | `boot_coordinator_failed`, `boot_opener_failed` while that unit is failed |
@@ -379,3 +458,67 @@ why migration status is unavailable or how long the command takes.
 
 The report runs only when someone asks for it, and nothing alerts on a failed or missing
 backup or certificate renewal. The tool sends no alerts.
+
+## Fresh bootstrap on a rebuilt empty server
+
+This procedure prepares a rebuilt, empty Ubuntu server from an existing
+environment profile without restoring PostgreSQL data. To keep the replaced
+server's database, credentials, and backup history, use `ACTION=recover`
+instead; see [replacement-host recovery](deployment-recovery.md).
+
+1. **Remove the conflicting SSH host key** for the replaced server when the
+   rebuilt server keeps the same hostname or IP (`ssh-keygen -R <address>`, or
+   `ssh-keygen -R '[<address>]:<port>'` for a non-default SSH port). Even with
+   `host.host_id` cleared, SSH refuses a changed host key.
+2. **Verify and install the rebuilt server's SSH host key** before connecting
+   (for example, read its fingerprint from the provider console and add the
+   verified key to `~/.ssh/known_hosts`). Limit: with `host.host_id` cleared to
+   `null`, the first bootstrap connection uses `StrictHostKeyChecking=accept-new`
+   and otherwise accepts whatever SSH host key answers at that address; nothing
+   in the deploy tool distinguishes a rebuilt empty server from the address
+   pointing at a wrong machine.
+3. **Prepare the server** as in [Prepare a new server](#prepare-a-new-server):
+   package update, reboot when required, and the firewall block.
+4. **Clear `host.host_id` to `null`** in `deploy/environments/<env>.json` (and
+   update `host.address` if the server's address changed). A bound profile
+   meeting an empty server is refused to prevent duplicating an existing host
+   UUID. (If a prior bootstrap on the old server was interrupted before
+   finishing, also remove `.deploy/bootstrap/<instance-id>.json`.)
+5. **Prepare an empty backup bucket** (or empty `/foundry` in the backup bucket).
+   One repository path (`/foundry`) belongs to one cluster; backup configuration
+   against a non-empty path without a readable stanza from this host refuses
+   with `backup_repository_not_empty`, directing you to supply an empty bucket
+   or, if the path holds a previous server's backups, recover them onto a new
+   empty server (`ACTION=recover` requires an empty server without a registry).
+   See [backups](deployment-backups.md).
+6. **Mount upload volumes and remove old `data` directories**, if the profile
+   declares `uploads`. All five pools must be mounted before planning; because
+   the instance account does not exist yet during planning on a rebuilt server,
+   any existing `data` child on the instance-owned pools (and `proxy/data` if
+   `www-data` is absent or does not own it) fails with
+   `upload_storage_ownership` whatever its numeric owner. After confirming the
+   replaced server is stopped and no needed local files remain, remove the old
+   `data` child on each instance-owned pool (`request`, `attachment`,
+   `staging`, `small`) before `make bootstrap`; a `proxy/data` directory that
+   is mode `0700`, writable, and owned by an existing `www-data` passes and may
+   stay. See
+   [provision the upload filesystems](deployment-uploads.md#provision-the-upload-filesystems).
+7. **Run `ENVIRONMENT=<env> ACTION=prepare make bootstrap`** and supply the
+   private bootstrap inputs. The tool assigns a new `host.host_id` and saves
+   it to `deploy/environments/<env>.json`. For a production profile, commit
+   the updated environment file before building a release. If the server's IP
+   address changed, point externally managed DNS records at the new address
+   (bootstrap issues its TLS certificate through DNS-01 validation and does not
+   update application `A`/`AAAA` records).
+8. **Deploy with `ENVIRONMENT=<env> ACTION=deploy make deploy`.** Leaving
+   `.deploy/operations/`, `.deploy/builds/`, and
+   `.deploy/releases/<instance-id>.json` in place is safe for bootstrap and
+   `ACTION=deploy`: `ACTION=deploy` and `ACTION=status` refresh
+   `.deploy/releases/<instance-id>.json` from the new server before building or
+   selecting a release, `.deploy/builds/` holds no host UUID and is needed if an
+   interrupted local build container remains, and `.deploy/operations/` only
+   rejects an explicit reuse of an old `OPERATION` UUID. Only if you run
+   standalone `make release` before the first `ACTION=status` or `ACTION=deploy`
+   must you remove `.deploy/releases/<instance-id>.json` (or run `ACTION=status`
+   first), because local release pruning refuses a status cache bound to the old
+   `host_id`.

@@ -910,6 +910,102 @@ class ReportTests(unittest.TestCase):
                     self.assertEqual(expected, result["host"]["network"]["firewall"])
                     self.assertNotIn({"code": "network_unavailable"}, result["problems"])
 
+    def test_selected_instance_reports_only_proven_https_closure(self):
+        self.host.states[INSTANCE_ID].update(status="healthy", current={"version": "v1"})
+        self.host.outputs.update(ufw="Status: active", nft='{"nftables":[]}',
+                                 iptables="iptables (legacy)", ip6tables="ip6tables (legacy)")
+        drop = "*filter\n:INPUT DROP [0:0]\nCOMMIT"
+        cdn = drop.replace("COMMIT", "-A INPUT -s 192.0.2.0/24 -p tcp --dport 443 -j ACCEPT\nCOMMIT")
+        with patch.object(report.os, "geteuid", return_value=0):
+            for v4, v6, expected in ((drop, drop, ("closed", "closed")), (cdn, drop, ("open", "closed")),
+                                     (drop, "unparseable", ("closed", None))):
+                self.host.outputs.update({"iptables-save": v4, "ip6tables-save": v6})
+                result = report.collect_report(self.host)
+                states = result["host"]["network"]["http_ports"]
+                self.assertEqual((states["ipv4"]["443"], states["ipv6"]["443"]), expected)
+                problems = [p for p in result["problems"] if p["code"] == "firewall_https_closed"]
+                if expected == ("closed", "closed"):
+                    self.assertEqual([p["instance_id"] for p in problems], [INSTANCE_ID])
+                    self.assertIn("IPv4 TCP 443, IPv6 TCP 443", problems[0]["detail"])
+                else:
+                    self.assertFalse(problems)
+
+    def test_closed_https_excludes_stopped_rehearsal_and_unselected_instances(self):
+        drop = "*filter\n:INPUT DROP [0:0]\nCOMMIT"
+        self.host.outputs.update({"ufw": "Status: active", "nft": '{"nftables":[]}',
+                                  "iptables": "iptables (legacy)", "ip6tables": "ip6tables (legacy)",
+                                  "iptables-save": drop, "ip6tables-save": drop})
+        for phase, status, current in (("ready", "stopped", {"version": "v1"}),
+                                       ("rehearsal", "healthy", {"version": "v1"}),
+                                       ("ready", "never_deployed", None)):
+            with self.subTest(phase=phase, status=status), patch.object(report.os, "geteuid", return_value=0):
+                self.host.registry["instances"][INSTANCE_ID]["provisioning"]["state"] = phase
+                self.host.states[INSTANCE_ID].update(status=status, current=current)
+                result = report.collect_report(self.host)
+                self.assertEqual(self.item(result)["recorded_status"], status)
+                self.assertTrue(all(p["443"] == "closed" for p in result["host"]["network"]["http_ports"].values()))
+                self.assertNotIn("firewall_https_closed", [p["code"] for p in result["problems"]])
+
+    def test_firewall_probe_timeout_keeps_socket_observations(self):
+        self.host.outputs.update({"ufw": "Status: active", "nft": '{"nftables":[]}',
+                                  "iptables": "iptables (legacy)", "iptables-save": "*filter\n:INPUT DROP [0:0]\nCOMMIT"})
+        for cmd in ("ufw", "nft", "iptables-save", "ip6tables-save"):
+            with self.subTest(cmd=cmd), patch.object(report.os, "geteuid", return_value=0):
+                self.host.failures = {cmd: report.CommandTimeout("command_unavailable", "command timed out")}
+                result = report.collect_report(self.host)
+                network = result["host"]["network"]
+                self.assertEqual(network["public_listeners"], [])
+                self.assertEqual(network["firewall"], None if cmd == "ufw" else "active")
+                if cmd == "ufw":
+                    self.assertIsNone(network["http_ports"])
+                else:
+                    self.assertIsNone(network["http_ports"]["ipv6"]["443"])
+                    self.assertEqual(network["http_ports"]["ipv4"]["443"], "closed" if cmd == "ip6tables-save" else None)
+                self.assertNotIn("firewall_https_closed", [p["code"] for p in result["problems"]])
+                self.assertEqual(self.item(result)["instance_id"], INSTANCE_ID)
+
+    def test_exhausted_firewall_budget_returns_partial_report_and_stops_probes(self):
+        from timing_support import ManualClock
+        clock = ManualClock(1000)
+        original = self.host.run
+        self.host.outputs.update(ufw="Status: active", nft='{"nftables":[]}')
+
+        def consume_budget(args, **kwargs):
+            response = original(args, **kwargs)
+            if args[0] == "nft":
+                clock.advance(report.REPORT_BUDGET)
+            return response
+
+        with patch.object(report.os, "geteuid", return_value=0), patch.object(report, "time", clock), \
+                patch.object(self.host, "run", side_effect=consume_budget):
+            result = report.collect_report(self.host)
+        network = result["host"]["network"]
+        self.assertEqual(network["public_listeners"], [])
+        self.assertEqual(network["firewall"], "active")
+        self.assertIsNone(network["http_ports"])
+        self.assertIn({"code": "report_budget_exhausted"}, result["problems"])
+        self.assertEqual(self.host.commands[-1], ["nft", "-j", "list", "ruleset"])
+
+    def test_firewall_commands_share_one_check_timeout(self):
+        from timing_support import ManualClock
+        clock = ManualClock()
+        self.host.outputs.update(ufw="Status: active", nft='{"nftables":[]}')
+        original = self.host.run
+        waits = []
+        def slow_probe(args, **kwargs):
+            if args[0] != "ss":
+                seconds = kwargs["timeout"]
+                waits.append((args[0], seconds))
+                clock.advance(min(seconds, 0.375))
+                if seconds < 0.375:
+                    raise report.CommandTimeout("command_unavailable", "command timed out")
+            return original(args, **kwargs)
+        with patch.object(report, "time", clock), patch.object(report.os, "geteuid", return_value=0), \
+                patch.object(self.host, "run", side_effect=slow_probe):
+            network = report.network(self.host, [], clock.monotonic() + report.REPORT_BUDGET)
+        self.assertEqual(waits, [("ufw", 1), ("nft", 0.625), ("iptables-save", 0.25)])
+        self.assertEqual(network["http_ports"], {"ipv4": {"80": None, "443": None}, "ipv6": {"80": None, "443": None}})
+
     def test_missing_firewall_and_sshd_are_unknown_without_problem(self):
         self.host.failures.update({"ufw": OSError("missing"), "sshd": OSError("missing")})
         with patch.object(report.os, "geteuid", return_value=0):

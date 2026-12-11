@@ -14,6 +14,7 @@ import ssl
 import time
 import urllib.error
 import urllib.request
+import firewall
 import maintenance
 
 from contracts import BACKUP_FRESH_SECONDS, BACKUP_POLICY, DeployError, INSTANCE_STATUSES, PREFIX, SCHEMA, SLUG_PATTERN, check_path, instance_paths, is_feature, now, parse_json, valid_uuid
@@ -27,7 +28,7 @@ CHECK_TIMEOUT = 1.0
 REPORT_BUDGET = 15.0
 MAX_INSTANCES = 256
 MAX_FAILED_UNITS = 32
-PUBLIC_PORTS = frozenset({22, 80, 443})
+PUBLIC_PORTS = frozenset({22, *firewall.HTTP_PORTS})
 RESOURCE_LOW_PERCENT = 10
 DISK_LOW_BYTES = 2 * 1024 ** 3
 CERTIFICATE_EXPIRING_SECONDS = 14 * 24 * 60 * 60
@@ -135,9 +136,11 @@ def listener_problem(problems, finding):
                                + ", ".join(finding.get("processes", ["unknown"]))})
 
 
-def network(host, problems, deadline, *, claims=(), confined=()):
+def network(host, problems, deadline, *, claims=(), confined=(), observed_network=None):
     import listeners as socket_owners
     from dataclasses import asdict
+    result = observed_network if observed_network is not None else {}
+    result.update(public_listeners=None, firewall=None, http_ports=None)
     observed = []
     for family in (4, 6):
         response = probe(host, ["ss", "-H", "-ltnp", "-" + str(family)], deadline, problems, "network_unavailable")
@@ -164,14 +167,22 @@ def network(host, problems, deadline, *, claims=(), confined=()):
                 listener_problem(problems, {**asdict(identity),
                     "processes": socket_owners.process_names(socket_owners.socket_processes(host, pids))})
         listeners = sorted(ports)
-    firewall = None
+    result["public_listeners"] = listeners
     if os.geteuid() == 0:
+        # The status and both families share one local command budget.
+        firewall_deadline = time.monotonic() + CHECK_TIMEOUT
+
+        def time_left():
+            report_left = remaining(deadline)
+            local_left = firewall_deadline - time.monotonic()
+            if local_left <= 0:
+                raise CommandTimeout("command_unavailable", "Firewall probe exceeded its command budget.")
+            return min(local_left, report_left)
+
         status = probe(host, ["ufw", "status"], deadline, problems, None, check=False)
-        if status is not None and status.returncode == 0:
-            lines = status.stdout.splitlines()
-            if lines and lines[0].strip() in {"Status: active", "Status: inactive"}:
-                firewall = lines[0].strip().split(":", 1)[1].strip()
-    return {"public_listeners": listeners, "firewall": firewall}
+        result["firewall"] = firewall.ufw_status(status)
+        result["http_ports"] = firewall.http_port_states(host, result["firewall"], time_left=time_left)
+    return result
 
 
 def ssh(host, problems, deadline):
@@ -551,7 +562,7 @@ def backup_freshness(entry, problems, instance_id):
             "restore_drill_outcome": drill_outcome}
 
 
-def instance_report(host, entry, deadline, problems, *, payload_rows, host_claims=(), host_confinement=None):
+def instance_report(host, entry, deadline, problems, *, payload_rows, host_claims=(), host_confinement=None, https_closed=None):
     name = entry.get("name")
     instance_id = identifier(entry.get("profile", {}).get("instance_id"))
     if not isinstance(name, str) or len(name) > 31 or not SLUG_PATTERN.fullmatch(name) or not instance_id:
@@ -649,10 +660,13 @@ def instance_report(host, entry, deadline, problems, *, payload_rows, host_claim
                             detail=f"{role.role} ({item['unit']}) is inactive but enabled and will start on reboot. Run {action} again to keep it stopped.")
     if recorded_status == "degraded":
         problem(problems, "instance_degraded", instance_id)
-    if state.get("current") and not rehearsal and recorded_status != "stopped":
-        for role, item in topology.items():
-            if role not in held and item["state"] and item["state"]["active"] == "inactive":
-                problem(problems, "role_inactive", instance_id)
+    if not rehearsal and recorded_status != "stopped":
+        if https_closed and ("deployment_selection" in entry or state.get("current")):
+            problem(problems, firewall.HTTPS_CLOSED, instance_id, detail=https_closed)
+        if state.get("current"):
+            for role, item in topology.items():
+                if role not in held and item["state"] and item["state"]["active"] == "inactive":
+                    problem(problems, "role_inactive", instance_id)
     current, previous = release(state.get("current")), release(state.get("previous"))
     consistent = True
     if recorded_status in {"healthy", "rolled_back"} and (not current or not ready or (not ready["ready"] and ready.get("status") != "maintenance") or not unit_status or unit_status["active"] != "active"):
@@ -1090,14 +1104,17 @@ def collect_inventory(host, result, deadline, payload_rows):
         raise
     except Exception:
         problem(problems, "registry_unavailable")
-        result["host"]["network"] = network(host, problems, deadline)
+        result["host"]["network"] = {}
+        network(host, problems, deadline, observed_network=result["host"]["network"])
         return
     claims = checked(problems, "host_listener_inventory_unverified", None, claim_inventory, registry) or ()
     confinement = checked(problems, "network_confinement_unverified", None, confined_network, host, registry) or {"roles": [], "sockets": ()}
     if any(row["state"] == "unverified" for row in confinement["roles"]):
         problem(problems, "network_confinement_unverified")
-    result["host"]["network"] = network(host, problems, deadline, claims=claims, confined=confinement["sockets"])
+    result["host"]["network"] = {}
+    network(host, problems, deadline, claims=claims, confined=confinement["sockets"], observed_network=result["host"]["network"])
     result["host"].update({"host_id": registry["host_id"], "layout_version": registry["layout_version"], "registry_updated_at": string(registry.get("updated_at"))})
+    closed = firewall.closed_http_detail(result["host"]["network"]["http_ports"])
     observe_shared_services(host, registry, deadline, problems, observed=result["shared_services"])
     projects = {}
     selected = []
@@ -1109,7 +1126,7 @@ def collect_inventory(host, result, deadline, payload_rows):
             problem(problems, "instance_identity_invalid")
             continue
         item = instance_report(host, entry, deadline, problems, payload_rows=payload_rows,
-                               host_claims=claims, host_confinement=confinement)
+                               host_claims=claims, host_confinement=confinement, https_closed=closed)
         if item is None:
             continue
         project = projects.get(entry["project_id"])

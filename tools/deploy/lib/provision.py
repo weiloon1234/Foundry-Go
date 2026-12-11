@@ -21,6 +21,7 @@ from topology import selected_units, instance_units, validate_topology
 from runtime_config import (CREDENTIAL_KEYS, read_credentials as _credentials, runtime_environment,
     validate_runtime_environment, initialize_bootstrap_secrets, _instance_group, _read_value_file)
 from edge import edge_findings, edge_template, nginx_variable
+import firewall
 import uploads
 import packages
 import postgres
@@ -361,7 +362,7 @@ def new_entry(project, profile, topology, port, metadata):
 
 def _bootstrap_ports(host, registry, http_port, profile):
     from listeners import public_claims, reserved_wildcard_ports
-    ports = {80, 443, http_port} | reserved_wildcard_ports(host, registry)
+    ports = {*firewall.HTTP_PORTS, http_port} | reserved_wildcard_ports(host, registry)
     if profile is not None:
         ports.update(claim.socket.port for claim in public_claims(profile))
     return ports
@@ -430,6 +431,13 @@ def bootstrap_plan(host, project, profile, tools_dir=None, *, topology):
     if "uploads" in profile:
         observations["uploads"] = uploads.inspect(host, entry)
     findings = edge_findings(bound, tools_dir / "lib", topology=parsed if feature else None)
+    try:
+        status = firewall.ufw_status(host.run(["ufw", "status"], check=False, timeout=5))
+        closed = firewall.closed_http_detail(firewall.http_port_states(host, status))
+    except (DeployError, OSError, UnicodeError):
+        closed = None
+    if closed:
+        findings.append({"kind": "warning", "code": firewall.HTTPS_CLOSED, "detail": closed})
     if feature:
         import feature_network
         if existing and "deployment_selection" in existing:
