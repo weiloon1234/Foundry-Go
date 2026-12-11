@@ -1209,6 +1209,142 @@ class LocalDeploymentTests(unittest.TestCase):
         self.assertEqual([action for action, _ in remote.calls], ["inspect"])
         self.assertFalse((self.root / "deploy").exists())
 
+    def test_rebuilt_empty_server_local_state_effects_on_bootstrap_release_and_deploy(self):
+        project, profile = fixture()
+        old_host_id = profile["host"]["host_id"]
+        new_host_id = str(uuid.uuid4())
+        old_operation = str(uuid.uuid4())
+        old_build = str(uuid.uuid4())
+        old_version = "20261013T120000Z-aaaaaaaaaaaa"
+        container_name = f"foundry-build-{project['id']}-amd64"
+        # Populate synthetic local records left behind by the replaced server.
+        cli.atomic_json(self.root / ".deploy" / "releases" / (profile["instance_id"] + ".json"),
+                        {"schema": cli.SCHEMA, "host_id": old_host_id,
+                         "instance_id": profile["instance_id"], "versions": [old_version, None]}, mode=0o600)
+        cli.atomic_json(self.root / ".deploy" / "operations" / (old_operation + ".json"),
+                        {"instance_id": profile["instance_id"], "host_id": old_host_id,
+                         "action": "backup-run", "kind": "full"}, mode=0o600)
+        old_build_record = self.root / ".deploy" / "builds" / (old_build + ".json")
+        cli.atomic_json(old_build_record,
+                        {"operation_id": old_build, "project_id": project["id"],
+                         "instance_id": profile["instance_id"], "version": old_version,
+                         "containers": [container_name], "phase": "completed"}, mode=0o600)
+
+        # 1. With host_id cleared to null, fresh bootstrap succeeds despite all three stale records.
+        profile["host"]["host_id"] = None
+        remote = BootstrapRemote(new_host_id, architecture="amd64")
+        with self.bootstrap_context(remote):
+            cli.bootstrap(project, profile, {}, False)
+            self.assertEqual(cli.SSH.call_args.kwargs, {"first_contact": True})
+        self.assertEqual(profile["host"]["host_id"], new_host_id)
+
+        # 2. Standalone make release (known_releases) refuses stale .deploy/releases until refreshed.
+        with patch.object(cli, "ROOT", self.root):
+            with self.assertRaisesRegex(cli.LocalError, "local release status cache belongs to another instance"):
+                cli.known_releases(profile)
+
+        # 3. Reusing an old OPERATION UUID refuses because recorded host_id differs; a fresh UUID succeeds.
+        with patch.object(cli, "ROOT", self.root), patch.dict(os.environ, {"OPERATION": old_operation}, clear=True):
+            with self.assertRaisesRegex(cli.LocalError, "OPERATION already identifies a different public request"):
+                cli.operation_id(profile, "backup-run", {"kind": "full"})
+        with patch.object(cli, "ROOT", self.root), patch.dict(os.environ, {}, clear=True):
+            fresh_operation = cli.operation_id(profile, "backup-run", {"kind": "full"})
+        self.assertNotEqual(fresh_operation, old_operation)
+
+        # 4. First ACTION=deploy RELEASE=build refreshes .deploy/releases from server status,
+        # reads the planted .deploy/builds record to clean up an exited container, and runs
+        # prune_releases(..., known_releases(profile)) against the refreshed cache.
+        stale_container = [{"id": "stale-container-id", "info": {
+            "Name": "/" + container_name,
+            "Config": {"Labels": {"foundry.project": project["id"], "foundry.operation": old_build}},
+            "State": {"Running": False, "Status": "exited"},
+        }}]
+        docker_calls = []
+        built_version = []
+
+        def fake_execute(args, **kwargs):
+            docker_calls.append(list(args))
+            if args[:2] == ["git", "-C"]:
+                if "rev-parse" in args:
+                    return "a" * 40 + "\n"
+                if "status" in args:
+                    return ""
+                if "show" in args:
+                    return "1700000000\n"
+            if args[:2] == ["docker", "ps"]:
+                if stale_container and f"name=^/{container_name}$" in args:
+                    return stale_container[0]["id"] + "\n"
+                return ""
+            if args[:2] == ["docker", "inspect"]:
+                return json.dumps([stale_container[0]["info"]])
+            if args[:2] == ["docker", "rm"]:
+                stale_container.clear()
+                return ""
+            if args[:2] == ["docker", "version"]:
+                return "amd64\n"
+            if args[:3] == ["docker", "image", "ls"]:
+                return f"foundry-builder-{project['id']}:amd64-0123456789ab\n"
+            if args[:3] == ["docker", "image", "inspect"]:
+                return "sha256:" + "f" * 64 + "\n"
+            if args[:2] == ["docker", "run"] and "/foundry-deploy/local/build.sh" in args:
+                out_mount = next(a for a in args if a.startswith("type=bind,") and a.endswith(",dst=/out"))
+                out_dir = Path(out_mount.removeprefix("type=bind,src=").removesuffix(",dst=/out"))
+                version = next(a.removeprefix("VERSION=") for a in args if a.startswith("VERSION="))
+                built_version.append(version)
+                (out_dir / "app.tar.gz").write_bytes(b"built-release-fixture")
+                (out_dir / "manifest.json").write_text(json.dumps(self.release_manifest(project, profile, version)))
+                return ""
+            return ""
+
+        deploy_calls = []
+
+        class EmptyServerDeployRemote:
+            def close(self):
+                pass
+
+            @contextlib.contextmanager
+            def temporary(self):
+                yield "/tmp/foundry.ABCDE12345"
+
+            def upload(self, source, destination):
+                deploy_calls.append(("upload", source.parent.name))
+
+            def request(self, action, payload):
+                deploy_calls.append((action, payload["profile"]["host"]["host_id"]))
+                if action == "status":
+                    current = {"version": built_version[0]} if any(name == "activate" for name, _ in deploy_calls) else None
+                    return {"instance": {}, "state": {"instance_id": profile["instance_id"],
+                                                      "current": current, "previous": None}}
+                if action == "activate":
+                    return {"ok": True}
+                raise AssertionError(f"unexpected action {action}")
+
+        with patch.object(cli, "ROOT", self.root), \
+                patch.object(cli, "SSH", return_value=EmptyServerDeployRemote()), \
+                patch.object(cli, "execute", side_effect=fake_execute), \
+                patch.object(cli, "source_snapshot", side_effect=lambda p, pr, req, work: work), \
+                patch.object(cli, "builder_inputs", return_value=({"ubuntu": "24.04", "go": "1.26", "node": "22"},
+                                                                  {"ubuntu": "sha256:" + "1" * 64}, "0123456789ab")), \
+                patch.object(cli, "confirm"), \
+                patch.dict(os.environ, {"ACTION": "deploy", "RELEASE": "build"}, clear=True), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            cli.deploy(project, profile, {})
+            self.assertEqual(len(built_version), 1)
+            self.assertEqual(cli.known_releases(profile), (built_version[0],))
+            self.assertEqual(json.loads(cli.state_cache(profile).read_text())["host_id"], new_host_id)
+        self.assertIn(["docker", "rm", "stale-container-id"], docker_calls)
+        self.assertEqual([action for action, _ in deploy_calls], ["status", "upload", "activate", "status"])
+        # Removing the build record while its container remains breaks orphan recovery.
+        old_build_record.unlink()
+        stale_container.append({"id": "stale-container-id", "info": {
+            "Name": "/" + container_name,
+            "Config": {"Labels": {"foundry.project": project["id"], "foundry.operation": old_build}},
+            "State": {"Running": False, "Status": "exited"},
+        }})
+        with patch.object(cli, "ROOT", self.root), patch.object(cli, "execute", side_effect=fake_execute):
+            with self.assertRaisesRegex(cli.LocalError, "build container ownership conflicts"):
+                cli.recover_build_containers(project)
+
     def test_pending_bootstrap_cannot_follow_changed_host_binding(self):
         project, profile = fixture()
         remote = BootstrapRemote(profile["host"]["host_id"])

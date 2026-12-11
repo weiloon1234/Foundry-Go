@@ -45,6 +45,8 @@ class PlanningHost(Host):
         self.commands.append(list(args))
         if len(args) > 3 and args[3] == "prune":
             return subprocess.CompletedProcess(args, 0, '{"removed_bundles":[],"removed_upgrade_journals":[]}', "")
+        if args == ["ufw", "status"]:
+            return subprocess.CompletedProcess(args, 0, "Status: inactive\n", "")
         if args == ["dpkg", "--print-architecture"]:
             return subprocess.CompletedProcess(args, 0, "arm64\n", "")
         if args == ["ss", "-Hltn"]:
@@ -101,6 +103,43 @@ class FoundationProvisionTests(unittest.TestCase):
         self.register(plan)
         self.assertEqual(2, self.host.registry_value["schema"])
         self.assertEqual(provision.upgrades.protocol()["generation"], self.host.registry_value["tools"]["generation"])
+
+    def test_standard_review_warns_for_dual_family_closure_without_changing_token(self):
+        original = self.host.run
+        rules = "*filter\n:INPUT DROP [0:0]\nCOMMIT\n"
+        outputs = {"ufw": "Status: active", "nft": '{"nftables":[]}',
+                   "iptables": "iptables (legacy)", "ip6tables": "ip6tables (legacy)",
+                   "iptables-save": rules, "ip6tables-save": rules}
+
+        def command(args, **kwargs):
+            output = outputs.get(args[0])
+            if isinstance(output, Exception):
+                raise output
+            if output is not None:
+                return subprocess.CompletedProcess(args, 0, output, "")
+            return original(args, **kwargs)
+
+        with patch.object(self.host, "run", side_effect=command), patch.object(self.host, "owned_write") as write:
+            self.profile["host"]["host_id"] = str(uuid.uuid4())
+            outputs["nft"] = DeployError("command_unavailable", "missing")
+            reviewed = self.plan()
+            self.assertTrue(reviewed["ok"])
+            warning, = [item for item in reviewed["findings"] if item["code"] == "firewall_https_closed"]
+            self.assertEqual(warning["kind"], "warning")
+            self.assertIn("IPv4 TCP 443, IPv6 TCP 443", warning["detail"])
+            self.assertIn("unless traffic arrives another way", warning["detail"])
+            outputs["nft"] = '{"nftables":[]}'
+            cdn = rules.replace("COMMIT", "-A INPUT -s 192.0.2.0/24 -p tcp --dport 443 -j ACCEPT\nCOMMIT")
+            from host import OperationTimeout
+            for v4, v6 in ((cdn, rules), (rules, "unparseable"), (rules, OperationTimeout())):
+                outputs["iptables-save"], outputs["ip6tables-save"] = v4, v6
+                plan = self.plan()
+                self.assertNotIn("firewall_https_closed", [item["code"] for item in plan["findings"]])
+                self.assertEqual(plan["plan_token"], reviewed["plan_token"])
+            outputs["ufw"] = OperationTimeout()
+            self.assertEqual(self.plan()["plan_token"], reviewed["plan_token"])
+            write.assert_not_called()
+            self.assertEqual(self.host.writes, [])
 
     def test_plan_digest_changes_when_observed_ports_change(self):
         before = self.plan()

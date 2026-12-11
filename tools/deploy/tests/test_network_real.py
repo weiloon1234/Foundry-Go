@@ -61,6 +61,155 @@ class CapturedUFWTests(unittest.TestCase):
         host.run = command
         return host, claims, live
 
+    def test_http_edge_uses_live_input_order_and_family(self):
+        host, _, live = self.load_capture("26.04")
+        baseline = live[4]
+        user = "-A ufw-user-input "
+        clear = "\n".join(line for line in baseline.splitlines()
+                          if not line.startswith(user) or "--dport 22 " in line)
+        # UFW resolves profile and service names when installing kernel rules.
+        for label, rule, expected in (
+                ("no allow", "", ("closed", "closed")),
+                ("allow http / Nginx HTTP", '-p tcp --dport 80 -m comment --comment "dapp_Nginx HTTP" -j ACCEPT', ("open", "closed")),
+                ("allow https / Nginx HTTPS", '-p tcp --dport 443 -m comment --comment "dapp_Nginx HTTPS" -j ACCEPT', ("closed", "open")),
+                ("Nginx Full", '-p tcp -m multiport --dports 80,443 -m comment --comment "dapp_Nginx Full" -j ACCEPT', ("open", "open")),
+                ("WWW Full", '-p tcp -m multiport --dports 80,443 -m comment --comment "dapp_WWW Full" -j ACCEPT', ("open", "open")),
+                ("range", "-p tcp --dport 442:445 -j ACCEPT", ("closed", "open")),
+                ("source", "-s 192.0.2.0/24 -p tcp --dport 443 -j ACCEPT", ("closed", "open")),
+                ("local destination", "-d 192.0.2.9/32 -p tcp --dport 443 -j ACCEPT", ("closed", "open")),
+                ("multicast destination", "-d 224.0.0.0/4 -p tcp --dport 443 -j ACCEPT", ("closed", "closed")),
+                ("limited broadcast", "-d 255.255.255.255 -p tcp --dport 443 -j ACCEPT", ("closed", "closed")),
+                ("interface", "-i eth0 -p tcp --dport 443 -j ACCEPT", ("closed", "open")),
+                ("deny before allow", "-s 192.0.2.0/24 -p tcp --dport 443 -j DROP\n" +
+                 user + "-s 192.0.2.0/24 -p tcp --dport 443 -j ACCEPT", ("closed", None)),
+                ("limit", "-p tcp --dport 443 -m conntrack --ctstate NEW -m recent --set --name DEFAULT --rsource\n" +
+                 user + "-p tcp --dport 443 -m conntrack --ctstate NEW -m recent --update --seconds 30 --hitcount 6 "
+                 "--name DEFAULT --rsource -j ufw-user-limit\n" +
+                 user + "-p tcp --dport 443 -j ufw-user-limit-accept", ("closed", "open")),
+                ("foreign INPUT allow", None, ("closed", "open")),
+                ("unknown match", "-m unknown -j ACCEPT", (None, None))):
+            with self.subTest(label=label):
+                row = "-I INPUT -p tcp --dport 443 -j ACCEPT" if rule is None else user + rule if rule else ""
+                live[4] = clear.replace("COMMIT", row + "\nCOMMIT")
+                states = firewall.http_port_states(host, "active")
+                self.assertEqual(states["ipv4"], dict(zip(("80", "443"), expected)))
+                self.assertEqual(states["ipv6"], {"80": "open", "443": "open"})
+        live[4] = baseline
+        live[6] = live[6].replace("--dport 443 ", "--dport 444 ")
+        self.assertEqual(firewall.http_port_states(host, "active")["ipv6"]["443"], "closed")
+        self.assertEqual(firewall.http_port_states(host, "active")["ipv4"]["443"], "open")
+
+    def test_open_foundry_chain_preserves_the_http_verdicts(self):
+        host, claims, live = self.load_capture("26.04")
+        for family, prefix in ((4, "ufw"), (6, "ufw6")):
+            chain, rules = firewall.exposure_rules(fixture.INSTANCE, claims, fixture.network_profile().listeners, family)
+            self.assertTrue(rules)
+            declaration = f":{chain} - [0:0]"
+            jump = f"-I {prefix}-before-input -j {chain}"
+            allows = [f"-A {chain} " + " ".join(rule) for rule in rules]
+            live[family] = live[family].replace("--dport 443 ", "--dport 444 ").replace(
+                "COMMIT", "\n".join([declaration, jump, *allows, "COMMIT"]))
+        for ports in firewall.http_port_states(host, "active").values():
+            self.assertEqual(ports, {"80": "open", "443": "closed"})
+
+    def test_commented_ufw_limit_accepts_a_fresh_source_in_both_families(self):
+        host, _, live = self.load_capture("26.04")
+        for family, prefix, mask in ((4, "ufw", "255.255.255.255"), (6, "ufw6", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")):
+            rule = f"-A {prefix}-user-input -p tcp -m tcp --dport 443"
+            recent = f"{rule} -m conntrack --ctstate NEW -m recent"
+            source = f"--name DEFAULT --mask {mask} --rsource"
+            comment = '-m comment --comment "limit public HTTPS"'
+            limits = [f"{recent} --set {source} {comment}",
+                      f"{recent} --update --seconds 30 --hitcount 6 {source} {comment} -j {prefix}-user-limit",
+                      f"{rule} {comment} -j {prefix}-user-limit-accept"]
+            self.assertIn(rule + " -j ACCEPT", live[family])
+            live[family] = live[family].replace(rule + " -j ACCEPT", "\n".join(limits))
+        for ports in firewall.http_port_states(host, "active").values():
+            self.assertEqual(ports["443"], "open")
+
+    def test_only_missing_nft_allows_the_iptables_drop_proof(self):
+        host, _, live = self.load_capture("26.04")
+        for family in live:
+            live[family] = live[family].replace("--dport 443 ", "--dport 444 ")
+        original = host.run
+        def command(args, **kwargs):
+            if args[0] != "nft":
+                return original(args, **kwargs)
+            if isinstance(nft_result, Exception):
+                raise nft_result
+            return nft_result
+        host.run = command
+        binary = host.paths.p("/usr/sbin/nft")
+        with self.assertRaises(c.DeployError) as missing:
+            Host.run(host, [str(binary)])
+        self.assertEqual(missing.exception.code, "command_unavailable")
+        nft_result = missing.exception
+        for ports in firewall.http_port_states(host, "active").values():
+            self.assertEqual(ports, {"80": None, "443": "closed"})
+
+        host.owned_write(binary, "", mode=0o600)
+        with self.assertRaises(c.DeployError) as unavailable:
+            Host.run(host, [str(binary)])
+        self.assertEqual(unavailable.exception.code, "command_unavailable")
+        for nft_result in (unavailable.exception, c.DeployError("command_failed", "failed"),
+                           subprocess.CompletedProcess([], 1, '{"nftables":[]}', ""),
+                           subprocess.CompletedProcess([], 0, '{"nftables":[]}', "warning"),
+                           subprocess.CompletedProcess([], 0, "unparseable", "")):
+            with self.subTest(result=nft_result):
+                for ports in firewall.http_port_states(host, "active").values():
+                    self.assertEqual(ports, {"80": None, "443": None})
+
+    def test_nft_hook_order_and_packet_rewrite_bound_the_drop_proof(self):
+        host, _, live = self.load_capture("26.04")
+        live[4] = live[4].replace("--dport 443 ", "--dport 444 ")
+        base = nft_inventory(live)
+        original = host.run
+        def command(args, **kwargs):
+            if args[0] == "nft":
+                return subprocess.CompletedProcess(args, 0, json.dumps(document), "")
+            return original(args, **kwargs)
+        host.run = command
+        for hook, priority, verdict, expected in (
+                ("input", -10, {"accept": None}, "closed"),
+                ("input", 10, {"drop": None}, "closed"),
+                ("prerouting", -100, {"redirect": {"port": 80}}, None)):
+            with self.subTest(hook=hook, priority=priority):
+                document = copy.deepcopy(base)
+                table = {"family": "inet", "table": "other"}
+                document["nftables"].extend([
+                    {"table": {"family": "inet", "name": "other"}},
+                    {"chain": {**table, "name": "edge", "hook": hook, "prio": priority}},
+                    {"rule": {**table, "chain": "edge", "expr": [verdict]}}])
+                self.assertEqual(firewall.http_port_states(host, "active")["ipv4"], {"80": None, "443": expected})
+        for key, value in (("hook", "forward"), ("prio", -10)):
+            with self.subTest(key=key):
+                document = copy.deepcopy(base)
+                next(v["chain"] for v in document["nftables"] if v.get("chain", {}).get("name") == "INPUT")[key] = value
+                self.assertIsNone(firewall.http_port_states(host, "active")["ipv4"]["443"])
+
+    def test_exclusive_listener_and_auxiliary_port_parsers_keep_their_contracts(self):
+        for value in ("443,bad", "+443", "443:", "0:65536"):
+            rule = ("-p", "tcp", "--dports", value, "-j", "ACCEPT")
+            with self.subTest(value=value):
+                with self.assertRaises(c.DeployError) as error:
+                    firewall.require_denied({"INPUT": [rule]}, ("INPUT",), (443,))
+                self.assertEqual(error.exception.code, "firewall_foreign_allow")
+                with self.assertRaises(c.DeployError) as error:
+                    firewall._auxiliary_rule(rule, (443,))
+                self.assertEqual(error.exception.code, "firewall_unsupported")
+
+    def test_http_edge_unknown_and_inactive(self):
+        host, _, live = self.load_capture("24.04-legacy")
+        live[4] = "truncated rules"
+        states = firewall.http_port_states(host, "active")
+        self.assertEqual(states["ipv4"], {"80": None, "443": None})
+        self.assertIsNone(firewall.closed_http_detail(states))
+        host.run = Mock(side_effect=PermissionError)
+        self.assertIsNone(firewall.http_port_states(host, "inactive"))
+        self.assertIsNone(firewall.http_port_states(host, None))
+        host.run.assert_not_called()
+        self.assertEqual(firewall.http_port_states(host, "active")["ipv6"], {"80": None, "443": None})
+
     def test_captured_enabled_layouts_and_installed_hooks_allow_adoption(self):
         for variant in VARIANTS:
             with self.subTest(variant=variant):

@@ -21,6 +21,7 @@ from contracts import (ATTEMPT_HISTORY, DeployError, INSTANCE_STATUSES, PREFIX, 
 # Mutations queue behind one running deployment, backup or renewal. A deploy holds the
 # host lock through unpack, backup, migration and readiness, which takes minutes on small hosts.
 LOCK_WAIT_SECONDS = 600
+COMMAND_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 
 
 class OperationTimeout(TimeoutError):
@@ -325,7 +326,7 @@ class Host:
 
     def run(self, args, input=None, env=None, timeout=30, check=True, cwd=None, pass_fds=(), errors=None):
         # No inherited application settings, sudo/session variables or proxy.
-        environment = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
+        environment = {"PATH": COMMAND_PATH, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
         if env:
             environment.update(env)
         budget = current_observation()
