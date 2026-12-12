@@ -109,6 +109,29 @@ class FeatureEnablementTests(unittest.TestCase):
             lifecycle.start_units(self.host, self.entry, self.inventory, self.inventory.copies("http"), self.clock.monotonic() + 1)
         self.assertEqual(caught.exception.code, "readiness_failed")
 
+    def test_start_units_proves_retained_prerequisites_and_starts_selected_role(self):
+        http, relay = self.inventory.identity("http"), self.inventory.identity("relay")
+        self.enabled = {self.inventory.units[http], self.inventory.units[relay]}
+        started, waits = [], []
+        def run(args, **kwargs):
+            if args[:2] == ["systemctl", "start"]:
+                started.append(args)
+                return subprocess.CompletedProcess(args, 0, "", "")
+            return self.command(args, **kwargs)
+        def wait(host, inventory, names, deadline, **kwargs):
+            waits.append((set(names), kwargs))
+            return True
+        with patch.object(lifecycle, "prepare_shared_directories"), \
+                patch.object(services, "wait_ready_set", side_effect=wait), \
+                patch.object(self.host, "run", side_effect=run):
+            lifecycle.start_units(self.host, self.entry, self.inventory, self.inventory.copies("relay"),
+                                  self.clock.monotonic() + 5)
+        self.assertEqual(started, [["systemctl", "start", "--no-block", self.inventory.units[relay]]])
+        self.assertEqual(waits, [
+            ({http}, {"retained": True}),
+            ({relay}, {"starting": True}),
+        ])
+
     def test_reported_enablement_ignores_stored_audit_projection(self):
         from topology import validate_topology
         self.entry["topology"] = validate_topology(self.inventory.topology.projection())

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Deploy tools: in a single-role restart on a feature instance, a role that the restarted role depends on, and that is not itself restarted, is no longer always watched for a fresh 5 seconds after the stop. When its first check passes and systemd reports one consistent start time and invocation for its process, its stability is counted from the start of that process; otherwise it is watched as before. Every other readiness check is unchanged, and the checks after the start still watch every running role. This usually shortens the service gap of such a restart by about 5 seconds. The tools bundle changes; a server gets it with a tools upgrade.
+
 ## v1.0.9 — 2026-12-12
 
 - Deploy tools: a prepare review printed each operator-side warning (`listener_unencrypted`, `cloudflare_ranges_stale`) twice, once from the operator-side check and once from the server plan. It prints each once. The tools bundle is unchanged.

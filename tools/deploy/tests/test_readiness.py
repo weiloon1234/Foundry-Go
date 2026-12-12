@@ -39,7 +39,8 @@ class ReadinessTests(unittest.TestCase):
             inventory.specs[name] = replace(spec, executable_sha256=c.digest(path))
         started = clock.monotonic()
         observation = {"ActiveState": "active", "NRestarts": "0", "MainPID": "20",
-                       "process": {"start": "42"}, "ExecMainStartTimestampMonotonic": str(int(started * 1_000_000))}
+                       "InvocationID": "a" * 32, "process": {"start": "42"},
+                       "ExecMainStartTimestampMonotonic": str(int(started * 1_000_000))}
         stack.enter_context(patch.object(host, "read_registry", return_value={"instances": {}}))
         stack.enter_context(patch.object(release, "service", return_value=observation))
         stack.enter_context(patch.object(release, "_matches_executable", return_value=True))
@@ -407,3 +408,240 @@ class ReadinessTests(unittest.TestCase):
                     finish.set()
                     server.join(10)
                     self.assertFalse(server.is_alive())
+
+    def test_retained_old_process_proves_without_waiting_stability_window(self):
+        frozen = self.enterContext(readiness_clock(ManualClock()))
+        host, inventory, started, observation = self.fixture(clock=frozen)
+        observation["ExecMainStartTimestampMonotonic"] = str(int((started - 60) * 1_000_000))
+        with patch.object(services, "probe", return_value=True), \
+                patch.object(release, "STABILITY_SECONDS", 30):
+            self.assertTrue(services.wait_ready_set(
+                host, inventory, inventory.select(roles=("relay",)),
+                started + 10, retained=True))
+        self.assertEqual(frozen.monotonic(), started)
+
+        clock = self.enterContext(readiness_clock(ManualClock()))
+        host2, inventory2, started2, observation2 = self.fixture(clock=clock)
+        observation2["ExecMainStartTimestampMonotonic"] = str(int((started2 - 60) * 1_000_000))
+        calls = 0
+        def probe(host, inventory, identity, deadline):
+            nonlocal calls
+            calls += 1
+            if calls >= 2:
+                clock.advance(2)
+            return True
+        with patch.object(services, "probe", side_effect=probe), \
+                patch.object(release, "STABILITY_SECONDS", 30):
+            self.assertFalse(services.wait_ready_set(
+                host2, inventory2, inventory2.select(roles=("relay",)),
+                started2 + 4, retained=False))
+        self.assertGreaterEqual(calls, 3)
+
+    def test_retained_partially_aged_process_waits_remaining_window(self):
+        checkpoints, attempts = Checkpoints(), 0
+        clock = self.enterContext(readiness_clock(ManualClock()))
+        host, inventory, started, observation = self.fixture(clock=clock)
+        observation["ExecMainStartTimestampMonotonic"] = str(int((started - 3) * 1_000_000))
+        def probe(host, inventory, identity, deadline):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 2:
+                checkpoints.hold("before-window")
+            elif attempts == 3:
+                checkpoints.hold("at-window")
+            return True
+        def scenario():
+            checkpoints.wait("before-window")
+            clock.advance(6)
+            checkpoints.release("before-window")
+            checkpoints.wait("at-window")
+            clock.advance(1)
+            checkpoints.release("at-window")
+        with patch.object(services, "probe", side_effect=probe), \
+                patch.object(release, "STABILITY_SECONDS", 10), checkpoints.drive(clock, scenario):
+            self.assertTrue(services.wait_ready_set(
+                host, inventory, inventory.select(roles=("relay",)),
+                started + 15, retained=True))
+        self.assertGreaterEqual(attempts, 3)
+        self.assertEqual(clock.monotonic() - started, 7)
+
+    def test_retained_inconsistent_or_missing_evidence_gets_no_start_credit(self):
+        for case in ("changed_start_time", "changed_invocation_id", "missing_invocation_id",
+                     "none_invocation_id", "empty_invocation_id"):
+            with self.subTest(case=case):
+                clock = self.enterContext(readiness_clock(ManualClock()))
+                host, inventory, started, observation = self.fixture(clock=clock)
+                old = {**observation, "ExecMainStartTimestampMonotonic": str(int((started - 60) * 1_000_000))}
+                if case == "changed_start_time":
+                    after = {**old, "ExecMainStartTimestampMonotonic": str(int(started * 1_000_000))}
+                    samples = iter([old, after])
+                    fallback = after
+                elif case == "changed_invocation_id":
+                    after = {**old, "InvocationID": "b" * 32}
+                    samples = iter([old, after])
+                    fallback = after
+                elif case == "missing_invocation_id":
+                    fallback = {k: v for k, v in old.items() if k != "InvocationID"}
+                    samples = iter(())
+                elif case == "none_invocation_id":
+                    fallback = {**old, "InvocationID": None}
+                    samples = iter(())
+                else:
+                    fallback = {**old, "InvocationID": ""}
+                    samples = iter(())
+                calls = 0
+                def inspect(host, unit, **kwargs):
+                    return next(samples, fallback)
+                def probe(host, inventory, identity, deadline):
+                    nonlocal calls
+                    calls += 1
+                    if calls >= 2:
+                        clock.advance(3)
+                    return True
+                with patch.object(release, "service", side_effect=inspect), \
+                        patch.object(services, "probe", side_effect=probe), \
+                        patch.object(release, "STABILITY_SECONDS", 30):
+                    self.assertFalse(services.wait_ready_set(
+                        host, inventory, inventory.select(roles=("relay",)),
+                        started + 5, retained=True))
+                self.assertGreaterEqual(calls, 3)
+
+    def test_retained_fresh_process_waits_for_full_window_since_start(self):
+        clock = self.enterContext(readiness_clock(ManualClock()))
+        host, inventory, started, observation = self.fixture(clock=clock)
+        observation["ExecMainStartTimestampMonotonic"] = str(int(started * 1_000_000))
+        calls = 0
+        def probe_short(host, inventory, identity, deadline):
+            nonlocal calls
+            calls += 1
+            if calls >= 2:
+                clock.advance(2)
+            return True
+        with patch.object(services, "probe", side_effect=probe_short), \
+                patch.object(release, "STABILITY_SECONDS", 10):
+            self.assertFalse(services.wait_ready_set(
+                host, inventory, inventory.select(roles=("relay",)),
+                started + 4, retained=True))
+
+        checkpoints, attempts = Checkpoints(), 0
+        clock2 = self.enterContext(readiness_clock(ManualClock()))
+        host2, inventory2, started2, observation2 = self.fixture(clock=clock2)
+        observation2["ExecMainStartTimestampMonotonic"] = str(int(started2 * 1_000_000))
+        def probe_boundary(host, inventory, identity, deadline):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 2:
+                checkpoints.hold("before-window")
+            elif attempts == 3:
+                checkpoints.hold("at-window")
+            return True
+        def scenario():
+            checkpoints.wait("before-window")
+            clock2.advance(9)
+            checkpoints.release("before-window")
+            checkpoints.wait("at-window")
+            clock2.advance(1)
+            checkpoints.release("at-window")
+        with patch.object(services, "probe", side_effect=probe_boundary), \
+                patch.object(release, "STABILITY_SECONDS", 10), checkpoints.drive(clock2, scenario):
+            self.assertTrue(services.wait_ready_set(
+                host2, inventory2, inventory2.select(roles=("relay",)),
+                started2 + 15, retained=True))
+        self.assertGreaterEqual(attempts, 3)
+        self.assertEqual(clock2.monotonic() - started2, 10)
+
+    def test_retained_loses_start_credit_after_not_ready_observation(self):
+        clock = self.enterContext(readiness_clock(ManualClock()))
+        host, inventory, started, observation = self.fixture(clock=clock)
+        observation["ExecMainStartTimestampMonotonic"] = str(int((started - 60) * 1_000_000))
+        calls = 0
+        def probe(host, inventory, identity, deadline):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return False
+            if calls >= 3:
+                clock.advance(3)
+            return True
+        with patch.object(services, "probe", side_effect=probe), \
+                patch.object(release, "STABILITY_SECONDS", 30):
+            self.assertFalse(services.wait_ready_set(
+                host, inventory, inventory.select(roles=("relay",)),
+                started + 5, retained=True))
+        self.assertGreaterEqual(calls, 4)
+
+    def test_retained_unusable_start_timestamp_falls_back_to_full_window(self):
+        for case in ("zero", "missing", "none", "future"):
+            with self.subTest(case=case):
+                clock = self.enterContext(readiness_clock(ManualClock()))
+                host, inventory, started, observation = self.fixture(clock=clock)
+                if case == "zero":
+                    observation["ExecMainStartTimestampMonotonic"] = "0"
+                elif case == "missing":
+                    observation.pop("ExecMainStartTimestampMonotonic")
+                elif case == "none":
+                    observation["ExecMainStartTimestampMonotonic"] = None
+                else:
+                    observation["ExecMainStartTimestampMonotonic"] = str(int((started + 60) * 1_000_000))
+                calls = 0
+                def probe(host, inventory, identity, deadline):
+                    nonlocal calls
+                    calls += 1
+                    if calls >= 2:
+                        clock.advance(3)
+                    return True
+                with patch.object(services, "probe", side_effect=probe), \
+                        patch.object(release, "STABILITY_SECONDS", 30):
+                    self.assertFalse(services.wait_ready_set(
+                        host, inventory, inventory.select(roles=("relay",)),
+                        started + 5, retained=True))
+                self.assertGreaterEqual(calls, 3)
+
+    def test_retained_still_fails_on_restart_or_changed_process_identity(self):
+        for case in ("restarted", "changed_during_probe", "changed_after_proof"):
+            with self.subTest(case=case):
+                clock = self.enterContext(readiness_clock(ManualClock()))
+                host, inventory, started, observation = self.fixture(clock=clock)
+                observation["ExecMainStartTimestampMonotonic"] = str(int((started - 60) * 1_000_000))
+                changed = {**observation, "process": {"start": "99"}}
+                if case == "restarted":
+                    samples = iter([{**observation, "NRestarts": "1"}])
+                elif case == "changed_during_probe":
+                    samples = iter([observation, changed])
+                else:
+                    samples = iter([observation, observation, changed])
+                service_deadlines, probe_calls = [], 0
+                def inspect(host, unit, **kwargs):
+                    service_deadlines.append(current_observation().deadline)
+                    return next(samples, changed)
+                def probe(host, inventory, identity, deadline):
+                    nonlocal probe_calls
+                    probe_calls += 1
+                    return True
+                with patch.object(release, "service", side_effect=inspect), \
+                        patch.object(services, "probe", side_effect=probe), \
+                        patch.object(services, "readiness_probe",
+                                     return_value=SimpleNamespace(timeout_seconds=2, listener="unused")), \
+                        patch.object(release, "STABILITY_SECONDS", 30):
+                    self.assertFalse(services.wait_ready_set(
+                        host, inventory, inventory.select(roles=("relay",)),
+                        started + 10, retained=True))
+                if case == "restarted":
+                    self.assertEqual(service_deadlines, [started + 2])
+                    self.assertEqual(probe_calls, 0)
+                elif case == "changed_during_probe":
+                    self.assertEqual(service_deadlines, [started + 2, started + 2])
+                    self.assertEqual(probe_calls, 1)
+                else:
+                    self.assertEqual(service_deadlines, [started + 2, started + 2, started + 10])
+                    self.assertEqual(probe_calls, 1)
+
+    def test_starting_and_retained_together_are_refused_before_spawning(self):
+        host, inventory, started, _ = self.fixture()
+        with patch.object(services, "ThreadPoolExecutor") as pool:
+            with self.assertRaises(c.DeployError) as caught:
+                services.wait_ready_set(
+                    host, inventory, inventory.select(roles=("relay",)),
+                    started + 5, starting=True, retained=True)
+            pool.assert_not_called()
+        self.assertEqual(caught.exception.code, "service_selection")

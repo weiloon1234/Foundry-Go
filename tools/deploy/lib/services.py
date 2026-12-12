@@ -877,12 +877,17 @@ def wait_ready(host, inventory, name, deadline):
     return wait_ready_set(host, inventory, (name,), deadline)
 
 
-def wait_ready_set(host, inventory, names, deadline, *, starting=False):
-    """Prove each unit within its own budget, and keep proved peers healthy."""
+def wait_ready_set(host, inventory, names, deadline, *, starting=False, retained=False):
+    """Prove each unit within its own budget, and keep proved peers healthy.
+    With retained=True, count a unit's stability window from its current main
+    process start time unless an observation in this wait found it not ready.
+    """
     from contracts import digest
     from admission import protected_path
     from host import OperationTimeout, wall_clock_budget
     from release import STABILITY_SECONDS, _matches_executable, service
+    require(not (starting and retained), "service_selection",
+            "Readiness verification cannot combine starting and retained modes.")
     names = tuple(names)
     require(names, "readiness_failed", "Cannot verify readiness: no units selected.")
     require(len(names) == len(set(names)) and len(names) <= MAX_UNITS and set(names) <= inventory.units.keys(),
@@ -919,7 +924,7 @@ def wait_ready_set(host, inventory, names, deadline, *, starting=False):
         limits[name] = (contract.timeout_seconds if contract else None)
     expires = {} if starting else {name: min(deadline, observation_start + seconds) if seconds else deadline
                                     for name, seconds in limits.items()}
-    tokens, stable_since, proved = {}, {}, set()
+    tokens, stable_since, proved, unready = {}, {}, set(), set()
     from host import ObservationBudget
     # A unit owns its observer for the entire group wait. Only short local
     # commands share capacity; a slow network probe never occupies a peer's slot.
@@ -966,6 +971,7 @@ def wait_ready_set(host, inventory, names, deadline, *, starting=False):
                                else probe(host, inventory, name, budget.deadline))
             budget.check()
             if not ready:
+                unready.add(name)
                 stable_since.pop(name, None)
                 return name not in proved
             after = service(host, inventory.units[name], timeout=min(5, budget.deadline - time.monotonic()))
@@ -975,8 +981,20 @@ def wait_ready_set(host, inventory, names, deadline, *, starting=False):
                 return False
             budget.check()
             tokens[name] = current
-            stable_since.setdefault(name, time.monotonic())
-            if name not in proved and time.monotonic() - stable_since[name] >= STABILITY_SECONDS:
+            now = time.monotonic()
+            if name not in stable_since:
+                since = now
+                if retained and name not in unready:
+                    start = observed.get("ExecMainStartTimestampMonotonic")
+                    invocation = observed.get("InvocationID")
+                    if (isinstance(start, str) and start.isdecimal() and int(start) > 0 and
+                            after.get("ExecMainStartTimestampMonotonic") == start and
+                            isinstance(invocation, str) and invocation and after.get("InvocationID") == invocation):
+                        started = int(start) / 1_000_000
+                        if started <= now:
+                            since = started
+                stable_since[name] = since
+            if name not in proved and now - stable_since[name] >= STABILITY_SECONDS:
                 proved.add(name)
                 budget.deadline = deadline
                 changed.set()

@@ -478,7 +478,7 @@ def start_units(host, entry, inventory, names, deadline):
     if names:
         prepare_shared_directories(host, entry, inventory)
     prerequisites = inventory.prerequisites(names) - names
-    require(not prerequisites or services.wait_ready_set(host, inventory, prerequisites, deadline),
+    require(not prerequisites or services.wait_ready_set(host, inventory, prerequisites, deadline, retained=True),
             "service_prerequisite", "A retained prerequisite is unavailable.")
     def start(level, until):
         selected = tuple(name for name in level if name in names)
