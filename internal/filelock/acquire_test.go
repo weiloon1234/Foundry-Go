@@ -124,6 +124,12 @@ func TestCanceledWaitersLeaveNothingBehind(t *testing.T) {
 		}
 		cancel()
 	}
+	// An expiring context ends in a short-lived runtime goroutine; a goroutine an
+	// abandoned waiter kept would stay.
+	settled := time.Now().Add(5 * time.Second)
+	for runtime.NumGoroutine() > before && time.Now().Before(settled) {
+		time.Sleep(time.Millisecond)
+	}
 	if after := runtime.NumGoroutine(); after > before {
 		t.Fatal("abandoned waiters kept goroutines", before, after)
 	}
