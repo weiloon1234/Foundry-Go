@@ -9,6 +9,7 @@ PostgreSQL transaction per write. Handlers contain no test schema argument.
 
 - [Isolate PostgreSQL applications](#recipe-isolate-application)
 - [Run HTTP or worker kernels](#recipe-run-kernels)
+- [Fail every HTTP test on repeated statements](database-runtime.md#recipe-fail-on-repeated-statements)
 - [Retain failed test schemas](#recipe-schema-cleanup)
 - [Configure Redis tests](#recipe-redis-test-config)
 - [Remove one attachment original](#recipe-missing-attachment)

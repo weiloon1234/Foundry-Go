@@ -50,7 +50,7 @@ func Config(t testing.TB) postgres.Config {
 		if os.Getenv(RequiredVariable) == "1" {
 			t.Fatal("required PostgreSQL acceptance URL is missing")
 		}
-		t.Skip("PostgreSQL acceptance is opt-in; run make test-postgres")
+		t.Skip("PostgreSQL acceptance is opt-in; set " + URLVariable + " to an isolated test database URL, or set " + RequiredVariable + "=1 to fail instead of skipping")
 	}
 	config, err := postgres.ParseURL(secret.New(value))
 	if err != nil {
@@ -144,47 +144,119 @@ func dropNamespace(config postgres.Config, name string) error {
 		return err
 	}
 	defer closePool(db)
-	return db.Transaction(ctx, func(tx *database.Tx) error {
-		wait, cancel := context.WithTimeout(ctx, dropQueueTimeout)
-		defer cancel()
-		for {
-			var acquired bool
+	// Namespace catalogs cover relations (including columns, indexes and sequences),
+	// types/domains, routines, operators/classes/families, collations, conversions,
+	// constraints, text search objects and statistics. Include relation parts and
+	// operator family members too: identify_object decides which have a schema.
+	// Extension, ACL and publication candidates preserve unknown-owner refusal.
+	// Materialize candidates and their indexed reference lookups before identifying
+	// anything, so unrelated pg_depend rows never reach pg_identify_object.
+	// Resolve schema-less parts (such as view rules) and TOAST through their
+	// automatic/internal owner. Unknown ownership conservatively keeps the schema.
+	var outside bool
+	if err := database.ScanOne(ctx, db, `WITH ns AS MATERIALIZED (
+ SELECT oid FROM pg_catalog.pg_namespace WHERE nspname=$1
+), relations AS MATERIALIZED (
+ SELECT oid FROM pg_catalog.pg_class WHERE relnamespace=(SELECT oid FROM ns)
+), candidates AS MATERIALIZED (
+ SELECT 'pg_catalog.pg_namespace'::regclass AS classid, oid FROM ns
+ UNION ALL
+ SELECT 'pg_catalog.pg_class'::regclass, oid FROM pg_catalog.pg_class WHERE relnamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_type'::regclass, oid FROM pg_catalog.pg_type WHERE typnamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_proc'::regclass, oid FROM pg_catalog.pg_proc WHERE pronamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_operator'::regclass, oid FROM pg_catalog.pg_operator WHERE oprnamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_opclass'::regclass, oid FROM pg_catalog.pg_opclass WHERE opcnamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_opfamily'::regclass, oid FROM pg_catalog.pg_opfamily WHERE opfnamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_collation'::regclass, oid FROM pg_catalog.pg_collation WHERE collnamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_conversion'::regclass, oid FROM pg_catalog.pg_conversion WHERE connamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_constraint'::regclass, oid FROM pg_catalog.pg_constraint WHERE connamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_ts_config'::regclass, oid FROM pg_catalog.pg_ts_config WHERE cfgnamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_ts_dict'::regclass, oid FROM pg_catalog.pg_ts_dict WHERE dictnamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_ts_parser'::regclass, oid FROM pg_catalog.pg_ts_parser WHERE prsnamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_ts_template'::regclass, oid FROM pg_catalog.pg_ts_template WHERE tmplnamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_statistic_ext'::regclass, oid FROM pg_catalog.pg_statistic_ext WHERE stxnamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_extension'::regclass, oid FROM pg_catalog.pg_extension WHERE extnamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_default_acl'::regclass, oid FROM pg_catalog.pg_default_acl WHERE defaclnamespace=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_publication_namespace'::regclass, oid FROM pg_catalog.pg_publication_namespace WHERE pnnspid=(SELECT oid FROM ns)
+ UNION ALL
+ SELECT 'pg_catalog.pg_rewrite'::regclass, oid FROM pg_catalog.pg_rewrite WHERE ev_class IN (SELECT oid FROM relations)
+ UNION ALL
+ SELECT 'pg_catalog.pg_trigger'::regclass, oid FROM pg_catalog.pg_trigger WHERE tgrelid IN (SELECT oid FROM relations)
+ UNION ALL
+ SELECT 'pg_catalog.pg_attrdef'::regclass, oid FROM pg_catalog.pg_attrdef WHERE adrelid IN (SELECT oid FROM relations)
+ UNION ALL
+ SELECT 'pg_catalog.pg_policy'::regclass, oid FROM pg_catalog.pg_policy WHERE polrelid IN (SELECT oid FROM relations)
+ UNION ALL
+ SELECT 'pg_catalog.pg_amop'::regclass, oid FROM pg_catalog.pg_amop WHERE amopfamily IN (SELECT oid FROM pg_catalog.pg_opfamily WHERE opfnamespace=(SELECT oid FROM ns))
+ UNION ALL
+ SELECT 'pg_catalog.pg_amproc'::regclass, oid FROM pg_catalog.pg_amproc WHERE amprocfamily IN (SELECT oid FROM pg_catalog.pg_opfamily WHERE opfnamespace=(SELECT oid FROM ns))
+ UNION ALL
+ SELECT 'pg_catalog.pg_publication_rel'::regclass, oid FROM pg_catalog.pg_publication_rel WHERE prrelid IN (SELECT oid FROM relations)
+), dependencies AS MATERIALIZED (
+ SELECT d.* FROM candidates c
+ CROSS JOIN LATERAL (
+  SELECT * FROM pg_catalog.pg_depend
+  WHERE refclassid=c.classid AND refobjid=c.oid OFFSET 0
+ ) d
+)
+SELECT EXISTS (
+		SELECT 1 FROM dependencies d
+		CROSS JOIN LATERAL pg_catalog.pg_identify_object(d.refclassid, d.refobjid, d.refobjsubid) referenced
+		CROSS JOIN LATERAL pg_catalog.pg_identify_object(d.classid, d.objid, d.objsubid) dependent
+		LEFT JOIN pg_catalog.pg_depend ownership ON ownership.classid=d.classid AND ownership.objid=d.objid
+			AND ownership.deptype IN ('a', 'i') AND (dependent.schema IS NULL OR dependent.schema='pg_toast')
+		LEFT JOIN LATERAL pg_catalog.pg_identify_object(ownership.refclassid, ownership.refobjid, ownership.refobjsubid) owner ON true
+		WHERE (referenced.schema=$1 OR (d.refclassid='pg_catalog.pg_namespace'::regclass
+			AND d.refobjid=(SELECT oid FROM pg_catalog.pg_namespace WHERE nspname=$1)))
+		AND COALESCE(NULLIF(dependent.schema, 'pg_toast'), owner.schema) IS DISTINCT FROM $1
+	)`, []any{name}, &outside); err != nil {
+		return err
+	}
+	if outside {
+		return errors.New("outside dependency prevents PostgreSQL test namespace cleanup")
+	}
+
+	// Random schema names make concurrent dependency changes vanishingly unlikely
+	// in tests; protecting against them is out of scope.
+	wait, stopWaiting := context.WithTimeout(ctx, dropQueueTimeout)
+	defer stopWaiting()
+	for {
+		acquired := false
+		err := db.Transaction(ctx, func(tx *database.Tx) error {
 			if err := database.ScanOne(wait, tx, "SELECT pg_catalog.pg_try_advisory_xact_lock($1)", []any{dropLockKey}, &acquired); err != nil {
 				return err
 			}
-			if acquired {
-				break
+			if !acquired {
+				return nil
 			}
-			timer := time.NewTimer(50 * time.Millisecond)
-			select {
-			case <-timer.C:
-			case <-wait.Done():
-				timer.Stop()
-				return wait.Err()
-			}
-		}
-		// Resolve schema-less parts (such as view rules) and TOAST through their
-		// automatic/internal owner. Unknown ownership conservatively keeps the schema.
-		var outside bool
-		if err := database.ScanOne(ctx, tx, `SELECT EXISTS (
-			SELECT 1 FROM pg_catalog.pg_depend d
-			CROSS JOIN LATERAL pg_catalog.pg_identify_object(d.refclassid, d.refobjid, d.refobjsubid) referenced
-			CROSS JOIN LATERAL pg_catalog.pg_identify_object(d.classid, d.objid, d.objsubid) dependent
-			LEFT JOIN pg_catalog.pg_depend ownership ON ownership.classid=d.classid AND ownership.objid=d.objid
-				AND ownership.deptype IN ('a', 'i') AND (dependent.schema IS NULL OR dependent.schema='pg_toast')
-			LEFT JOIN LATERAL pg_catalog.pg_identify_object(ownership.refclassid, ownership.refobjid, ownership.refobjsubid) owner ON true
-			WHERE (referenced.schema=$1 OR (d.refclassid='pg_catalog.pg_namespace'::regclass
-				AND d.refobjid=(SELECT oid FROM pg_catalog.pg_namespace WHERE nspname=$1)))
-			AND COALESCE(NULLIF(dependent.schema, 'pg_toast'), owner.schema) IS DISTINCT FROM $1
-		)`, []any{name}, &outside); err != nil {
+			_, err := tx.Exec(ctx, `DROP SCHEMA "`+name+`" CASCADE`)
+			return err
+		})
+		if err != nil || acquired {
 			return err
 		}
-		if outside {
-			return errors.New("outside dependency prevents PostgreSQL test namespace cleanup")
+		timer := time.NewTimer(50 * time.Millisecond)
+		select {
+		case <-timer.C:
+		case <-wait.Done():
+			timer.Stop()
+			return wait.Err()
 		}
-		// Random schema names make concurrent dependency changes vanishingly unlikely
-		// in tests; protecting against them is out of scope.
-		_, err := tx.Exec(ctx, `DROP SCHEMA "`+name+`" CASCADE`)
-		return err
-	})
+	}
 }

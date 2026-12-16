@@ -14,18 +14,24 @@ import (
 
 func TestDropNamespaceWaitsForAdvisoryLock(t *testing.T) {
 	config := Config(t)
+	config.ApplicationName = "foundry_drop_wait_" + strings.ToLower(rand.Text())
 	db := Open(t)
 	schema := namespacePrefix + strings.ToLower(rand.Text())
 	if _, err := db.Exec(t.Context(), `CREATE SCHEMA "`+schema+`"`); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		if KeepSchemas(t) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 		defer cancel()
 		if _, err := db.Exec(ctx, `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`); err != nil {
 			t.Errorf("clean up advisory lock test schema: %v", err)
 		}
 	})
+
+	other := Namespace(t, db)
 
 	conn, err := pgx.Connect(t.Context(), os.Getenv(URLVariable))
 	if err != nil {
@@ -67,6 +73,31 @@ func TestDropNamespaceWaitsForAdvisoryLock(t *testing.T) {
 	case <-done:
 		t.Fatalf("namespace drop finished while advisory lock was held: %v", dropErr)
 	case <-time.After(300 * time.Millisecond):
+	}
+
+	// Observe the cleanup connection between short lock attempts, not another
+	// test's session. An idle transaction here would delay concurrent indexes.
+	probe, cancelProbe := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelProbe()
+	for {
+		var idle bool
+		if err := database.ScanOne(probe, db, "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE application_name=$1 AND state='idle' AND xact_start IS NULL)", []any{config.ApplicationName}, &idle); err != nil {
+			t.Fatal(err)
+		}
+		if idle {
+			break
+		}
+		select {
+		case <-probe.Done():
+			t.Fatal("cleanup pool never released its waiting transaction")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, err := db.Exec(t.Context(), `CREATE TABLE "`+other+`".indexed(id integer)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(probe, `CREATE INDEX CONCURRENTLY indexed_id ON "`+other+`".indexed(id)`); err != nil {
+		t.Fatalf("concurrent index blocked while cleanup waited: %v", err)
 	}
 	var exists bool
 	if err := database.ScanOne(t.Context(), db, "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname=$1)", []any{schema}, &exists); err != nil {

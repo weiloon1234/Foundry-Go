@@ -4,6 +4,8 @@ package foundry_test
 // decide their visibility separately. Entries do not exempt future methods or
 // receivers; the guard also rejects stale entries.
 var consumerAPIPrivateMethodExceptions = map[string]string{
+	// Repeated-statement test logger implements slog.Handler.
+	"testkit/dbassert.statementLogHandler": "Enabled Handle WithAttrs WithGroup",
 	// Lifecycle logger implements slog.Handler.
 	"application.lifecycleHandler": "Enabled Handle WithAttrs WithGroup",
 	// Existing schema transaction adapter; outside the approved DSL migration.

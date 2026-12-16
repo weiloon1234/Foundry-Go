@@ -34,7 +34,7 @@ func Config(t testing.TB) redis.Config {
 		if os.Getenv(RequiredVariable) == "1" {
 			t.Fatal("required Redis acceptance endpoint is missing")
 		}
-		t.Skip("Redis acceptance is opt-in; set " + AddressVariable)
+		t.Skip("Redis acceptance is opt-in; set " + AddressVariable + " to an isolated test Redis endpoint, or set " + RequiredVariable + "=1 to fail instead of skipping")
 	}
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {

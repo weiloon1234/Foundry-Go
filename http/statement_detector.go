@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/statementlog"
 )
 
 // StatementDetectorMiddlewareID identifies the opt-in per-request N+1 diagnostic.
@@ -31,10 +32,10 @@ func StatementDetector(detector *database.StatementDetector, logger *slog.Logger
 				}
 				_ = callback.Isolated("statement detector logger", func() error {
 					for _, v := range report.Violations {
-						logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelWarn, "repeated database statement shape", slog.String("shape", v.Shape), slog.Int("count", v.Count), slog.Int("threshold", v.Threshold), slog.Any("call_sites", v.CallSites), slog.Bool("call_sites_truncated", v.CallSiteOverflow))
+						logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelWarn, statementlog.Repeated, slog.String("shape", v.Shape), slog.Int("count", v.Count), slog.Int("threshold", v.Threshold), slog.Any("call_sites", v.CallSites), slog.Bool("call_sites_truncated", v.CallSiteOverflow))
 					}
 					if report.Overflow || report.CallSiteOverflow {
-						logger.WarnContext(context.WithoutCancel(ctx), "database statement shape observation incomplete", slog.Bool("shape_capacity_exceeded", report.Overflow), slog.Bool("call_sites_truncated", report.CallSiteOverflow))
+						logger.WarnContext(context.WithoutCancel(ctx), statementlog.Incomplete, slog.Bool("shape_capacity_exceeded", report.Overflow), slog.Bool("call_sites_truncated", report.CallSiteOverflow))
 					}
 					return nil
 				})
