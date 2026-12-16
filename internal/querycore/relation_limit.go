@@ -6,6 +6,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // relationKeySource retains a codec-bound batch and a zero-row type witness.
@@ -37,11 +38,7 @@ func (c *Compiler) relationKeysSQL(source TableSource) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	literal, ok := ArrayLiteral(s.keys.Kind, bound)
-	if !ok {
-		return "", safeerror.NewFault(fault.Invalid, "relation key codec cannot bind an array")
-	}
-	parameter, err := c.Parameter(literal)
+	parameters, array, err := c.membershipParameters(s.keys.Kind, bound, true)
 	if err != nil {
 		return "", err
 	}
@@ -49,7 +46,16 @@ func (c *Compiler) relationKeysSQL(source TableSource) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "unnest(COALESCE(" + parameter + ", ARRAY(" + witness + "))) AS " + Quoted(source.Alias) + "(" + Quoted("key") + ")", nil
+	input := "ARRAY(" + witness + ")"
+	if array {
+		input = "COALESCE(" + parameters[0] + ", " + input + ")"
+	} else if len(parameters) > 0 {
+		parameters[0] = "COALESCE(" + parameters[0] + ", (" + witness + "))"
+		input = "ARRAY[" + strings.Join(parameters, ", ") + "]"
+	}
+	// SQL equality may merge keys that the caller's Go representation keeps
+	// distinct. Keep the earliest ordinal so no ordering capability is needed.
+	return `(SELECT "u"."key", min("u"."n") AS "position" FROM unnest(` + input + `) WITH ORDINALITY AS "u"("key", "n") GROUP BY "u"."key") AS ` + Quoted(source.Alias), nil
 }
 
 // LimitRelationSelect limits each distinct codec-bound key before the shared row budget.
@@ -78,7 +84,7 @@ func LimitRelationSelect(node SelectNode, keys Comparison, limit, budget int) (S
 	}
 	keyAlias, resultAlias := names.Allocate("foundry_keys"), names.Allocate("foundry_limited")
 	empty := SelectNode{Source: witness, Selections: []SelectItem{{Expression: foreign}}, Limit: value.Set(0)}
-	keyColumns := []Column{{Name: "key"}}
+	keyColumns := []Column{{Name: "key"}, {Name: "position"}}
 	source := TableSource{Alias: keyAlias, Columns: keyColumns, relationKeys: &relationKeySource{empty: empty, keys: keys}}
 	node.Predicates = append(slices.Clone(node.Predicates), BinaryComparison{Left: foreign, Right: FieldRef{Table: keyAlias, Column: "key"}, Operator: Equal})
 	node.Limit = value.Set(limit)
@@ -91,7 +97,7 @@ func LimitRelationSelect(node SelectNode, keys Comparison, limit, budget int) (S
 		columns = append(columns, Column{Name: alias})
 		selected = append(selected, SelectItem{Expression: FieldRef{Table: resultAlias, Column: alias}})
 	}
-	orders := []OrderNode{{Expression: FieldRef{Table: keyAlias, Column: "key"}}}
+	orders := []OrderNode{{Expression: FieldRef{Table: keyAlias, Column: "position"}}}
 	for i, order := range node.Orders {
 		alias := "foundry_order_" + strconv.Itoa(i)
 		node.Selections = append(node.Selections, SelectItem{Expression: order.Expression, Alias: alias})

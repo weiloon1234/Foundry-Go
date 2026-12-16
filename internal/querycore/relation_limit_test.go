@@ -36,7 +36,7 @@ func TestLimitedRelationSQL(t *testing.T) {
 		if through {
 			witness = `SELECT "foundry_through"."fk" FROM "hops" AS "foundry_through" LIMIT $2`
 		}
-		for _, part := range []string{`unnest(COALESCE($1, ARRAY(` + witness + `)))`, `CROSS JOIN LATERAL`, `ORDER BY "targets"."id" DESC LIMIT $3`, `ORDER BY "foundry_keys"."key" ASC, "foundry_limited"."foundry_order_0" DESC LIMIT $4`} {
+		for _, part := range []string{`unnest(COALESCE($1, ARRAY(` + witness + `)))`, `CROSS JOIN LATERAL`, `ORDER BY "targets"."id" DESC LIMIT $3`, `ORDER BY "foundry_keys"."position" ASC, "foundry_limited"."foundry_order_0" DESC LIMIT $4`} {
 			if !strings.Contains(sql, part) {
 				t.Fatalf("missing %s in %s", part, sql)
 			}
@@ -89,7 +89,7 @@ func TestLimitedRelationGoldenAndShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	statement := c.Statement(template)
-	const want = `SELECT "foundry_limited"."foundry_value_0", "foundry_limited"."foundry_value_1" FROM unnest(COALESCE($1, ARRAY(SELECT "targets"."fk" FROM "targets" LIMIT $2))) AS "foundry_keys"("key") CROSS JOIN LATERAL (SELECT "targets"."id" AS "foundry_value_0", "targets"."fk" AS "foundry_value_1", "targets"."id" AS "foundry_order_0" FROM "targets" WHERE ("targets"."fk" = "foundry_keys"."key") ORDER BY "targets"."id" DESC LIMIT $3) AS "foundry_limited" ORDER BY "foundry_keys"."key" ASC, "foundry_limited"."foundry_order_0" DESC LIMIT $4`
+	const want = `SELECT "foundry_limited"."foundry_value_0", "foundry_limited"."foundry_value_1" FROM (SELECT "u"."key", min("u"."n") AS "position" FROM unnest(COALESCE($1, ARRAY(SELECT "targets"."fk" FROM "targets" LIMIT $2))) WITH ORDINALITY AS "u"("key", "n") GROUP BY "u"."key") AS "foundry_keys" CROSS JOIN LATERAL (SELECT "targets"."id" AS "foundry_value_0", "targets"."fk" AS "foundry_value_1", "targets"."id" AS "foundry_order_0" FROM "targets" WHERE ("targets"."fk" = "foundry_keys"."key") ORDER BY "targets"."id" DESC LIMIT $3) AS "foundry_limited" ORDER BY "foundry_keys"."position" ASC, "foundry_limited"."foundry_order_0" DESC LIMIT $4`
 	if statement.SQLText != want {
 		t.Fatalf("SQL mismatch\n%s", statement.SQLText)
 	}
@@ -112,5 +112,33 @@ func TestUnlimitedRelationSQLUnchanged(t *testing.T) {
 	const want = `SELECT "targets"."id", "targets"."fk" FROM "targets" ORDER BY "targets"."id" ASC`
 	if err != nil || sql != want {
 		t.Fatal(sql, err)
+	}
+}
+
+func TestLimitedRelationScalarFallback(t *testing.T) {
+	for _, tc := range []struct {
+		kind   codec.ParameterType
+		values []any
+	}{
+		{codec.TypeFloat, []any{float64(1.5), float64(2.5)}},
+		{codec.TypeBytes, []any{[]byte{1}, []byte{2}}},
+		{codec.TypeInterval, []any{"1 day", "2 days"}},
+		{codec.ParameterType(0), []any{"a", "b"}},
+	} {
+		node := limitedTestNode(t, false)
+		node.Source.relationKeys.keys.Kind = tc.kind
+		node.Source.relationKeys.keys.Values = RetainComparisonValues(tc.values)
+		c := Compiler{}
+		sql, err := c.CompileSelect(node)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `unnest(ARRAY[COALESCE($1, (SELECT "targets"."fk" FROM "targets" LIMIT $3)), $2]) WITH ORDINALITY`
+		if !strings.Contains(sql, want) {
+			t.Fatal(sql)
+		}
+		if !reflect.DeepEqual(c.Arguments[:2], tc.values) {
+			t.Fatalf("scalar bindings changed: %v", c.Arguments)
+		}
 	}
 }

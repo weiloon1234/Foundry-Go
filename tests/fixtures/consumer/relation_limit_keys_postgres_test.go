@@ -81,16 +81,7 @@ func exerciseLimitKeys[K comparable](t *testing.T, sqlType string, keys []K, arg
 			t.Fatal(err)
 		}
 	}
-	p := orm.Define("limit_parents", func(b orm.Builder[limitedParent[K]], m *limitedParent[K]) limitedParentTable[K] {
-		return limitedParentTable[K]{orm.TableOf(b, &m.ID), orm.NullableColumnOf(b, &m.Key), orm.ManyOf(b, &m.Children)}
-	})
-	c := orm.Define("limit_children", func(b orm.Builder[limitedChild[K]], m *limitedChild[K]) limitedChildTable[K] {
-		return limitedChildTable[K]{orm.TableOf(b, &m.ID), orm.ColumnOf(b, &m.FK), orm.NumberOf(b, &m.Rank), orm.SoftDeleteOf(b, &m.DeletedAt)}
-	}, orm.WithGlobalScopes(func(c limitedChildTable[K]) []orm.GlobalScope[limitedChild[K]] {
-		return []orm.GlobalScope[limitedChild[K]]{orm.Scope(c.Table, "visible_rank", func(context.Context) (orm.Predicate[limitedChild[K]], error) {
-			return orm.Lt(c.Rank, int64(60000)), nil
-		})}
-	}))
+	p, c := defineLimitedKeyTables[K]()
 	// Three populated keys have zero, two and many children; a fourth local key is NULL.
 	for i, n := range []int{0, 2, 100000} {
 		if n == 0 {
@@ -220,4 +211,18 @@ func TestLimitedRelationKeyTypes(t *testing.T) {
 		}
 		exerciseLimitKeys(t, "uuid", keys, args)
 	})
+}
+
+func defineLimitedKeyTables[K comparable](opts ...orm.ColumnOption[K]) (limitedParentTable[K], limitedChildTable[K]) {
+	p := orm.Define("limit_parents", func(b orm.Builder[limitedParent[K]], m *limitedParent[K]) limitedParentTable[K] {
+		return limitedParentTable[K]{orm.TableOf(b, &m.ID), orm.NullableColumnOf(b, &m.Key, opts...), orm.ManyOf(b, &m.Children)}
+	})
+	c := orm.Define("limit_children", func(b orm.Builder[limitedChild[K]], m *limitedChild[K]) limitedChildTable[K] {
+		return limitedChildTable[K]{orm.TableOf(b, &m.ID), orm.ColumnOf(b, &m.FK, opts...), orm.NumberOf(b, &m.Rank), orm.SoftDeleteOf(b, &m.DeletedAt)}
+	}, orm.WithGlobalScopes(func(c limitedChildTable[K]) []orm.GlobalScope[limitedChild[K]] {
+		return []orm.GlobalScope[limitedChild[K]]{orm.Scope(c.Table, "visible_rank", func(context.Context) (orm.Predicate[limitedChild[K]], error) {
+			return orm.Lt(c.Rank, int64(60000)), nil
+		})}
+	}))
+	return p, c
 }
