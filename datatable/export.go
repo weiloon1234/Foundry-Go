@@ -307,6 +307,10 @@ func (t Table[S, R, A]) Export(ctx context.Context, m *Manager, subject A, reque
 		cells := make([]exportCell, len(columns))
 		var rowBuf R
 		err = m.read(ctx, func(tx *database.Tx) error {
+			source, err := t.definition.resolveSource(ctx, tx, subject, prepared, source)
+			if err != nil {
+				return err
+			}
 			return rows.EachRead(ctx, tx, rows.Read(rows.Limit(source.rows, m.config.MaxExportRows+1)), func(row R) error {
 				if err := ctx.Err(); err != nil {
 					return err

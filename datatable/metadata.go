@@ -33,9 +33,10 @@ type filterMetadataDeclaration struct {
 }
 
 type tableMetadata struct {
-	info     Description
-	byColumn map[string]int
-	byFilter map[string]filterLocation
+	info           Description
+	byColumn       map[string]int
+	byFilter       map[string]filterLocation
+	requestFilters map[string]bool
 }
 
 type filterLocation struct {
@@ -169,7 +170,7 @@ func (m *tableMetadata) validateSort(sorts []Sort) error {
 	})
 }
 
-type requestBudget struct{ nodes, bytes int }
+type requestBudget struct{ nodes, bytes, requestFilters int }
 
 func (b *requestBudget) text(text string, maximum int) error {
 	if len(text) > maximum || !utf8.ValidString(text) || len(text) > MaxRequestBytes-b.bytes {
@@ -237,6 +238,12 @@ func (m *tableMetadata) validateFilter(filter Filter, depth int, budget *request
 		if !ok || len(filter.Children) != 0 || !slices.Contains(info.Operators, filter.Op) {
 			return requestInvalid("invalid or undeclared datatable filter")
 		}
+		if m.requestFilters[filter.Column] {
+			budget.requestFilters++
+			if budget.requestFilters > maxRequestFilters {
+				return requestInvalid("too many request filter occurrences")
+			}
+		}
 		return filterArity(filter.Op, len(filter.Values))
 	}
 	return nil
@@ -268,4 +275,39 @@ func columnKind(val contract.Type) ColumnKind {
 	default:
 		return ColumnText
 	}
+}
+
+// filterPhase validates mixed groups before a deferred resolver can run.
+func (m *tableMetadata) filterPhase(f Filter) (uint8, error) {
+	if len(f.Children) == 0 {
+		info, _ := m.filter(f.Column)
+		if info.Phase == WherePhase {
+			return 1, nil
+		}
+		return 2, nil
+	}
+	var phases uint8
+	for _, child := range f.Children {
+		phase, err := m.filterPhase(child)
+		if err != nil {
+			return 0, err
+		}
+		phases |= phase
+	}
+	if f.Op != All && phases == 3 {
+		return 0, requestInvalid("OR and NOT cannot mix WHERE and HAVING phases")
+	}
+	return phases, nil
+}
+
+func (m *tableMetadata) firstRequestFilter(filters []Filter) string {
+	for _, f := range filters {
+		if m.requestFilters[f.Column] {
+			return f.Column
+		}
+		if name := m.firstRequestFilter(f.Children); name != "" {
+			return name
+		}
+	}
+	return ""
 }

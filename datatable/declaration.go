@@ -55,6 +55,8 @@ type Spec[S, R, A any] struct {
 	Dynamic []DynamicBinding[S, A]
 	// Filters declares extra named filters that are not displayed columns; a filter on a displayed column is declared with that column, and a name equal to a displayed column is refused.
 	Filters []FilterRegistration[S]
+	// RequestFilters declares named rules resolved with the operation transaction and trusted authority.
+	RequestFilters []RequestFilterRegistration[S, A]
 	// DefaultSort orders results when the request gives no sort; each entry must name a sortable column.
 	DefaultSort []Sort
 	// Stable is the ordering appended after the requested sort so results have a unique order; at least one entry is required.
@@ -74,17 +76,18 @@ type tableIdentity struct{ marker byte }
 // Example: datatable.Define(spec)
 type Table[S, R, A any] struct{ definition *tableDefinition[S, R, A] }
 type tableDefinition[S, R, A any] struct {
-	identity  *tableIdentity
-	metadata  tableMetadata
-	row       contract.JSON[R]
-	authorize func(context.Context, A, Action) error
-	source    func(context.Context, A) (rows.SelectionSource[S], error)
-	plan      rows.FoundryPlan[S, R]
-	dynamic   []func(context.Context, A) rows.FoundryDynamicExpression[S]
-	stable    []expr.ProjectionOrder[S]
-	columns   []columnExecution[S, R]
-	filters   map[string]func(Operator, []string) (condition[S], error)
-	err       error
+	identity       *tableIdentity
+	metadata       tableMetadata
+	row            contract.JSON[R]
+	authorize      func(context.Context, A, Action) error
+	source         func(context.Context, A) (rows.SelectionSource[S], error)
+	plan           rows.FoundryPlan[S, R]
+	dynamic        []func(context.Context, A) rows.FoundryDynamicExpression[S]
+	stable         []expr.ProjectionOrder[S]
+	columns        []columnExecution[S, R]
+	filters        map[string]func(Operator, []string) (condition[S], error)
+	requestFilters map[string]RequestFilterRegistration[S, A]
+	err            error
 }
 
 // NamedFilterInfo describes one named filter for the shared client manifest.
@@ -134,7 +137,7 @@ func (d *tableDefinition[S, R, A]) initialize(spec Spec[S, R, A]) error {
 			displayed++
 		}
 	}
-	if !identifier.Semantic(string(spec.ID)) || spec.Authorize == nil || spec.Source == nil || displayed == 0 || displayed > MaxColumns || len(spec.Filters) > MaxColumns || len(spec.Stable) == 0 || len(spec.Stable) > MaxSorts {
+	if !identifier.Semantic(string(spec.ID)) || spec.Authorize == nil || spec.Source == nil || displayed == 0 || displayed > MaxColumns || len(spec.Filters)+len(spec.RequestFilters) > MaxColumns || len(spec.Stable) == 0 || len(spec.Stable) > MaxSorts {
 		return invalid("invalid datatable declaration")
 	}
 	for _, order := range spec.Stable {
@@ -169,6 +172,20 @@ func (d *tableDefinition[S, R, A]) initialize(spec Spec[S, R, A]) error {
 		f := registration.declaration
 		filters = append(filters, filterMetadataDeclaration{name: f.name, label: f.label, info: f.info, hasBuilder: f.build != nil, err: f.err})
 		d.filters[f.name] = f.build
+	}
+	if len(spec.RequestFilters) > 0 {
+		d.metadata.requestFilters = make(map[string]bool, len(spec.RequestFilters))
+		d.requestFilters = make(map[string]RequestFilterRegistration[S, A], len(spec.RequestFilters))
+		for _, f := range spec.RequestFilters {
+			for _, c := range spec.Columns {
+				if c.declaration.hidden && c.declaration.name == f.metadata.name {
+					return safeerror.NewFault(fault.Duplicate, "extra filter overlaps a hidden column")
+				}
+			}
+			filters = append(filters, f.metadata)
+			d.metadata.requestFilters[f.metadata.name] = true
+			d.requestFilters[f.metadata.name] = f
+		}
 	}
 	page, err := pagination.NumberedJSON(spec.Row).Description()
 	if err != nil {

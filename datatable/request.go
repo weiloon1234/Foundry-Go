@@ -108,6 +108,9 @@ const (
 	DefaultPageSize = 20
 )
 
+// maxRequestFilters bounds resolver occurrences because each can query the database.
+const maxRequestFilters = 4
+
 // DecodeRequest rejects unknown/duplicate JSON keys, invalid Unicode, incorrect
 // scalar representations and documents exceeding the shared bounded decoder.
 // Table validation then checks the declaration-specific allowlist before SQL.

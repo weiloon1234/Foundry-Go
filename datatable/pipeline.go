@@ -3,16 +3,19 @@ package datatable
 import (
 	"context"
 
+	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/database/orm/expr"
 	"github.com/weiloon1234/Foundry-Go/database/orm/rows"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlowner"
 )
 
-type prepared[S any] struct {
-	page      orm.PageRequest
-	condition condition[S]
-	orders    []expr.ProjectionOrder[S]
+type prepared[S, A any] struct {
+	deferred      []requestCondition[S, A]
+	requestFilter string
+	page          orm.PageRequest
+	condition     condition[S]
+	orders        []expr.ProjectionOrder[S]
 }
 
 func validateSortColumns(sorts []Sort, sortable func(string) bool) error {
@@ -29,17 +32,31 @@ func validateSortColumns(sorts []Sort, sortable func(string) bool) error {
 	return nil
 }
 
-func (d *tableDefinition[S, R, A]) prepare(request Request, config Config) (prepared[S], error) {
-	var result prepared[S]
+func (d *tableDefinition[S, R, A]) prepare(request Request, config Config) (prepared[S, A], error) {
+	var result prepared[S, A]
 	page, err := d.metadata.validateRequest(request, config)
 	if err != nil {
 		return result, err
 	}
 	result.page = page
+	if len(d.requestFilters) > 0 {
+		result.requestFilter = d.metadata.firstRequestFilter(request.Filters)
+	}
 	for _, filter := range request.Filters {
+		if result.requestFilter != "" {
+			if _, err := d.metadata.filterPhase(filter); err != nil {
+				return prepared[S, A]{}, err
+			}
+			c, err := d.prepareRequestCondition(filter)
+			if err != nil {
+				return prepared[S, A]{}, err
+			}
+			result.deferred = append(result.deferred, c)
+			continue
+		}
 		c, err := d.buildFilter(filter)
 		if err != nil {
-			return prepared[S]{}, err
+			return prepared[S, A]{}, err
 		}
 		result.condition.where = append(result.condition.where, c.where...)
 		result.condition.having = append(result.condition.having, c.having...)
@@ -50,17 +67,17 @@ func (d *tableDefinition[S, R, A]) prepare(request Request, config Config) (prep
 			if column.Searchable {
 				c, err := d.columns[i].filter(column.SearchOperator, []string{request.Search})
 				if err != nil {
-					return prepared[S]{}, err
+					return prepared[S, A]{}, err
 				}
 				children = append(children, c)
 			}
 		}
 		if len(children) == 0 {
-			return prepared[S]{}, requestInvalid("table does not declare searchable columns")
+			return prepared[S, A]{}, requestInvalid("table does not declare searchable columns")
 		}
 		c, err := combineConditions(Any, children)
 		if err != nil {
-			return prepared[S]{}, err
+			return prepared[S, A]{}, err
 		}
 		result.condition.where = append(result.condition.where, c.where...)
 		result.condition.having = append(result.condition.having, c.having...)
@@ -131,7 +148,7 @@ type scopedSource[S, R any] struct {
 	rows, count rows.Query[S, R]
 }
 
-func (d *tableDefinition[S, R, A]) scoped(ctx context.Context, subject A, action Action, p prepared[S]) (scopedSource[S, R], error) {
+func (d *tableDefinition[S, R, A]) scoped(ctx context.Context, subject A, action Action, p prepared[S, A]) (scopedSource[S, R], error) {
 	if err := ctx.Err(); err != nil {
 		return scopedSource[S, R]{}, err
 	}
@@ -172,4 +189,23 @@ func (d *tableDefinition[S, R, A]) scoped(ctx context.Context, subject A, action
 // pageOf reads one numbered page of an ordered source, as Query does.
 func pageOf[S, R any](ordered rows.Query[S, R], page orm.PageRequest) rows.Query[S, R] {
 	return rows.Offset(rows.Limit(ordered, page.Size), (page.Number-1)*page.Size)
+}
+
+// resolveSource applies deferred conditions inside the transaction before any result read.
+func (d *tableDefinition[S, R, A]) resolveSource(ctx context.Context, db database.Executor, authority A, p prepared[S, A], source scopedSource[S, R]) (scopedSource[S, R], error) {
+	if len(p.deferred) == 0 {
+		return source, nil
+	}
+	for _, resolve := range p.deferred {
+		c, err := resolve(ctx, db, authority)
+		if err != nil {
+			return scopedSource[S, R]{}, err
+		}
+		source.rows = rows.Having(source.rows.Where(c.where...), c.having...)
+		source.count = rows.Having(source.count.Where(c.where...), c.having...)
+	}
+	if err := rows.PreflightRead(ctx, rows.Read(source.rows)); err != nil {
+		return scopedSource[S, R]{}, err
+	}
+	return source, ctx.Err()
 }

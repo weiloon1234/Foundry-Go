@@ -26,7 +26,8 @@ type Statements struct {
 // Source and dynamic builders run, so their side effects happen. Compile does not
 // need a Manager and does not check that the table is registered with one; the
 // result matches a Manager's Query only when config equals that Manager's Config,
-// which sets the page bounds and the default text collation.
+// which sets the page bounds and the default text collation. A request that uses
+// one of the table's RequestFilters is refused, because resolving it reads the database.
 //
 // Example: statements, err := datatable.Compile(ctx, Members, config, authority, request)
 func Compile[S, R, A any](ctx context.Context, table Table[S, R, A], config Config, subject A, request Request) (Statements, error) {
@@ -46,6 +47,9 @@ func Compile[S, R, A any](ctx context.Context, table Table[S, R, A], config Conf
 		prepared, err := table.definition.prepare(request, config)
 		if err != nil {
 			return err
+		}
+		if prepared.requestFilter != "" {
+			return invalid("Compile cannot resolve request filter " + prepared.requestFilter)
 		}
 		source, err := table.definition.scoped(ctx, subject, QueryAction, prepared)
 		if err != nil {

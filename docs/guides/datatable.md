@@ -7,6 +7,7 @@
 - Authorize: [Current server authority](#recipe-authorize-table)
 - Register: [Standard routes and tickets](#recipe-table-routes)
 - Select: [Joined and grouped tables](#recipe-join-group-tables)
+- Filter by a Go rule: [Request filters](#recipe-request-filter)
 - Filter: [Typed adapters](#recipe-table-filter-adapters), [Outer-joined text](#recipe-filter-outer-joined-text)
 - Bind custom endpoints: [HTTP operation bindings](#recipe-table-operation-bindings)
 - Export: [Bounded artifacts](#recipe-export-table)
@@ -395,6 +396,76 @@ server-issued credential consumed before typed decoding. Follow the
 HTTPS, redact query credentials and obtain a fresh ticket for retries and ranges.
 
 
+<a id="recipe-request-filter"></a>
+## Filter by a rule SQL cannot express
+
+Agent entry: use `Spec.RequestFilters` when an application rule needs Go and
+database reads to decide which rows match. Prefer an ordinary column filter or
+`Spec.Filters` when SQL can express the rule.
+
+The reporting consumer accepts its application rule as a typed Go function,
+reads tenant-scoped candidates, and returns an `In` predicate over matching IDs.
+The rule runs over every candidate row in Go, so bound what it reads and reject
+overflow instead of silently truncating matches.
+
+<!-- compiled-source: tests/fixtures/consumer/reporting/request_filter.go#request-filter -->
+```go
+// rule is the application's Go decision over one stored member.
+func membersByRule(rule func(Member) bool) datatable.Table[Member, MemberRow, Authority] {
+	spec := memberSpec()
+	spec.RequestFilters = []datatable.RequestFilterRegistration[Member, Authority]{
+		datatable.DefineRequestFilter("matchesRule", StateLabel, foundryhttp.BoolQuery[bool](),
+			func(ctx context.Context, db database.Executor, authority Authority, wanted []bool) (expr.Predicate[Member], error) {
+				actor, err := authority.subject(ctx)
+				if err != nil {
+					return expr.Predicate[Member]{}, err
+				}
+				const maxCandidates = 1000
+				candidates, err := orm.All(ctx, db, MemberModels.Query().
+					Where(orm.Eq(MemberModels.TenantID, actor.TenantID)).Limit(maxCandidates+1))
+				if err != nil {
+					return expr.Predicate[Member]{}, err
+				}
+				if len(candidates) > maxCandidates {
+					return expr.Predicate[Member]{}, errors.New("rule candidate limit exceeded")
+				}
+				var ids []model.ID[Member]
+				for _, member := range candidates {
+					if err := ctx.Err(); err != nil {
+						return expr.Predicate[Member]{}, err
+					}
+					if slices.Contains(wanted, rule(member)) {
+						ids = append(ids, member.ID)
+					}
+				}
+				return expr.CompareFilter(expr.Value(MemberModels.ID)).In(ids...), nil
+			}),
+	}
+	return datatable.Define(spec)
+}
+```
+
+The resolver receives the operation context, its database transaction, trusted
+authority and parsed wanted values. It runs after authorization and source
+construction, once per occurrence, in the same read-only repeatable-read snapshot
+as the count/page or export rows. Honor cancellation while evaluating the rule.
+At most **4 request-filter occurrences** are permitted, including nested groups,
+because each occurrence can query the database.
+
+Request filters support `eq`, `in`, `ne` and `not_in`. Return the predicate
+“matches any wanted value”; the framework handles negation, including `not`
+groups. Negation includes rows where the predicate is NULL. Zero or foreign
+predicates fail. Scalar parsing and validation happen before authorization and
+never call the resolver. Request filters appear as ordinary named WHERE filters
+in the manifest.
+
+One ORM `In` predicate permits at most **1,048,576 values**
+(`querycore.MaxMembershipValues`); this is separate from the request limit of
+100 scalar values per filter. Bound candidate reads well below that ceiling.
+`Compile` refuses requests that use a request filter and names the filter;
+other requests for the table still compile. `Download` validates without
+resolving, and each open resolves again.
+
 <a id="recipe-table-filter-adapters"></a>
 ## Select expressions and filter adapters
 
@@ -411,7 +482,9 @@ Use `expr.AsSelected(expr.Row(expr.Value(Users.Name)))` in `datatable.SortBy`, `
 adapter (such as `expr.AsSelected(expr.CompareRow(expr.Value(Users.State)))`),
 or `expr.AsSelected` on a computed or aggregate expression. `Stable` is `[]expr.ProjectionOrder[S]`,
 accepting the short `expr.Asc(expr.Value(table.Key()))` spelling for a unique final key.
-Filters wrap row expressions in typed filter adapters:
+Filters can be column filters, named SQL filters in `Spec.Filters`, or
+[request filters](#recipe-request-filter) in `Spec.RequestFilters`.
+SQL filters wrap row expressions in typed filter adapters:
 
 | Operand | Filter adapter |
 | --- | --- |
