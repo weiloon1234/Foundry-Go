@@ -1,7 +1,7 @@
 package invalid
 
 import (
-	"foundry.test/goway/models"
+	"foundry.test/goway/models/reads"
 )
 
-var _ = models.UserRelations.Orders.Limit(1)
+var _ = reads.MemberGroups.Limit(1)
