@@ -191,3 +191,25 @@ func TestLimitedRelationFallbackKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestLimitedRelationRefusesKeysItsCodecRewrites(t *testing.T) {
+	db := pgtest.Isolate(t).Open(t)
+	if _, err := db.Exec(t.Context(), `CREATE TABLE limit_children(id bigint PRIMARY KEY,fk text,rank bigint NOT NULL,deleted_at timestamptz); INSERT INTO limit_children VALUES (1,'1',0,NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	rewriting := codec.New(func(v string) (driver.Value, error) { return v, nil }, func(raw any) (string, error) {
+		return strings.TrimLeft(fmt.Sprint(raw), "0"), nil
+	}).WithParameterType(codec.TypeText)
+	p, c := defineLimitedKeyTables(orm.Codec(rewriting))
+	parents := []limitedParent[string]{{ID: 1, Key: value.Of("01")}, {ID: 2, Key: value.Of("1")}}
+	recorder := &limitRecorder{Executor: db}
+	query := orm.WithRelationLimits(p.Query().With(orm.HasManyOf(p.Children, p.KeyValue, c.FK).Limit(1)), orm.RelationLimits{BatchSize: 1, MaxRows: 10, MaxDepth: 4})
+	if _, err := orm.LoadFrom(t.Context(), recorder, query, parents); !errors.Is(err, fault.Invalid) || recorder.calls != 0 {
+		t.Fatalf("calls %d, error %v", recorder.calls, err)
+	}
+	if loaded, err := orm.LoadFrom(t.Context(), recorder, query, parents[1:]); err != nil {
+		t.Fatal(err)
+	} else if children, ok := loaded[0].Children.Get(); !ok || len(children) != 1 {
+		t.Fatal("an unchanged key did not load", children)
+	}
+}

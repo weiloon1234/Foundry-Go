@@ -35,6 +35,12 @@ func relationLoader[M, N any, K comparable](local *columnData[K], foreign *colum
 		target.relations = nil
 		var owners []sqlvalue.Value
 		var rows []N
+		var requested []sqlvalue.Value
+		if p.perParentLimit != 0 {
+			if requested, err = limitedRelationKeys(local, unique, seen); err != nil {
+				return err
+			}
+		}
 		err = querycore.FetchRelationBatches(len(unique), budget.limits.BatchSize, &budget.remaining, func(start, end, limit int) (int, error) {
 			if p.join == nil && p.perParentLimit == 0 {
 				q := where(target, []Predicate[N]{comparison[N](foreign, querycore.In, unique[start:end], false)})
@@ -68,20 +74,8 @@ func relationLoader[M, N any, K comparable](local *columnData[K], foreign *colum
 			}
 			n := len(p.target.columns)
 			total := n + 1
-			var requested []sqlvalue.Value
 			if p.perParentLimit != 0 {
 				total += 2
-				requested = make([]sqlvalue.Value, end-start)
-				for i, key := range unique[start:end] {
-					raw, err := local.bind(key)
-					if err != nil {
-						return 0, err
-					}
-					requested[i], err = querycore.RecordEqualityKey(local.core.kind, raw)
-					if err != nil {
-						return 0, err
-					}
-				}
 			}
 			fetched := 0
 			batch := retrievalBatch{table: p.target, start: len(rows)}
@@ -107,7 +101,7 @@ func relationLoader[M, N any, K comparable](local *columnData[K], foreign *colum
 					if err := (ormcore.RelationRow{Row: row, Start: n + 1, Count: 2, Total: total}).Scan(&position, &members); err != nil {
 						return err
 					}
-					if members != 1 || position < 1 || position > int64(len(requested)) || identity != requested[position-1] {
+					if members != 1 || position < 1 || position > int64(end-start) || identity != requested[start+int(position)-1] {
 						return invalid("related row key does not match requested keys; check key equality semantics")
 					}
 				}
@@ -164,6 +158,29 @@ func relationLoader[M, N any, K comparable](local *columnData[K], foreign *colum
 		}
 		return nil
 	}
+}
+
+// limitedRelationKeys returns each requested key's identity. A codec that rewrites
+// a key while decoding would make two parents ask for the same rows, so every
+// identity must be one a parent holds and appear once.
+func limitedRelationKeys[K any](local *columnData[K], unique []K, seen map[sqlvalue.Value]bool) ([]sqlvalue.Value, error) {
+	requested := make([]sqlvalue.Value, len(unique))
+	used := make(map[sqlvalue.Value]bool, len(unique))
+	for i, key := range unique {
+		raw, err := local.bind(key)
+		if err != nil {
+			return nil, err
+		}
+		identity, err := querycore.RecordEqualityKey(local.core.kind, raw)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[identity] || used[identity] {
+			return nil, invalid("related row key does not match requested keys; check key equality semantics")
+		}
+		requested[i], used[identity] = identity, true
+	}
+	return requested, nil
 }
 func readRelationKey[V any](column *columnData[V], base unsafe.Pointer) (V, sqlvalue.Value, bool, error) {
 	raw, err := column.core.get(base)

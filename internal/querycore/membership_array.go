@@ -65,23 +65,3 @@ func QuoteArrayElement(literal *strings.Builder, text string) {
 	}
 	literal.WriteByte('"')
 }
-
-// membershipParameters shares the array fast path and scalar fallback without
-// changing the binding order of ordinary membership predicates.
-func (c *Compiler) membershipParameters(kind codec.ParameterType, bound []driver.Value, allowArray bool) ([]string, bool, error) {
-	if allowArray {
-		if literal, ok := ArrayLiteral(kind, bound); ok {
-			parameter, err := c.Parameter(literal)
-			return []string{parameter}, true, err
-		}
-	}
-	parameters := make([]string, len(bound))
-	for i, v := range bound {
-		var err error
-		parameters[i], err = c.Parameter(v)
-		if err != nil {
-			return nil, false, err
-		}
-	}
-	return parameters, false, nil
-}

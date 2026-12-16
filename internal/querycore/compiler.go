@@ -231,16 +231,30 @@ func (c *Compiler) Comparison(e Comparison, grouped map[FieldRef]bool, grouping 
 	if err != nil {
 		return "", err
 	}
-	_, column := UnwrapSensitivity(e.Operand).(FieldRef)
-	parameters, array, err := c.membershipParameters(e.Kind, bound, column && !c.IndexTarget && (e.Operator == In || e.Operator == NotIn))
-	if err != nil {
-		return "", err
-	}
-	if array {
-		if e.Operator == NotIn {
-			return "(" + field + " <> ALL(" + parameters[0] + "))", nil
+	if _, column := UnwrapSensitivity(e.Operand).(FieldRef); column && !c.IndexTarget && (e.Operator == In || e.Operator == NotIn) {
+		// One array parameter keeps statement text independent of list length,
+		// so the driver's statement cache is reused and lists are not limited
+		// by the protocol's parameter count. PostgreSQL infers the array element
+		// type from the column, preserving enum, domain and citext semantics.
+		// Other operands and schema literals keep one element per value.
+		if literal, ok := ArrayLiteral(e.Kind, bound); ok {
+			parameter, err := c.Parameter(literal)
+			if err != nil {
+				return "", err
+			}
+			if e.Operator == NotIn {
+				return "(" + field + " <> ALL(" + parameter + "))", nil
+			}
+			return "(" + field + " = ANY(" + parameter + "))", nil
 		}
-		return "(" + field + " = ANY(" + parameters[0] + "))", nil
+	}
+	parameters := make([]string, len(bound))
+	for i, v := range bound {
+		var err error
+		parameters[i], err = c.Parameter(v)
+		if err != nil {
+			return "", err
+		}
 	}
 	switch e.Operator {
 	case In:

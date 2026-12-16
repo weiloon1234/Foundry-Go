@@ -1,6 +1,7 @@
 package querycore
 
 import (
+	"database/sql/driver"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -38,9 +39,19 @@ func (c *Compiler) relationKeysSQL(source TableSource) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	parameters, array, err := c.membershipParameters(s.keys.Kind, bound, true)
-	if err != nil {
-		return "", err
+	// The same choice as ordinary membership: one array literal, else one
+	// parameter per key.
+	literal, array := ArrayLiteral(s.keys.Kind, bound)
+	var parameters []string
+	if array {
+		bound = []driver.Value{literal}
+	}
+	for _, key := range bound {
+		parameter, err := c.Parameter(key)
+		if err != nil {
+			return "", err
+		}
+		parameters = append(parameters, parameter)
 	}
 	witness, err := c.SelectSQL(s.empty)
 	if err != nil {
