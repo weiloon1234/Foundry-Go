@@ -3,6 +3,8 @@
 <a id="agent-entry"></a>
 ## Agent entry
 
+- Choose a query shape: [Query recipes](query-recipes.md#agent-entry)
+
 - Load: [Existing parents](#recipe-load-relations)
 - Bound each collection: [Newest N per parent](#recipe-newest-per-parent)
 

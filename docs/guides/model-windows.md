@@ -4,6 +4,8 @@ Window functions in `database/orm/expr` return selected expressions. Map them wi
 `rows.MapSelected`, or use `rows.SelectScalar`. They cannot serve as row or HAVING
 predicates. Filter a declared derived result to select rows by their computed rank.
 
+For a complete top-N report, see [newest rows per group](query-recipes.md#recipe-newest-per-group-rows).
+
 ## Define and consume a window
 
 Framework imports from `github.com/weiloon1234/Foundry-Go`: `database/orm/expr`, `database/orm/rows`.

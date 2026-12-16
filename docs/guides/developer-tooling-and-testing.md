@@ -13,6 +13,7 @@ This guide explains the public APIs and their executable consumer recipes.
 - [Individual artifact scaffolds](#recipe-scaffold-artifacts)
 - [Doctor and declaration inspection](#recipe-inspect-declarations)
 - [Test-owned application and transports](#recipe-test-transports)
+- [Find common query shapes](query-recipes.md#agent-entry)
 - [Register model tables](model-declarations.md#recipe-register-tables)
 - [Isolate service tests](isolated-http-tests.md#agent-entry)
 

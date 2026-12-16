@@ -28,7 +28,7 @@ Ordinary delete always selects active rows. Restore selects deleted rows. Force 
 
 Targets and pivots each retain their own visibility. A parent's `WithTrashed` does not expose deleted children. Relation descriptors support target `WithTrashed`, `OnlyTrashed` and `WithoutTrashed`; through descriptors separately support the pivot variants ending in `Pivot`.
 
-Joins, subqueries and CTEs keep visibility inside each model source. A left join to a hidden row retains the unmatched outer row. Soft deletion does not cascade, release a unique key or change foreign-key semantics. Migrations must declare any partial unique index needed by the domain.
+Joins, subqueries and CTEs keep visibility inside each model source. An INNER join to a hidden row drops the other side’s row too. A LEFT join to a hidden row retains the unmatched outer row with empty joined fields. See [history belonging to a deleted parent](query-recipes.md#recipe-history-of-deleted) for the joined form using `WithTrashed()` on the parent source. Soft deletion does not cascade, release a unique key or change foreign-key semantics. Migrations must declare any partial unique index needed by the domain.
 
 ## Lifecycle, time and failures
 

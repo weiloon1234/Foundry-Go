@@ -3,6 +3,8 @@
 <a id="agent-entry"></a>
 ## Agent entry
 
+- Find a query shape: [Query recipes](query-recipes.md#agent-entry)
+
 - Read: [Bounded typed queries](#recipe-read-models)
 - Filter: [Typed expressions](#recipe-filter-expressions)
 - Write: [Create and update](model-writes.md#recipe-write-models)
