@@ -195,35 +195,6 @@ if err := run(ctx, db); err != nil {
 dbassert.AssertStatementShapes(t, scope)
 ```
 
-<a id="recipe-fail-on-repeated-statements"></a>
-### Fail every HTTP test on repeated statements
-
-Put this setup in the shared HTTP test builder before building the application.
-Inputs are `t *testing.T`, `settings application.Settings`, and `next slog.Handler`
-(the test logger's handler, or nil to discard output). Import `application`,
-`testkit/dbassert`, and the standard library's `log/slog`.
-The detector then fails the owning test on repeated shapes or incomplete observations.
-Register application shutdown after creating the wrapper so shutdown finishes before
-the wrapper's cleanup; later records are forwarded without reporting test failures.
-
-<!-- compiled-source: tests/fixtures/consumer/tooling/guide_repeated_statements_test.go#fail-on-repeated-statements -->
-```go
-settings.HTTP.StatementDetector.Enabled = true
-settings.HTTP.StatementDetector.AllowNonDevelopment = true
-logger := slog.New(dbassert.RepeatedStatements(t, next))
-builder := application.New(settings, application.WithLogger(logger))
-```
-
-For one test that deliberately repeats a bounded statement, raise its settings'
-threshold before passing them to that shared `httpStatementTestBuilder` helper:
-
-<!-- compiled-source: tests/fixtures/consumer/tooling/guide_repeated_statements_test.go#bounded-repeated-statements -->
-```go
-// This test deliberately repeats one bounded statement twenty times.
-settings.HTTP.StatementDetector.Limits.Threshold = 20
-builder := httpStatementTestBuilder(t, settings, nil)
-```
-
 Import `testkit/dbassert` for the assertion. Only framework-compiled shapes are
 shown as SQL text. The shared compiler renders a shape alongside SQL from its
 validated declarations and AST: values become placeholders, repeated IN/ANY and
@@ -254,6 +225,36 @@ the shape or call-site cap marks the report incomplete: tests fail and developme
 middleware logs one incomplete-observation warning per request, alongside threshold
 violations. Malformed SQL remains countable through its fingerprint and cannot
 expose literal or identifier-form values through reports, warnings or assertions.
+
+<a id="recipe-fail-on-repeated-statements"></a>
+### Fail every HTTP test on repeated statements
+
+Put this setup in the shared HTTP test builder before building the application.
+Inputs are `t *testing.T`, `settings application.Settings`, and `next slog.Handler`
+(the test logger's handler, or nil to discard output). Import `application`,
+`testkit/dbassert`, and the standard library's `log/slog`.
+The detector then fails the owning test when one request repeats a shape past the
+threshold, or uses more shapes than it can count. It names the call sites, at most four.
+Register application shutdown after creating the wrapper so shutdown finishes before
+the wrapper's cleanup; later records are forwarded without reporting test failures.
+
+<!-- compiled-source: tests/fixtures/consumer/tooling/guide_repeated_statements_test.go#fail-on-repeated-statements -->
+```go
+settings.HTTP.StatementDetector.Enabled = true
+settings.HTTP.StatementDetector.AllowNonDevelopment = true
+logger := slog.New(dbassert.RepeatedStatements(t, next))
+builder := application.New(settings, application.WithLogger(logger))
+```
+
+For one test that deliberately repeats a bounded statement, raise its settings'
+threshold before passing them to that shared `httpStatementTestBuilder` helper:
+
+<!-- compiled-source: tests/fixtures/consumer/tooling/guide_repeated_statements_test.go#bounded-repeated-statements -->
+```go
+// This test deliberately repeats one bounded statement twenty times.
+settings.HTTP.StatementDetector.Limits.Threshold = 20
+builder := httpStatementTestBuilder(t, settings, nil)
+```
 
 ## Application query observation
 

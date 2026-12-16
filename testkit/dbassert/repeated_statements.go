@@ -11,9 +11,9 @@ import (
 )
 
 // RepeatedStatements returns a log handler that fails t when the HTTP statement
-// detector reports repeated shapes or incomplete observations. Enable the detector
-// in the application settings and use this handler for its logger. Records are
-// forwarded to next; nil discards them. After test cleanup, records only forward.
+// detector reports a repeated shape, or more shapes than it can count. Enable the
+// detector in the application settings and use this handler for its logger. Records
+// are forwarded to next; nil discards them. After test cleanup, records only forward.
 // Example: logger := slog.New(dbassert.RepeatedStatements(t, nil)).
 func RepeatedStatements(t testing.TB, next slog.Handler) slog.Handler {
 	t.Helper()
@@ -96,17 +96,12 @@ func statementFindings(r slog.Record) []string {
 	if r.Message == statementlog.Repeated {
 		return []string{fmt.Sprintf("database shape %s ran %v times (threshold %v), call sites %v", fields["shape"], fields["count"], fields["threshold"], fields["call_sites"])}
 	}
-	var findings []string
+	// Counts stay exact when only call sites are truncated; a full shape table
+	// means some statements were never counted.
 	if isTrue(fields["shape_capacity_exceeded"]) {
-		findings = append(findings, "database statement shape capacity exceeded; observation incomplete")
+		return []string{"database statement shape capacity exceeded; observation incomplete"}
 	}
-	if isTrue(fields["call_sites_truncated"]) {
-		findings = append(findings, "database statement call-site capacity exceeded; observation incomplete")
-	}
-	if len(findings) == 0 {
-		findings = append(findings, "database statement shape observation incomplete")
-	}
-	return findings
+	return nil
 }
 
 func isTrue(v slog.Value) bool { return v.Kind() == slog.KindBool && v.Bool() }

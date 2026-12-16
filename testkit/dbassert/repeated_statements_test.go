@@ -125,3 +125,11 @@ func TestRepeatedStatementsLeavesDownstreamOutputUnchanged(t *testing.T) {
 		t.Fatalf("value resolved %d times: %s", calls, output.String())
 	}
 }
+
+func TestRepeatedStatementsIgnoresTruncatedCallSites(t *testing.T) {
+	reporter := &logTest{}
+	slog.New(repeatedStatements(reporter, nil)).Warn(statementlog.Incomplete, "shape_capacity_exceeded", false, "call_sites_truncated", true)
+	if len(reporter.errors) != 0 {
+		t.Fatal(reporter.errors)
+	}
+}
