@@ -28,8 +28,8 @@ func TestRepeatedStatements(t *testing.T) {
 			reporter := &logTest{}
 			var output bytes.Buffer
 			handler := repeatedStatements(reporter, slog.NewJSONHandler(&output, nil))
-			logger := slog.New(handler).With("threshold", 1).WithGroup("request").With("shape", "SELECT id")
-			logger.Warn(message, "count", 2, "call_sites", []string{"handler.go:42"}, "shape_capacity_exceeded", true)
+			logger := slog.New(handler).With("service", "api").WithGroup("request").With("request_id", "r1")
+			logger.Warn(message, "shape", "SELECT id", "count", 2, "threshold", 1, "call_sites", []string{"handler.go:42"}, "shape_capacity_exceeded", true)
 			want := 1
 			if message == "unrelated warning" {
 				want = 0
@@ -103,4 +103,25 @@ func TestRepeatedStatementsAfterTestCompletion(t *testing.T) {
 	var logger *slog.Logger
 	t.Run("owner", func(t *testing.T) { logger = slog.New(RepeatedStatements(t, nil)) })
 	logger.Warn(statementlog.Repeated)
+}
+
+type countingValue struct{ calls *int }
+
+func (v countingValue) LogValue() slog.Value { *v.calls++; return slog.IntValue(*v.calls) }
+
+func TestRepeatedStatementsLeavesDownstreamOutputUnchanged(t *testing.T) {
+	reporter := &logTest{}
+	var output bytes.Buffer
+	errorsOnly := slog.NewTextHandler(&output, &slog.HandlerOptions{Level: slog.LevelError})
+	logger := slog.New(repeatedStatements(reporter, errorsOnly))
+	logger.Warn("ordinary warning")
+	logger.Warn(statementlog.Repeated, "shape", "SELECT id", "count", 2)
+	if output.Len() != 0 || len(reporter.errors) != 1 {
+		t.Fatalf("output %q, errors %v", output.String(), reporter.errors)
+	}
+	calls := 0
+	slog.New(repeatedStatements(reporter, slog.NewTextHandler(&output, nil))).Warn(statementlog.Repeated, "shape", "SELECT id", "extra", countingValue{&calls})
+	if calls != 1 || !strings.Contains(output.String(), "extra=1") {
+		t.Fatalf("value resolved %d times: %s", calls, output.String())
+	}
 }

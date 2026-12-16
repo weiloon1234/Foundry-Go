@@ -2,7 +2,7 @@ package dbassert
 
 import (
 	"context"
-	"io"
+	"fmt"
 	"log/slog"
 	"sync"
 	"testing"
@@ -34,12 +34,12 @@ type statementLogState struct {
 type statementLogHandler struct {
 	state *statementLogState
 	next  slog.Handler
-	attrs []slog.Attr
 }
 
 func repeatedStatements(t statementReporter, next slog.Handler) slog.Handler {
+	t.Helper()
 	if next == nil {
-		next = slog.NewTextHandler(io.Discard, nil)
+		next = slog.DiscardHandler
 	}
 	state := &statementLogState{t: t}
 	t.Cleanup(func() {
@@ -50,91 +50,63 @@ func repeatedStatements(t statementReporter, next slog.Handler) slog.Handler {
 	return &statementLogHandler{state: state, next: next}
 }
 
-// Enabled accepts every level so detector records are never filtered out.
+// Enabled accepts warnings, the detector's level, whatever next is configured for.
 func (h *statementLogHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return level == slog.LevelWarn || h.next.Enabled(ctx, level)
 }
 
-// Handle reports detector records to the test and forwards every record.
+// Handle reports detector records to the test and forwards records next accepts.
 func (h *statementLogHandler) Handle(ctx context.Context, r slog.Record) error {
 	if r.Message == statementlog.Repeated || r.Message == statementlog.Incomplete {
-		h.report(r)
+		h.state.report(statementFindings(r))
+	}
+	if !h.next.Enabled(ctx, r.Level) {
+		return nil
 	}
 	return h.next.Handle(ctx, r)
 }
 
-func (h *statementLogHandler) report(r slog.Record) {
-	h.state.mu.Lock()
-	defer h.state.mu.Unlock()
-	t := h.state.t
-	if t == nil {
-		return
-	}
-	t.Helper()
-	var shape string
-	var count, threshold int64
-	var sites any
-	var capacity, truncated bool
-	var read func(slog.Attr)
-	read = func(a slog.Attr) {
-		v := a.Value.Resolve()
-		if v.Kind() == slog.KindGroup {
-			for _, child := range v.Group() {
-				read(child)
-			}
-			return
-		}
-		switch a.Key {
-		case "shape":
-			if v.Kind() == slog.KindString {
-				shape = v.String()
-			}
-		case "count":
-			if v.Kind() == slog.KindInt64 {
-				count = v.Int64()
-			}
-		case "threshold":
-			if v.Kind() == slog.KindInt64 {
-				threshold = v.Int64()
-			}
-		case "call_sites":
-			sites = v.Any()
-		case "shape_capacity_exceeded":
-			if v.Kind() == slog.KindBool {
-				capacity = v.Bool()
-			}
-		case "call_sites_truncated":
-			if v.Kind() == slog.KindBool {
-				truncated = v.Bool()
-			}
-		}
-	}
-	for _, a := range h.attrs {
-		read(a)
-	}
-	r.Attrs(func(a slog.Attr) bool { read(a); return true })
-	if r.Message == statementlog.Repeated {
-		t.Errorf("database shape %s ran %d times (threshold %d), call sites %v", shape, count, threshold, sites)
-	} else {
-		if capacity {
-			t.Errorf("database statement shape capacity exceeded; observation incomplete")
-		}
-		if truncated {
-			t.Errorf("database statement call-site capacity exceeded; observation incomplete")
-		}
-		if !capacity && !truncated {
-			t.Errorf("database statement shape observation incomplete")
-		}
-	}
-}
-
 // WithAttrs keeps detection and adds attrs to the forwarded handler.
 func (h *statementLogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	owned := append(append([]slog.Attr(nil), h.attrs...), attrs...)
-	return &statementLogHandler{state: h.state, next: h.next.WithAttrs(attrs), attrs: owned}
+	return &statementLogHandler{state: h.state, next: h.next.WithAttrs(attrs)}
 }
 
 // WithGroup keeps detection and opens a group on the forwarded handler.
 func (h *statementLogHandler) WithGroup(name string) slog.Handler {
-	return &statementLogHandler{state: h.state, next: h.next.WithGroup(name), attrs: h.attrs}
+	return &statementLogHandler{state: h.state, next: h.next.WithGroup(name)}
 }
+
+func (s *statementLogState) report(findings []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.t == nil {
+		return
+	}
+	s.t.Helper()
+	for _, finding := range findings {
+		s.t.Errorf("%s", finding)
+	}
+}
+
+// statementFindings reads only the detector's own record attributes, which hold
+// plain values, so no other attribute's LogValuer runs here.
+func statementFindings(r slog.Record) []string {
+	fields := make(map[string]slog.Value, r.NumAttrs())
+	r.Attrs(func(a slog.Attr) bool { fields[a.Key] = a.Value; return true })
+	if r.Message == statementlog.Repeated {
+		return []string{fmt.Sprintf("database shape %s ran %v times (threshold %v), call sites %v", fields["shape"], fields["count"], fields["threshold"], fields["call_sites"])}
+	}
+	var findings []string
+	if isTrue(fields["shape_capacity_exceeded"]) {
+		findings = append(findings, "database statement shape capacity exceeded; observation incomplete")
+	}
+	if isTrue(fields["call_sites_truncated"]) {
+		findings = append(findings, "database statement call-site capacity exceeded; observation incomplete")
+	}
+	if len(findings) == 0 {
+		findings = append(findings, "database statement shape observation incomplete")
+	}
+	return findings
+}
+
+func isTrue(v slog.Value) bool { return v.Kind() == slog.KindBool && v.Bool() }
