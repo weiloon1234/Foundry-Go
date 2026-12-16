@@ -141,7 +141,7 @@ func (l RelatedLookup[P, M, K]) Validate() error {
 	if err := validateRelation(l.plan, nil); err != nil {
 		return err
 	}
-	if l.plan.join != nil || l.plan.morph != nil || l.plan.choice != 0 {
+	if l.plan.join != nil || l.plan.morph != nil || l.plan.choice != 0 || l.plan.perParentLimit != 0 {
 		return invalid("related lookup requires a direct relationship")
 	}
 	return (KeyLookup[M, K]{core: l.lookup}).Validate()

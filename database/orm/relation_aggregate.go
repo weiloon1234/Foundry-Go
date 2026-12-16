@@ -230,8 +230,8 @@ func validateAggregateInput(input aggregateInput, owner *tableCore) error {
 	if r == nil || r.slot == nil || r.slot.owner != owner || aggregateLocal(r) == nil || aggregateOwner(input) == nil || input.keyScan == nil {
 		return invalid("aggregate source and slot must belong to the same table declaration")
 	}
-	if r.choice != 0 || r.morph != nil {
-		return invalid("aggregates over one-of-many or MorphTo relations are not supported")
+	if r.choice != 0 || r.perParentLimit != 0 || r.morph != nil {
+		return invalid("aggregates over one-of-many, limited or MorphTo relations are not supported")
 	}
 	if len(r.query.relations) != 0 || r.join != nil && len(r.join.pivot.relations) != 0 {
 		return invalid("aggregate inputs cannot request eager-loaded children")

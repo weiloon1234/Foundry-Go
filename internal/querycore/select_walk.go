@@ -41,6 +41,12 @@ func (w *SelectWalk) VisitSource(s TableSource, depth int) {
 	if w.LocalSelect {
 		return
 	}
+	if s.relationKeys != nil {
+		w.SelectNode(s.relationKeys.empty, depth+1)
+		if w.Sensitive != nil {
+			w.Sensitive()
+		}
+	}
 	if s.Query != nil {
 		w.SelectNode(*s.Query, depth+1)
 	}

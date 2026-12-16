@@ -126,6 +126,9 @@ func ValidateLockSources(node SelectNode, targets []string, explicit bool, depth
 		if nullable[i] {
 			return 0, safeerror.NewFault(fault.Invalid, "row locking cannot target the nullable side of an outer join; use Of with a preserved scope")
 		}
+		if source.relationKeys != nil {
+			return 0, safeerror.NewFault(fault.Invalid, "row locking cannot target relation keys")
+		}
 		if source.Set != nil {
 			return 0, safeerror.NewFault(fault.Invalid, "row locking cannot target set-operation results")
 		}

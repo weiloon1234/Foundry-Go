@@ -73,6 +73,10 @@ func (s *sensitivityWalk) source(source TableSource, outer map[FieldRef]bool, de
 	}
 	var inputs [][]bool
 	switch {
+	case source.relationKeys != nil:
+		for i := range result {
+			result[i] = true
+		}
 	case source.Query != nil:
 		flags, err := s.selectNode(*source.Query, outer, depth+1)
 		if err != nil {

@@ -36,7 +36,7 @@ func relationLoader[M, N any, K comparable](local *columnData[K], foreign *colum
 		var owners []sqlvalue.Value
 		var rows []N
 		err = querycore.FetchRelationBatches(len(unique), budget.limits.BatchSize, &budget.remaining, func(start, end, limit int) (int, error) {
-			if p.join == nil {
+			if p.join == nil && p.perParentLimit == 0 {
 				q := where(target, []Predicate[N]{comparison[N](foreign, querycore.In, unique[start:end], false)})
 				q.ast.Limit = value.Set(limit)
 				batch, err := allRows[N](ctx, ex, q)
@@ -50,9 +50,22 @@ func relationLoader[M, N any, K comparable](local *columnData[K], foreign *colum
 			if err != nil {
 				return 0, err
 			}
-			node.Predicates = append(node.Predicates, querycore.Requalify(querycore.PredicateNode(comparison[N](foreign, querycore.In, unique[start:end], false).expression), querycore.RelationHopAlias))
-			node.Selections = append(node.Selections, querycore.SelectItem{Expression: querycore.FieldRef{Table: querycore.RelationHopAlias, Column: p.join.first.Column}, Alias: "foundry_parent_key"})
-			node.Limit = value.Set(limit)
+			key := p.foreign
+			membership := querycore.PredicateNode(comparison[N](foreign, querycore.In, unique[start:end], false).expression)
+			if p.join != nil {
+				key = querycore.FieldRef{Table: querycore.RelationHopAlias, Column: p.join.first.Column}
+				membership = querycore.Requalify(membership, querycore.RelationHopAlias)
+			}
+			node.Selections = append(node.Selections, querycore.SelectItem{Expression: key, Alias: "foundry_parent_key"})
+			if p.perParentLimit != 0 {
+				node, err = querycore.LimitRelationSelect(node, membership.(querycore.Comparison), p.perParentLimit, limit)
+				if err != nil {
+					return 0, err
+				}
+			} else {
+				node.Predicates = append(node.Predicates, membership)
+				node.Limit = value.Set(limit)
+			}
 			n := len(p.target.columns)
 			fetched := 0
 			batch := retrievalBatch{table: p.target, start: len(rows)}

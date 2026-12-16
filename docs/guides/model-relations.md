@@ -4,6 +4,7 @@
 ## Agent entry
 
 - Load: [Existing parents](#recipe-load-relations)
+- Bound each collection: [Newest N per parent](#recipe-newest-per-parent)
 
 ## Overview
 
@@ -80,6 +81,38 @@ var earliest = orm.HasOneOf(Offices.Earliest, Offices.ID, Employees.OfficeID).Of
 ```
 
 Each parent loads the first target in the relation's order, in one `DISTINCT ON` query per key batch. Earlier explicit relation orders take precedence. If they omit the target primary key, `LatestOfMany` appends it descending and `OldestOfMany` appends it ascending. The relationship's filters and scopes take part in the choice: `TopEarner.Where(orm.Lt(e.Salary, 25))` loads the best-paid employee under 25. `orm.Has` therefore matches when any filtered target exists. Relation aggregates over a one-of-many relationship are rejected; aggregate its `HasMany` form. The [office consumer](../../tests/fixtures/consumer/officequeries/office_postgres_test.go) exercises these relationships.
+
+<a id="recipe-newest-per-parent"></a>
+## Newest N per parent
+
+Use `HasMany.Limit(n)` inside `With` to load at most n targets for each parent:
+
+<!-- compiled-source: tests/fixtures/consumer/officequeries/guide_relations.go#model-relations-newest-n -->
+```go
+var newestColleagues = OfficeLinks.Colleagues.OrderBy(orm.Desc(Employees.HiredAt)).Limit(50)
+var newestRegionalEmployees = RegionLinks.Employees.OrderBy(orm.Desc(Employees.HiredAt)).Limit(50)
+```
+
+The relation order chooses the rows, with the existing primary-key tie-breaker.
+Without `OrderBy`, the primary key orders the collection. The limit must be
+positive and no larger than the configured relation row budget. Filters, soft-delete
+visibility and global scopes apply before the limit. Nested relations load only
+for selected rows; only returned rows consume the fetched-row budget.
+
+Each key batch uses one statement with a lateral subquery and a limit per key.
+For direct relations, index the foreign key followed by the ordering columns and
+primary-key tie-breaker, matching their sort directions. For through relations,
+index the intermediate parent's key and the target's intermediate key and order.
+
+Direct, polymorphic has-many and has-many-through relations support `Limit`.
+Through limits apply across all intermediate rows for each parent. A target
+reachable by several paths appears once per path, and each path counts toward n.
+Many-to-many `ThroughRelation` has no `Limit` method.
+
+`orm.Has` ignores the limit. Relation aggregates, writes and lookups refuse a
+limited relation. `LoadMissingFrom`, pagination and chunked eager loading retain
+their ordinary behavior and budgets. For exactly one row in a singular slot,
+use [LatestOfMany](#one-of-many).
 
 ## Through an intermediate model
 

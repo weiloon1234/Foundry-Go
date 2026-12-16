@@ -104,6 +104,7 @@ type relationPlan struct {
 	join           *relationJoin
 	morph          *relationMorph
 	choice         uint8
+	perParentLimit int
 	slot           *slotCore
 	target         *tableCore
 	local, foreign querycore.FieldRef

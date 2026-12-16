@@ -13,6 +13,7 @@ import (
 // All read paths share this relational SELECT node and compiler. Public typed
 // declarations resolve model ownership before entering this private boundary.
 type TableSource struct {
+	relationKeys *relationKeySource
 	// RequiresTransaction follows the source through alias and join lowering,
 	// including unlocked sources whose public adapters require a transaction.
 	RequiresTransaction bool
@@ -39,6 +40,9 @@ func (s TableSource) Name() string {
 }
 
 func (c *Compiler) SourceSQL(s TableSource) (string, error) {
+	if s.relationKeys != nil {
+		return c.relationKeysSQL(s)
+	}
 	if s.Self != nil {
 		if c.Self != s.Self {
 			return "", safeerror.NewFault(fault.Invalid, "recursive reference is outside its owning step")
@@ -215,6 +219,12 @@ func (c *Compiler) SelectSQLWithOuter(s SelectNode, outer *OuterScope) (string, 
 		}
 		if source.Self != nil {
 			validSource = source.Query == nil && source.Cte == nil && source.Set == nil && source.Table == "" && source.Self == c.Self && sqlname.Valid(source.Self.Name) && slices.Equal(source.Columns, source.Self.Columns)
+		}
+		if source.relationKeys != nil {
+			validSource = source.Query == nil && source.Cte == nil && source.Set == nil && source.Self == nil && source.Table == "" && sqlname.Valid(source.Alias) && len(source.Columns) == 1 && source.Columns[0].Name == "key"
+			if err := source.relationKeys.validate(); err != nil {
+				return err
+			}
 		}
 		if !validSource || (source.Alias != "" && !sqlname.Valid(source.Alias)) || c.Sources[source.Name()] != nil {
 			return safeerror.NewFault(fault.Invalid, "invalid or repeated select source")

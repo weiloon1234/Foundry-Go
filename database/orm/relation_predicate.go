@@ -51,6 +51,7 @@ func relationExistence[M any](p *relationPlan) Predicate[M] {
 	p.query.ast.Orders = nil
 	p.query.relations = nil
 	p.choice = 0
+	p.perParentLimit = 0
 	if p.join != nil {
 		p = copyJoined(p)
 		p.join.orders = nil

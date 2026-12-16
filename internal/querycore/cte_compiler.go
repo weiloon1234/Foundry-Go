@@ -32,7 +32,7 @@ func OrderedCTEs(root SelectNode) ([]*CteNode, error) {
 			return
 		}
 		if s.Cte == nil {
-			if s.Query == nil && s.Set == nil {
+			if s.Query == nil && s.Set == nil && s.relationKeys == nil {
 				tables[s.Table] = true
 			}
 			return

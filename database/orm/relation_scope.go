@@ -167,3 +167,15 @@ func relationExpressionPredicate[N any](plan *relationPlan, p ormcore.Predicate)
 	source := ormcore.Source{Scope: reflect.TypeFor[N](), Owners: map[string]any{plan.target.model.Table: plan.target}}
 	return Predicate[N]{owner: plan.target, expression: querycore.RetainPredicate(p.Node), err: safeerror.Join("operation failed", p.Err, ormcore.CheckReferenceSet(source, p.Refs, p.ReferenceFree))}
 }
+
+// Limit loads at most n targets per parent, the first n in the relation's order.
+// It requires a positive n within the relation row budget.
+// Example: UserRelations.Orders.OrderBy(Desc(Orders.TotalCents)).Limit(50).
+func (r HasMany[M, N]) Limit(n int) HasMany[M, N] {
+	r.plan = copyRelationPlan(r.plan)
+	if n < 1 {
+		r.plan.err = safeerror.Join("operation failed", r.plan.err, invalid("relation limit must be positive"))
+	}
+	r.plan.perParentLimit = n
+	return r
+}

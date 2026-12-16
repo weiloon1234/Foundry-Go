@@ -134,6 +134,8 @@ func (r *correlationRenamer) avoidCapture(node SelectNode, required ScopeRequire
 }
 
 func (r *correlationRenamer) selectNode(node SelectNode, depth int) SelectNode {
+	// A relation key source's zero-row witness is an independent physical
+	// SELECT. Its column and codec binding must not follow an outer rename.
 	node.Selections = slices.Clone(node.Selections)
 	for i := range node.Selections {
 		node.Selections[i].Expression = r.value(node.Selections[i].Expression, depth+1)

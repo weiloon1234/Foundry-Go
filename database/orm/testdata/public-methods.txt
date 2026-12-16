@@ -171,6 +171,7 @@ orm.GlobalScope
 *orm.GlobalScope
   Name func() string
 orm.HasMany
+  Limit func(n int) github.com/weiloon1234/Foundry-Go/database/orm.HasMany[M, N]
   OnlyTrashed func() github.com/weiloon1234/Foundry-Go/database/orm.HasMany[M, N]
   OrderBy func(os ...github.com/weiloon1234/Foundry-Go/database/orm.Order[N]) github.com/weiloon1234/Foundry-Go/database/orm.HasMany[M, N]
   Where func(ps ...github.com/weiloon1234/Foundry-Go/database/orm.Predicate[N]) github.com/weiloon1234/Foundry-Go/database/orm.HasMany[M, N]
@@ -178,6 +179,7 @@ orm.HasMany
   WithTrashed func() github.com/weiloon1234/Foundry-Go/database/orm.HasMany[M, N]
   WithoutTrashed func() github.com/weiloon1234/Foundry-Go/database/orm.HasMany[M, N]
 *orm.HasMany
+  Limit func(n int) github.com/weiloon1234/Foundry-Go/database/orm.HasMany[M, N]
   OnlyTrashed func() github.com/weiloon1234/Foundry-Go/database/orm.HasMany[M, N]
   OrderBy func(os ...github.com/weiloon1234/Foundry-Go/database/orm.Order[N]) github.com/weiloon1234/Foundry-Go/database/orm.HasMany[M, N]
   Where func(ps ...github.com/weiloon1234/Foundry-Go/database/orm.Predicate[N]) github.com/weiloon1234/Foundry-Go/database/orm.HasMany[M, N]

@@ -110,6 +110,9 @@ func validateRelationAt(p *relationPlan, owner *tableCore, depth int, limits Rel
 	if err := validateRelationMetadata(p, owner); err != nil {
 		return err
 	}
+	if p.perParentLimit > limits.MaxRows {
+		return invalid("relation limit exceeds its row budget")
+	}
 	if p.external {
 		return nil
 	}

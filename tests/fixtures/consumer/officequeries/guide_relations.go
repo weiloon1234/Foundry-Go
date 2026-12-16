@@ -15,3 +15,9 @@ var employees = orm.HasManyThroughOf(Regions.Employees, orm.JoinKeys(Regions.ID,
 var region = orm.HasOneThroughOf(Employees.Region, orm.JoinKeys(Employees.OfficeID, Offices.ID), orm.JoinKeys(Offices.RegionID, Regions.ID))
 
 // doc-example:end model-relations-4
+
+// doc-example:begin model-relations-newest-n
+var newestColleagues = OfficeLinks.Colleagues.OrderBy(orm.Desc(Employees.HiredAt)).Limit(50)
+var newestRegionalEmployees = RegionLinks.Employees.OrderBy(orm.Desc(Employees.HiredAt)).Limit(50)
+
+// doc-example:end model-relations-newest-n

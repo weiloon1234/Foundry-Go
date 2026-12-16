@@ -40,7 +40,7 @@ func validateRelationWrite(p *relationPlan, mode pivotWriteMode) (int, error) {
 	if err := validateRelation(p, nil); err != nil {
 		return 0, err
 	}
-	if p.join == nil || p.join.hop || p.choice != 0 || p.aggregate != nil || p.morph != nil {
+	if p.join == nil || p.join.hop || p.choice != 0 || p.perParentLimit != 0 || p.aggregate != nil || p.morph != nil {
 		return 0, invalid("relation writes require a concrete pivot relation")
 	}
 	if p.join.first == p.join.second {
