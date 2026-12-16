@@ -1,4 +1,4 @@
-# Recorded at release v1.0.10.
+# Recorded at release v1.1.0.
 # Exported API of the framework's importable packages: every non-internal,
 # non-main package of the root module, type-checked for linux/amd64,
 # darwin/arm64 and windows/amd64 with cgo off (the union of the three).
@@ -5133,6 +5133,7 @@ database/orm	method	DeleteSource.Format	(fmt.State, int32)
 database/orm	method	DeleteSource.Match	(github.com/weiloon1234/Foundry-Go/database/orm.SourceKey[$0, $1]) github.com/weiloon1234/Foundry-Go/database/orm.DeleteSource[$0, $1]
 database/orm	method	DeleteSource.Returning	(context.Context, github.com/weiloon1234/Foundry-Go/database.Transactor, int) ([]$1, error)
 database/orm	method	GlobalScope.Name	() string
+database/orm	method	HasMany.Limit	(int) github.com/weiloon1234/Foundry-Go/database/orm.HasMany[$0, $1]
 database/orm	method	HasMany.OnlyTrashed	() github.com/weiloon1234/Foundry-Go/database/orm.HasMany[$0, $1]
 database/orm	method	HasMany.OrderBy	(...github.com/weiloon1234/Foundry-Go/database/orm.Order[$1]) github.com/weiloon1234/Foundry-Go/database/orm.HasMany[$0, $1]
 database/orm	method	HasMany.Where	(...github.com/weiloon1234/Foundry-Go/database/orm.Predicate[$1]) github.com/weiloon1234/Foundry-Go/database/orm.HasMany[$0, $1]
@@ -6944,6 +6945,7 @@ datatable	field	Spec.Dynamic	[]github.com/weiloon1234/Foundry-Go/datatable.Dynam
 datatable	field	Spec.Exports	bool
 datatable	field	Spec.Filters	[]github.com/weiloon1234/Foundry-Go/datatable.FilterRegistration[$0]
 datatable	field	Spec.ID	github.com/weiloon1234/Foundry-Go/contract.TableID
+datatable	field	Spec.RequestFilters	[]github.com/weiloon1234/Foundry-Go/datatable.RequestFilterRegistration[$0, $2]
 datatable	field	Spec.Row	github.com/weiloon1234/Foundry-Go/contract.JSON[$1]
 datatable	field	Spec.Source	func(context.Context, $2) (github.com/weiloon1234/Foundry-Go/database/orm/rows.SelectionSource[$0], error)
 datatable	field	Spec.Stable	[]github.com/weiloon1234/Foundry-Go/database/orm/expr.ProjectionOrder[$0]
@@ -6961,6 +6963,7 @@ datatable	func	DecodeRequest	(context.Context, []uint8) (github.com/weiloon1234/
 datatable	func	DefaultConfig	() github.com/weiloon1234/Foundry-Go/datatable.Config
 datatable	func	Define	[$0 interface{}, $1 interface{}, $2 interface{}](github.com/weiloon1234/Foundry-Go/datatable.Spec[$0, $1, $2]) github.com/weiloon1234/Foundry-Go/datatable.Table[$0, $1, $2]
 datatable	func	DefineFilter	[$0 interface{}, $1 interface{}](string, github.com/weiloon1234/Foundry-Go/i18n.MessageKey, github.com/weiloon1234/Foundry-Go/datatable.FilterSource[$0, $1]) github.com/weiloon1234/Foundry-Go/datatable.FilterRegistration[$0]
+datatable	func	DefineRequestFilter	[$0 interface{}, $1 interface{}, $2 interface{}](string, github.com/weiloon1234/Foundry-Go/i18n.MessageKey, github.com/weiloon1234/Foundry-Go/http.PathCodec[$2], func(context.Context, github.com/weiloon1234/Foundry-Go/database.Executor, $1, []$2) (github.com/weiloon1234/Foundry-Go/database/orm/expr.predicate[*$0], error)) github.com/weiloon1234/Foundry-Go/datatable.RequestFilterRegistration[$0, $1]
 datatable	func	DirectionCodec	() github.com/weiloon1234/Foundry-Go/database/codec.Codec[github.com/weiloon1234/Foundry-Go/datatable.Direction]
 datatable	func	DirectionValues	() []github.com/weiloon1234/Foundry-Go/datatable.Direction
 datatable	func	DownloadEndpoint	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}, $4 interface{}](github.com/weiloon1234/Foundry-Go/datatable.Table[$0, $1, $2], github.com/weiloon1234/Foundry-Go/http.Route[$3], github.com/weiloon1234/Foundry-Go/http.Query[$4], github.com/weiloon1234/Foundry-Go/http.Response[github.com/weiloon1234/Foundry-Go/http.Download], ...github.com/weiloon1234/Foundry-Go/http.EndpointOption) github.com/weiloon1234/Foundry-Go/http.Endpoint[$3, $4, github.com/weiloon1234/Foundry-Go/http.NoBody, github.com/weiloon1234/Foundry-Go/http.Download]
@@ -7149,6 +7152,7 @@ datatable	type	ReadOption	[$0 interface{}]struct
 datatable	type	Registration	struct
 datatable	type	Registry	struct
 datatable	type	Request	struct
+datatable	type	RequestFilterRegistration	[$0 interface{}, $1 interface{}]struct
 datatable	type	RequestValidationFieldSet	struct
 datatable	type	RoutesConfig	[$0 interface{}, $1 interface{}]struct
 datatable	type	RowEquality	[$0 interface{}, $1 interface{}]interface{Eq($1) github.com/weiloon1234/Foundry-Go/database/orm/expr.predicate[*$0]; In(...$1) github.com/weiloon1234/Foundry-Go/database/orm/expr.predicate[*$0]; Ne($1) github.com/weiloon1234/Foundry-Go/database/orm/expr.predicate[*$0]}
@@ -15871,6 +15875,7 @@ testkit/dbassert	func	AssertExists	(testing.TB, context.Context, github.com/weil
 testkit/dbassert	func	AssertMissing	(testing.TB, context.Context, github.com/weiloon1234/Foundry-Go/database.Executor, func(context.Context, github.com/weiloon1234/Foundry-Go/database.Executor) (int64, error))
 testkit/dbassert	func	AssertSoftDeleted	(testing.TB, context.Context, github.com/weiloon1234/Foundry-Go/database.Executor, func(context.Context, github.com/weiloon1234/Foundry-Go/database.Executor) (int64, error), func(context.Context, github.com/weiloon1234/Foundry-Go/database.Executor) (bool, error))
 testkit/dbassert	func	AssertStatementShapes	(testing.TB, *github.com/weiloon1234/Foundry-Go/database.StatementScope)
+testkit/dbassert	func	RepeatedStatements	(testing.TB, log/slog.Handler) log/slog.Handler
 testkit/email	func	AssertCount	(github.com/weiloon1234/Foundry-Go/testkit/email.TestingT, *github.com/weiloon1234/Foundry-Go/email/memory.Driver, int)
 testkit/email	func	AssertNotSent	(github.com/weiloon1234/Foundry-Go/testkit/email.TestingT, *github.com/weiloon1234/Foundry-Go/email/memory.Driver, func(github.com/weiloon1234/Foundry-Go/email.Message) bool)
 testkit/email	func	AssertRecipientCount	(github.com/weiloon1234/Foundry-Go/testkit/email.TestingT, *github.com/weiloon1234/Foundry-Go/email/memory.Driver, github.com/weiloon1234/Foundry-Go/email.Address, int)
