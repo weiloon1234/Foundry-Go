@@ -67,15 +67,31 @@ func relationLoader[M, N any, K comparable](local *columnData[K], foreign *colum
 				node.Limit = value.Set(limit)
 			}
 			n := len(p.target.columns)
+			total := n + 1
+			var requested []sqlvalue.Value
+			if p.perParentLimit != 0 {
+				total += 2
+				requested = make([]sqlvalue.Value, end-start)
+				for i, key := range unique[start:end] {
+					raw, err := local.bind(key)
+					if err != nil {
+						return 0, err
+					}
+					requested[i], err = querycore.RecordEqualityKey(local.core.kind, raw)
+					if err != nil {
+						return 0, err
+					}
+				}
+			}
 			fetched := 0
 			batch := retrievalBatch{table: p.target, start: len(rows)}
 			err = ormcore.ReadComplete(ctx, ex, node, nil, nil, func(row database.Row) error {
 				var item N
 				var key K
-				if err := hydrate(p.target, ormcore.RelationRow{Row: row, Count: n, Total: n + 1}, unsafe.Pointer(&item)); err != nil {
+				if err := hydrate(p.target, ormcore.RelationRow{Row: row, Count: n, Total: total}, unsafe.Pointer(&item)); err != nil {
 					return err
 				}
-				if err := (ormcore.RelationRow{Row: row, Start: n, Count: 1, Total: n + 1}).Scan(foreign.scanValue(&key)); err != nil {
+				if err := (ormcore.RelationRow{Row: row, Start: n, Count: 1, Total: total}).Scan(foreign.scanValue(&key)); err != nil {
 					return err
 				}
 				raw, err := foreign.bind(key)
@@ -85,6 +101,15 @@ func relationLoader[M, N any, K comparable](local *columnData[K], foreign *colum
 				identity, err := querycore.RecordEqualityKey(foreign.core.kind, raw)
 				if err != nil {
 					return err
+				}
+				if p.perParentLimit != 0 {
+					var position, members int64
+					if err := (ormcore.RelationRow{Row: row, Start: n + 1, Count: 2, Total: total}).Scan(&position, &members); err != nil {
+						return err
+					}
+					if members != 1 || position < 1 || position > int64(len(requested)) || identity != requested[position-1] {
+						return invalid("related row key does not match requested keys; check key equality semantics")
+					}
 				}
 				rows = append(rows, item)
 				batch.capture(unsafe.Pointer(unsafe.SliceData(rows)), len(rows))

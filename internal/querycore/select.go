@@ -221,7 +221,7 @@ func (c *Compiler) SelectSQLWithOuter(s SelectNode, outer *OuterScope) (string, 
 			validSource = source.Query == nil && source.Cte == nil && source.Set == nil && source.Table == "" && source.Self == c.Self && sqlname.Valid(source.Self.Name) && slices.Equal(source.Columns, source.Self.Columns)
 		}
 		if source.relationKeys != nil {
-			validSource = source.Query == nil && source.Cte == nil && source.Set == nil && source.Self == nil && source.Table == "" && sqlname.Valid(source.Alias) && len(source.Columns) == 2 && source.Columns[0].Name == "key" && source.Columns[1].Name == "position"
+			validSource = source.Query == nil && source.Cte == nil && source.Set == nil && source.Self == nil && source.Table == "" && sqlname.Valid(source.Alias) && len(source.Columns) == 3 && source.Columns[0].Name == "key" && source.Columns[1].Name == "position" && source.Columns[2].Name == "members"
 			if err := source.relationKeys.validate(); err != nil {
 				return err
 			}

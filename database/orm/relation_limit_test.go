@@ -1,6 +1,10 @@
 package orm
 
 import (
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlowner"
 	"strings"
@@ -77,5 +81,45 @@ func TestUnlimitedRelationBatchSQLFromMain(t *testing.T) {
 				t.Fatalf("unlimited batch SQL changed: %v", statements)
 			}
 		})
+	}
+}
+
+func TestLimitedRelationRowIdentity(t *testing.T) {
+	p := people()
+	for _, through := range []bool{false, true} {
+		rel := HasManyOf(p.Reports, p.ID, p.ManagerID)
+		if through {
+			rel = HasManyThroughOf(p.Reports, JoinKeys(p.ID, p.ManagerID), JoinKeys(p.ID, p.ManagerID))
+		}
+		for _, tc := range []struct {
+			name                   string
+			key, position, members int64
+			valid                  bool
+		}{
+			{"valid", 2, 2, 1, true}, {"collapsed", 1, 1, 2, false}, {"mismatch", 2, 1, 1, false}, {"zero_position", 1, 0, 1, false}, {"outside_batch", 1, 3, 1, false}, {"zero_members", 1, 1, 0, false},
+		} {
+			t.Run(fmt.Sprintf("through_%v/%s", through, tc.name), func(t *testing.T) {
+				columns := append(append([]string{}, personColumns...), "parent_key", "position", "members")
+				db := testDB(t, testConnector{columns: columns, values: [][]driver.Value{{int64(3), tc.key, "child", nil, tc.key, tc.position, tc.members}}})
+				parents := []relationPerson{{ID: 1}, {ID: 2}}
+				got, err := LoadFrom(t.Context(), db, p.Query().With(rel.Limit(1)), parents)
+				if tc.valid {
+					if err != nil || len(got) != 2 {
+						t.Fatal(err)
+					}
+					children, loaded := got[1].Reports.Get()
+					if !loaded || len(children) != 1 || children[0].ID != 3 {
+						t.Fatal("valid metadata not attached")
+					}
+				} else if !errors.Is(err, fault.Invalid) || got != nil || !strings.Contains(err.Error(), "related row key does not match requested keys; check key equality semantics") {
+					t.Fatal("invalid metadata accepted", err)
+				}
+				for _, parent := range parents {
+					if parent.Reports.IsLoaded() {
+						t.Fatal("caller mutated")
+					}
+				}
+			})
+		}
 	}
 }

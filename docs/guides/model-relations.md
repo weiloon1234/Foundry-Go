@@ -101,6 +101,8 @@ positive and no larger than the configured relation row budget. Filters, soft-de
 visibility and global scopes apply before the limit. Nested relations load only
 for selected rows; only returned rows consume the fetched-row budget.
 
+Keys must compare alike in SQL and Go, as for a relation without a limit; a spelling that differs only under the column’s collation is refused.
+
 Each key batch uses one statement with a lateral subquery and a limit per key.
 For direct relations, index the foreign key followed by the ordering columns and
 primary-key tie-breaker, matching their sort directions. For through relations,

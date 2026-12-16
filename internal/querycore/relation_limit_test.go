@@ -89,7 +89,7 @@ func TestLimitedRelationGoldenAndShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	statement := c.Statement(template)
-	const want = `SELECT "foundry_limited"."foundry_value_0", "foundry_limited"."foundry_value_1" FROM (SELECT "u"."key", min("u"."n") AS "position" FROM unnest(COALESCE($1, ARRAY(SELECT "targets"."fk" FROM "targets" LIMIT $2))) WITH ORDINALITY AS "u"("key", "n") GROUP BY "u"."key") AS "foundry_keys" CROSS JOIN LATERAL (SELECT "targets"."id" AS "foundry_value_0", "targets"."fk" AS "foundry_value_1", "targets"."id" AS "foundry_order_0" FROM "targets" WHERE ("targets"."fk" = "foundry_keys"."key") ORDER BY "targets"."id" DESC LIMIT $3) AS "foundry_limited" ORDER BY "foundry_keys"."position" ASC, "foundry_limited"."foundry_order_0" DESC LIMIT $4`
+	const want = `SELECT "foundry_limited"."foundry_value_0", "foundry_limited"."foundry_value_1", "foundry_keys"."position", "foundry_keys"."members" FROM (SELECT "u"."key", min("u"."n") AS "position", count(*) AS "members" FROM unnest(COALESCE($1, ARRAY(SELECT "targets"."fk" FROM "targets" LIMIT $2))) WITH ORDINALITY AS "u"("key", "n") GROUP BY "u"."key") AS "foundry_keys" CROSS JOIN LATERAL (SELECT "targets"."id" AS "foundry_value_0", "targets"."fk" AS "foundry_value_1", "targets"."id" AS "foundry_order_0" FROM "targets" WHERE ("targets"."fk" = "foundry_keys"."key") ORDER BY "targets"."id" DESC LIMIT $3) AS "foundry_limited" ORDER BY "foundry_keys"."position" ASC, "foundry_limited"."foundry_order_0" DESC LIMIT $4`
 	if statement.SQLText != want {
 		t.Fatalf("SQL mismatch\n%s", statement.SQLText)
 	}
