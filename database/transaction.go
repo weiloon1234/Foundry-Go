@@ -12,6 +12,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/statementmeta"
 )
 
 // Isolation selects portable PostgreSQL transaction isolation levels.
@@ -245,9 +246,14 @@ func runTransaction(ctx context.Context, conn *sql.Conn, owner *DB, classify cla
 	if err := release(); err != nil {
 		failures = append(failures, err)
 	}
-	for _, fn := range tx.callbacks() {
-		if err := callback.Isolated("after commit", func() error { return afterCommitFailure(fn(ctx)) }); err != nil {
-			failures = append(failures, err)
+	callbacks := tx.callbacks()
+	if len(callbacks) > 0 {
+		// A new variable: reassigning ctx would move it to the heap for every transaction.
+		located := statementmeta.CaptureSite(ctx)
+		for _, fn := range callbacks {
+			if err := callback.Isolated("after commit", func() error { return afterCommitFailure(fn(located)) }); err != nil {
+				failures = append(failures, err)
+			}
 		}
 	}
 	return afterCommitFailure(safeerror.Join("operation failed", failures...))

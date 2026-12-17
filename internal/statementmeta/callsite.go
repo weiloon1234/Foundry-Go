@@ -23,6 +23,9 @@ func fallbackSite(ctx context.Context) string {
 	}
 	return "unavailable:0"
 }
+
+// CallSite names the nearest application frame. Framework, runtime and HTTP
+// server frames are not application code.
 func CallSite(ctx context.Context) string {
 	var pcs [64]uintptr
 	n := runtime.Callers(2, pcs[:])
@@ -30,7 +33,7 @@ func CallSite(ctx context.Context) string {
 	for {
 		frame, more := frames.Next()
 		fn := frame.Function
-		if fn != "" && !strings.HasPrefix(fn, "github.com/weiloon1234/Foundry-Go/") && !strings.HasPrefix(fn, "github.com/weiloon1234/Foundry-Go.") && !strings.HasPrefix(fn, "runtime.") && !strings.HasPrefix(fn, "testing.") {
+		if fn != "" && !strings.HasPrefix(fn, "github.com/weiloon1234/Foundry-Go/") && !strings.HasPrefix(fn, "github.com/weiloon1234/Foundry-Go.") && !strings.HasPrefix(fn, "runtime.") && !strings.HasPrefix(fn, "net/http.") && !strings.HasPrefix(fn, "testing.") {
 			if len(frame.File) <= 1024 {
 				return frame.File + ":" + strconv.Itoa(frame.Line)
 			}

@@ -21,6 +21,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
 	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
+	"github.com/weiloon1234/Foundry-Go/internal/sqlscope"
 	"github.com/weiloon1234/Foundry-Go/jobs"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/temporal"
@@ -125,7 +126,7 @@ func (*Store) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("job failure a
 
 func (s *Store) within(ctx context.Context, fn func(*database.Tx) error, options ...database.TxOptions) error {
 	return s.db.Transaction(ctx, func(tx *database.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL search_path TO "`+s.schema+`", pg_temp`); err != nil {
+		if err := sqlscope.SetLocal(ctx, tx, s.schema); err != nil {
 			return err
 		}
 		return fn(tx)

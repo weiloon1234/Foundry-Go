@@ -3,13 +3,14 @@ package reporting
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/weiloon1234/Foundry-Go/datatable"
 )
 
 func TestRequestRuleTableDescriptionAndCompile(t *testing.T) {
 	calls := 0
-	table := membersByRule(func(Member) bool { calls++; return true })
+	table := membersByRule(func(Member, time.Time) bool { calls++; return true })
 	if err := table.Validate(); err != nil {
 		t.Fatal(err)
 	}

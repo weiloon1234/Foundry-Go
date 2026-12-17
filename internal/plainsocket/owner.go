@@ -70,6 +70,11 @@ type Peer struct {
 	inCount, outCount          int
 	reading, encoding          bool
 	readable, writable         chan struct{}
+	// resumed wakes input paused by Backpressure. lastInput is the latest
+	// progress of the reader, which the heartbeat accepts as a live peer.
+	resumed   chan struct{}
+	paused    bool
+	lastInput time.Time
 }
 
 func requestExpired(ctx context.Context) bool {
@@ -89,7 +94,7 @@ func (e *Endpoint) Reserve(ctx context.Context, ip netip.Addr, physical net.Conn
 		l.refusals[Capacity]++
 		return nil
 	}
-	p := &Peer{Endpoint: e, ip: ip, physical: physical, readable: make(chan struct{}, 1), writable: make(chan struct{}, 1)}
+	p := &Peer{Endpoint: e, ip: ip, physical: physical, readable: make(chan struct{}, 1), writable: make(chan struct{}, 1), resumed: make(chan struct{}, 1)}
 	if !p.take(e.limits.MaxMessageBytes) {
 		l.refusals[Capacity]++
 		e.total.Release()
@@ -147,6 +152,7 @@ func (p *Peer) refund(n int) {
 	p.charge -= n
 	p.Endpoint.bytes -= n
 	p.listener.bytes -= n
+	notify(p.resumed)
 }
 
 func (p *Peer) releaseData(data []byte) {

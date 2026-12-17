@@ -47,7 +47,7 @@ func throughLoader[M, N, P any, A, B comparable](local *columnData[A], pivotLoca
 				}
 				fetched++
 				if fetched > budget.remaining {
-					return invalid("related rows exceed the shared loading budget")
+					return querycore.RelationBudgetExceeded(false)
 				}
 				targets = append(targets, target)
 				pivots = append(pivots, pivot)

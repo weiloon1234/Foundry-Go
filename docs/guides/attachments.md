@@ -311,6 +311,11 @@ transaction's commit is confirmed. Pinned cleanup uses their exact ETag or
 immutable version. Write-once cleanup uses an unconditional delete after the
 row enters `cleanup` or an irreversible `cleaned` tombstone.
 
+Retiring many files in one call is set-based: one update, and one insert per 1000
+cleanup jobs. Removing the stored files after the commit settles each file in its own
+transactions, so one failure cannot hide another. The repeated-statement detector
+accepts that loop by itself; a test needs no allowance for it.
+
 Original keys are `foundry-attachments/<scope>/<file ID>`. New variant keys are
 `foundry-attachments/<scope>/variants/<variant ID>`, with a fresh ID for every
 generation. Each row commits before its single `IfAbsent` put, and neither key

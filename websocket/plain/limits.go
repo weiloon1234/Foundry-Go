@@ -14,13 +14,13 @@ type Limits struct {
 	// Oversized input triggers close 1009. Oversized output fails encoding.
 	MaxMessageBytes int
 	// InboundQueue caps inbound messages from assembly through decoding (default 2, zero invalid).
-	// A new text message arriving while all slots are occupied triggers close 1013.
+	// A new text message arriving while all slots are occupied triggers close 1013, or waits with Backpressure.
 	InboundQueue int
 	// OutboundQueue caps ordinary messages from encoding through writing (default 16, zero invalid).
 	// Send returns fault.Overloaded when all slots are occupied.
 	OutboundQueue int
 	// MaxQueuedBytes caps reserved and retained bytes per connection (default 1 MiB, zero invalid).
-	// Insufficient credit for inbound data triggers close 1013. Send returns fault.Overloaded if it cannot reserve credit.
+	// Insufficient credit for inbound data triggers close 1013, or waits with Backpressure. Send returns fault.Overloaded if it cannot reserve credit.
 	MaxQueuedBytes int
 	// MaxTotalQueuedBytes caps reserved and retained bytes across the endpoint (default 32 MiB, zero invalid).
 	// Insufficient credit causes HTTP 503 at reservation, close 1013 during assembly, or fault.Overloaded from Send.
@@ -31,10 +31,17 @@ type Limits struct {
 	// MaxConnectionsPerIP caps simultaneous connections per client IP on this endpoint (default 64, zero invalid).
 	// An otherwise admissible upgrade from that IP receives HTTP 503 while its slots are occupied.
 	MaxConnectionsPerIP int
-	// MessagesPerSecond sets the inbound rate per connection in messages per second (default 32, zero invalid).
-	// The bucket holds one second of burst capacity. A message arriving without a token triggers close 1008.
+	// MessagesPerSecond sets the inbound rate per connection in messages per second (default 32, zero invalid, at most 10,000).
+	// The bucket holds one second of burst capacity. A message arriving without a token triggers close 1008, or waits with Backpressure.
 	MessagesPerSecond int
-	// AssemblyTimeout bounds the duration from the initial frame header through message assembly.
+	// Backpressure stops reading the connection instead of closing it while the next message exceeds
+	// MessagesPerSecond, InboundQueue or MaxQueuedBytes, so the transport slows the peer down (default false).
+	// Use it for a trusted peer that streams in bulk. MaxQueuedBytes must be at least InboundQueue+2 messages of
+	// MaxMessageBytes, so waiting input always leaves room for one outgoing message. MaxTotalQueuedBytes is shared with other connections and still closes 1013.
+	// Paused or arriving input counts as a live peer and is not pinged, so a peer that dies while reading is paused is
+	// found only after the handler reads again.
+	Backpressure bool
+	// AssemblyTimeout bounds the duration from the initial frame header, or from admission with Backpressure, through message assembly.
 	// The default is 10 seconds. Zero is invalid. Expiry triggers close 1008.
 	AssemblyTimeout time.Duration
 	// PingInterval sets the interval between server ping ticks (default 25 seconds, zero invalid).
@@ -76,9 +83,14 @@ func (l Limits) Validate() error {
 		l.MaxTotalQueuedBytes < l.MaxQueuedBytes || l.MaxTotalQueuedBytes > 256<<20 {
 		return safeerror.NewFault(fault.Invalid, "invalid plain WebSocket queue or message limits")
 	}
+	// The terminal reservation, every inbound slot and one outgoing message must fit
+	// together: queued input is released only by a handler that may be waiting to send.
+	if l.Backpressure && l.MaxQueuedBytes < (l.InboundQueue+2)*l.MaxMessageBytes {
+		return safeerror.NewFault(fault.Invalid, "plain WebSocket backpressure needs MaxQueuedBytes of at least InboundQueue+2 messages")
+	}
 	if l.MaxConnections < 1 || l.MaxConnections > 65536 ||
 		l.MaxConnectionsPerIP < 1 || l.MaxConnectionsPerIP > l.MaxConnections ||
-		l.MessagesPerSecond < 1 || l.MessagesPerSecond > 256 {
+		l.MessagesPerSecond < 1 || l.MessagesPerSecond > 10_000 {
 		return safeerror.NewFault(fault.Invalid, "invalid plain WebSocket admission limits")
 	}
 	for _, d := range [...]time.Duration{l.AssemblyTimeout, l.PongTimeout, l.WriteTimeout} {

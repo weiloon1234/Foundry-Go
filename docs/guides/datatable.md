@@ -405,13 +405,21 @@ database reads to decide which rows match. Prefer an ordinary column filter or
 
 The reporting consumer accepts its application rule as a typed Go function,
 reads tenant-scoped candidates, and returns an `In` predicate over matching IDs.
-The rule runs over every candidate row in Go, so bound what it reads and reject
-overflow instead of silently truncating matches.
+The rule runs over every candidate row in Go, so bound what it reads and refuse
+overflow instead of silently truncating matches. The rule judges time with the
+application clock, which `database.ClockOf` reads from the resolver's executor.
 
 <!-- compiled-source: tests/fixtures/consumer/reporting/request_filter.go#request-filter -->
 ```go
-// rule is the application's Go decision over one stored member.
-func membersByRule(rule func(Member) bool) datatable.Table[Member, MemberRow, Authority] {
+const maxCandidates = 1000
+
+//foundry:message key=reports.too_many_members
+type TooManyMembers struct {
+	Limit int32 `json:"limit"`
+}
+
+// rule is the application's Go decision over one stored member at one time.
+func membersByRule(rule func(Member, time.Time) bool) datatable.Table[Member, MemberRow, Authority] {
 	spec := memberSpec()
 	spec.RequestFilters = []datatable.RequestFilterRegistration[Member, Authority]{
 		datatable.DefineRequestFilter("matchesRule", StateLabel, foundryhttp.BoolQuery[bool](),
@@ -420,21 +428,25 @@ func membersByRule(rule func(Member) bool) datatable.Table[Member, MemberRow, Au
 				if err != nil {
 					return expr.Predicate[Member]{}, err
 				}
-				const maxCandidates = 1000
+				source, err := database.ClockOf(db)
+				if err != nil {
+					return expr.Predicate[Member]{}, err
+				}
+				now := source.Now()
 				candidates, err := orm.All(ctx, db, MemberModels.Query().
 					Where(orm.Eq(MemberModels.TenantID, actor.TenantID)).Limit(maxCandidates+1))
 				if err != nil {
 					return expr.Predicate[Member]{}, err
 				}
 				if len(candidates) > maxCandidates {
-					return expr.Predicate[Member]{}, errors.New("rule candidate limit exceeded")
+					return expr.Predicate[Member]{}, datatable.FilterRefused(TooManyMembersMessage(), TooManyMembers{Limit: maxCandidates})
 				}
 				var ids []model.ID[Member]
 				for _, member := range candidates {
 					if err := ctx.Err(); err != nil {
 						return expr.Predicate[Member]{}, err
 					}
-					if slices.Contains(wanted, rule(member)) {
+					if slices.Contains(wanted, rule(member, now)) {
 						ids = append(ids, member.ID)
 					}
 				}
@@ -452,12 +464,24 @@ as the count/page or export rows. Honor cancellation while evaluating the rule.
 At most **4 request-filter occurrences** are permitted, including nested groups,
 because each occurrence can query the database.
 
+Return `datatable.FilterRefused(message, args)` when the client must narrow its
+request. The response is 422 `validation_failed` with one issue: the code
+`datatable.filter_refused`, the generated message in the request's locale, and the
+filter's path in the request body, such as `/body/filters/0` or
+`/body/filters/1/children/0`. Any other resolver error is a server error (500). An
+export checks its filters when the file is opened, so the refusal answers the
+download request, not the ticket request; its path starts with `/query/request`, the
+parameter that carries the table request there. The path follows the operation, so a
+handler that reads the request from elsewhere must map it. Go callers of the table receive
+`*validation.Errors`.
+
 Request filters support `eq`, `in`, `ne` and `not_in`. Return the predicate
 “matches any wanted value”; the framework handles negation, including `not`
 groups. Negation includes rows where the predicate is NULL. Zero or foreign
 predicates fail. Scalar parsing and validation happen before authorization and
 never call the resolver. Request filters appear as ordinary named WHERE filters
-in the manifest.
+in the manifest, and in the generated client as `metadata.filters` of their table. A
+filter cannot share a name with a column.
 
 One ORM `In` predicate permits at most **1,048,576 values**
 (`querycore.MaxMembershipValues`); this is separate from the request limit of

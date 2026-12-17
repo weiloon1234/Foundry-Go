@@ -2,6 +2,7 @@ package datatable
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -9,8 +10,10 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/orm/expr"
 	"github.com/weiloon1234/Foundry-Go/database/orm/rows"
+	"github.com/weiloon1234/Foundry-Go/fault"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlowner"
+	"github.com/weiloon1234/Foundry-Go/validation"
 )
 
 func requestRule(resolve func(context.Context, database.Executor, reportActor, []int64) (expr.Predicate[reportRecord], error)) RequestFilterRegistration[reportRecord, reportActor] {
@@ -193,5 +196,28 @@ func TestRequestFilterMatchKeepsPredicateUsableByIndexes(t *testing.T) {
 		if got := strings.Contains(statement.SQL(), "CASE"); got != test.wrapped {
 			t.Fatalf("%s: CASE=%t in %s", test.name, got, statement.SQL())
 		}
+	}
+}
+
+func TestRefusedFilterYieldsToCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	if err := refusedAt(ctx, &FilterRefusal{}, nil); !errors.Is(err, fault.Invalid) {
+		t.Fatal("an empty refusal lifted the filter", err)
+	}
+	refusal := &FilterRefusal{rejection: validation.Reject("Narrow the list.")}
+	var issues *validation.Errors
+	if err := refusedAt(ctx, refusal, []string{"body", "filters", "0"}); !errors.As(err, &issues) {
+		t.Fatal(err)
+	}
+	other := errors.New("database failed")
+	if err := refusedAt(ctx, other, nil); err != other {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := refusedAt(ctx, refusal, nil); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancellation was reported as a refusal", err)
+	}
+	if err := refusedAt(ctx, other, nil); err != other {
+		t.Fatal(err)
 	}
 }

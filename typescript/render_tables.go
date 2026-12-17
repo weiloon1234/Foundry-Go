@@ -172,6 +172,12 @@ func (r *renderer) renderTableEntry(t manifest.Table) {
 	for _, c := range t.Columns {
 		r.renderTableColumn(c)
 	}
+	if len(t.Filters) > 0 {
+		r.out.WriteString("    ],\n    filters: [\n")
+		for _, f := range t.Filters {
+			r.renderTableFilter(f)
+		}
+	}
 	r.out.WriteString("    ],\n    defaultSort: [\n")
 	for _, s := range t.DefaultSort {
 		fmt.Fprintf(&r.out, "      { column: %s, direction: %s },\n", quote(s.Column), quote(string(s.Direction)))
@@ -209,19 +215,40 @@ func (r *renderer) renderTableColumn(c datatable.ColumnInfo) {
 	} else {
 		r.out.WriteString("        exportable: false,\n")
 	}
-	if c.Filter != nil && len(c.Filter.Operators) > 0 {
-		ops := make([]string, len(c.Filter.Operators))
-		for i, op := range c.Filter.Operators {
-			ops[i] = quote(string(op))
-		}
-		fmt.Fprintf(&r.out, "        operators: [%s],\n", strings.Join(ops, ", "))
-	} else {
-		r.out.WriteString("        operators: [],\n")
+	var operators []datatable.Operator
+	if c.Filter != nil {
+		operators = c.Filter.Operators
 	}
+	r.renderTableOperators(operators)
 	if kind == string(datatable.ColumnEnum) {
 		fmt.Fprintf(&r.out, "        enum: %s,\n", r.typeName(c.Value.Value.ID))
 	}
 	fmt.Fprintf(&r.out, "      },\n")
+}
+
+// renderTableFilter writes a filter declared beside the columns.
+func (r *renderer) renderTableFilter(f datatable.NamedFilterInfo) {
+	typ := f.Filter.Scalar.Value
+	kind := columnKindFromType(typ)
+	fmt.Fprintf(&r.out, "      {\n        name: %s,\n        label: %s,\n        kind: %s,\n        nullable: %t,\n", quote(f.Name), quote(string(f.Label)), quote(string(kind)), f.Filter.Nullable)
+	r.renderTableOperators(f.Filter.Operators)
+	if kind == datatable.ColumnEnum {
+		// A filter's scalar need not be a schema of the client, unlike a column's.
+		if name := r.typeName(typ.ID); name != "" {
+			fmt.Fprintf(&r.out, "        enum: %s,\n", name)
+		} else {
+			fmt.Fprintf(&r.out, "        enum: { cases: [%s] },\n", strings.Join(enumCaseLiterals(typ), ", "))
+		}
+	}
+	r.out.WriteString("      },\n")
+}
+
+func (r *renderer) renderTableOperators(operators []datatable.Operator) {
+	names := make([]string, len(operators))
+	for i, operator := range operators {
+		names[i] = quote(string(operator))
+	}
+	fmt.Fprintf(&r.out, "        operators: [%s],\n", strings.Join(names, ", "))
 }
 
 func columnKindFromType(val contract.Type) datatable.ColumnKind {

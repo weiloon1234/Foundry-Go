@@ -3,6 +3,7 @@ package notifications
 import (
 	"context"
 	"fmt"
+	"github.com/weiloon1234/Foundry-Go/internal/sqlscope"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -170,7 +171,7 @@ func (m *Manager) Close(ctx context.Context) error {
 func (*Manager) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("notification manager")) }
 func (m *Manager) within(ctx context.Context, fn func(*database.Tx) error) error {
 	return m.db.Transaction(ctx, func(tx *database.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL search_path TO "`+m.config.Schema+`", pg_temp`); err != nil {
+		if err := sqlscope.SetLocal(ctx, tx, m.config.Schema); err != nil {
 			return err
 		}
 		return fn(tx)

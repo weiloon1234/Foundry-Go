@@ -14,6 +14,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/credential"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
+	"github.com/weiloon1234/Foundry-Go/internal/sqlscope"
 	"github.com/weiloon1234/Foundry-Go/internal/tokenstore"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/temporal"
@@ -70,7 +71,7 @@ func (b *Backend) within(ctx context.Context, fn func(*database.Tx) error) error
 	return b.db.Transaction(ctx, func(tx *database.Tx) error {
 		// Generated model queries resolve through this schema; set-based and hot-path
 		// statements qualify it explicitly. Schema passed the identifier validator.
-		if _, err := tx.Exec(ctx, `SET LOCAL search_path TO "`+b.config.Schema+`", pg_temp`); err != nil {
+		if err := sqlscope.SetLocal(ctx, tx, b.config.Schema); err != nil {
 			return err
 		}
 		return fn(tx)

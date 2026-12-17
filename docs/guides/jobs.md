@@ -457,6 +457,9 @@ provisioning is needed.
 Outside configured assembly, prepare a `jobs.Outbox` with a destination and dispatcher. Inside a business
 transaction use `Definition.Enqueue`, or capture once and use `Pending.Enqueue`
 when preserving execution identity across uncertain outcomes is necessary.
+To enqueue one job per row, capture each and pass them to
+`jobs.EnqueueMany(ctx, tx, producer, pending)`: it writes them with one insert per
+1000 jobs, records all or none, and keeps every job separate in the queue.
 Rollback suppresses publication. The returned typed outbox ID does not establish
 outer commit, queue acceptance or handler success.
 

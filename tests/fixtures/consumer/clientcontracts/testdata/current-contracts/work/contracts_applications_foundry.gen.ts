@@ -951,6 +951,14 @@ export interface TableSort<Name extends string = string> {
 export interface TableMetadata<Row> {
   readonly id: string;
   readonly columns: readonly TableColumn<Row>[];
+  /**
+   * Filters declared beside the columns, present when the table has any. A
+   * request names one as its filter's column; it is never a row property.
+   */
+  readonly filters?: readonly (
+    | Pick<ScalarTableColumn, "name" | "label" | "kind" | "nullable" | "operators">
+    | Pick<EnumTableColumn, "name" | "label" | "kind" | "nullable" | "operators" | "enum">
+  )[];
   readonly defaultSort: readonly TableSort<keyof Row & string>[];
   readonly exports: boolean;
 }

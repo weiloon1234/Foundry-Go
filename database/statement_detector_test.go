@@ -95,6 +95,62 @@ func TestStatementDetectorScopesAndBounds(t *testing.T) {
 		t.Fatal("report aliases counter")
 	}
 }
+func TestAllowRepeatedStatementsCoversOnlyItsShapesAndScope(t *testing.T) {
+	d, err := database.NewStatementDetector(database.StatementDetectorConfig{Threshold: 2, MaxShapes: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(ctx context.Context, statement string, n int) {
+		for range n {
+			d.Observe(ctx, database.QueryEvent{Statement: statement})
+		}
+	}
+	ctx, scope := d.Begin(t.Context())
+	allowed := database.AllowRepeatedStatements(ctx, 5)
+	run(allowed, "select a", 5)
+	if r := scope.Report(); len(r.Violations) != 0 {
+		t.Fatal(r)
+	}
+	run(ctx, "select b", 3)
+	if r := scope.Report(); len(r.Violations) != 1 || r.Violations[0].Threshold != 2 {
+		t.Fatal("allowance reached another shape", r)
+	}
+	run(allowed, "select a", 1)
+	if r := scope.Report(); len(r.Violations) != 2 || r.Violations[0].Threshold+r.Violations[1].Threshold != 7 {
+		t.Fatal("allowance is not a limit", r)
+	}
+	// A request scope begins after the test sets its context; a lower limit or
+	// zero never tightens the configured threshold.
+	for limit, violations := range map[int]int{4: 0, 1: 1, 0: 1, -1: 1} {
+		ctx, scope := d.Begin(database.AllowRepeatedStatements(t.Context(), limit))
+		run(ctx, "select c", 2)
+		if r := scope.Report(); len(r.Violations) != 0 {
+			t.Fatal(limit, r)
+		}
+		run(ctx, "select c", 1)
+		if r := scope.Report(); len(r.Violations) != violations {
+			t.Fatal(limit, r)
+		}
+	}
+	// Executions without the allowance are counted apart, before and after it.
+	ctx, scope = d.Begin(database.AllowRepeatedStatements(t.Context(), 9))
+	inner := database.AllowRepeatedStatements(ctx, 0)
+	run(inner, "select d", 1)
+	run(ctx, "select d", 9)
+	run(inner, "select d", 1)
+	if r := scope.Report(); len(r.Violations) != 0 {
+		t.Fatal("allowed executions used the ordinary threshold", r)
+	}
+	run(inner, "select d", 1)
+	if r := scope.Report(); len(r.Violations) != 1 || r.Violations[0].Count != 3 || r.Violations[0].Threshold != 2 {
+		t.Fatal("allowance hid other executions", r)
+	}
+	run(ctx, "select d", 1)
+	if r := scope.Report(); len(r.Violations) != 2 || r.Violations[0].Threshold != 2 || r.Violations[1].Count != 10 || r.Violations[1].Threshold != 9 {
+		t.Fatal(r)
+	}
+}
+
 func TestStatementDetectorCancellation(t *testing.T) {
 	d, _ := database.NewStatementDetector(database.StatementDetectorConfig{Threshold: 1, MaxShapes: 8})
 	ctx, scope := d.Begin(t.Context())

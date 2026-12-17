@@ -21,8 +21,9 @@ var typedDiagnosticOwners = map[string]int{
 	// the original database commit outcome.
 	"attachments/variants.go#finishVariants#VariantPublicationUnknown": 1,
 	// Check findings are captured by Err and Caused before their typed value escapes.
-	"internal/diagnostic/diagnostic.go#At#Diagnostic": 1,
-	"internal/diagnostic/diagnostic.go#Caused#caused": 1,
+	"datatable/request_filter.go#FilterRefused#FilterRefusal": 1,
+	"internal/diagnostic/diagnostic.go#At#Diagnostic":         1,
+	"internal/diagnostic/diagnostic.go#Caused#caused":         1,
 	// Native lifecycle owner captures fixed text before retaining application causes.
 	"internal/lifecore/failure.go#Failure#failure": 1,
 	// Concrete diagnostic captured by Owned/Retain at this owner.

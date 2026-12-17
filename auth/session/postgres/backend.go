@@ -18,6 +18,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sessionstore"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
+	"github.com/weiloon1234/Foundry-Go/internal/sqlscope"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -78,7 +79,7 @@ func (b *Backend) within(ctx context.Context, fn func(*database.Tx) error) error
 	return b.db.Transaction(ctx, func(tx *database.Tx) error {
 		// Infrastructure statement: values cannot parameterize schema identifiers.
 		// Schema passed the shared SQL identifier validator at construction.
-		if _, err := tx.Exec(ctx, `SET LOCAL search_path TO "`+b.config.Schema+`", pg_temp`); err != nil {
+		if err := sqlscope.SetLocal(ctx, tx, b.config.Schema); err != nil {
 			return err
 		}
 		return fn(tx)

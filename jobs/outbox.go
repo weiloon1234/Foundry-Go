@@ -91,25 +91,71 @@ func (p Pending[P]) Enqueue(ctx context.Context, tx *database.Tx, producer *Outb
 	if err := p.definition.check(producer.dispatcher.registry); err != nil {
 		return outbox.ID[P]{}, err
 	}
-	data, err := p.envelope.MarshalJSON()
+	entry, err := p.outboxEntry(producer.destination)
 	if err != nil {
 		return outbox.ID[P]{}, err
 	}
 	var row outboxstore.Message
-	appendRow := func(tx *database.Tx) error {
+	err = producer.write(ctx, tx, func(tx *database.Tx) error {
 		var err error
-		row, err = outboxstore.Append(ctx, tx, outboxstore.Address{Kind: jobMessageKind, Destination: producer.destination, Name: string(p.envelope.Name()), Version: uint32(p.envelope.Version())}, string(data), p.envelope.Origin())
+		row, err = outboxstore.Append(ctx, tx, entry.Address, entry.Payload, entry.Origin)
 		return err
-	}
-	if producer.database != nil {
-		err = sqlscope.InSchema(ctx, tx, producer.database, producer.schema, appendRow)
-	} else {
-		err = appendRow(tx)
-	}
+	})
 	if err != nil {
 		return outbox.ID[P]{}, err
 	}
 	return outbox.IDFromBytes[P](row.ID.Bytes()), nil
+}
+
+func (p Pending[P]) outboxEntry(destination outbox.Destination) (outboxstore.Entry, error) {
+	data, err := p.envelope.MarshalJSON()
+	if err != nil {
+		return outboxstore.Entry{}, err
+	}
+	return outboxstore.Entry{Address: outboxstore.Address{Kind: jobMessageKind, Destination: destination, Name: string(p.envelope.Name()), Version: uint32(p.envelope.Version())}, Payload: string(data), Origin: p.envelope.Origin()}, nil
+}
+
+// write runs fn where the producer's messages are stored, inside tx.
+func (o *Outbox) write(ctx context.Context, tx *database.Tx, fn func(*database.Tx) error) error {
+	if o.database == nil {
+		return fn(tx)
+	}
+	return sqlscope.InSchema(ctx, tx, o.database, o.schema, fn)
+}
+
+// EnqueueMany records captured jobs of one type through tx with one insert per
+// 1000 jobs, instead of one per job. Either every job is recorded or an error is
+// returned and none is; nothing commits, and an empty slice does nothing. Each
+// Pending keeps the execution ID and options of its own Capture.
+// Example: err := jobs.EnqueueMany(ctx, tx, producer, pending).
+func EnqueueMany[P any](ctx context.Context, tx *database.Tx, producer *Outbox, pending []Pending[P]) error {
+	if producer == nil || tx == nil {
+		return safeerror.NewFault(fault.Invalid, "job enqueue requires an outbox and transaction")
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	release, err := producer.dispatcher.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	entries := make([]outboxstore.Entry, len(pending))
+	for i, p := range pending {
+		if err := p.definition.check(producer.dispatcher.registry); err != nil {
+			return err
+		}
+		if entries[i], err = p.outboxEntry(producer.destination); err != nil {
+			return err
+		}
+	}
+	appendRows := func(tx *database.Tx) error { return outboxstore.AppendMany(ctx, tx, entries) }
+	if producer.database == nil {
+		// A failed later batch must not leave earlier ones behind; the other path
+		// already writes inside a savepoint.
+		return tx.Savepoint(ctx, appendRows)
+	}
+	return producer.write(ctx, tx, appendRows)
 }
 
 // Enqueue snapshots the whole workflow into the business transaction. After
@@ -143,11 +189,7 @@ func (w Workflow) Enqueue(ctx context.Context, tx *database.Tx, producer *Outbox
 		row, err = outboxstore.Append(ctx, tx, outboxstore.Address{Kind: jobMessageKind, Destination: producer.destination, Name: workflowMessageName, Version: workflowMessageVersion}, string(data), w.envelope.steps[0].Origin())
 		return err
 	}
-	if producer.database != nil {
-		err = sqlscope.InSchema(ctx, tx, producer.database, producer.schema, appendRow)
-	} else {
-		err = appendRow(tx)
-	}
+	err = producer.write(ctx, tx, appendRow)
 	if err != nil {
 		return outbox.ID[WorkflowExecution]{}, err
 	}

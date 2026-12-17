@@ -1,4 +1,4 @@
-# Recorded at release v1.1.0.
+# Recorded at release v1.2.0.
 # Exported API of the framework's importable packages: every non-internal,
 # non-main package of the root module, type-checked for linux/amd64,
 # darwin/arm64 and windows/amd64 with cgo off (the union of the three).
@@ -4276,6 +4276,8 @@ database	field	Stats.WaitCount	int64
 database	field	Stats.WaitDuration	time.Duration
 database	field	TxOptions.Isolation	github.com/weiloon1234/Foundry-Go/database.Isolation
 database	field	TxOptions.ReadOnly	bool
+database	func	AllowRepeatedStatements	(context.Context, int) context.Context
+database	func	ClockOf	(github.com/weiloon1234/Foundry-Go/database.Executor) (github.com/weiloon1234/Foundry-Go/clock.Clock, error)
 database	func	DefaultPoolConfig	() github.com/weiloon1234/Foundry-Go/database.PoolConfig
 database	func	DefaultRetryPolicy	() github.com/weiloon1234/Foundry-Go/database.RetryPolicy
 database	func	DefaultStatementDetectorConfig	() github.com/weiloon1234/Foundry-Go/database.StatementDetectorConfig
@@ -6814,6 +6816,7 @@ datatable	const	DefaultPageSize	untyped int
 datatable	const	Descending	github.com/weiloon1234/Foundry-Go/datatable.Direction
 datatable	const	Equal	github.com/weiloon1234/Foundry-Go/datatable.Operator
 datatable	const	ExportAction	github.com/weiloon1234/Foundry-Go/datatable.Action
+datatable	const	FilterRefusedRule	github.com/weiloon1234/Foundry-Go/validation.RuleID
 datatable	const	Greater	github.com/weiloon1234/Foundry-Go/datatable.Operator
 datatable	const	GreaterEqual	github.com/weiloon1234/Foundry-Go/datatable.Operator
 datatable	const	HavingPhase	github.com/weiloon1234/Foundry-Go/datatable.FilterPhase
@@ -6983,6 +6986,7 @@ datatable	func	ExportTicketJSON	() github.com/weiloon1234/Foundry-Go/contract.JS
 datatable	func	ExportTicketValidationFields	() github.com/weiloon1234/Foundry-Go/datatable.ExportTicketValidationFieldSet
 datatable	func	FilterBy	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/datatable.FilterSource[$0, $1]) github.com/weiloon1234/Foundry-Go/datatable.ColumnOption[$0, $1]
 datatable	func	FilterJSON	() github.com/weiloon1234/Foundry-Go/contract.JSON[github.com/weiloon1234/Foundry-Go/datatable.Filter]
+datatable	func	FilterRefused	[$0 interface{}](github.com/weiloon1234/Foundry-Go/i18n/message.Message[$0], $0) error
 datatable	func	FilterValidationFields	() github.com/weiloon1234/Foundry-Go/datatable.FilterValidationFieldSet
 datatable	func	Having	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/http.PathCodec[$1], github.com/weiloon1234/Foundry-Go/datatable.GroupEquality[$0, $1]) github.com/weiloon1234/Foundry-Go/datatable.FilterSource[$0, $1]
 datatable	func	Hidden	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}, $4 interface{}, $5 github.com/weiloon1234/Foundry-Go/database/orm.ColumnKind, $6 github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole](github.com/weiloon1234/Foundry-Go/validation.Binding[$1, $4], github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$0, $2, $3, $4, $5, $6]) github.com/weiloon1234/Foundry-Go/datatable.ColumnRegistration[$0, $1]
@@ -7099,6 +7103,8 @@ datatable	method*	Direction.UnmarshalText	([]uint8) error
 datatable	method*	ExportFormat.Scan	(interface{}) error
 datatable	method*	ExportFormat.UnmarshalJSON	([]uint8) error
 datatable	method*	ExportFormat.UnmarshalText	([]uint8) error
+datatable	method*	FilterRefusal.Error	() string
+datatable	method*	FilterRefusal.Is	(error) bool
 datatable	method*	Manager.CheckCollation	(context.Context) error
 datatable	method*	Manager.Close	(context.Context) error
 datatable	method*	Manager.DoneExports	() <-chan struct{}
@@ -7137,6 +7143,7 @@ datatable	type	ExportTicketValidationFieldSet	struct
 datatable	type	Filter	struct
 datatable	type	FilterInfo	struct
 datatable	type	FilterPhase	string
+datatable	type	FilterRefusal	struct
 datatable	type	FilterRegistration	[$0 interface{}]struct
 datatable	type	FilterSource	[$0 interface{}, $1 interface{}]struct
 datatable	type	FilterValidationFieldSet	struct
@@ -12594,6 +12601,7 @@ jobs	func	DefaultPolicy	(github.com/weiloon1234/Foundry-Go/jobs.Queue) github.co
 jobs	func	DefaultQueueConfig	() github.com/weiloon1234/Foundry-Go/jobs.QueueConfig
 jobs	func	DefaultWorkerConfig	(github.com/weiloon1234/Foundry-Go/keyspace.Namespace, ...github.com/weiloon1234/Foundry-Go/jobs.Queue) github.com/weiloon1234/Foundry-Go/jobs.WorkerConfig
 jobs	func	Define	[$0 interface{}](github.com/weiloon1234/Foundry-Go/jobs.Name, github.com/weiloon1234/Foundry-Go/jobs.Version, github.com/weiloon1234/Foundry-Go/jobs.Policy) github.com/weiloon1234/Foundry-Go/jobs.Definition[$0]
+jobs	func	EnqueueMany	[$0 interface{}](context.Context, *github.com/weiloon1234/Foundry-Go/database.Tx, *github.com/weiloon1234/Foundry-Go/jobs.Outbox, []github.com/weiloon1234/Foundry-Go/jobs.Pending[$0]) error
 jobs	func	NewBatch	(...github.com/weiloon1234/Foundry-Go/jobs.Step) (github.com/weiloon1234/Foundry-Go/jobs.Workflow, error)
 jobs	func	NewChain	(...github.com/weiloon1234/Foundry-Go/jobs.Step) (github.com/weiloon1234/Foundry-Go/jobs.Workflow, error)
 jobs	func	NewConnection	(*github.com/weiloon1234/Foundry-Go/jobs.Dispatcher, github.com/weiloon1234/Foundry-Go/jobs.Queue) (*github.com/weiloon1234/Foundry-Go/jobs.Connection, error)
@@ -17518,6 +17526,7 @@ websocket	var	PolicyConflict	*github.com/weiloon1234/Foundry-Go/fault.Error
 websocket/plain	const	NormalClosure	github.com/weiloon1234/Foundry-Go/websocket/plain.CloseCode
 websocket/plain	const	PolicyViolation	github.com/weiloon1234/Foundry-Go/websocket/plain.CloseCode
 websocket/plain	field	Limits.AssemblyTimeout	time.Duration
+websocket/plain	field	Limits.Backpressure	bool
 websocket/plain	field	Limits.CloseTimeout	time.Duration
 websocket/plain	field	Limits.InboundQueue	int
 websocket/plain	field	Limits.MaxConnections	int

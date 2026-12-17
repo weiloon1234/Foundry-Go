@@ -15,6 +15,15 @@ func (p *Peer) lost(class closeClass) {
 	p.seal(class, ws.StatusAbnormalClosure, "", false)
 }
 
+// inputActive reports whether paused or newly read input already shows a live
+// peer. Its pong would wait behind data this side has not read, and the peer may
+// be unable to send one at all until reading continues.
+func (p *Peer) inputActive(since time.Time) bool {
+	p.listener.mu.Lock()
+	defer p.listener.mu.Unlock()
+	return p.paused || p.lastInput.After(since)
+}
+
 func (p *Peer) heartbeat(ctx context.Context) {
 	ticks := time.NewTicker(p.limits.PingInterval)
 	defer ticks.Stop()
@@ -23,6 +32,10 @@ func (p *Peer) heartbeat(ctx context.Context) {
 		case <-p.domain.Done():
 			return
 		case <-ticks.C:
+			if p.limits.Backpressure && p.inputActive(time.Now().Add(-p.limits.PingInterval)) {
+				continue
+			}
+			began := time.Now()
 			ctx, cancel := context.WithTimeout(ctx, p.limits.PongTimeout)
 			err := p.wire.Ping(ctx)
 			timedOut := ctx.Err() == context.DeadlineExceeded
@@ -31,6 +44,9 @@ func (p *Peer) heartbeat(ctx context.Context) {
 				code := ws.StatusAbnormalClosure
 				if timedOut {
 					code = ws.StatusCode(p.limits.PongTimeoutCode)
+				}
+				if timedOut && p.limits.Backpressure && p.inputActive(began) {
+					continue
 				}
 				p.listener.mu.Lock()
 				p.seal(heartbeatTimeout, code, "", false)
@@ -109,6 +125,12 @@ func (p *Peer) readMessages(ctx context.Context) error {
 		headerAt := time.Now()
 		p.listener.mu.Lock()
 		p.checkDeadline()
+		if p.limits.Backpressure {
+			p.lastInput = headerAt
+			if kind == ws.MessageText {
+				headerAt = p.awaitInput(headerAt)
+			}
+		}
 		if !p.sealed {
 			rate := p.limits.MessagesPerSecond
 			if !p.bucket.Take(headerAt.Sub(p.lastMessage).Seconds(), rate, rate) {
@@ -122,6 +144,14 @@ func (p *Peer) readMessages(ctx context.Context) error {
 		if !p.sealed && p.inCount >= p.limits.InboundQueue {
 			p.seal(capacityExceeded, ws.StatusTryAgainLater, "", false)
 		}
+		held := 0
+		if !p.sealed && p.limits.Backpressure {
+			// Holding the whole message keeps Send from taking its credit midway.
+			if held = p.limits.MaxMessageBytes; !p.take(held) {
+				held = 0
+				p.seal(capacityExceeded, ws.StatusTryAgainLater, "", false)
+			}
+		}
 		if p.sealed {
 			p.listener.mu.Unlock()
 			if _, err := io.Copy(io.Discard, r); err != nil {
@@ -132,26 +162,64 @@ func (p *Peer) readMessages(ctx context.Context) error {
 		p.inCount++
 		p.beginAssembly(headerAt.Add(p.limits.AssemblyTimeout))
 		p.listener.mu.Unlock()
-		if err := p.assemble(r); err != nil {
+		if err := p.assemble(r, held); err != nil {
 			return err
 		}
 	}
 }
 
-func (p *Peer) assemble(r io.Reader) error {
+// awaitInput holds the next message until its rate, queue slot and connection
+// credit are available, and returns when that happened. The caller holds the
+// listener lock; nothing reads the transport meanwhile, which slows the peer.
+func (p *Peer) awaitInput(now time.Time) time.Time {
+	rate := p.limits.MessagesPerSecond
+	for !p.sealed {
+		wait := p.bucket.Wait(now.Sub(p.lastMessage).Seconds(), rate, rate)
+		if wait == 0 && p.inCount < p.limits.InboundQueue && p.limits.MaxQueuedBytes-p.charge >= p.limits.MaxMessageBytes {
+			break
+		}
+		p.paused = true
+		p.listener.mu.Unlock()
+		var refill <-chan time.Time
+		if wait > 0 {
+			// Rounding up keeps a fraction of a nanosecond from spinning.
+			refill = time.After(time.Duration(wait*float64(time.Second)) + time.Nanosecond)
+		}
+		select {
+		case <-p.domain.Done():
+		case <-p.resumed:
+		case <-refill:
+		}
+		p.listener.mu.Lock()
+		p.checkDeadline()
+		now = time.Now()
+		p.lastInput = now
+	}
+	p.paused = false
+	return now
+}
+
+// assemble reads one message. held is credit already taken for all of it, or
+// zero to take credit as the data arrives.
+func (p *Peer) assemble(r io.Reader, held int) error {
 	var scratch [4096]byte
 	var data []byte
 	l := p.listener
+	reserved := held > 0
 	for {
 		l.mu.Lock()
 		if p.sealed {
+			p.refund(held)
 			p.releaseData(data)
 			p.inCount--
 			l.mu.Unlock()
 			_, err := io.Copy(io.Discard, r)
 			return err
 		}
-		credit := min(len(scratch), p.available(), p.limits.MaxMessageBytes-len(data))
+		credit := min(len(scratch), p.limits.MaxMessageBytes-len(data))
+		if !reserved {
+			credit = min(credit, p.available())
+		}
 		if credit == 0 && len(data) < p.limits.MaxMessageBytes {
 			p.seal(capacityExceeded, ws.StatusTryAgainLater, "", false)
 			p.releaseData(data)
@@ -159,14 +227,21 @@ func (p *Peer) assemble(r io.Reader) error {
 			l.mu.Unlock()
 			return busy()
 		}
-		p.take(credit)
+		if !reserved {
+			p.take(credit)
+		}
 		l.mu.Unlock()
 		n, err := r.Read(scratch[:max(1, credit)])
 		l.mu.Lock()
 		if credit == 0 && n > 0 {
 			p.seal(oversized, ws.StatusMessageTooBig, "", false)
 		} else {
-			p.refund(credit - n)
+			if reserved {
+				held -= n
+				p.lastInput = time.Now()
+			} else {
+				p.refund(credit - n)
+			}
 			data = append(data, scratch[:n]...)
 			p.retained += n
 		}
@@ -175,6 +250,10 @@ func (p *Peer) assemble(r io.Reader) error {
 		}
 		if err != nil {
 			p.endAssembly()
+		}
+		if err != nil {
+			p.refund(held)
+			held = 0
 		}
 		if err == io.EOF && !p.sealed && utf8.Valid(data) {
 			p.input = append(p.input, data)

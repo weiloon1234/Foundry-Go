@@ -76,15 +76,21 @@ func (q Queue) Validate() error {
 	}
 	return q.producer.Destination().Validate()
 }
-func (q *Queue) enqueue(ctx context.Context, tx *database.Tx, id OperationID) error {
+func (q *Queue) enqueue(ctx context.Context, tx *database.Tx, ids ...OperationID) error {
 	if q == nil {
 		return nil
 	}
 	if err := q.Validate(); err != nil {
 		return err
 	}
-	_, err := q.job.definition.Enqueue(ctx, tx, q.producer, ReconcileRequest{Operation: id}, jobs.Options[ReconcileRequest]{})
-	return err
+	pending := make([]jobs.Pending[ReconcileRequest], len(ids))
+	for i, id := range ids {
+		var err error
+		if pending[i], err = q.job.definition.Capture(ctx, ReconcileRequest{Operation: id}, jobs.Options[ReconcileRequest]{}); err != nil {
+			return err
+		}
+	}
+	return jobs.EnqueueMany(ctx, tx, q.producer, pending)
 }
 
 // Enqueue is available for explicit operator retries. The cleanup operation

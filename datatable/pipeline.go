@@ -2,6 +2,7 @@ package datatable
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
@@ -42,12 +43,12 @@ func (d *tableDefinition[S, R, A]) prepare(request Request, config Config) (prep
 	if len(d.requestFilters) > 0 {
 		result.requestFilter = d.metadata.firstRequestFilter(request.Filters)
 	}
-	for _, filter := range request.Filters {
+	for i, filter := range request.Filters {
 		if result.requestFilter != "" {
 			if _, err := d.metadata.filterPhase(filter); err != nil {
 				return prepared[S, A]{}, err
 			}
-			c, err := d.prepareRequestCondition(filter)
+			c, err := d.prepareRequestCondition(filter, []string{"filters", strconv.Itoa(i)})
 			if err != nil {
 				return prepared[S, A]{}, err
 			}
@@ -192,12 +193,13 @@ func pageOf[S, R any](ordered rows.Query[S, R], page orm.PageRequest) rows.Query
 }
 
 // resolveSource applies deferred conditions inside the transaction before any result read.
-func (d *tableDefinition[S, R, A]) resolveSource(ctx context.Context, db database.Executor, authority A, p prepared[S, A], source scopedSource[S, R]) (scopedSource[S, R], error) {
+// The path locates the table request in the HTTP input, for a refused filter.
+func (d *tableDefinition[S, R, A]) resolveSource(ctx context.Context, db database.Executor, authority A, p prepared[S, A], source scopedSource[S, R], request []string) (scopedSource[S, R], error) {
 	if len(p.deferred) == 0 {
 		return source, nil
 	}
 	for _, resolve := range p.deferred {
-		c, err := resolve(ctx, db, authority)
+		c, err := resolve(ctx, db, authority, request)
 		if err != nil {
 			return scopedSource[S, R]{}, err
 		}

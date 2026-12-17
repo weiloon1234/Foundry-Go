@@ -86,24 +86,40 @@ func (m *Manager) retireOwner(ctx context.Context, tx *database.Tx, subject exte
 	if len(rows) > MaxOwnerIntents {
 		return nil, invalid()
 	}
-	now, err := m.store.Now()
-	if err != nil {
-		return nil, err
-	}
 	ids := make([]model.ID[store.File], 0, len(rows))
 	for _, row := range rows {
 		if _, err := m.validateIndex(row); err != nil {
 			return nil, err
 		}
-		if _, err := orm.Update(ctx, tx, store.Files.Query(), store.Files.Key(), row.ID, orm.Set(store.Files.State, string(CleanupPending)), orm.Set(store.Files.UpdatedAt, now)); err != nil {
-			return nil, err
-		}
-		if err := queue.enqueue(ctx, tx, operationID(row.ID)); err != nil {
-			return nil, err
-		}
 		ids = append(ids, row.ID)
 	}
-	return ids, nil
+	return ids, m.retireFiles(ctx, tx, queue, ids)
+}
+
+// retireFiles moves files the caller has locked, directly or through their owner,
+// to pending cleanup and records their durable cleanup jobs in the same transaction.
+func (m *Manager) retireFiles(ctx context.Context, tx *database.Tx, queue *Queue, ids []model.ID[store.File]) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	now, err := m.store.Now()
+	if err != nil {
+		return err
+	}
+	// The journal model declares no hooks and applications cannot observe it.
+	query := orm.WithoutModelHooks(store.Files.Query().Where(orm.In(store.Files.ID, ids...)))
+	changed, err := orm.UpdateAll(ctx, tx, query, orm.Set(store.Files.State, string(CleanupPending)), orm.Set(store.Files.UpdatedAt, now))
+	if err != nil {
+		return err
+	}
+	if changed != int64(len(ids)) {
+		return attachmentFailure(fault.Conflict, "attachment files changed while they were retired")
+	}
+	operations := make([]OperationID, len(ids))
+	for i, id := range ids {
+		operations[i] = operationID(id)
+	}
+	return queue.enqueue(ctx, tx, operations...)
 }
 func (m *Manager) afterCommitCleanup(ctx context.Context, ids []model.ID[store.File]) error {
 	if len(ids) == 0 {

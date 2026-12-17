@@ -111,7 +111,7 @@ func loadAggregate(ctx context.Context, ex database.Executor, p *relationPlan, b
 			}
 			fetched++
 			if fetched > budget.remaining {
-				return invalid("aggregate groups exceed the shared loading budget")
+				return querycore.RelationBudgetExceeded(false)
 			}
 			results[key] = attach
 			return nil

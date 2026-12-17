@@ -46,7 +46,7 @@ func TestZeroByteCreditRefusesBeforeReadingPayload(t *testing.T) {
 		p.inCount++
 		p.beginAssembly(time.Now().Add(limits.AssemblyTimeout))
 		payload := &emptyPayload{}
-		err := p.assemble(payload)
+		err := p.assemble(payload, 0)
 		if err == nil || payload.reads != 0 || len(p.input) != 0 || p.inCount != 0 {
 			t.Fatal("exhausted assembly read or queued payload", payload.reads, err)
 		}

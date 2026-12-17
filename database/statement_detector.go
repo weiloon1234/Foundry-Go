@@ -47,8 +47,16 @@ func NewStatementDetector(c StatementDetectorConfig) (*StatementDetector, error)
 
 const maxStatementSites = 4
 
+// statementKey counts executions under an allowance apart from the others, so a
+// permitted loop neither hides nor consumes the ordinary threshold.
+type statementKey struct {
+	shape   string
+	allowed bool
+}
+
 type statementCount struct {
 	count        int
+	threshold    int
 	sites        []string
 	siteOverflow bool
 }
@@ -57,7 +65,7 @@ type statementCount struct {
 type StatementScope struct {
 	mu       sync.Mutex
 	config   StatementDetectorConfig
-	counts   map[string]*statementCount
+	counts   map[statementKey]*statementCount
 	overflow bool
 }
 
@@ -81,7 +89,7 @@ type StatementReport struct {
 // Begin starts an isolated scope. Nested scopes replace their parent for this
 // detector. Example: ctx, scope := detector.Begin(t.Context()).
 func (d *StatementDetector) Begin(ctx context.Context) (context.Context, *StatementScope) {
-	s := &StatementScope{config: d.config, counts: make(map[string]*statementCount)}
+	s := &StatementScope{config: d.config, counts: make(map[statementKey]*statementCount)}
 	return context.WithValue(statementmeta.Enable(ctx), d, s), s
 }
 func (d *StatementDetector) active(ctx context.Context) bool {
@@ -89,31 +97,51 @@ func (d *StatementDetector) active(ctx context.Context) bool {
 	return s != nil
 }
 
+type statementAllowance struct{}
+
+// AllowRepeatedStatements lets each shape executed with the returned context run
+// up to limit times in one detector scope, when limit is above the configured
+// threshold. Set it on one test request's context, or around one bounded loop
+// whose statements repeat by design. Executions without the returned context are
+// counted apart, in their own place under MaxShapes, and keep the configured
+// threshold. A nested call replaces the outer limit; one within the threshold
+// ends the allowance. When one shape runs under several limits in a scope, the
+// highest applies to their sum.
+// Example: request = request.WithContext(database.AllowRepeatedStatements(request.Context(), 40)).
+func AllowRepeatedStatements(ctx context.Context, limit int) context.Context {
+	return context.WithValue(ctx, statementAllowance{}, limit)
+}
+
 // Observe is the raw observer integration. Without compiler-owned internal
 // metadata, statement text can only become an opaque keyed fingerprint.
 func (d *StatementDetector) Observe(ctx context.Context, event QueryEvent) { d.observe(ctx, event, "") }
 func (d *StatementDetector) observe(ctx context.Context, event QueryEvent, site string) {
 	s, _ := ctx.Value(d).(*StatementScope)
-	if s == nil {
+	if s == nil || statementmeta.IsControl(ctx, event.Statement) {
 		return
 	}
 	if site == "" {
 		site = statementmeta.CallSite(ctx)
 	}
+	allowed, _ := ctx.Value(statementAllowance{}).(int)
 	shape := statementmeta.Shape(ctx, event.Statement)
 	if shape == "" || len(shape) > statementshape.MaxBytes {
 		shape = "untrusted statement " + d.fingerprint(event.Statement)
 	}
+	key := statementKey{shape, allowed > s.config.Threshold}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	counter, exists := s.counts[shape]
+	counter, exists := s.counts[key]
 	if !exists {
 		if len(s.counts) >= s.config.MaxShapes {
 			s.overflow = true
 			return
 		}
-		counter = &statementCount{}
-		s.counts[shape] = counter
+		counter = &statementCount{threshold: s.config.Threshold}
+		s.counts[key] = counter
+	}
+	if key.allowed {
+		counter.threshold = max(counter.threshold, allowed)
 	}
 	if counter.count < int(^uint(0)>>1) {
 		counter.count++
@@ -155,15 +183,18 @@ func (s *StatementScope) Report() StatementReport {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := StatementReport{Overflow: s.overflow}
-	for shape, c := range s.counts {
+	for key, c := range s.counts {
 		r.CallSiteOverflow = r.CallSiteOverflow || c.siteOverflow
-		if c.count > s.config.Threshold {
+		if c.count > c.threshold {
 			sites := append([]string(nil), c.sites...)
 			sort.Strings(sites)
-			r.Violations = append(r.Violations, StatementViolation{Shape: shape, Count: c.count, Threshold: s.config.Threshold, CallSites: sites, CallSiteOverflow: c.siteOverflow})
+			r.Violations = append(r.Violations, StatementViolation{Shape: key.shape, Count: c.count, Threshold: c.threshold, CallSites: sites, CallSiteOverflow: c.siteOverflow})
 		}
 	}
-	sort.Slice(r.Violations, func(i, j int) bool { return r.Violations[i].Shape < r.Violations[j].Shape })
+	sort.Slice(r.Violations, func(i, j int) bool {
+		a, b := r.Violations[i], r.Violations[j]
+		return a.Shape < b.Shape || a.Shape == b.Shape && a.Threshold < b.Threshold
+	})
 	return r
 }
 

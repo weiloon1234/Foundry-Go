@@ -181,7 +181,7 @@ func (s *Store) transaction(ctx context.Context, fn func(context.Context, *datab
 	}
 	return s.calls.Run(ctx, "model extension transaction", func(ctx context.Context) error {
 		return s.db.Transaction(ctx, func(tx *database.Tx) error {
-			if _, err := tx.Exec(ctx, `SET LOCAL search_path TO "`+s.config.Schema+`", pg_temp`); err != nil {
+			if err := sqlscope.SetLocal(ctx, tx, s.config.Schema); err != nil {
 				return err
 			}
 			return fn(ctx, tx)

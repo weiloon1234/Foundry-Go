@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"github.com/weiloon1234/Foundry-Go/internal/sqlscope"
 	"slices"
 	"time"
 
@@ -162,7 +163,7 @@ func (s *storage) within(ctx context.Context, fn func(*database.Tx) error) (*dat
 		used = tx
 		// Schema selection has no typed row equivalent. All row operations below
 		// use declarations; a validated identifier cannot change this SQL shape.
-		if _, err := tx.Exec(ctx, `SET LOCAL search_path TO "`+s.schema+`", pg_temp`); err != nil {
+		if err := sqlscope.SetLocal(ctx, tx, s.schema); err != nil {
 			return err
 		}
 		if _, err := orm.RequireLocked(ctx, tx, orm.Lock(store.Controls.Query()).Where(orm.Eq(store.Controls.Key(), "storage"))); err != nil {

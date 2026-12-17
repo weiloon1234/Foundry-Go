@@ -91,3 +91,30 @@ func (s *Session) Clock() clock.Clock { return s.timeSource }
 // Clock retains the actual transaction owner's time source through savepoints
 // and custom transactor wrappers. Its time is not frozen at transaction start.
 func (tx *Tx) Clock() clock.Clock { return tx.timeSource }
+
+// ClockOf returns the application time source of the pool behind executor, for
+// code that receives only an Executor, such as a datatable request filter. DB,
+// Session, Tx and PrimaryExecutor carry one; any other executor is refused.
+//
+// Example: source, err := database.ClockOf(db)
+func ClockOf(executor Executor) (clock.Clock, error) {
+	switch owner := executor.(type) {
+	case *DB:
+		if owner != nil {
+			return owner.Clock(), nil
+		}
+	case *Session:
+		if owner != nil {
+			return owner.Clock(), nil
+		}
+	case *Tx:
+		if owner != nil {
+			return owner.Clock(), nil
+		}
+	case PrimaryExecutor:
+		if source := owner.Clock(); source != nil {
+			return source, nil
+		}
+	}
+	return nil, safeerror.NewFault(fault.Invalid, "database executor has no application clock")
+}

@@ -246,15 +246,24 @@ logger := slog.New(dbassert.RepeatedStatements(t, next))
 builder := application.New(settings, application.WithLogger(logger))
 ```
 
-For one test that deliberately repeats a bounded statement, raise its settings'
-threshold before passing them to that shared `httpStatementTestBuilder` helper:
+When one request repeats a bounded statement by design, allow it on that request
+instead of raising the threshold for the whole application. Every other request, and
+a regression past the limit, still fails:
 
 <!-- compiled-source: tests/fixtures/consumer/tooling/guide_repeated_statements_test.go#bounded-repeated-statements -->
 ```go
-// This test deliberately repeats one bounded statement twenty times.
-settings.HTTP.StatementDetector.Limits.Threshold = 20
-builder := httpStatementTestBuilder(t, settings, nil)
+// The import writes each of its at most forty lines with its own statement.
+request = request.WithContext(database.AllowRepeatedStatements(request.Context(), 40))
 ```
+
+In application code, pass the returned context only to the loop that repeats. Statements
+executed with it are counted apart, each shape up to the limit; the rest of the request
+keeps the configured threshold, also for the same statement. A nested call replaces the
+limit; when one statement runs under several limits in a request, the highest applies to
+their sum. Prefer [one set-based query](query-recipes.md#recipe-batch-lookup) where the rows allow it.
+
+The detector does not count the framework's own transaction settings, such as the
+search path that selects a feature's schema. Query observers still receive them.
 
 ## Application query observation
 

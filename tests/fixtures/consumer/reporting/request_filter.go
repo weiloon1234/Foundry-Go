@@ -2,8 +2,8 @@ package reporting
 
 import (
 	"context"
-	"errors"
 	"slices"
+	"time"
 
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
@@ -14,8 +14,15 @@ import (
 )
 
 // doc-example:begin request-filter
-// rule is the application's Go decision over one stored member.
-func membersByRule(rule func(Member) bool) datatable.Table[Member, MemberRow, Authority] {
+const maxCandidates = 1000
+
+//foundry:message key=reports.too_many_members
+type TooManyMembers struct {
+	Limit int32 `json:"limit"`
+}
+
+// rule is the application's Go decision over one stored member at one time.
+func membersByRule(rule func(Member, time.Time) bool) datatable.Table[Member, MemberRow, Authority] {
 	spec := memberSpec()
 	spec.RequestFilters = []datatable.RequestFilterRegistration[Member, Authority]{
 		datatable.DefineRequestFilter("matchesRule", StateLabel, foundryhttp.BoolQuery[bool](),
@@ -24,21 +31,25 @@ func membersByRule(rule func(Member) bool) datatable.Table[Member, MemberRow, Au
 				if err != nil {
 					return expr.Predicate[Member]{}, err
 				}
-				const maxCandidates = 1000
+				source, err := database.ClockOf(db)
+				if err != nil {
+					return expr.Predicate[Member]{}, err
+				}
+				now := source.Now()
 				candidates, err := orm.All(ctx, db, MemberModels.Query().
 					Where(orm.Eq(MemberModels.TenantID, actor.TenantID)).Limit(maxCandidates+1))
 				if err != nil {
 					return expr.Predicate[Member]{}, err
 				}
 				if len(candidates) > maxCandidates {
-					return expr.Predicate[Member]{}, errors.New("rule candidate limit exceeded")
+					return expr.Predicate[Member]{}, datatable.FilterRefused(TooManyMembersMessage(), TooManyMembers{Limit: maxCandidates})
 				}
 				var ids []model.ID[Member]
 				for _, member := range candidates {
 					if err := ctx.Err(); err != nil {
 						return expr.Predicate[Member]{}, err
 					}
-					if slices.Contains(wanted, rule(member)) {
+					if slices.Contains(wanted, rule(member, now)) {
 						ids = append(ids, member.ID)
 					}
 				}

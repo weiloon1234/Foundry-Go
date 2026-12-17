@@ -122,3 +122,35 @@ func TestDatabaseModuleInheritsEachApplicationClockAndRetainsExplicitOverride(t 
 		t.Fatal("module replaced its explicit clock or retained caller-owned option slice")
 	}
 }
+
+func TestClockOfFollowsEveryExecutorAndRefusesOthers(t *testing.T) {
+	source := testkit.NewClock(time.Date(2031, 2, 3, 4, 5, 6, 0, time.UTC))
+	db, err := database.Open(t.Context(), database.Adapter{Connector: connector{&driverState{}}}, database.DefaultPoolConfig(), database.WithClock(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(t.Context())
+	check := func(executor database.Executor) {
+		t.Helper()
+		found, err := database.ClockOf(executor)
+		if err != nil || !found.Now().Equal(source.Now()) {
+			t.Fatalf("%T: %v %v", executor, found, err)
+		}
+	}
+	check(db)
+	check(db.Primary())
+	if err := db.Session(t.Context(), func(session *database.Session) error { check(session); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transaction(t.Context(), func(tx *database.Tx) error {
+		check(tx)
+		return tx.Savepoint(t.Context(), func(child *database.Tx) error { check(child); return nil })
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, executor := range []database.Executor{nil, (*database.DB)(nil), (*database.Tx)(nil), (*database.Session)(nil), database.PrimaryExecutor{}, struct{ database.Executor }{db}} {
+		if found, err := database.ClockOf(executor); found != nil || !errors.Is(err, fault.Invalid) {
+			t.Fatalf("%T: %v %v", executor, found, err)
+		}
+	}
+}

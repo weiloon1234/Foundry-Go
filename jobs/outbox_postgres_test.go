@@ -402,3 +402,81 @@ func TestWorkflowOutboxEnforcesPayloadLimit(t *testing.T) {
 		t.Fatal("oversized workflow left an outbox row", result, err)
 	}
 }
+
+func TestEnqueueManyRecordsEveryJobOrNone(t *testing.T) {
+	writer := outboxtest.Open(t)
+	backend, err := memory.New(memory.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	definition := jobs.Define[payload]("outbox.many", 1, jobs.DefaultPolicy("default"))
+	declaration, err := definition.Declare(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := jobs.NewRegistry(declaration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher, err := jobs.NewDispatcher(backend, registry, jobs.DefaultDispatchConfig(keyspace.Namespace{Application: "many", Environment: "test"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := jobs.PrepareOutbox("jobs", dispatcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped, err := jobs.PrepareOutboxIn("jobs", dispatcher, writer.DB, writer.Schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture := func(n int) []jobs.Pending[payload] {
+		pending := make([]jobs.Pending[payload], n)
+		for i := range pending {
+			if pending[i], err = definition.Capture(t.Context(), payload{Labels: map[string]string{"n": fmt.Sprint(i)}}, jobs.Options[payload]{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return pending
+	}
+	stored := func() (count int) {
+		t.Helper()
+		if err := writer.Transaction(t.Context(), func(tx *database.Tx) error {
+			return database.ScanOne(t.Context(), tx, `SELECT count(DISTINCT payload::text) FROM foundry_outbox`, nil, &count)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	// More than one insert batch, through both kinds of producer.
+	want := 0
+	for _, producer := range []*jobs.Outbox{plain, scoped} {
+		if err := writer.Transaction(t.Context(), func(tx *database.Tx) error {
+			return jobs.EnqueueMany(t.Context(), tx, producer, capture(1001))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if want += 1001; stored() != want {
+			t.Fatalf("stored %d jobs, want %d", stored(), want)
+		}
+		// The caller may handle the error and still commit: no job may remain.
+		broken := append(capture(1000), jobs.Pending[payload]{})
+		if err := writer.Transaction(t.Context(), func(tx *database.Tx) error {
+			if err := jobs.EnqueueMany(t.Context(), tx, producer, broken); err == nil {
+				return errors.New("accepted an uncaptured job")
+			}
+			return nil
+		}); err != nil || stored() != want {
+			t.Fatal("failed call left jobs behind", stored(), err)
+		}
+	}
+	if err := writer.Transaction(t.Context(), func(tx *database.Tx) error {
+		if err := jobs.EnqueueMany(t.Context(), tx, nil, capture(1)); !errors.Is(err, fault.Invalid) {
+			return fmt.Errorf("nil producer: %w", err)
+		}
+		return jobs.EnqueueMany(t.Context(), tx, plain, []jobs.Pending[payload]{})
+	}); err != nil || stored() != want {
+		t.Fatal(stored(), err)
+	}
+}

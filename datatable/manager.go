@@ -2,6 +2,7 @@ package datatable
 
 import (
 	"context"
+	"github.com/weiloon1234/Foundry-Go/internal/sqlscope"
 	"path/filepath"
 	"sync"
 	"time"
@@ -390,7 +391,7 @@ func (t Table[S, R, A]) check(m *Manager) error {
 }
 func (m *Manager) read(ctx context.Context, fn func(*database.Tx) error) error {
 	return m.dependencies.Database.Transaction(ctx, func(tx *database.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL search_path TO "`+m.config.Schema+`", pg_temp`); err != nil {
+		if err := sqlscope.SetLocal(ctx, tx, m.config.Schema); err != nil {
 			return err
 		}
 		return fn(tx)
@@ -415,7 +416,7 @@ func (t Table[S, R, A]) Query(ctx context.Context, m *Manager, subject A, reques
 			return err
 		}
 		err = m.read(ctx, func(tx *database.Tx) error {
-			source, err := t.definition.resolveSource(ctx, tx, subject, prepared, source)
+			source, err := t.definition.resolveSource(ctx, tx, subject, prepared, source, queryRequestPath)
 			if err != nil {
 				return err
 			}
@@ -460,7 +461,7 @@ func (t Table[S, R, A]) SimpleQuery(ctx context.Context, m *Manager, subject A, 
 			return err
 		}
 		err = m.read(ctx, func(tx *database.Tx) error {
-			source, err := t.definition.resolveSource(ctx, tx, subject, prepared, source)
+			source, err := t.definition.resolveSource(ctx, tx, subject, prepared, source, queryRequestPath)
 			if err != nil {
 				return err
 			}
@@ -509,7 +510,7 @@ func (t Table[S, R, A]) Count(ctx context.Context, m *Manager, subject A, reques
 			return err
 		}
 		return m.read(ctx, func(tx *database.Tx) error {
-			source, err := t.definition.resolveSource(ctx, tx, subject, prepared, source)
+			source, err := t.definition.resolveSource(ctx, tx, subject, prepared, source, queryRequestPath)
 			if err != nil {
 				return err
 			}

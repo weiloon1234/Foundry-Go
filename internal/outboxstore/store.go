@@ -5,12 +5,14 @@ import orm "github.com/weiloon1234/Foundry-Go/database/orm"
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	"github.com/weiloon1234/Foundry-Go/attribution"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonwire"
+	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/outbox"
@@ -47,6 +49,39 @@ func AppendWithin(ctx context.Context, tx *database.Tx, address Address, payload
 	})
 }
 
+// Entry is one captured message of AppendMany.
+type Entry struct {
+	Address Address
+	Payload string
+	Origin  attribution.Origin
+}
+
+// AppendMany records entries with one insert per bounded batch, in the same
+// transaction and under the same rules as Append. It checks every entry before
+// the first insert; the caller's savepoint covers a later database failure.
+func AppendMany(ctx context.Context, tx *database.Tx, entries []Entry) error {
+	if ctx == nil || tx == nil {
+		return safeerror.NewFault(fault.Invalid, "outbox enqueue requires a context and transaction")
+	}
+	rows := make([][]orm.Assignment[Message], len(entries))
+	for i, entry := range entries {
+		row, err := messageRow(entry.Address, entry.Payload, entry.Origin, value.ParseJSON[json.RawMessage])
+		if err != nil {
+			return err
+		}
+		rows[i] = row
+	}
+	for batch := range slices.Chunk(rows, querycore.MaxInsertRows) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := orm.InsertMany(ctx, tx, Messages.Table, batch); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func appendMessage(ctx context.Context, tx *database.Tx, address Address, payload string, origin attribution.Origin, parse func(string) (value.JSON[json.RawMessage], error)) (Message, error) {
 	if ctx == nil || tx == nil {
 		return Message{}, safeerror.NewFault(fault.Invalid, "outbox enqueue requires a context and transaction")
@@ -54,18 +89,26 @@ func appendMessage(ctx context.Context, tx *database.Tx, address Address, payloa
 	if err := ctx.Err(); err != nil {
 		return Message{}, err
 	}
-	if err := address.Validate(); err != nil {
+	row, err := messageRow(address, payload, origin, parse)
+	if err != nil {
 		return Message{}, err
+	}
+	return orm.Insert(ctx, tx, Messages.Table, row...)
+}
+
+func messageRow(address Address, payload string, origin attribution.Origin, parse func(string) (value.JSON[json.RawMessage], error)) ([]orm.Assignment[Message], error) {
+	if err := address.Validate(); err != nil {
+		return nil, err
 	}
 	body, err := parse(payload)
 	if err != nil {
-		return Message{}, err
+		return nil, err
 	}
 	capturedOrigin, err := value.NewJSON(origin)
 	if err != nil {
-		return Message{}, err
+		return nil, err
 	}
-	return orm.Insert(ctx, tx, Messages.Table, orm.Set(Messages.Kind, address.Kind), orm.Set(Messages.Destination, address.Destination), orm.Set(Messages.Name, address.Name), orm.Set(Messages.Version, address.Version), orm.Set(Messages.Payload, body), orm.Set(Messages.Origin, capturedOrigin))
+	return []orm.Assignment[Message]{orm.Set(Messages.Kind, address.Kind), orm.Set(Messages.Destination, address.Destination), orm.Set(Messages.Name, address.Name), orm.Set(Messages.Version, address.Version), orm.Set(Messages.Payload, body), orm.Set(Messages.Origin, capturedOrigin)}, nil
 }
 
 // Find requires the entire routing address in addition to the physical ID. An

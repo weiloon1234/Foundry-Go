@@ -88,7 +88,7 @@ func TestDeclarationValueChecks(t *testing.T) {
 			func(l *plain.Limits) { l.InboundQueue = 65 }, func(l *plain.Limits) { l.OutboundQueue = 257 },
 			func(l *plain.Limits) { l.MaxQueuedBytes = 2*l.MaxMessageBytes - 1 }, func(l *plain.Limits) { l.MaxTotalQueuedBytes = l.MaxQueuedBytes - 1 },
 			func(l *plain.Limits) { l.MaxConnections = 65537 },
-			func(l *plain.Limits) { l.MaxConnectionsPerIP = l.MaxConnections + 1 }, func(l *plain.Limits) { l.MessagesPerSecond = 257 },
+			func(l *plain.Limits) { l.MaxConnectionsPerIP = l.MaxConnections + 1 }, func(l *plain.Limits) { l.MessagesPerSecond = 10_001 },
 			func(l *plain.Limits) { l.AssemblyTimeout = time.Millisecond },
 			func(l *plain.Limits) { l.PingInterval = 6 * time.Minute }, func(l *plain.Limits) { l.PongTimeout = 0 },
 			func(l *plain.Limits) { l.WriteTimeout = time.Minute + 1 }, func(l *plain.Limits) { l.CloseTimeout = 0 },

@@ -73,10 +73,12 @@ func MemberIdentity(table string) orm.ModelIdentity[Member, int64] {
 var Others = extensions.DefineORMOwner("others", orm.IdentityOf(otherFields.Table, otherFields.Key()), extensions.OwnerOptions{})
 
 type Fixture struct {
-	DB      *database.DB
-	Store   *extensions.Store
-	Schema  string
-	Queries *atomic.Int64
+	// Detector observes DB only inside a scope its test begins.
+	Detector *database.StatementDetector
+	DB       *database.DB
+	Store    *extensions.Store
+	Schema   string
+	Queries  *atomic.Int64
 }
 
 func Open(t testing.TB, definitions []migrate.Definition) Fixture {
@@ -98,7 +100,11 @@ func OpenWithConnector(t testing.TB, definitions []migrate.Definition, wrap func
 		adapter.Connector = wrap(adapter.Connector)
 	}
 	adapter.Connector = countConnector{Connector: adapter.Connector, queries: queries}
-	db, err := database.Open(t.Context(), adapter, config.Pool)
+	detector, err := database.NewStatementDetector(database.DefaultStatementDetectorConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := database.Open(t.Context(), adapter, config.Pool, database.WithStatementDetector(detector))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +133,7 @@ func OpenWithConnector(t testing.TB, definitions []migrate.Definition, wrap func
 			t.Error(err)
 		}
 	})
-	f := Fixture{DB: db, Store: store, Schema: schema, Queries: queries}
+	f := Fixture{DB: db, Detector: detector, Store: store, Schema: schema, Queries: queries}
 	if err := store.Write(t.Context(), func(ctx context.Context, tx *database.Tx) error {
 		for _, table := range []string{"extension_members", "extension_others"} {
 			if _, err := tx.Exec(ctx, `CREATE TABLE `+table+` (id bigint PRIMARY KEY,deleted_at timestamptz)`); err != nil {

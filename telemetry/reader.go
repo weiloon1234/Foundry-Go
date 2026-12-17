@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"github.com/weiloon1234/Foundry-Go/internal/sqlscope"
 	"slices"
 
 	"github.com/weiloon1234/Foundry-Go/database"
@@ -64,7 +65,7 @@ func (r *Reader) read(ctx context.Context, fn func(context.Context, *database.Tx
 	attempt, cancel := context.WithTimeout(ctx, r.config.Reads.Timeout)
 	defer cancel()
 	err := r.db.Primary().Transaction(attempt, func(tx *database.Tx) error {
-		if _, err := tx.Exec(attempt, `SET LOCAL search_path TO "`+r.schema+`", pg_temp`); err != nil {
+		if err := sqlscope.SetLocal(attempt, tx, r.schema); err != nil {
 			return err
 		}
 		now, err := serverTime(attempt, tx)

@@ -8,7 +8,24 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
+	"github.com/weiloon1234/Foundry-Go/internal/statementmeta"
 )
+
+const (
+	currentPath = `SELECT pg_catalog.current_setting('search_path')`
+	restorePath = `SELECT pg_catalog.set_config('search_path', $1, true)`
+)
+
+// SetLocal selects schema for the rest of tx's scope. Values cannot parameterize
+// identifiers, so it refuses a name the shared SQL identifier validator rejects.
+func SetLocal(ctx context.Context, tx *database.Tx, schema string) error {
+	if !sqlname.Valid(schema) {
+		return safeerror.NewFault(fault.Invalid, "operation requires a valid schema")
+	}
+	statement := `SET LOCAL search_path TO "` + schema + `", pg_temp`
+	_, err := tx.Exec(statementmeta.Control(ctx, statement), statement)
+	return err
+}
 
 // InSchema joins a transaction from the adapter's exact borrowed pool. Its
 // savepoint contains both writes and temporary search_path changes. On success
@@ -21,19 +38,19 @@ func InSchema(ctx context.Context, tx *database.Tx, db *database.DB, schema stri
 	return tx.Savepoint(ctx, func(child *database.Tx) error {
 		var previous string
 		// ScanOne closes rows, including errors; the next statement never overlaps.
-		if err := database.ScanOne(ctx, child, `SELECT pg_catalog.current_setting('search_path')`, nil, &previous); err != nil {
+		if err := database.ScanOne(statementmeta.Control(ctx, currentPath), child, currentPath, nil, &previous); err != nil {
 			return err
 		}
 		if len(previous) > 8192 {
 			return safeerror.NewFault(fault.Invalid, "transaction search path exceeds infrastructure boundary")
 		}
-		if _, err := child.Exec(ctx, `SET LOCAL search_path TO "`+schema+`", pg_temp`); err != nil {
+		if err := SetLocal(ctx, child, schema); err != nil {
 			return err
 		}
 		if err := fn(child); err != nil {
 			return err
 		}
-		_, err := child.Exec(ctx, `SELECT pg_catalog.set_config('search_path', $1, true)`, previous)
+		_, err := child.Exec(statementmeta.Control(ctx, restorePath), restorePath, previous)
 		return err
 	})
 }

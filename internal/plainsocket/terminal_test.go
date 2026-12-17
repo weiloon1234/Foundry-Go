@@ -48,6 +48,11 @@ func terminalHost(t *testing.T, handle func(context.Context, terminalSocket) err
 	limits.OutboundQueue = 2
 	limits.MaxMessageBytes = 512
 	limits.MaxQueuedBytes = 4 * limits.MaxMessageBytes
+	return limitedHost(t, limits, handle)
+}
+
+func limitedHost(t *testing.T, limits plain.Limits, handle func(context.Context, terminalSocket) error) (*hostkit.Host, *hostkit.Peer, terminalSocket) {
+	t.Helper()
 	desc := heldDescriptor()
 	route := h.DefineRoute(h.RouteSpec{ID: "workers.connect", Method: h.GET, Access: h.Public}, h.StaticPath("/workers"))
 	socket := make(chan terminalSocket, 1)

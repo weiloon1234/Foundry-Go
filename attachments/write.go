@@ -555,13 +555,10 @@ func (c Collection[M, K]) publish(ctx context.Context, outer *database.Tx, m *Ma
 				if _, err := m.validateRow(previous); err != nil {
 					return err
 				}
-				if _, err := orm.Update(ctx, tx, store.Files.Query(), store.Files.Key(), previous.ID, orm.Set(store.Files.State, string(CleanupPending)), orm.Set(store.Files.UpdatedAt, now)); err != nil {
-					return err
-				}
-				if err := c.queue.enqueue(ctx, tx, operationID(previous.ID)); err != nil {
-					return err
-				}
 				removed = append(removed, previous.ID)
+			}
+			if err := m.retireFiles(ctx, tx, c.queue, removed); err != nil {
+				return err
 			}
 		}
 		row, err = orm.Update(ctx, tx, store.Files.Query(), store.Files.Key(), id, orm.Set(store.Files.State, string(Ready)), orm.Set(store.Files.SortOrder, position), orm.Set(store.Files.UpdatedAt, now))

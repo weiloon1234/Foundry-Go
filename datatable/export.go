@@ -25,6 +25,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/contextlink"
 	"github.com/weiloon1234/Foundry-Go/internal/filename"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/statementmeta"
 )
 
 // ExportFormat selects the declared CSV or XLSX report encoding.
@@ -238,7 +239,7 @@ func (t Table[S, R, A]) Export(ctx context.Context, m *Manager, subject A, reque
 			err = safeerror.Join("operation failed", err, artifact.Close())
 		}
 	}()
-	ctx = lease.Context()
+	ctx = statementmeta.CaptureSite(lease.Context())
 	deadline, _ := ctx.Deadline()
 	err = callback.Isolated("datatable export", func() error {
 		prepared, err := t.definition.prepare(request, m.config)
@@ -307,7 +308,7 @@ func (t Table[S, R, A]) Export(ctx context.Context, m *Manager, subject A, reque
 		cells := make([]exportCell, len(columns))
 		var rowBuf R
 		err = m.read(ctx, func(tx *database.Tx) error {
-			source, err := t.definition.resolveSource(ctx, tx, subject, prepared, source)
+			source, err := t.definition.resolveSource(ctx, tx, subject, prepared, source, exportRequestPath)
 			if err != nil {
 				return err
 			}

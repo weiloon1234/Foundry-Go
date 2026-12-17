@@ -3,6 +3,7 @@ package attachments
 import (
 	"context"
 	"encoding/json"
+	"math"
 
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
@@ -89,21 +90,14 @@ func (c Collection[M, K]) detach(ctx context.Context, outer *database.Tx, m *Man
 			if len(rows) > MaxCollectionFiles {
 				return invalid()
 			}
-			now, err := m.store.Now()
-			if err != nil {
-				return err
-			}
 			for _, row := range rows {
 				if _, err := c.attachment(m, row); err != nil {
 					return err
 				}
-				if _, err := orm.Update(ctx, tx, store.Files.Query(), store.Files.Key(), row.ID, orm.Set(store.Files.State, string(CleanupPending)), orm.Set(store.Files.UpdatedAt, now)); err != nil {
-					return err
-				}
-				if err := c.queue.enqueue(ctx, tx, operationID(row.ID)); err != nil {
-					return err
-				}
 				ids = append(ids, row.ID)
+			}
+			if err := m.retireFiles(ctx, tx, c.queue, ids); err != nil {
+				return err
 			}
 			if outer != nil {
 				return m.afterCommitWork(tx, ids, model.ID[store.File]{})
@@ -141,6 +135,10 @@ func (c Collection[M, K]) detach(ctx context.Context, outer *database.Tx, m *Man
 	return result, err
 }
 func (m *Manager) cleanupMany(ctx context.Context, ids []model.ID[store.File]) ([]OperationID, error) {
+	// Each file's deletion is journaled in its own transactions, so one failure
+	// cannot hide another; the callers bound how many files there are. The detector
+	// counts only these statements under the allowance, across every call of a request.
+	ctx = database.AllowRepeatedStatements(ctx, math.MaxInt)
 	var pending []OperationID
 	var failures error
 	for i, id := range ids {

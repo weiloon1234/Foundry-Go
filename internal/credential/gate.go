@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/admission"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/statementmeta"
 )
 
 func IsNil(v any) bool {
@@ -49,11 +50,12 @@ func (g *Gate) Execute(ctx context.Context, fn func(context.Context) error) erro
 	defer g.slots.Release()
 	op, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
+	located := statementmeta.CaptureSite(op)
 	err := callback.Isolated("credential operation", func() error {
 		if err := op.Err(); err != nil {
 			return err
 		}
-		return fn(op)
+		return fn(located)
 	})
 	if err == nil {
 		// The callback completed; a deadline reached afterwards cannot undo a

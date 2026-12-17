@@ -19,13 +19,18 @@ func (l RelationLimits) Validate() error {
 	return nil
 }
 
+// RelationBudgetExceeded names the limit that stopped loading and how to raise it.
+func RelationBudgetExceeded(attached bool) error {
+	if attached {
+		return safeerror.NewFault(fault.Invalid, "attached related models exceed the shared loading budget of one query (RelationLimits.MaxRows); raise it with orm.WithRelationLimits or load fewer parents")
+	}
+	return safeerror.NewFault(fault.Invalid, "related rows exceed the shared loading budget of one query (RelationLimits.MaxRows); raise it with orm.WithRelationLimits, or load fewer parents or rows per parent")
+}
+
 // ConsumeRelationBudget charges fetched rows or attached values independently.
 func ConsumeRelationBudget(remaining *int, count int, attached bool) error {
 	if count > *remaining {
-		if attached {
-			return safeerror.NewFault(fault.Invalid, "attached related models exceed the shared loading budget")
-		}
-		return safeerror.NewFault(fault.Invalid, "related rows exceed the shared loading budget")
+		return RelationBudgetExceeded(attached)
 	}
 	*remaining -= count
 	return nil

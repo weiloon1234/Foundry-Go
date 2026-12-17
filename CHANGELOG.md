@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.2.0 — 2026-12-17
+
+Compatible additions; no migration, and the deploy tools bundle is unchanged from v1.0.10. Pin, regenerate and rebuild the client as for any release.
+
+- Datatable: `datatable.FilterRefused(message, args)` is the answer of a request filter that the client must narrow, for example one that would judge too many rows. The response is a 422 with the translated message and the path of that filter (`/body/filters/0` for a query, `/query/request/filters/0` for an export's download). Before, every resolver error was a 500. See [request filters](docs/guides/datatable.md#recipe-request-filter).
+- Database: `database.ClockOf(executor)` returns the application clock behind an executor, so a request filter can judge time like the rest of the application.
+- Generated client: `TableMetadata.filters` describes the filters a table declares beside its columns (name, label, kind, operators, enum cases), so a table UI can render them. It is optional and absent on a table without such filters.
+- Plain WebSocket: `plain.Limits.Backpressure` stops reading instead of closing when a connection is over its message rate, input queue or byte budget, for a trusted peer that streams in bulk; it needs `MaxQueuedBytes` of at least `InboundQueue` + 2 messages. `MessagesPerSecond` accepts up to 10,000 (was 256). The default behavior is unchanged. See [limits](docs/guides/websocket-plain.md).
+- Database: `database.AllowRepeatedStatements(ctx, limit)` allows a known, bounded repeat for one request or one loop and counts it apart from the rest of the request, so a test does not have to raise the detector's threshold for the whole application. See [the recipe](docs/guides/database-runtime.md#recipe-fail-on-repeated-statements).
+- Repeated-statement reports: the framework's own transaction settings are no longer counted or reported as "untrusted statement", and statements of exports, after-commit callbacks and other framework-run work name the application's call site instead of "unavailable".
+- Attachments: deleting an owner, clearing a collection or replacing files records the cleanup with one update, and one insert per 1000 files, instead of two statements per file. Removing the stored files after the commit still settles each file on its own.
+- Jobs: `jobs.EnqueueMany` writes captured jobs to the transactional outbox with one insert per 1000 jobs, all or none.
+- ORM: a relation load over its budget names the limit to change (`RelationLimits.MaxRows` and `orm.WithRelationLimits`).
+
 ## v1.1.0 — 2026-12-17
 
 Compatible additions; no migration, and the deploy tools bundle is unchanged from v1.0.10. Pin, regenerate and rebuild the client as for any release.

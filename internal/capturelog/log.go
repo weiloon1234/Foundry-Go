@@ -9,6 +9,7 @@ package capturelog
 import (
 	"context"
 	"fmt"
+	"github.com/weiloon1234/Foundry-Go/internal/sqlscope"
 	"log/slog"
 	"math"
 	"sync"
@@ -412,7 +413,7 @@ func (l *Log[S, M]) reportLossLocked() {
 func (l *Log[S, M]) Transaction(ctx context.Context, readOnly bool, fn func(*database.Tx) error) error {
 	options := database.TxOptions{Isolation: database.ReadCommitted, ReadOnly: readOnly}
 	return l.db.Transaction(ctx, func(tx *database.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL search_path TO "`+l.schema+`", pg_temp`); err != nil {
+		if err := sqlscope.SetLocal(ctx, tx, l.schema); err != nil {
 			return err
 		}
 		return fn(tx)

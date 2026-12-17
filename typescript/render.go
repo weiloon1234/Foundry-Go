@@ -749,15 +749,7 @@ func (r *renderer) renderExpression(typ contract.Type, received bool) string {
 		result = "Exclude<" + r.ref("JSONValue") + ", null>"
 	}
 	if len(typ.Cases) != 0 {
-		values := make([]string, 0, len(typ.Cases))
-		for _, raw := range typ.Cases {
-			literal := string(raw)
-			if typ.Kind == contract.IntegerKind && typ.Bits > 32 {
-				literal = quote(literal)
-			}
-			values = append(values, literal)
-		}
-		result = strings.Join(values, " | ")
+		result = strings.Join(enumCaseLiterals(typ), " | ")
 		if received {
 			result += " | " + r.ref("UnknownEnumValue")
 		}
@@ -766,6 +758,19 @@ func (r *renderer) renderExpression(typ contract.Type, received bool) string {
 		result = "(" + result + ") | null"
 	}
 	return result
+}
+
+// enumCaseLiterals spells an enum's wire values; integers wider than 32 bits are
+// decimal strings on the client.
+func enumCaseLiterals(typ contract.Type) []string {
+	values := make([]string, len(typ.Cases))
+	for i, raw := range typ.Cases {
+		values[i] = string(raw)
+		if typ.Kind == contract.IntegerKind && typ.Bits > 32 {
+			values[i] = quote(values[i])
+		}
+	}
+	return values
 }
 
 func (r *renderer) types() error {

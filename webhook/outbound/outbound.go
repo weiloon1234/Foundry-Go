@@ -213,7 +213,7 @@ func (s *Service) transaction(ctx context.Context, readOnly bool, fn func(contex
 		options = database.TxOptions{Isolation: database.RepeatableRead, ReadOnly: true}
 	}
 	return s.db.Transaction(ctx, func(tx *database.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL search_path TO "`+s.config.Schema+`", pg_temp`); err != nil {
+		if err := sqlscope.SetLocal(ctx, tx, s.config.Schema); err != nil {
 			return err
 		}
 		return fn(ctx, tx)

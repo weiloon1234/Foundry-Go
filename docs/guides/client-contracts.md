@@ -675,7 +675,10 @@ The metadata registry has the mapped type `Tables`. `TableRow<Id>` and
 `TableReceivedRow<Id>` index separate declared and received row maps; received
 rows admit unknown enum values. `TablePageReceived<Row>` derives from the
 canonical pagination schema, including non-null data, links, and lossless counts.
-`TableMetadata<Row>` contains columns, sort, ID, and export capability.
+`TableMetadata<Row>` contains columns, sort, ID, and export capability. Its optional
+`filters` lists what the table filters by beside its columns (`Spec.Filters` and
+`Spec.RequestFilters`): name, message key of the label, kind, operators and enum cases.
+Render them next to the column filters and send the name as the filter's `column`.
 Call operations through `tableQueries`, `tableExports`, and `tableDownloads`.
 Each registry is one mapped type over its own table IDs, preserving correlation
 when indexed by a generic ID. There are no operation methods on `tables`.
