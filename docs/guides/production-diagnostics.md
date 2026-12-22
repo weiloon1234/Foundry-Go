@@ -33,6 +33,16 @@ dependency check. A ready result requires a running app and a serving gate at
 that point. No dependency checks start while prepared,
 starting, paused or stopping. `diagnostics.Route` never creates a public route.
 
+## Local failure text
+
+Production diagnostics never include error text. `http.failure_text.enabled`
+(`settings.HTTP.FailureText.Enabled`, off by default) adds the error chain's
+messages, bounded to 4 KiB, to the request log record of a server failure, for
+local diagnosis. It never reaches the response, the request observation,
+telemetry or error reporters. `Build` refuses it unless the namespace environment
+is exactly `development` or `testing`, and no other key overrides that. See
+[see why a request failed](isolated-http-tests.md#recipe-failure-cause).
+
 ## Public probes
 
 `diagnostics.PublicProbe(runtime, id, path, endpoint, options...)` registers an

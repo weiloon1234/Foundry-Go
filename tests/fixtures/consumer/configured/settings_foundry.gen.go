@@ -47,6 +47,14 @@ type SettingsServicesConfigKeySet struct {
 	Coordination SettingsServicesCoordinationConfigKeySet
 	// Credentials selects services.credentials. Set accepts infrastructure.CredentialSources.
 	Credentials config.Key[Settings, infrastructure.CredentialSources]
+	//
+	// RateLimits configures the store behind Services.RateLimits; off by default.
+	//
+	RateLimits SettingsServicesRateLimitsConfigKeySet
+	//
+	// Lockouts configures the store behind Services.Lockouts; off by default.
+	//
+	Lockouts SettingsServicesLockoutsConfigKeySet
 }
 
 // SettingsServicesNamespaceConfigKeySet exposes compiler-checked configuration overrides.
@@ -183,6 +191,50 @@ type SettingsServicesCoordinationConfigNamespaceConfigKeySet struct {
 	Environment config.Key[Settings, string]
 }
 
+// SettingsServicesRateLimitsConfigKeySet exposes compiler-checked configuration overrides.
+type SettingsServicesRateLimitsConfigKeySet struct {
+	// Driver selects services.rate_limits.driver. Set accepts infrastructure.ProtectionDriver.
+	//
+	// Driver selects the authority; none builds no store.
+	//
+	Driver config.Key[Settings, infrastructure.ProtectionDriver]
+	// Connection selects services.rate_limits.connection. Set accepts redis.ConnectionName.
+	//
+	// Connection names the Redis connection of the redis driver; empty selects
+	// the default. Other drivers refuse it.
+	//
+	Connection config.Key[Settings, redis.ConnectionName]
+	// Capacity selects services.rate_limits.capacity. Set accepts int.
+	//
+	// Capacity bounds the live entries of the memory driver, which needs a
+	// positive value. Other drivers ignore it, so a deployment can switch a
+	// memory default to redis by the driver alone.
+	//
+	Capacity config.Key[Settings, int]
+}
+
+// SettingsServicesLockoutsConfigKeySet exposes compiler-checked configuration overrides.
+type SettingsServicesLockoutsConfigKeySet struct {
+	// Driver selects services.lockouts.driver. Set accepts infrastructure.ProtectionDriver.
+	//
+	// Driver selects the authority; none builds no store.
+	//
+	Driver config.Key[Settings, infrastructure.ProtectionDriver]
+	// Connection selects services.lockouts.connection. Set accepts redis.ConnectionName.
+	//
+	// Connection names the Redis connection of the redis driver; empty selects
+	// the default. Other drivers refuse it.
+	//
+	Connection config.Key[Settings, redis.ConnectionName]
+	// Capacity selects services.lockouts.capacity. Set accepts int.
+	//
+	// Capacity bounds the live entries of the memory driver, which needs a
+	// positive value. Other drivers ignore it, so a deployment can switch a
+	// memory default to redis by the driver alone.
+	//
+	Capacity config.Key[Settings, int]
+}
+
 // SettingsConfigKeys derives keys from the handwritten settings declaration.
 func SettingsConfigKeys() SettingsConfigKeySet { return foundrySettingsConfigKeys() }
 
@@ -258,6 +310,16 @@ var foundrySettingsConfigKeys = sync.OnceValue(func() SettingsConfigKeySet {
 				MaxEntries: config.Scalar[Settings, int]("services.coordination.max_entries", func(settings *Settings) *int { return &settings.Services.Coordination.MaxEntries }),
 			},
 			Credentials: config.Text[Settings, infrastructure.CredentialSources, *infrastructure.CredentialSources]("services.credentials", func(settings *Settings) *infrastructure.CredentialSources { return &settings.Services.Credentials }).Sensitive(),
+			RateLimits: SettingsServicesRateLimitsConfigKeySet{
+				Driver:     config.Scalar[Settings, infrastructure.ProtectionDriver]("services.rate_limits.driver", func(settings *Settings) *infrastructure.ProtectionDriver { return &settings.Services.RateLimits.Driver }),
+				Connection: config.Scalar[Settings, redis.ConnectionName]("services.rate_limits.connection", func(settings *Settings) *redis.ConnectionName { return &settings.Services.RateLimits.Connection }),
+				Capacity:   config.Scalar[Settings, int]("services.rate_limits.capacity", func(settings *Settings) *int { return &settings.Services.RateLimits.Capacity }),
+			},
+			Lockouts: SettingsServicesLockoutsConfigKeySet{
+				Driver:     config.Scalar[Settings, infrastructure.ProtectionDriver]("services.lockouts.driver", func(settings *Settings) *infrastructure.ProtectionDriver { return &settings.Services.Lockouts.Driver }),
+				Connection: config.Scalar[Settings, redis.ConnectionName]("services.lockouts.connection", func(settings *Settings) *redis.ConnectionName { return &settings.Services.Lockouts.Connection }),
+				Capacity:   config.Scalar[Settings, int]("services.lockouts.capacity", func(settings *Settings) *int { return &settings.Services.Lockouts.Capacity }),
+			},
 		},
 		AppName:       config.Scalar[Settings, string]("app_name", func(settings *Settings) *string { return &settings.AppName }),
 		DefaultLocale: config.Scalar[Settings, string]("default_locale", func(settings *Settings) *string { return &settings.DefaultLocale }),
@@ -305,6 +367,12 @@ func SettingsConfigSchema() (*config.Schema[Settings], error) {
 		keys.Services.Coordination.Config.PollInterval,
 		keys.Services.Coordination.MaxEntries,
 		keys.Services.Credentials,
+		keys.Services.RateLimits.Driver,
+		keys.Services.RateLimits.Connection,
+		keys.Services.RateLimits.Capacity,
+		keys.Services.Lockouts.Driver,
+		keys.Services.Lockouts.Connection,
+		keys.Services.Lockouts.Capacity,
 		keys.AppName,
 		keys.DefaultLocale,
 		keys.FormatLocale,

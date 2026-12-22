@@ -138,6 +138,27 @@ func SetNull[M, V, I, P any, K NullableColumnKind, R ColumnRole](c ColumnHandle[
 	return nullAssignment[M, V, K](c.stored)
 }
 
+// SetNullable writes a value.Nullable to a nullable column: a value is assigned
+// like Set and null is written like SetNull. A required column does not compile;
+// an omitted field is SetNullableIfPresent's case, not null.
+// Example: orm.SetNullable(Users.Nickname, input.Nickname).
+func SetNullable[M, V, I, P any, K NullableColumnKind, R ColumnRole](c ColumnHandle[M, V, I, P, K, R], v value.Nullable[I]) Assignment[M] {
+	if input, present := v.Get(); present {
+		return setHandle[M](c.stored, c.input, input)
+	}
+	return nullAssignment[M, V, K](c.stored)
+}
+
+// SetNullableIfPresent is SetNullable for a partial update: an omitted v appends
+// nothing, a supplied null writes SQL NULL and a supplied value is assigned.
+// Example: sets = orm.SetNullableIfPresent(sets, Users.Nickname, input.Nickname).
+func SetNullableIfPresent[M, V, I, P any, K NullableColumnKind, R ColumnRole](dst []Assignment[M], c ColumnHandle[M, V, I, P, K, R], v value.Optional[value.Nullable[I]]) []Assignment[M] {
+	if nullable, present := v.Get(); present {
+		return append(dst, SetNullable(c, nullable))
+	}
+	return dst
+}
+
 // ContainsDocument tests JSONB containment (@>) on a JSON column. Example: orm.ContainsDocument(Records.Settings, subset).
 func ContainsDocument[M, V, I, P any, K JSONColumnKind, R ColumnRole](c ColumnHandle[M, V, I, P, K, R], v V) Predicate[M] {
 	return jsonContainment[M](c.stored, querycore.JsonContainsOperation, v)

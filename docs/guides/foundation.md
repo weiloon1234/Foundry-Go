@@ -16,6 +16,13 @@ Declare each `foundation.Key[T]` once. `Provide(r, key, value)` binds a typed va
 
 Constructors and registration callbacks must be synchronous, pure assembly: no resource acquisition or background goroutines. Constructor calls are isolated and awaited; a panic or `runtime.Goexit` reports `fault.Panicked` before boot and expires the constructor's resolver. The resolver is not a request-time service locator. Runtime objects are application-owned and responsible for their own concurrency. Immutable registry bindings do not make arbitrary service objects thread-safe.
 
+A configured application (`application.New`) declares a service that has a single
+constructor with `application.Service(key, construct, requires...)`. It returns a
+`foundation.Module` named by the key that requires `application.Provider` and the
+extra providers; see [application services](application-bootstrap.md#application-services).
+Write the `foundation.Module` yourself for a service with boot or shutdown hooks,
+or one that registers more than one value.
+
 `ResolveAll[Contribution](resolver)` assembles every service registered with the exact declared `Contribution` type. Results follow provider dependency order and then registration order within each provider. Each constructor still runs once, including when an individual `Resolve` already constructed a contribution. Named and interface service types match their declared keys exactly. No matching declarations produce an empty typed slice. Constructor failures, missing dependencies and cycles fail assembly without publishing a partial collection.
 
 The returned slice is a new slice; its service values retain ordinary application ownership. Resolve the contributions while constructing their feature, then inject that concrete feature into domain services. The [independent consumer](../../tests/fixtures/consumer/contributions_test.go) combines two providers' typed contributions using the same service graph and constructor dependencies. This constructor facility does not register model observers by itself.

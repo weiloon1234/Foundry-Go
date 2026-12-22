@@ -4,6 +4,7 @@
 ## Agent entry
 
 - Export: [Registered contracts](#recipe-export-contracts), [Standalone JSON Schema](#recipe-type-json-schema)
+- Require: [A label on every validated field](#recipe-required-labels)
 - Inspect access: [Guard alternatives and OpenAPI](#recipe-guard-contracts)
 - Select: [Portal surfaces](#recipe-select-surfaces)
 - Decode: [Received values](#recipe-received-values), [Schema handles](#recipe-schema-handles)
@@ -87,6 +88,26 @@ manifest, generic metadata snapshots, operation descriptors and selected client
 surfaces share one source. This metadata describes server checks; it cannot
 prove that a browser may perform an operation. The server still evaluates current
 permissions and resource policies.
+
+An entry whose operations name a scope or permission also exports
+`operationRequirements(operation)` and `meetsRequirements(requirements, held)`.
+The first returns the alternatives of one operation, any of which suffices, with
+the names as literal types; an operation that names none returns one empty
+alternative, which says nothing about sign-in. The second asks your own actor
+logic whether a name is held, so a full-access rule stays yours:
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/testdata/guide-recipes.ts#operation-requirements -->
+```typescript
+export function canListMembers(actor: { readonly full_access: boolean; readonly permissions: readonly string[] }): boolean {
+  return sdk.meetsRequirements(sdk.operationRequirements("membersSecure"), {
+    permission: (name) => actor.full_access || actor.permissions.includes(name),
+  });
+}
+```
+
+A misspelled operation or permission name fails to compile, as does a required
+permission the actor's permission type does not have. This only decides what a
+UI shows; the server still authorizes every request.
 
 Regenerate saved manifests, OpenAPI and TypeScript with the same framework pin.
 The reader accepts manifest version 14.
@@ -174,6 +195,23 @@ module with the runtime inlined.
 Client JSON limits count containers, values and object names, matching Go. For
 example, `{"key":"value"}` uses three nodes; a two-node budget rejects it on
 both encode and decode. Byte, depth and schema-work limits remain independent.
+
+<a id="recipe-required-labels"></a>
+### Require field labels
+
+Set `RequireFieldLabels: true` in the sources to make `manifest.Build`, and so
+the export command and its `--check` mode, refuse a validated request field
+without a label key. It is off by default and does not change the manifest. Each
+finding names the route, the request location and the field path:
+
+```text
+contracts: [label-untranslated] route admins.create body field /email: has no label; add `client:"label=<message key>"` to the field's struct tag, or wrap a handwritten field with validation.WithLabelKey. Foundry guide: developer-tooling-and-testing#contract-labels
+```
+
+A comparison needs a label on both of its fields. A static `validation.WithLabel`
+name alone is not a label key, because it cannot be translated. Rules on a whole
+value or on collection items need no label of their own. At most 100 fields are
+listed and the rest are counted.
 
 <a id="recipe-type-json-schema"></a>
 ### Standalone JSON Schema for one contract

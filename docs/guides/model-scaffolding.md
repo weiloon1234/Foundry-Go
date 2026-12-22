@@ -66,10 +66,32 @@ and `role=soft-delete` for a nullable deletion instant. The latter generates
 <a id="recipe-add-relations"></a>
 ## Add relations after generation
 
-Add `relation.One[Child]` or `relation.Many[Child]` fields to the model and
-regenerate their typed slots. Declare the relationship computations after both
-tables, using the generated key and foreign-key handles. Keep table initialization
-separate from relation setup to avoid cycles. See [relations](model-relations.md).
+`make relation` writes a relation field on a model and its entry in the model's
+`<Model>Links` value:
+
+```sh
+GOWORK=off go tool foundry make relation Order.Buyer --belongs-to User --key BuyerID --dir ./models
+GOWORK=off go tool foundry generate --dir ./models
+GOWORK=off go tool foundry make relation User.Orders --has-many Order --key BuyerID --dir ./models
+GOWORK=off go tool foundry generate --dir ./models
+```
+
+`--key` is the foreign-key field: on the named model for `--belongs-to`, on the
+related model for `--has-many`. The other side is that model's primary key. The
+first command adds `Buyer relation.One[User]` to `Order` and
+`orm.BelongsToOf(Orders.Buyer, Orders.BuyerID, Users.Key())` to `OrderLinks`,
+declaring that value beside the model when it does not exist. Load it with
+`Orders.Query().With(OrderLinks.Buyer)`.
+
+Both models must be `//foundry:model` structs of the same package. The command
+type-checks the edited package before writing and writes nothing when a model or
+key is missing, the key types differ, the field already exists, `<Model>Links`
+has another form than `var <Model>Links = struct{ ... }{ ... }`, or generated
+output is stale. Other source stays as it was; in a gofmt-formatted file the
+struct the entry joins is realigned. It publishes no generated output.
+
+For other relation kinds, and for relations across packages or through pivots,
+declare the field and its computation by hand. See [relations](model-relations.md).
 
 <a id="recipe-scaffold-slots"></a>
 ## Add extension slots

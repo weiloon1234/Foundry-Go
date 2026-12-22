@@ -133,6 +133,43 @@ configured defaults. Named alternatives remain under `.Databases`, `.Caches`,
 is the explicit escape hatch for a registered domain service. Custom application
 settings remain concrete constructor arguments, as `bootstrap.Routes` demonstrates.
 
+<a id="application-services"></a>
+### Application services
+
+`application.Service` registers a domain service built by one constructor. The
+provider takes the key's name, requires `application.Provider` and any further
+providers passed after the constructor, and builds the service once during Build.
+`Directory` is the application's own type:
+
+<!-- compiled-source: tests/fixtures/consumer/bootstrap/guide_service.go#application-service -->
+```go
+// Directory reads members through the application's default database.
+type Directory struct {
+	database *database.DB
+}
+
+// DirectoryKey identifies the one Directory of an application.
+var DirectoryKey = foundation.NewKey[*Directory]("members.directory")
+
+func registerDirectory(builder *application.Builder) {
+	builder.Register(application.Service(DirectoryKey, func(services application.Services) (*Directory, error) {
+		db, err := services.Database()
+		if err != nil {
+			return nil, err
+		}
+		return &Directory{database: db}, nil
+	}))
+}
+```
+
+Resolve it elsewhere with `application.Resolve(services, DirectoryKey)`. Take the
+concrete handles the service needs from `services` inside the constructor; do not
+retain `services` itself. A nil constructor, an invalid key, a repeated key and a
+missing required provider fail Build and name the declaration. A service that
+acquires resources at boot or releases them at shutdown stays a
+`foundation.Module` with `OnRegister` and `OnBoot` (see
+[resource ownership](foundation.md#resource-ownership-and-shutdown)).
+
 Operational features (probes, fleet maintenance, housekeeping schedules, sticky
 reads, the failed-job archive, queued listeners, MFA and encryption keys, metrics
 and logging sinks) are enabled from settings alone; see the

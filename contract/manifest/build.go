@@ -327,6 +327,11 @@ func Build(ctx context.Context, sources Sources) (*Manifest, error) {
 	if err := checkLabels(ctx, document, sources.Catalog); err != nil {
 		return nil, err
 	}
+	if sources.RequireFieldLabels {
+		if err := checkFieldLabels(document); err != nil {
+			return nil, err
+		}
+	}
 	return frozen, nil
 }
 

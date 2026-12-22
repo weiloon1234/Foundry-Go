@@ -1,6 +1,7 @@
 package infrastructure
 
 import (
+	"cmp"
 	"slices"
 
 	"github.com/weiloon1234/Foundry-Go/auth/lockout"
@@ -35,12 +36,18 @@ type redisStore[T any] struct {
 	feature    keyspace.Feature
 	validate   func(keyspace.Namespace) error
 	build      func(*redis.Client, keyspace.Namespace) (T, error)
+	// provider overrides the declaration's provider identifier for a configured store.
+	provider foundation.ProviderID
 }
 
 // RedisRateLimitStore declares a borrowing rate-limit store under a typed service
 // key. The key name follows named-service syntax. Resolve it during bootstrap,
 // then bind ordinary ratelimit declarations to the resulting store.
 func RedisRateLimitStore(key foundation.Key[*ratelimit.Store], connection redis.ConnectionName, config ratelimit.Config) RedisStore {
+	return rateLimitStore(key, connection, config)
+}
+
+func rateLimitStore(key foundation.Key[*ratelimit.Store], connection redis.ConnectionName, config ratelimit.Config) redisStore[*ratelimit.Store] {
 	return redisStore[*ratelimit.Store]{key: key, connection: connection, namespace: config.Namespace, feature: ratelimit.KeyFeature,
 		validate: func(namespace keyspace.Namespace) error { c := config; c.Namespace = namespace; return c.Validate() },
 		build: func(client *redis.Client, namespace keyspace.Namespace) (*ratelimit.Store, error) {
@@ -54,6 +61,10 @@ func RedisRateLimitStore(key foundation.Key[*ratelimit.Store], connection redis.
 // RedisLockoutStore declares a borrowing credential-protection store. Its config
 // and connection are shared by runtime construction and service-free inspection.
 func RedisLockoutStore(key foundation.Key[*lockout.Store], connection redis.ConnectionName, config lockout.Config) RedisStore {
+	return lockoutStore(key, connection, config)
+}
+
+func lockoutStore(key foundation.Key[*lockout.Store], connection redis.ConnectionName, config lockout.Config) redisStore[*lockout.Store] {
 	return redisStore[*lockout.Store]{key: key, connection: connection, namespace: config.Namespace, feature: lockout.KeyFeature,
 		validate: func(namespace keyspace.Namespace) error { c := config; c.Namespace = namespace; return c.Validate() },
 		build: func(client *redis.Client, namespace keyspace.Namespace) (*lockout.Store, error) {
@@ -96,7 +107,7 @@ func (d redisStore[T]) resolve(p *Plan) (resolvedRedisStore, error) {
 	if err := d.validate(namespace); err != nil {
 		return resolvedRedisStore{}, err
 	}
-	module := foundation.Module{Name: foundation.ProviderID("foundry.infrastructure.redisstore." + d.key.Name()), Requires: []foundation.ProviderID{RedisProvider(connection)}, OnRegister: func(r *foundation.Registrar) error {
+	module := foundation.Module{Name: cmp.Or(d.provider, foundation.ProviderID("foundry.infrastructure.redisstore."+d.key.Name())), Requires: []foundation.ProviderID{RedisProvider(connection)}, OnRegister: func(r *foundation.Registrar) error {
 		return foundation.Factory(r, d.key, func(r foundation.Resolver) (T, error) {
 			client, err := foundation.Resolve(r, RedisKey(connection))
 			if err != nil {
@@ -111,7 +122,7 @@ func (d redisStore[T]) resolve(p *Plan) (resolvedRedisStore, error) {
 
 func (p *Plan) resolveRedisStores() error {
 	seen := make(map[string]bool)
-	for _, declaration := range p.options.redisStores {
+	for _, declaration := range append(p.protectionRedisStores(), p.options.redisStores...) {
 		store, err := declaration.resolve(p)
 		if err != nil {
 			return err

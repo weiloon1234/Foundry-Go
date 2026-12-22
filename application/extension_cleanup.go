@@ -25,13 +25,15 @@ var extensionCleanupKey = foundation.NewKey[*slots.CleanupQueue](string(extensio
 // configured connection. The handler uses the store and managers only, so it
 // never depends on the queue that enqueues it.
 func extensionCleanupDeclaration(connection jobs.ConnectionName) JobDeclaration {
-	return Job(extensionCleanupJob.Definition(), func(services Services) (jobs.Handler[slots.CleanupRequest], error) {
+	declaration := Job(extensionCleanupJob.Definition(), func(services Services) (jobs.Handler[slots.CleanupRequest], error) {
 		runtime, err := services.ModelExtensions()
 		if err != nil {
 			return nil, err
 		}
 		return extensionCleanupJob.Handler(runtime)
 	}).On(connection)
+	declaration.internal = true
+	return declaration
 }
 
 // registerExtensionCleanup gives every configured pool a producer for the job

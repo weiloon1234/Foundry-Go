@@ -62,14 +62,29 @@ func ConfigureWelcome(builder *application.Builder, connection jobs.ConnectionNa
 }
 ```
 
-`DispatchWelcome` dispatches the job for a user ID and returns the receipt:
+`DispatchWelcome` dispatches the job through a connection for a user ID and returns the receipt:
 
 <!-- compiled-source: tests/fixtures/consumer/background/welcome.go#dispatch-job -->
 ```go
-func DispatchWelcome(ctx context.Context, dispatcher *jobs.Dispatcher, id model.ID[models.User]) (jobs.Receipt[Welcome], error) {
-	return WelcomeJob.Dispatch(ctx, dispatcher, Welcome{UserID: id}, jobs.Options[Welcome]{})
+func DispatchWelcome(ctx context.Context, connection *jobs.Connection, id model.ID[models.User]) (jobs.Receipt[Welcome], error) {
+	welcome, err := WelcomeJob.On(connection)
+	if err != nil {
+		return jobs.Receipt[Welcome]{}, err
+	}
+	return welcome.Dispatch(ctx, Welcome{UserID: id}, jobs.Options[Welcome]{})
 }
 ```
+
+**Queue routing.** `WelcomeJob.Dispatch` uses the queue in the job's policy
+(`communications` here). A dispatch through `WelcomeJob.On(connection)` ignores
+the policy queue: it uses `Options.Queue` when set, and otherwise the
+connection's default queue. Prefer one path, `On`, and name the queue the worker
+consumes through the connection's default queue or `Options.Queue`; see the
+[configured connection example](supporting-services.md#typed-jobs-and-domain-dependencies).
+A process whose settings enable a worker logs a warning at start for each registered job of the
+worker's connection whose policy queue that worker does not consume. Ignore it for
+a queue that another worker of the deployment consumes.
+The warning changes no routing.
 
 Handle every returned error. Different payloads, options, IDs, middleware and
 uniqueness keys cannot be substituted across concrete DTO types. Registration

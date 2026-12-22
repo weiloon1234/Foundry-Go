@@ -40,6 +40,9 @@ const footprintFailureAdvice = "a method or field on a model or endpoint type pr
 // dto_validated            —                            376 fn,  2,744 syms, 1.80 MB      433 fn,  3,156 syms, 2,172,424 B (~2.07 MB)
 // error_details (2026-11-04, two distinct struct shapes, Go 1.27.1 darwin/arm64):
 // measured 241 fn, 1,621 syms, 985,098 B; ceilings are ceil(measured * 1.15).
+// Datatable, job and channel probes (2026-12-22, Go 1.27.5 darwin/arm64), same ceiling rule:
+// datatable_one 2,357 fn, 14,187 syms, 7,586,748 B; datatable_many 4,333 fn, 24,023 syms, 15,183,468 B;
+// job_one 683 fn, 4,049 syms, 2,252,062 B; websocket_one 885 fn, 5,501 syms, 2,891,026 B.
 var footprintBudgets = map[string]footprintBudget{
 	"model_type": {
 		pkg:          "./testdata/footprint/model_type",
@@ -89,13 +92,37 @@ var footprintBudgets = map[string]footprintBudget{
 		maxSymbols:   1865,
 		maxBytes:     1132863,
 	},
+	"datatable_one": {
+		pkg:          "./testdata/footprint/datatable_one",
+		maxFunctions: 2711,
+		maxSymbols:   18223,
+		maxBytes:     11831801,
+	},
+	"datatable_many": {
+		pkg:          "./testdata/footprint/datatable_many",
+		maxFunctions: 4983,
+		maxSymbols:   30687,
+		maxBytes:     24119275,
+	},
+	"job_one": {
+		pkg:          "./testdata/footprint/job_one",
+		maxFunctions: 788,
+		maxSymbols:   5362,
+		maxBytes:     3444099,
+	},
+	"websocket_one": {
+		pkg:          "./testdata/footprint/websocket_one",
+		maxFunctions: 1025,
+		maxSymbols:   7159,
+		maxBytes:     4391016,
+	},
 }
 
 func TestFootprintBudgets(t *testing.T) {
 	testkit.TrackExternalInputs(t)
 	t.Logf("toolchain: %s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH)
 
-	probeOrder := []string{"model_type", "model_isolated", "model_assignments", "endpoint_plain", "endpoint_ordinary", "endpoint_authenticated", "dto_validated", "error_details"}
+	probeOrder := []string{"model_type", "model_isolated", "model_assignments", "endpoint_plain", "endpoint_ordinary", "endpoint_authenticated", "dto_validated", "error_details", "datatable_one", "datatable_many", "job_one", "websocket_one"}
 	pkgArgs := make([]string, 0, len(probeOrder))
 	for _, name := range probeOrder {
 		pkgArgs = append(pkgArgs, footprintBudgets[name].pkg)

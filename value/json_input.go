@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
@@ -23,6 +24,34 @@ type jsonInputWrapper interface{ jsonInput() reflect.Value }
 type jsonInputFrame struct {
 	value reflect.Value
 	depth int
+}
+
+// jsonInputType holds the facts about one program type that the walk would
+// otherwise rediscover for every value. It never holds values.
+type jsonInputType struct {
+	// wrapper reports that values of the type unwrap through jsonInput.
+	wrapper bool
+	// encoder and addressable report a codec without and with an address.
+	encoder, addressable bool
+}
+
+var jsonInputTypes sync.Map // reflect.Type -> immutable jsonInputType
+
+func inspectJSONInputType(typ reflect.Type) jsonInputType {
+	if cached, ok := jsonInputTypes.Load(typ); ok {
+		return cached.(jsonInputType)
+	}
+	info := jsonInputType{
+		wrapper:     typ.Implements(reflect.TypeFor[jsonInputWrapper]()),
+		encoder:     jsonshape.HasEncoder(typ, false),
+		addressable: jsonshape.HasEncoder(typ, true),
+	}
+	jsonInputTypes.Store(typ, info)
+	return info
+}
+
+func (t jsonInputType) hasEncoder(addressable bool) bool {
+	return t.encoder || addressable && t.addressable
 }
 
 func (b *jsonInputBudget) check(input reflect.Value, depth int) error {
@@ -68,7 +97,12 @@ func (b *jsonInputBudget) check(input reflect.Value, depth int) error {
 			continue
 		}
 		// Nil pointers retain JSON null; do not invoke promoted value methods on them.
-		if v.IsValid() && v.Kind() != reflect.Pointer && v.Kind() != reflect.Interface && v.CanInterface() {
+		// Box a value only when its type is known to unwrap.
+		var info jsonInputType
+		if v.IsValid() {
+			info = inspectJSONInputType(v.Type())
+		}
+		if info.wrapper && v.Kind() != reflect.Pointer && v.Kind() != reflect.Interface && v.CanInterface() {
 			if wrapper, ok := v.Interface().(jsonInputWrapper); ok {
 				if err := add(wrapper.jsonInput(), depth); err != nil {
 					return err
@@ -99,7 +133,7 @@ func (b *jsonInputBudget) check(input reflect.Value, depth int) error {
 				return err
 			}
 		}
-		if jsonshape.HasEncoder(typ, v.CanAddr()) {
+		if info.hasEncoder(v.CanAddr()) {
 			continue
 		}
 		switch v.Kind() {
@@ -117,7 +151,7 @@ func (b *jsonInputBudget) check(input reflect.Value, depth int) error {
 				}
 			}
 		case reflect.Slice, reflect.Array:
-			if bytes && v.Kind() == reflect.Slice && !jsonshape.HasEncoder(typ.Elem(), true) {
+			if bytes && v.Kind() == reflect.Slice && !inspectJSONInputType(typ.Elem()).addressable {
 				continue
 			}
 			if v.Len() > limits.Steps-b.steps-len(pending) {
@@ -141,7 +175,7 @@ func (b *jsonInputBudget) check(input reflect.Value, depth int) error {
 				if !exists {
 					continue
 				}
-				omitted, err := jsonInputOmitted(child, field.tag)
+				omitted, err := jsonInputOmitted(child, field.omit)
 				if err != nil {
 					return err
 				}
@@ -186,13 +220,35 @@ func jsonInputField(v reflect.Value, index []int) (reflect.Value, bool) {
 	return v, true
 }
 
-// Follow ordinary omission without reading ignored fields. Custom IsZero methods
-// share the codec's deterministic, bounded-work requirement and isolation boundary.
-func jsonInputOmitted(v reflect.Value, tag string) (bool, error) {
+// jsonOmission is one omission option of a json tag, kept in declared order.
+type jsonOmission uint8
+
+const (
+	omitEmpty jsonOmission = iota + 1
+	omitZero
+)
+
+// jsonOmissions parses a json tag once, when its field metadata is cached.
+func jsonOmissions(tag string) []jsonOmission {
 	_, options, _ := strings.Cut(tag, ",")
-	for _, option := range strings.Split(options, ",") {
+	var rules []jsonOmission
+	for option := range strings.SplitSeq(options, ",") {
 		switch option {
 		case "omitempty":
+			rules = append(rules, omitEmpty)
+		case "omitzero":
+			rules = append(rules, omitZero)
+		}
+	}
+	return rules
+}
+
+// Follow ordinary omission without reading ignored fields. Custom IsZero methods
+// share the codec's deterministic, bounded-work requirement and isolation boundary.
+func jsonInputOmitted(v reflect.Value, rules []jsonOmission) (bool, error) {
+	for _, rule := range rules {
+		switch rule {
+		case omitEmpty:
 			switch v.Kind() {
 			case reflect.Array, reflect.Map, reflect.Slice, reflect.String:
 				if v.Len() == 0 {
@@ -205,7 +261,7 @@ func jsonInputOmitted(v reflect.Value, tag string) (bool, error) {
 					return true, nil
 				}
 			}
-		case "omitzero":
+		case omitZero:
 			zero, err := jsonInputIsZero(v)
 			if zero || err != nil {
 				return zero, err

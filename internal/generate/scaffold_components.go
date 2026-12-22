@@ -25,6 +25,9 @@ func validateComponentOptions(options ScaffoldOptions) error {
 	if options.Kind != EndpointScaffold && (options.Method != "" || options.Path != "") {
 		return fmt.Errorf("--method and --path are only valid for an endpoint")
 	}
+	if options.Kind != EndpointScaffold && (options.Access != "" || options.Actor != "") {
+		return fmt.Errorf("--access and --actor are only valid for an endpoint")
+	}
 	if options.Kind != EnumScaffold && len(options.Cases) != 0 {
 		return fmt.Errorf("--cases is only valid for an enum")
 	}
@@ -49,6 +52,7 @@ func validateComponentOptions(options ScaffoldOptions) error {
 				return fmt.Errorf("endpoint scaffold supports static paths; declare a //foundry:path struct for parameters afterwards")
 			}
 		}
+		return validateEndpointAccess(options)
 	case EnumScaffold:
 		if options.ID != "" {
 			return fmt.Errorf("enum identity comes from its Go type; omit --id")
@@ -76,7 +80,11 @@ func validateComponentOptions(options ScaffoldOptions) error {
 func componentScaffoldImports(options ScaffoldOptions) []string {
 	switch options.Kind {
 	case EndpointScaffold:
-		return []string{framework + "/http", framework + "/fault"}
+		imports := []string{framework + "/http", framework + "/fault"}
+		if path, _ := actorReference(options.Actor); path != "" {
+			imports = append(imports, path)
+		}
+		return imports
 	case MiddlewareScaffold:
 		return []string{framework + "/http"}
 	case RuleScaffold:
@@ -105,6 +113,9 @@ func endpointContracts(options ScaffoldOptions) (request, response string) {
 func renderComponentScaffold(pkg string, options ScaffoldOptions) (string, error) {
 	switch options.Kind {
 	case EndpointScaffold:
+		if options.Access == guardedAccess {
+			return renderGuardedEndpoint(pkg, options), nil
+		}
 		request, response := endpointContracts(options)
 		body, bodyType, status, contracts := "foundryhttp.EmptyBody()", "foundryhttp.NoBody", 200, response
 		if request != "" {

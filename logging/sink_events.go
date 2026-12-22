@@ -128,7 +128,7 @@ func (e *sinkEvents) writeNotice(notice sinkNotice) {
 	}
 	record := slog.NewRecord(time.Now(), slog.LevelError, "Foundry "+noticeMessages[notice.kind], 0)
 	record.AddAttrs(attrs...)
-	_ = newJSONHandler(e.notices, Options{}).Handle(context.Background(), record)
+	_ = newHandler(e.notices, Options{}, JSONFormat).Handle(context.Background(), record)
 }
 
 // retryDelay is the bounded exponential backoff shared by rotation and

@@ -3,7 +3,6 @@ package contract
 import (
 	"encoding/base64"
 	"encoding/json"
-	"math"
 	"strconv"
 
 	"github.com/weiloon1234/Foundry-Go/decimal"
@@ -57,27 +56,9 @@ func scalarValid(typ Type, node any) bool {
 	case StringKind:
 		text, ok := node.(string)
 		return ok && (!typ.NonEmpty || text != "") && stringValid(typ.Format, text)
-	case IntegerKind:
+	case IntegerKind, NumberKind:
 		number, ok := node.(json.Number)
-		if !ok {
-			return false
-		}
-		if typ.Signed {
-			_, err := strconv.ParseInt(string(number), 10, integerBits(typ))
-			return err == nil
-		}
-		_, err := strconv.ParseUint(string(number), 10, integerBits(typ))
-		return err == nil
-	case NumberKind:
-		number, ok := node.(json.Number)
-		if !ok {
-			return false
-		}
-		if typ.Bits == 0 {
-			return true
-		} // jsonwire already validated the exact number.
-		decoded, err := strconv.ParseFloat(string(number), int(typ.Bits))
-		return err == nil && !math.IsInf(decoded, 0) && !math.IsNaN(decoded)
+		return ok && numberValid(typ, []byte(number))
 	default:
 		return false
 	}

@@ -72,6 +72,10 @@ type ScaffoldOptions struct {
 	Event    string
 	Subject  string
 	Resource string
+	// Endpoint access: "", "public" or "guarded". A guarded endpoint names the
+	// actor model, a type of the package or an import path followed by the type.
+	Access string
+	Actor  string
 	// Model extension slots: the Go field names of each slot kind, and the
 	// storage disk ID that attachment slots use.
 	Translated  []string

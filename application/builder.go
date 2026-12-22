@@ -280,18 +280,26 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 		return nil, err
 	}
 	infrastructureOptions := append(slices.Clone(configured.infrastructure), infrastructure.WithClock(configured.clock), infrastructure.WithLogger(logger))
-	if configured.queryObserver != nil {
-		infrastructureOptions = append(infrastructureOptions, infrastructure.WithQueryObserver(configured.queryObserver))
+	queryObserver, err := prepareStatementLog(s, logger, configured.queryObserver)
+	if err != nil {
+		return nil, err
+	}
+	if queryObserver != nil {
+		infrastructureOptions = append(infrastructureOptions, infrastructure.WithQueryObserver(queryObserver))
 	}
 	if keys != nil {
 		infrastructureOptions = append(infrastructureOptions, infrastructure.WithDatabaseEncryption(keys))
 	}
-	detectorOptions, detectorMiddleware, err := prepareStatementDetector(s, logger)
+	detectorOptions, detectorMiddleware, detectors, err := prepareStatementDetector(s, logger)
 	if err != nil {
 		return nil, err
 	}
 	infrastructureOptions = append(infrastructureOptions, detectorOptions...)
 	middleware = append(detectorMiddleware, middleware...)
+	failureTextOption, err := prepareFailureText(s)
+	if err != nil {
+		return nil, err
+	}
 	plan, err := infrastructure.Configure(s.Services, infrastructureOptions...)
 	if err != nil {
 		return nil, err
@@ -366,7 +374,7 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 	if err := registerFeatures(ctx, builder, s, configured.clock, features, models, keys); err != nil {
 		return nil, err
 	}
-	if err := registerKernelDeclarations(builder, plan, s, configured.clock, jobDeclarations, eventDeclarations, schedules, realtime); err != nil {
+	if err := registerKernelDeclarations(builder, plan, s, configured.clock, jobDeclarations, eventDeclarations, schedules, realtime, detectors); err != nil {
 		return nil, err
 	}
 	registerEventOutboxes(builder, eventOutboxes)
@@ -379,7 +387,7 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 	if mount := realtimeRoutes(s); mount != nil {
 		routes = append(routes, mount)
 	}
-	registerHTTP(builder, s.HTTP, s.Features.Locales.Enabled, stickyReadsConfigured(s.Services.Database), routes, spas, fallbacks, middleware, observers, collector, captureOption)
+	registerHTTP(builder, s.HTTP, s.Features.Locales.Enabled, stickyReadsConfigured(s.Services.Database), routes, spas, fallbacks, middleware, observers, collector, captureOption, failureTextOption)
 	registerWebhookCapture(builder, s.Features.WebhookCapture, captureRecorder)
 	registerRehearsalStorage(builder, s)
 	registerMetricsCollectors(builder, recorder, channels, s.Realtime.Enabled)
@@ -393,11 +401,12 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 	if err := checkOutboundCapture(ctx, outboundRecorder, fullOutbound, s.Features.OutboundCapture.Config.Exclude, app.Logger()); err != nil {
 		return nil, err
 	}
+	warnUnconsumedJobQueues(ctx, s, jobDeclarations, app.Logger())
 	resources, err := FromResolver(app.Services())
 	if err != nil {
 		return nil, err
 	}
-	result := &App{App: app, resources: resources, migrations: migrations, databases: s.Services.Database, encryption: keys, queryObserver: configured.queryObserver, models: models}
+	result := &App{App: app, resources: resources, migrations: migrations, databases: s.Services.Database, encryption: keys, queryObserver: queryObserver, models: models}
 	if s.HTTP.Enabled {
 		result.server, err = foundation.Resolve(app.Services(), HTTPKey)
 	}

@@ -95,6 +95,91 @@ Use an explicit new declaration name when intentionally granting fresh quota.
 Renaming, clearing, losing or resetting authority state resets its quota; it is
 not an idempotency guarantee.
 
+<a id="recipe-configured-stores"></a>
+## Configured application store
+
+`application.New` and `infrastructure.Configure` build one rate-limit store and
+one [login-lockout](login-lockout.md) store from settings. Both are off by default.
+
+| Key under `services` | Meaning |
+| --- | --- |
+| `rate_limits.driver`, `lockouts.driver` | `none` (default), `memory` or `redis` |
+| `rate_limits.connection`, `lockouts.connection` | `redis` only: a named Redis connection; empty selects the default |
+| `rate_limits.capacity`, `lockouts.capacity` | Required by `memory`: the most live entries. Other drivers ignore it |
+
+```toml
+[services.rate_limits]
+driver = "redis"
+
+[services.lockouts]
+driver = "redis"
+```
+
+There is no fallback between drivers. An unknown driver or connection and a
+connection with `memory` fail assembly and name the key. An
+accessor for a disabled block returns `fault.Missing` naming its `driver` key.
+
+Framework imports from `github.com/weiloon1234/Foundry-Go`: `application`, `auth/lockout`, `infrastructure`, `keyspace`, `model`, `ratelimit`.
+
+<!-- compiled-source: tests/fixtures/consumer/limiting/configured_stores.go#configured-protection-settings -->
+```go
+func SharedProtection(settings application.Settings) application.Settings {
+	// The settings also need a Redis connection under Services.Redis.
+	shared := infrastructure.ProtectionSettings{Driver: infrastructure.RedisProtection}
+	settings.Services.RateLimits, settings.Services.Lockouts = shared, shared
+	return settings
+}
+
+func LocalProtection(settings application.Settings) application.Settings {
+	local := infrastructure.ProtectionSettings{Driver: infrastructure.MemoryProtection, Capacity: 10000}
+	settings.Services.RateLimits, settings.Services.Lockouts = local, local
+	return settings
+}
+```
+
+Resolve the store in a constructor and bind the ordinary declarations:
+
+<!-- compiled-source: tests/fixtures/consumer/limiting/configured_stores.go#configured-member-quota -->
+```go
+func ConfiguredMemberQuota(services application.Services) (ratelimit.Limiter[model.ID[Member]], error) {
+	store, err := services.RateLimits()
+	if err != nil {
+		return ratelimit.Limiter[model.ID[Member]]{}, err
+	}
+	return MemberRequests.Bind(store)
+}
+```
+
+The application owns each memory authority and closes it after the providers
+that use the infrastructure services have shut down. It borrows the Redis client.
+Memory authorities follow the application clock. A backward clock step is
+clamped by the rate limiter; a live lockout window reports a conflict and grants
+nothing.
+
+A memory store counts in one process only: every replica grants its own quota and
+a restart forgets all of it. As with the memory cache and memory coordination,
+assembly does not refuse it in production. Use `redis` when more than one process
+serves the same users; an application that must require it checks its own settings.
+
+The configured stores use `ratelimit.DefaultConfig` and `lockout.DefaultConfig`
+in the application namespace. Declare an extra store with
+`infrastructure.RedisRateLimitStore` or `RedisLockoutStore`
+([credential stores](redis.md#recipe-credential-stores)) only when it needs its
+own namespace, bounds, or a second connection.
+
+### Move from declared stores
+
+| From | To |
+| --- | --- |
+| `WithRedisStores(RedisRateLimitStore(key, name, ratelimit.DefaultConfig(keyspace.Namespace{})))` | `rate_limits.driver = "redis"`, `rate_limits.connection = name` |
+| `WithRedisStores(RedisLockoutStore(key, name, lockout.DefaultConfig(keyspace.Namespace{})))` | `lockouts.driver = "redis"`, `lockouts.connection = name` |
+| `memory.New(capacity, clock)`, `NewStore`, and a module that closes them | `driver = "memory"`, `capacity` |
+| `application.Resolve(services, key)` | `services.RateLimits()`, `services.Lockouts()` |
+
+With the default config and unchanged declaration names, the Redis keys are the
+same, so live counters and lockouts survive the change. `RedisKeys()` lists the
+configured stores like declared ones.
+
 ## Inspect, clear and attempt
 
 Inputs: `ctx context.Context`, `limiter ratelimit.Limiter[model.ID[Member]]`, `member Member`, `sendVerification func(context.Context, Member) error`.

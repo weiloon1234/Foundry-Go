@@ -8,17 +8,17 @@ import (
 
 var severityLevels = [...]slog.Level{slog.LevelDebug, slog.LevelInfo, slog.LevelWarn, slog.LevelError}
 
-// severityHandler routes each record to one of four identical JSON encoders so
+// severityHandler routes each record to one of four identical encoders so
 // a severity-aware destination receives the record level without shared
 // mutable state between concurrent Handle calls.
 type severityHandler struct {
 	handlers [len(severityLevels)]slog.Handler
 }
 
-func newSeverityHandler(sink *Sink, options Options) slog.Handler {
+func newSeverityHandler(sink *Sink, options Options, format SinkFormat) slog.Handler {
 	var handler severityHandler
 	for i, level := range severityLevels {
-		handler.handlers[i] = newJSONHandler(severityWriter{sink: sink, level: level}, options)
+		handler.handlers[i] = newHandler(severityWriter{sink: sink, level: level}, options, format)
 	}
 	return handler
 }

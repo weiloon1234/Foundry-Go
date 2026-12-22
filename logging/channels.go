@@ -45,7 +45,7 @@ func DefaultChannelSettings() ChannelSettings { return ChannelSettings{Sink: Def
 func (s ChannelSettings) Validate() error {
 	if s.Sink.Driver == Custom {
 		sink := s.Sink
-		if len(s.Stack) != 0 || sink.Path != "" || sink.AddSource || sink.Rotation != (RotationConfig{}) || sink.TimeZone != "" || sink.Async != (AsyncConfig{}) || sink.Syslog != (SyslogConfig{}) {
+		if len(s.Stack) != 0 || sink.Path != "" || sink.AddSource || sink.Rotation != (RotationConfig{}) || sink.TimeZone != "" || sink.Async != (AsyncConfig{}) || sink.Syslog != (SyslogConfig{}) || sink.Format != "" {
 			return safeerror.NewFault(fault.Invalid, "custom log channel selects only its level")
 		}
 		if sink.Level < slog.LevelDebug || sink.Level > slog.LevelError {
@@ -59,7 +59,7 @@ func (s ChannelSettings) Validate() error {
 		}
 		return s.Sink.Validate()
 	}
-	if len(s.Stack) < 1 || len(s.Stack) > 16 || s.Sink.Path != "" || s.Sink.Level != 0 || s.Sink.AddSource || s.Sink.Rotation != (RotationConfig{}) || s.Sink.TimeZone != "" || s.Sink.Async != (AsyncConfig{}) || s.Sink.Syslog != (SyslogConfig{}) {
+	if len(s.Stack) < 1 || len(s.Stack) > 16 || s.Sink.Path != "" || s.Sink.Level != 0 || s.Sink.AddSource || s.Sink.Rotation != (RotationConfig{}) || s.Sink.TimeZone != "" || s.Sink.Async != (AsyncConfig{}) || s.Sink.Syslog != (SyslogConfig{}) || s.Sink.Format != "" {
 		return safeerror.NewFault(fault.Invalid, "logging stack requires bounded children and leaf-owned sink options")
 	}
 	seen := make(map[ChannelName]bool, len(s.Stack))
@@ -180,6 +180,9 @@ func PrepareChannels(selected ChannelName, settings map[ChannelName]ChannelSetti
 		item := settings[name]
 		item.Stack = slices.Clone(item.Stack)
 		settings[name] = item
+		if !item.Sink.Format.valid() {
+			return nil, safeerror.NewFault(fault.Invalid, "log.channels."+string(name)+`.sink.format must be "json" or "text"`)
+		}
 		if err := item.Validate(); err != nil {
 			return nil, err
 		}

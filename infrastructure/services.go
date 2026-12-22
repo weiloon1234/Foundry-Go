@@ -1,6 +1,7 @@
 package infrastructure
 
 import (
+	"github.com/weiloon1234/Foundry-Go/auth/lockout"
 	"github.com/weiloon1234/Foundry-Go/cache"
 	"github.com/weiloon1234/Foundry-Go/cloud/credentials"
 	"github.com/weiloon1234/Foundry-Go/database"
@@ -10,6 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/jobs"
 	"github.com/weiloon1234/Foundry-Go/lease"
 	"github.com/weiloon1234/Foundry-Go/pubsub"
+	"github.com/weiloon1234/Foundry-Go/ratelimit"
 	"github.com/weiloon1234/Foundry-Go/redis"
 	"github.com/weiloon1234/Foundry-Go/storage"
 	"github.com/weiloon1234/Foundry-Go/websocket"
@@ -32,6 +34,8 @@ type Services struct {
 	Brokers      *pubsub.Brokers
 	Realtime     *websocket.Connections
 	Coordination *lease.Manager
+	rateLimits   *ratelimit.Store
+	lockouts     *lockout.Store
 }
 
 // Database returns the default database connection or a registry error.

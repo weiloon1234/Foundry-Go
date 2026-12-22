@@ -23,6 +23,16 @@ type shapeCheck struct {
 	steps  int
 	issues []Issue
 	err    error
+	// path holds the segments to the node being visited. A JSON pointer is
+	// built from them only when an issue is recorded.
+	path []pathSegment
+}
+
+// pathSegment is an object name, or an array index when indexed is set.
+type pathSegment struct {
+	name    string
+	index   int
+	indexed bool
 }
 
 // check inspects a tree already accepted by jsonwire. Syntax and wire resource
@@ -38,7 +48,7 @@ func (s *compiledSchema) checkSteps(ctx context.Context, node any, limits shapeL
 		return nil, 0, safeerror.NewFault(fault.Invalid, "invalid JSON contract validation bounds")
 	}
 	check := shapeCheck{ctx: ctx, schema: s, limits: limits}
-	check.visit(s.description.Root, node, "", 0)
+	check.visit(s.description.Root, node, 0)
 	if check.err != nil {
 		return check.issues, check.steps, check.err
 	}
@@ -64,17 +74,32 @@ func (c *shapeCheck) take() bool {
 	return true
 }
 
-func (c *shapeCheck) issue(path string, code IssueCode) {
-	if len(c.issues) < c.limits.issues {
-		c.issues = append(c.issues, Issue{Path: path, Code: code})
+// issue records code at the current path, extended by the given names.
+func (c *shapeCheck) issue(code IssueCode, names ...string) {
+	if len(c.issues) >= c.limits.issues {
+		return
 	}
+	path := ""
+	for _, segment := range c.path {
+		name := segment.name
+		if segment.indexed {
+			name = strconv.Itoa(segment.index)
+		}
+		path = jsonpointer.Append(path, name)
+	}
+	for _, name := range names {
+		path = jsonpointer.Append(path, name)
+	}
+	c.issues = append(c.issues, Issue{Path: path, Code: code})
 }
 
-func childPath(parent, key string) string {
-	return jsonpointer.Append(parent, key)
+func (c *shapeCheck) child(segment pathSegment, id TypeID, node any, depth int) {
+	c.path = append(c.path, segment)
+	c.visit(id, node, depth)
+	c.path = c.path[:len(c.path)-1]
 }
 
-func (c *shapeCheck) visit(id TypeID, node any, path string, depth int) {
+func (c *shapeCheck) visit(id TypeID, node any, depth int) {
 	if depth > jsonwire.MaxDepth {
 		c.err = safeerror.NewFault(fault.Invalid, "JSON contract validation depth bound exceeded")
 		return
@@ -87,7 +112,7 @@ func (c *shapeCheck) visit(id TypeID, node any, path string, depth int) {
 		typ = c.schema.types[id]
 		if node == nil {
 			if !typ.Nullable {
-				c.issue(path, NullIssue)
+				c.issue(NullIssue)
 			}
 			return
 		}
@@ -102,56 +127,55 @@ func (c *shapeCheck) visit(id TypeID, node any, path string, depth int) {
 	case ObjectKind:
 		object, ok := node.(map[string]any)
 		if !ok {
-			c.issue(path, TypeIssue)
+			c.issue(TypeIssue)
 			return
 		}
-		c.object(typ, object, path, depth, "")
+		c.object(typ, object, depth, "")
 	case UnionKind:
 		object, ok := node.(map[string]any)
 		if !ok {
-			c.issue(path, TypeIssue)
+			c.issue(TypeIssue)
 			return
 		}
-		tagPath := childPath(path, typ.Discriminator)
 		raw, exists := object[typ.Discriminator]
 		if !exists {
-			c.issue(tagPath, RequiredIssue)
+			c.issue(RequiredIssue, typ.Discriminator)
 			return
 		}
 		tag, ok := raw.(string)
 		if !ok {
-			c.issue(tagPath, TypeIssue)
+			c.issue(TypeIssue, typ.Discriminator)
 			return
 		}
 		variant := c.schema.variants[id][tag]
 		if variant == "" {
-			c.issue(tagPath, ValueIssue)
+			c.issue(ValueIssue, typ.Discriminator)
 			return
 		}
 		if !c.take() {
 			return
 		}
-		c.object(c.schema.types[variant], object, path, depth, typ.Discriminator)
+		c.object(c.schema.types[variant], object, depth, typ.Discriminator)
 	case ArrayKind:
 		array, ok := node.([]any)
 		if !ok {
-			c.issue(path, TypeIssue)
+			c.issue(TypeIssue)
 			return
 		}
 		if size, fixed := typ.Length.Get(); fixed && len(array) != size {
-			c.issue(path, LengthIssue)
+			c.issue(LengthIssue)
 			return
 		}
 		for i, child := range array {
 			if c.err != nil || len(c.issues) >= c.limits.issues {
 				return
 			}
-			c.visit(typ.Element, child, childPath(path, strconv.Itoa(i)), depth+1)
+			c.child(pathSegment{index: i, indexed: true}, typ.Element, child, depth+1)
 		}
 	case MapKind:
 		object, ok := node.(map[string]any)
 		if !ok {
-			c.issue(path, TypeIssue)
+			c.issue(TypeIssue)
 			return
 		}
 		keys := make([]string, 0, len(object))
@@ -162,40 +186,40 @@ func (c *shapeCheck) visit(id TypeID, node any, path string, depth int) {
 			keys = append(keys, key)
 		}
 		slices.Sort(keys)
-		if !c.checkMapKeys(typ, keys, path) {
+		if !c.checkMapKeys(typ, keys) {
 			return
 		}
 		for _, key := range keys {
 			if c.err != nil || len(c.issues) >= c.limits.issues {
 				return
 			}
-			c.visit(typ.Element, object[key], childPath(path, key), depth+1)
+			c.child(pathSegment{name: key}, typ.Element, object[key], depth+1)
 		}
 	case QuotedKind:
 		text, ok := node.(string)
 		if !ok {
-			c.issue(path, TypeIssue)
+			c.issue(TypeIssue)
 			return
 		}
 		inner, err := jsonwire.Decode([]byte(text), jsonwire.Limits{Bytes: len(text), Depth: 0, Nodes: 1})
 		if err != nil || inner == nil {
-			c.issue(path, ValueIssue)
+			c.issue(ValueIssue)
 			return
 		}
-		c.visit(typ.Element, inner, path, depth)
+		c.visit(typ.Element, inner, depth)
 	default:
 		if !scalarType(typ.Kind, node) {
-			c.issue(path, TypeIssue)
+			c.issue(TypeIssue)
 			return
 		}
 		if !scalarValid(typ, node) {
-			c.issue(path, ValueIssue)
+			c.issue(ValueIssue)
 			return
 		}
 		if len(typ.Cases) != 0 {
 			key, err := scalarCase(typ, node)
 			if err != nil || !c.schema.cases[id][string(key)] {
-				c.issue(path, ValueIssue)
+				c.issue(ValueIssue)
 			}
 		}
 	}
@@ -217,7 +241,7 @@ func scalarType(kind Kind, node any) bool {
 	}
 }
 
-func (c *shapeCheck) object(typ Type, object map[string]any, path string, depth int, discriminator string) {
+func (c *shapeCheck) object(typ Type, object map[string]any, depth int, discriminator string) {
 	unknown := false
 	for key := range object {
 		if !c.take() {
@@ -228,7 +252,7 @@ func (c *shapeCheck) object(typ Type, object map[string]any, path string, depth 
 		}
 	}
 	if unknown {
-		c.issue(path, UnknownIssue)
+		c.issue(UnknownIssue)
 	}
 	for _, property := range typ.Properties {
 		if !c.take() {
@@ -237,10 +261,10 @@ func (c *shapeCheck) object(typ Type, object map[string]any, path string, depth 
 		child, exists := object[property.Name]
 		if !exists {
 			if property.Required {
-				c.issue(childPath(path, property.Name), RequiredIssue)
+				c.issue(RequiredIssue, property.Name)
 			}
 			continue
 		}
-		c.visit(property.Type, child, childPath(path, property.Name), depth+1)
+		c.child(pathSegment{name: property.Name}, property.Type, child, depth+1)
 	}
 }

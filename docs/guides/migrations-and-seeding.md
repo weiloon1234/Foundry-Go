@@ -6,6 +6,7 @@
 - [Declare immutable migrations](#recipe-declare-migration)
 - [Keep an enum and its database list equal](#recipe-enum-lists)
 - [Register every migration](#recipe-register-migration)
+- [Check models against the migrated schema](#recipe-schema-check)
 - [Register and run migration commands](#recipe-migration-targets)
 - [Inspect and explicitly run migrations](#recipe-run-migrations)
 - [Seed reference data](#recipe-seed-data)
@@ -361,6 +362,42 @@ Definitions written inline in a `[]migrate.Definition` literal cannot be forgott
 not checked. A function that does anything else with the definition (changes it before it
 returns, or takes parameters) is a builder: the check cannot tell it is a migration, so it
 never reports it.
+
+<a id="recipe-schema-check"></a>
+## Check models against the migrated schema
+
+`orm.Check` validates the Go declarations without a database, and
+`foundry models check` reads migration sources for the rules above. Neither compares
+columns. `dbassert.SchemaMatches` does: in a test, apply the application's migrations
+to an isolated schema, then pass the same tables the application registers.
+
+<!-- compiled-source: tests/fixtures/consumer/profiles/schema_check_test.go#schema-matches -->
+```go
+dbassert.SchemaMatches(t, t.Context(), db, profiles.Tables()...)
+```
+
+It reports every difference at once, one sorted line each, with the fix:
+
+```text
+admins.email: column allows NULL but the model field Admin.Email is string; use value.Nullable[string] or add NOT NULL
+```
+
+The reported differences are a missing table or column, a `NOT NULL` column without a
+default, identity or generation that the model does not declare, nullability that differs
+in either direction, a different primary key, and a column type the field's codec cannot
+read or write. Extra nullable or defaulted columns are accepted.
+
+- Table names resolve through the executor's `search_path`, as queries do. Only
+  `pg_catalog` is read, in one statement.
+- Types are judged from the representation the codec declares, against the common
+  built-in scalar types (domains count as their base type). A custom codec without
+  `WithParameterType`, and enum, array, composite or extension columns, are not judged.
+  Passing therefore does not prove that every value fits, for example a narrower
+  integer or `varchar` width.
+- Views and materialized views are checked for columns and types only, because they
+  carry no nullability, defaults or keys. A partitioned table's primary key may include
+  its partition columns.
+- Relation descriptors in the list are skipped; they own no table.
 
 <a id="recipe-run-migrations"></a>
 ## History and explicit execution

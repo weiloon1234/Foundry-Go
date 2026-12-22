@@ -5,8 +5,36 @@ Typed failed-attempt policies use atomic Redis or an explicit local authority. P
 <a id="agent-entry"></a>
 ## Agent entry
 
+- [Use the configured lockout store](#recipe-configured-lockout)
 - [Bind a password login policy](#recipe-password-lockout)
 - [Declare shared Redis stores](redis.md#recipe-credential-stores)
+
+<a id="recipe-configured-lockout"></a>
+## Use the configured lockout store
+
+Set `services.lockouts.driver` to `redis` or `memory`
+([keys, drivers and ownership](rate-limiting.md#recipe-configured-stores)).
+`services.Lockouts()` then returns the store to bind, in place of an
+application-declared store key and module.
+
+Framework imports from `github.com/weiloon1234/Foundry-Go`: `application`, `auth/lockout`, `keyspace`, `model`.
+
+<!-- compiled-source: tests/fixtures/consumer/limiting/configured_stores.go#configured-member-lockout -->
+```go
+var MemberFactors = lockout.Define("member-factors", keyspace.TextKeys[model.ID[Member]](), lockout.DefaultPolicy())
+
+func ConfiguredMemberLockout(services application.Services) (lockout.Throttle[model.ID[Member]], error) {
+	store, err := services.Lockouts()
+	if err != nil {
+		return lockout.Throttle[model.ID[Member]]{}, err
+	}
+	return MemberFactors.Bind(store)
+}
+```
+
+The memory driver protects one process only, so each replica allows its own
+failures. Keep `RedisLockoutStore` for an extra store with its own namespace,
+bounds or connection.
 
 <a id="recipe-password-lockout"></a>
 ## Configure the account's login policy

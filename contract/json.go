@@ -211,6 +211,13 @@ func (s *compiledSchema) validationSteps(ctx context.Context, data []byte, limit
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
+	// Conforming input needs no tree. Anything else takes the full path below,
+	// which alone decides refusals, issue paths and their order.
+	if jsonwire.Valid(data, jsonwire.Limits{Bytes: limits.Bytes, Depth: limits.Depth, Nodes: limits.Nodes}) {
+		if steps, ok := s.accepts(ctx, data, limits.Steps); ok {
+			return steps, nil
+		}
+	}
 	node, err := jsonwire.Decode(data, jsonwire.Limits{Bytes: limits.Bytes, Depth: limits.Depth, Nodes: limits.Nodes})
 	if canceled := ctx.Err(); canceled != nil {
 		return 0, canceled
@@ -255,7 +262,9 @@ func decodeNativeJSON(data []byte, result any) error {
 }
 
 func decodeJSONInto(ctx context.Context, data []byte, result any) error {
-	err := callback.Isolated("decode JSON DTO", func() error {
+	// The codec boundary already isolates every application method, including
+	// Goexit, in its own goroutine; only its classification is applied here.
+	err := callback.Invoke("decode JSON DTO", func() error {
 		return decodeNativeJSON(data, result)
 	})
 	return decodeJSONOutcome(ctx, err)

@@ -67,6 +67,13 @@ func encodeJSON(ctx context.Context, input any, limits JSONLimits, schema *compi
 	if err != nil {
 		return nil, encodeFailure(nil, err)
 	}
+	// Conforming output is confirmed in place. Otherwise the tree check below
+	// reports the refusal.
+	if jsonwire.Valid(data, jsonwire.Limits{Bytes: limits.Bytes, Depth: limits.Depth, Nodes: limits.Nodes}) {
+		if _, ok := schema.accepts(ctx, data, limits.Steps); ok {
+			return data, nil
+		}
+	}
 	node, err := jsonwire.Decode(data, jsonwire.Limits{Bytes: limits.Bytes, Depth: limits.Depth, Nodes: limits.Nodes})
 	if err != nil {
 		return nil, encodeFailure(nil, err)

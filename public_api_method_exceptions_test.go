@@ -6,6 +6,12 @@ package foundry_test
 var consumerAPIPrivateMethodExceptions = map[string]string{
 	// Repeated-statement test logger implements slog.Handler.
 	"testkit/dbassert.statementLogHandler": "Enabled Handle WithAttrs WithGroup",
+	// Test log output implements io.Writer.
+	"testkit.testOutput": "Write",
+	// Marks a binding failure that no error translation may answer.
+	"http.untranslatedError": "Unwrap",
+	// Carries a development tool's exit code as an error.
+	"console.childFailure": "Error",
 	// Lifecycle logger implements slog.Handler.
 	"application.lifecycleHandler": "Enabled Handle WithAttrs WithGroup",
 	// Existing schema transaction adapter; outside the approved DSL migration.

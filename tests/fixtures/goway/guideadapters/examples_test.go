@@ -73,3 +73,13 @@ func usersFactory() (*factory.Factory[models.User, []orm.Assignment[models.User]
 }
 
 // doc-example:end developer-tooling-and-testing-users-factory
+
+// doc-example:begin developer-tooling-and-testing-factory-override
+func createAdult(ctx context.Context, db database.Transactor, users *factory.Factory[models.User, []orm.Assignment[models.User]]) (models.User, error) {
+	return users.CreateWith(ctx, db, factory.Override(
+		orm.Set(models.Users.Email, "ada@example.test"),
+		orm.Set(models.Users.Age, 36),
+	))
+}
+
+// doc-example:end developer-tooling-and-testing-factory-override

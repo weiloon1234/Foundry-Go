@@ -92,8 +92,12 @@ if err != nil {
 }
 ```
 
-An empty per-call queue uses the connection default. An explicit queue wins. The
-advanced `ReportJob.Dispatch(ctx, dispatcher, ...)` retains the definition's queue.
+This is the ordinary path. A dispatch through `On` ignores the queue in the
+job's policy (`reports` above): an empty per-call queue uses the connection
+default, and an explicit `Options.Queue` wins. The advanced
+`ReportJob.Dispatch(ctx, dispatcher, ...)` retains the definition's queue. The
+application warns when built if a registered job's policy queue is not consumed
+by its connection's worker; see [queue routing](jobs.md#recipe-declare-job).
 Capture retains a stable job ID for intentional retry. `application.Job` accepts a
 constructor returning `jobs.Handler[ReportPayload]`; `.On(name)` chooses which
 connection receives that declaration. `Worker.Connection` selects the one worker;
@@ -171,6 +175,7 @@ details and defaults.
 
 | Settings | Configured assembly adds | Guide |
 | --- | --- | --- |
+| `services.rate_limits.*`, `services.lockouts.*` | `services.RateLimits()` and `services.Lockouts()`, on memory or a named Redis connection | [Configured stores](rate-limiting.md#recipe-configured-stores) |
 | `stop_delay`, `startup_timeout`, `shutdown_timeout` | Lame-duck period, bounded boot and one shutdown budget | [Application bootstrap](application-bootstrap.md) |
 | `http.probes.liveness`, `readiness` | Public `/up` and `/ready` routes | [Diagnostics](production-diagnostics.md#public-probes) |
 | `maintenance.store`, `poll_interval`, `exempt`, `allow` | Fleet-wide maintenance mode; register `application.MaintenanceCommands()` | [Production operations](production-operations.md#maintenance-and-rolling-termination) |

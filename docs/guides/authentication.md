@@ -32,7 +32,7 @@ The application owns `Account`, `models.User`, `models.Order`, and `Operator` an
 
 `models.Status` is the application's string-backed `//foundry:enum`, with `StatusActive = "active"` and `StatusDisabled = "disabled"`; generate its enum descriptor with the model package.
 
-Framework imports from `github.com/weiloon1234/Foundry-Go`: `application`, `attribution`, `auth`, `testkit/auth` as `authtest`, `database`, `fault`, `http` as `foundryhttp`, `model`, `http/modelbinding`, `database/orm`, `auth/password`, `ratelimit`, `secret`, `auth/session`, `auth/token`, `value`. Standard-library aliases: `net/http` as `stdhttp`.
+Framework imports from `github.com/weiloon1234/Foundry-Go`: `application`, `attribution`, `auth`, `testkit/auth` as `authtest`, `database`, `fault`, `http` as `foundryhttp`, `model`, `http/modelbinding`, `database/orm`, `auth/password`, `auth/ormauth`, `ratelimit`, `secret`, `auth/session`, `auth/token`, `value`. Standard-library aliases: `net/http` as `stdhttp`.
 
 <!-- compiled-source: tests/fixtures/goway/modelguide/account.go#account-provider -->
 ```go
@@ -477,6 +477,10 @@ explicit in the handler or service. Route metadata includes typed
 The [consumer](../../tests/fixtures/consumer/authenticating/permissions.go) uses
 these actual declarations in its ordinary profile route.
 
+When a rule needs a permission and the access scope of the same name, declare
+them once with `auth.NewCapability` and require it with `http.Holds`; see
+[capabilities](access-scopes.md#recipe-capabilities).
+
 <a id="recipe-any-of-guards"></a>
 ## Require any complete alternative
 
@@ -541,7 +545,48 @@ See [credential access scopes](access-scopes.md#recipe-access-scopes) for declar
 <a id="recipe-password-login"></a>
 ## Construct password login
 
-Share the stored-model provider with token and session authentication. The
+For a model with a generated table, `ormauth` supplies the provider and the four
+mechanical password callbacks, so the application states only eligibility and the
+factor policy:
+
+<!-- compiled-source: tests/fixtures/consumer/passwords/orm_login.go#orm-password-login -->
+```go
+func NewORMLogin(db *database.DB, hasher *password.Hasher, requiresMFA func(context.Context, Account) (bool, error)) (*Login, error) {
+	provider := ormauth.Provider("password.accounts", db, AccountRecords.Table, func(_ context.Context, account Account) (bool, error) {
+		return account.Enabled, nil
+	})
+	binding := ormauth.PasswordModel(db, AccountRecords.Table, AccountRecords.Email, AccountRecords.Digest)
+	binding.RequiresMFA = requiresMFA
+	return auth.NewPasswordLogin(provider, hasher, binding, auth.DefaultConfig())
+}
+```
+
+`ormauth.Provider(name, db, table, eligible)` finds by primary key.
+`ormauth.PasswordModel(db, table, login, hash)` takes a queryable login column of
+that table and its required `password.Hash` column; a column of another model, a
+non-hash column as `hash` and a login value of another type do not compile. It
+behaves as follows:
+
+- Provider lookup and `Lookup` read `db.Primary()`, never a replica, within the
+  table query's ordinary soft-delete and global-scope visibility.
+- `Lock` selects the row `FOR UPDATE` by primary key in the issuance transaction.
+- `Rehash` compares the old hash in the updating statement. Only a missing row
+  becomes an omitted result; every other error, including any error of a write
+  that committed or may have committed, is returned unchanged.
+- `RequiresMFA` stays nil, so `auth.NewPasswordLogin` refuses the binding until
+  the application decides.
+
+Normalize the login value before `Authenticate`; it is compared as the column's
+stored type. Replace one field for a special case, such as a `Lock` that also
+checks a tenant. The model's `FoundryIdentity` must name the same table and key.
+A nil database is refused where the provider or the password model is validated,
+and so by `auth.NewPasswordLogin`, never with a panic.
+
+### Write the callbacks yourself
+
+Share the stored-model provider with token and session authentication. Write the
+callbacks by hand for a login that is not one column of one table, or for a
+nullable hash column. The
 [password fixture](../../tests/fixtures/consumer/passwords/login.go) supplies typed lookup,
 locked verification and compare-and-swap rehashing. Hash provisioning passwords
 before opening persistence transactions; see [password hashing](password-hashing.md).

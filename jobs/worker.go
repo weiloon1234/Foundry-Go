@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
@@ -46,6 +47,8 @@ type Worker struct {
 	drainTimer          *time.Timer
 	done                chan struct{}
 	sinks               []FailureSink
+	// statements is nil unless repeated-statement detection is enabled.
+	statements *database.StatementDetector
 }
 
 // workerRun separates the two shutdown phases. Reservations use reserve, which
@@ -73,6 +76,9 @@ func NewWorker(backend Backend, registry *Registry, config WorkerConfig, options
 		if err := option(worker); err != nil {
 			return nil, err
 		}
+	}
+	if worker.statements != nil && worker.logger.Load() == nil {
+		return nil, safeerror.NewFault(fault.Invalid, "job statement detector requires a worker logger")
 	}
 	for _, subscription := range config.Queues {
 		key, err := NewKey(config.Namespace, subscription.Queue)

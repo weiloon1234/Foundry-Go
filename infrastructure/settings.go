@@ -47,11 +47,15 @@ type Settings struct {
 	Realtime     RealtimeSettings
 	Coordination CoordinationSettings
 	Credentials  CredentialSources `config:",secret"`
+	// RateLimits configures the store behind Services.RateLimits; off by default.
+	RateLimits ProtectionSettings
+	// Lockouts configures the store behind Services.Lockouts; off by default.
+	Lockouts ProtectionSettings
 }
 
 // DefaultSettings returns infrastructure defaults for the development application namespace.
 func DefaultSettings() Settings {
-	return Settings{Namespace: keyspace.Namespace{Application: "app", Environment: "development"}, Database: DefaultDatabaseSettings(), Redis: DefaultRedisSettings(), Storage: DefaultStorageSettings(), Cache: DefaultCachesSettings(), Mail: DefaultMailSettings(), Jobs: DefaultJobsSettings(), HTTPClients: DefaultHTTPClientsSettings(), PubSub: DefaultPubSubSettings(), Realtime: DefaultRealtimeSettings(), Coordination: DefaultCoordinationSettings()}
+	return Settings{Namespace: keyspace.Namespace{Application: "app", Environment: "development"}, Database: DefaultDatabaseSettings(), Redis: DefaultRedisSettings(), Storage: DefaultStorageSettings(), Cache: DefaultCachesSettings(), Mail: DefaultMailSettings(), Jobs: DefaultJobsSettings(), HTTPClients: DefaultHTTPClientsSettings(), PubSub: DefaultPubSubSettings(), Realtime: DefaultRealtimeSettings(), Coordination: DefaultCoordinationSettings(), RateLimits: DefaultProtectionSettings(), Lockouts: DefaultProtectionSettings()}
 }
 
 type options struct {

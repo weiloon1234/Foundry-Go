@@ -9,7 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
-func (c *shapeCheck) checkMapKeys(typ Type, keys []string, path string) bool {
+func (c *shapeCheck) checkMapKeys(typ Type, keys []string) bool {
 	if typ.jsonKey == nil {
 		return true
 	}
@@ -34,13 +34,13 @@ func (c *shapeCheck) checkMapKeys(typ Type, keys []string, path string) bool {
 			return false
 		}
 		if len(issues) != 0 {
-			c.issue(path, KeyIssue)
+			c.issue(KeyIssue)
 			return false
 		}
 		if runtime.info.NonZero {
 			id, err := model.ParseID[struct{}](key)
 			if err != nil || id.IsZero() {
-				c.issue(path, KeyIssue)
+				c.issue(KeyIssue)
 				return false
 			}
 		}
@@ -50,7 +50,7 @@ func (c *shapeCheck) checkMapKeys(typ Type, keys []string, path string) bool {
 	}
 	err := runtime.check(c.ctx, keys, value.JSONKeyLimits{Bytes: max(1, bytes), Keys: len(keys)})
 	if err != nil {
-		c.issue(path, KeyIssue)
+		c.issue(KeyIssue)
 		c.err = err
 		return false
 	}

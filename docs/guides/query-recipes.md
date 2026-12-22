@@ -96,28 +96,16 @@ func projectedCounts(ctx context.Context, db database.Executor) ([]officeCount, 
 <a id="recipe-batch-lookup"></a>
 ## Replace a query in a loop
 
-Collect distinct IDs from a bounded page, fetch them with one IN predicate, then index by key and explicitly decide what an absent key means. Keep IDs within `orm.MaxMembershipValues` and the statement within `orm.MaxParameters`, splitting larger work into bounded batches; see [model queries](model-queries.md) and the [repeated-statement test recipe](database-runtime.md#recipe-fail-on-repeated-statements).
+Collect the IDs from a bounded page and load them once with `orm.FindMany`, which returns the models by key. It reads repeated IDs once, batches large sets and applies the same global scopes and soft-delete visibility as `orm.Find`, so decide explicitly what an absent key means; see [model queries](model-queries.md) and the [repeated-statement test recipe](database-runtime.md#recipe-fail-on-repeated-statements). To select by another column, use `orm.In` within `orm.MaxMembershipValues` and `orm.MaxParameters`.
 
 <!-- compiled-source: tests/fixtures/consumer/recipequeries/query_recipes.go#recipe-batch-lookup -->
 ```go
 ids := make([]model.ID[office.Office], 0, len(employees))
-seen := make(map[model.ID[office.Office]]bool)
 for _, employee := range employees {
-	if !seen[employee.OfficeID] {
-		ids = append(ids, employee.OfficeID)
-		seen[employee.OfficeID] = true
-	}
+	ids = append(ids, employee.OfficeID)
 }
-parents, err := orm.All(ctx, db, office.Offices.Query().Where(orm.In(office.Offices.ID, ids...)))
-if err != nil {
-	return nil, err
-}
-byID := make(map[model.ID[office.Office]]office.Office, len(parents))
-for _, parent := range parents {
-	byID[parent.ID] = parent
-}
-// The caller checks parent, ok := byID[employee.OfficeID] and decides how to handle absence.
-return byID, nil
+// The caller checks parent, ok := offices[employee.OfficeID] and decides how to handle absence.
+return orm.FindMany(ctx, db, office.Offices.Table, ids)
 ```
 
 <a id="recipe-grouped-counts"></a>

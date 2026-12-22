@@ -60,7 +60,7 @@ func stickyReadsConfigured(s infrastructure.DatabaseSettings) bool {
 	return false
 }
 
-func registerHTTP(builder *foundation.Builder, settings HTTPSettings, localesEnabled, stickyReads bool, routes []Routes, spas []spaDeclaration, fallbacks []FallbackRoutes, middleware []http.Middleware, observers []http.RequestObserver, collector *telemetry.Collector, capture http.ServerOption) {
+func registerHTTP(builder *foundation.Builder, settings HTTPSettings, localesEnabled, stickyReads bool, routes []Routes, spas []spaDeclaration, fallbacks []FallbackRoutes, middleware []http.Middleware, observers []http.RequestObserver, collector *telemetry.Collector, capture, failureText http.ServerOption) {
 	if settings.Enabled {
 		builder.Register(foundation.Module{Name: RouterProvider, Requires: []foundation.ProviderID{Provider}, OnRegister: func(r *foundation.Registrar) error {
 			for _, spa := range spas {
@@ -113,7 +113,7 @@ func registerHTTP(builder *foundation.Builder, settings HTTPSettings, localesEna
 			})).PreservesIdempotentResponses()
 			global = append([]http.Middleware{sticky}, global...)
 		}
-		serverOptions := make([]http.ServerOption, 0, len(observers)+2)
+		serverOptions := make([]http.ServerOption, 0, len(observers)+3)
 		for _, observer := range observers {
 			serverOptions = append(serverOptions, http.WithRequestObserver(observer))
 		}
@@ -121,6 +121,9 @@ func registerHTTP(builder *foundation.Builder, settings HTTPSettings, localesEna
 		// capture prefix, against the final routed handler built below.
 		if capture != nil {
 			serverOptions = append(serverOptions, capture)
+		}
+		if failureText != nil {
+			serverOptions = append(serverOptions, failureText)
 		}
 		// Maintenance admission runs before the chain; reuse the global
 		// TrustedProxy so allow networks match the real client address.

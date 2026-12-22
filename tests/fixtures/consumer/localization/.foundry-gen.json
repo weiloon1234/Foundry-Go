@@ -7,6 +7,7 @@
     "name_label_foundry.gen.go": "92654b41a7ffbf923755b8e22a65401900d04d2bff5b0d38c60fcabba0f2eca4",
     "position_args_foundry.gen.go": "db3eb58cb35afb572b8d53db258ffbf838374760c8d530006d9afb068b6b5db2",
     "rule_args_foundry.gen.go": "55367205649052bea5b42f3f750fe74fbc6b6a35e6b73f09cae57ec0433a22b3",
+    "section_args_foundry.gen.go": "17b39c7e8426a440278e7f7a98748a52cc409bea67efbe56a4e4503c9502788f",
     "status_foundry.gen.go": "019e815918a47df9f49c98111248f658e16057b6b6757e451f06094dd103f53e",
     "welcome_args_foundry.gen.go": "447b89143b5bd86f328df8cb1ff901ba46b55d8f1d6dd4b9f669037a41296837"
   }

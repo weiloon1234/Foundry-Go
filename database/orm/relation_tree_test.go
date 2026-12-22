@@ -14,7 +14,6 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/relation"
 	"github.com/weiloon1234/Foundry-Go/fault"
-	"github.com/weiloon1234/Foundry-Go/testkit/dbassert"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -165,7 +164,10 @@ func TestDirectEagerTreeStatementContract(t *testing.T) {
 					if !strings.Contains(o.statements[1], `ORDER BY "people"."name" DESC, "people"."id" ASC`) {
 						t.Fatal(o.statements[1])
 					}
-					dbassert.AssertStatementShapes(t, scope)
+					// testkit/dbassert imports this package, so read the report directly.
+					if report := scope.Report(); len(report.Violations) != 0 || report.Overflow || report.CallSiteOverflow {
+						t.Fatal("statement shapes", report)
+					}
 				})
 			}
 		})

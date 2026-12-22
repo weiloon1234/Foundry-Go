@@ -46,6 +46,8 @@ type serverOptions struct {
 	capture   *capturePolicy
 	// proxy resolves client address and scheme for kernel-level admission.
 	proxy *proxyPolicy
+	// failureText is set only by WithFailureText.
+	failureText bool
 }
 
 // ServerOption configures an HTTP server during construction.

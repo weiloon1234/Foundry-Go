@@ -822,7 +822,9 @@ The other kinds follow the same pattern:
 
 | Command | Creates |
 | --- | --- |
-| `make endpoint CreateNote --id notes.create --method POST --path /notes` | `CreateNoteRequest`/`CreateNoteResponse` DTOs (no request DTO for `GET`), their generated codecs, then the typed route, `CreateNoteEndpoint()` and a `HandleCreateNote` stub. Paths are static; add a `//foundry:path` struct for parameters afterwards. |
+| `make endpoint CreateNote --id notes.create --method POST --path /notes` | `CreateNoteRequest`/`CreateNoteResponse` DTOs (no request DTO for `GET`), their generated codecs, then the typed route, `CreateNoteEndpoint()` and a `HandleCreateNote` stub. Paths are static; add a `//foundry:path` struct for parameters afterwards. The route is `Public` unless `--access guarded` is given. |
+| `make endpoint CreateNote --id notes.create --method POST --path /notes --access guarded --actor example.com/app/internal/models.Admin` | The same contracts with a `Guarded` route. `CreateNoteEndpoint(binding, access)` takes the guard's `http.BindGuard` value and an [access rule](authentication.md#recipe-access-rule), and the `HandleCreateNote` stub receives the actor model. `--actor` also accepts a type of the same package by name alone; a type that does not exist writes nothing. |
+| `make relation Order.Buyer --belongs-to User --key BuyerID` | A relation field and its `OrderLinks` entry in existing models; see [adding relations](model-scaffolding.md#recipe-add-relations). |
 | `make enum NoteState --cases draft,published` | A `//foundry:enum` string type with one constant per case. |
 | `make event NotePublished --id notes.published` | A payload struct and its `events.Topic`. |
 | `make listener IndexNote --id notes.index --event NotePublished` | An `events.Listener` for an existing payload type and its handler stub. |
@@ -1057,6 +1059,9 @@ Response assertions report failures through the test without printing secrets:
 | `AssertHeader`, `AssertCookie` | A header value; exactly one `Set-Cookie` for a name, returned for attribute checks. |
 | `AssertRedirect`, `AssertNoContent` | A 3xx with an exact `Location`; a 204 with an empty body. |
 
+A status mismatch from `AssertStatus` also prints the public error envelope; see
+[see why a request failed](isolated-http-tests.md#recipe-failure-cause).
+
 `ActingAsToken(t, client, tokens, proof, options)` issues a real access token
 through the application's configured `token.Tokens` binding and returns a client
 sending it as a bearer credential, replacing any inherited `Authorization`.
@@ -1205,6 +1210,50 @@ unscoped := httptest.ActingAsToken(t, client, tokens, proof, token.IssueOptions[
 httptest.AssertStatus(t, post(unscoped, "Ada"), 403)
 ```
 
+<a id="recipe-typed-endpoint-calls"></a>
+### Call an endpoint with its own types
+
+`httptest.Call(t, client, endpoint, input)` sends a `foundryhttp.Input[P,Q,B]` with
+the endpoint's method, path, query, request-header and body descriptors and returns
+its `R` and the response. `httptest.CallError(t, client, endpoint, input, want)`
+requires the status and code of `want`, a built-in `foundryhttp.ErrorCode` or the
+application's `ErrorDeclaration`, and returns the envelope. A wrong path, query,
+body or response type does not compile, and any other outcome fails the test with
+the envelope. Both accept `Endpoint` and `AuthenticatedEndpoint`; send credentials
+with the client, for example from `ActingAsToken`. A form, multipart, raw, file,
+stream, event, redirect or HEAD endpoint is refused: send it with the client.
+Input that the request descriptor itself rejects cannot be sent this way either.
+
+Declare each endpoint in a function or value the route and the test can both reach:
+
+<!-- compiled-source: tests/fixtures/consumer/tooling/guide_calls_test.go#typed-call-endpoint -->
+```go
+var accountNameTaken = foundryhttp.DefineError("account_name_taken", 409, "Account name is taken")
+
+// createAccount declares the endpoint once; the route and the test share it.
+func createAccount() foundryhttp.Endpoint[foundryhttp.NoPath, foundryhttp.NoQuery, outgoing.CreateAccount, outgoing.AccountReceipt] {
+	route := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "accounts.register", Method: foundryhttp.POST, Access: foundryhttp.Public}, foundryhttp.StaticPath("/accounts"))
+	endpoint := foundryhttp.DefineEndpoint(route, foundryhttp.EmptyQuery(), outgoing.CreateAccountBody(), outgoing.AccountReceiptResponse(201), foundryhttp.Errors(accountNameTaken))
+	return foundryhttp.ValidateBody(endpoint, validation.Rules(outgoing.CreateAccountValidationFields().Name, validation.NonBlank[string]()))
+}
+```
+
+Inputs: `t *testing.T` and `client *httptest.Client` serving that endpoint:
+
+<!-- compiled-source: tests/fixtures/consumer/tooling/guide_calls_test.go#typed-calls -->
+```go
+input := func(name string) foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, outgoing.CreateAccount] {
+	return foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, outgoing.CreateAccount]{Body: outgoing.CreateAccount{Name: name}}
+}
+endpoint := createAccount()
+receipt, _ := httptest.Call(t, client, endpoint, input("Ada"))
+if receipt.Name != "Ada" {
+	t.Fatal("unexpected receipt", receipt)
+}
+httptest.CallError(t, client, endpoint, input("Grace"), accountNameTaken)
+httptest.CallError(t, client, endpoint, input(" "), foundryhttp.ValidationFailed)
+```
+
 `testkit/websocket.Connect` owns a real connection and handshake. Send protocol
 requests, receive bounded frames, assert their type and decode event payloads
 with `DecodePayload` and the generated DTO contract. The
@@ -1246,8 +1295,11 @@ Composition stays typed:
 
 - `DraftWith(ctx, overrides...)` and `CreateWith(ctx, writer, overrides...)`
   apply per-call `State` overrides after the factory's own states without
-  retaining them, using `factory.State[[]orm.Assignment[M]]`. Replace an existing assignment
-  to override a field; duplicate assignments are rejected.
+  retaining them.
+- `factory.Override(assignments...)` is the ORM factory state that changes a
+  column: it replaces the draft's assignment of the same column and appends the
+  others. A state that only appends an already assigned column, or one `Override`
+  naming a column twice, is refused by the insert with the `table.column`.
 - `AfterCreating(hooks...)` derives a factory whose hooks run in order after each
   created model, inside the transaction that inserted it (a savepoint within
   the caller's transaction); a hook can create related records or return a
@@ -1258,6 +1310,18 @@ Composition stays typed:
   its factory and one child that belongs to it; `factory.CreateHas(ctx, writer,
   owner, child, count, assign)` creates an owner and a bounded batch of children.
   `assign` adds an assignment carrying the parent's key to the child's inputs.
+
+A per-call override:
+
+<!-- compiled-source: tests/fixtures/goway/guideadapters/examples_test.go#developer-tooling-and-testing-factory-override -->
+```go
+func createAdult(ctx context.Context, db database.Transactor, users *factory.Factory[models.User, []orm.Assignment[models.User]]) (models.User, error) {
+	return users.CreateWith(ctx, db, factory.Override(
+		orm.Set(models.Users.Email, "ada@example.test"),
+		orm.Set(models.Users.Age, 36),
+	))
+}
+```
 
 `factory.NewFaker(seed)` is a small deterministic generator of fictional values
 (`Name`, `Email` at the reserved `example.test` domain and unique per faker,

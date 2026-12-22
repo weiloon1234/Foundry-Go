@@ -7,6 +7,7 @@
 - [Declare a configured SPA](#recipe-declare-spa)
 - [Serve root assets and scoped proxies after routing](#recipe-declare-fallbacks)
 - [Inject public runtime data](#recipe-spa-runtime)
+- [Proxy a development server](#recipe-dev-proxy)
 - [Wrap a development proxy](#recipe-runtime-proxy)
 
 <a id="recipe-serve-assets"></a>
@@ -351,6 +352,49 @@ through writing, and proxy responses retain it until their body closes. The prox
 adapter also closes the transformed body when downstream writing or a buffer-pool
 callback panics or calls Goexit; downstream panics still propagate. On rejection,
 upstream Close runs in callback isolation and finishes before admission is released.
+
+<a id="recipe-dev-proxy"></a>
+## Proxy a development server
+
+`http.DevProxyFallback(id, prefix, port, runtimeData, navigation, config)` declares
+the fallback for a frontend development server, such as Vite, on
+`127.0.0.1:port`; no other host can be targeted. It builds the reverse proxy and
+[wraps it](#recipe-runtime-proxy) with the runtime descriptor, so documents
+chosen by `navigation` carry the same public data as the built SPA, and hot reload
+upgrades pass through. When the server is not running, the response is a plain-text
+502 naming the route ID and address. A zero port, a nil predicate, an unconstructed
+runtime or prefix and an invalid config are refused with the route ID.
+
+The application keeps its portal rules: the prefix, the excluded namespaces and
+the navigation predicate:
+
+<!-- compiled-source: tests/fixtures/consumer/httpassets/dev_proxy.go#dev-proxy-fallback -->
+```go
+// AdminDevelopment proxies the admin portal to its Vite server. The portal owns
+// its prefix, its API exclusion and which requests are documents.
+func AdminDevelopment(port uint16, runtimeData foundryhttp.SPARuntime) (foundryhttp.Fallback, error) {
+	admin, err := foundryhttp.ParsePathPrefix("/admin")
+	if err != nil {
+		return foundryhttp.Fallback{}, err
+	}
+	api, err := foundryhttp.ParsePathPrefix("/admin/api")
+	if err != nil {
+		return foundryhttp.Fallback{}, err
+	}
+	config := foundryhttp.DefaultFallbackConfig()
+	config.Exclude = []foundryhttp.PathPrefix{api}
+	navigation := func(r *stdhttp.Request) bool {
+		extension := path.Ext(r.URL.Path)
+		return extension == "" || extension == ".html"
+	}
+	return foundryhttp.DevProxyFallback("web.admin.dev", admin, port, runtimeData, navigation, config)
+}
+```
+
+Return the fallback from [`Builder.Fallback`](#recipe-declare-fallbacks) in
+development, and declare the built portal with [`Builder.SPA`](#recipe-declare-spa)
+otherwise. Keep your own `httputil.ReverseProxy` and the next recipe for any other
+upstream, transport or error page.
 
 <a id="recipe-runtime-proxy"></a>
 ## Wrap an existing development proxy

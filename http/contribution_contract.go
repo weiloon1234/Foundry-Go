@@ -50,7 +50,7 @@ func endpointContributionContract[P, Q, B, R any](e Endpoint[P, Q, B, R]) contri
 	result := routeContributionContract(e.route)
 	result.wire = reflect.TypeFor[Endpoint[P, Q, B, R]]()
 	if p := result.presentation; p != nil {
-		p.limits, p.direct = e.limits.Response, e.errors
+		p.limits, p.direct = e.limits.Response, declaredErrors(e.errors, e.translations)
 	}
 	result.tableOperation, result.hasTableOperation = e.tableOperation, e.hasTableOperation
 	return result

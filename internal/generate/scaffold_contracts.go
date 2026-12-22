@@ -42,6 +42,12 @@ func scaffoldWithContracts(ctx context.Context, options ScaffoldOptions) (string
 			return "", fmt.Errorf("scaffold target %s already exists; existing files are never overwritten", target)
 		}
 	}
+	// The actor type is resolved before the first contract is written.
+	if options.Kind == EndpointScaffold && options.Actor != "" {
+		if err := checkScaffoldActor(ctx, options); err != nil {
+			return "", err
+		}
+	}
 	// Each scaffold requires current generated output, so each DTO's codec is
 	// generated before the next file is created.
 	for _, name := range contracts {

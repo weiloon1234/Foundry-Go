@@ -99,7 +99,7 @@ func UnionVariant[T, P any](stored UnionValue[T], tag string) (P, error) {
 	if stored.IsZero() || stored.tag != tag {
 		return result, invalidUnion()
 	}
-	err := callback.Isolated("decode union variant", func() error { return decodeNativeJSON([]byte(stored.payload), &result) })
+	err := callback.Invoke("decode union variant", func() error { return decodeNativeJSON([]byte(stored.payload), &result) })
 	if err != nil {
 		// Keep the shared JSON boundary's panic/Goexit classification. Ordinary
 		// codec errors remain value-free; never call arbitrary error methods.

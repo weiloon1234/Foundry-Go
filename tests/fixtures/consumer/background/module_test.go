@@ -43,7 +43,7 @@ func TestWorkerKernelRunsConsumerHandlerWithTypedService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := background.DispatchWelcome(t.Context(), dispatcher, id)
+	receipt, err := background.WelcomeJob.Dispatch(t.Context(), dispatcher, background.Welcome{UserID: id}, jobs.Options[background.Welcome]{})
 	if err != nil {
 		t.Fatal(err)
 	}

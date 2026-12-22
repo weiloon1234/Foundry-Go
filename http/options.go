@@ -34,6 +34,7 @@ const (
 	optionErrors
 	optionTableOperation
 	optionDeclarationError
+	optionTranslations
 )
 
 type endpointOptionValue struct {
@@ -47,6 +48,7 @@ type endpointOptionValue struct {
 	documentation    RouteDocumentation
 	limits           EndpointLimits
 	errors           []errorDeclaration
+	translations     []ErrorTranslation
 }
 type routeOptionValue struct{ endpointOptionValue }
 
@@ -167,6 +169,8 @@ func ConfigureEndpoint[P, Q, B, R any](endpoint Endpoint[P, Q, B, R], options ..
 			endpoint.limits = setting.limits
 		case optionErrors:
 			endpoint.errors = append(slices.Clone(endpoint.errors), setting.errors...)
+		case optionTranslations:
+			endpoint.translations = appendTranslations(endpoint.translations, setting.translations)
 		default:
 			endpoint.route = configureRouteOption(endpoint.route, setting)
 		}
@@ -230,6 +234,40 @@ func Permissions[M any](required ...auth.Permission[M]) RequirementOption[M] {
 	required = slices.Clone(required)
 	return requirementOption[M]{guardOption[M]{apply: func(binding authenticationBinding[M]) authenticationBinding[M] {
 		return authenticationWithPermissions(binding, required...)
+	}}}
+}
+
+// Holds requires the access scope and the permission of every capability: it is
+// exactly Scopes of those scopes together with Permissions of those permissions,
+// with the same names, metadata, check order and refusals. It uses the Scopes and
+// the Permissions slot of its AllOf, so a second Holds, Scopes or Permissions there
+// is the duplicate declaration error; name every capability in one Holds. Use it
+// when a rule needs permissions and the scopes of the same names, and Scopes or
+// Permissions when it needs only one of them.
+//
+// Example: http.AllOf(http.Holds(policies.PagesRead, policies.PagesExport))
+func Holds[M any](capabilities ...auth.Capability[M]) RequirementOption[M] {
+	scopes := make([]auth.AccessScope[M], len(capabilities))
+	permissions := make([]auth.Permission[M], len(capabilities))
+	var invalid error
+	for i, capability := range capabilities {
+		scopes[i], permissions[i] = capability.Scope(), capability.Permission()
+		if err := scopes[i].Validate(); err != nil && invalid == nil {
+			invalid = safeerror.Prefix(fmt.Sprintf("capability %q", string(scopes[i].Name())), err)
+		}
+	}
+	required, err := auth.NewAccessScopes(scopes...)
+	if invalid == nil {
+		invalid = err
+	}
+	return requirementOption[M]{guardOption[M]{apply: func(binding authenticationBinding[M]) authenticationBinding[M] {
+		if invalid != nil {
+			if binding.requirementError == nil {
+				binding.requirementError = invalid
+			}
+			return binding
+		}
+		return authenticationWithPermissions(authenticationWithScopes(binding, required), permissions...)
 	}}}
 }
 

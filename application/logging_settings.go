@@ -28,6 +28,8 @@ func (m *LogChannels) UnmarshalText(data []byte) error {
 type LogSettings struct {
 	Default  logging.ChannelName
 	Channels LogChannels
+	// Statements logs every database statement for local diagnosis; off by default.
+	Statements StatementLogSettings
 }
 
 // DefaultLogSettings returns logging settings with a single default channel.

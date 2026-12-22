@@ -1,4 +1,5 @@
-// Package statementlog owns HTTP statement detector record messages.
+// Package statementlog owns the statement detector's log records, shared by
+// request, job and scheduled-run scopes.
 package statementlog
 
 // Repeated identifies a repeated statement shape record.

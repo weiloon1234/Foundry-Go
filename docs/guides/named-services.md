@@ -65,6 +65,10 @@ Explicit unknown names fail. Empty Redis/database references in dependent servic
 settings use that family's configured default. Independent applications own
 independent resources, even when built from the same immutable plan.
 
+The rate-limit and login-lockout stores are not named families. Each is one
+optional store, selected by [its driver](rate-limiting.md#recipe-configured-stores)
+and returned by `services.RateLimits()` and `services.Lockouts()`.
+
 Default-selection errors identify the generated setting path, such as
 `database.default` or `storage.default`, while retaining `fault.Missing` for an
 unconfigured default and `fault.Invalid` for an invalid name. The path is relative

@@ -260,3 +260,29 @@ func TestConsumerAPIDSLGoDocSurface(t *testing.T) {
 		}
 	}
 }
+
+// consumerAPIExampleFamilies are the feature packages whose go doc must show how
+// to declare, obtain or bind, and use the feature.
+const consumerAPIExampleFamilies = "audit cache email events httpclient idempotency jobs lease notifications pubsub ratelimit schedule settings storage websocket"
+
+// TestConsumerAPIFamilyExamples keeps a compile-checked Example in each family.
+func TestConsumerAPIFamilyExamples(t *testing.T) {
+	for _, dir := range strings.Fields(consumerAPIExampleFamilies) {
+		positions := token.NewFileSet()
+		paths, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var files []*ast.File
+		for _, path := range paths {
+			file, err := parser.ParseFile(positions, path, nil, parser.ParseComments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files = append(files, file)
+		}
+		if len(doc.Examples(files...)) == 0 {
+			t.Errorf("%s: needs a compile-checked Example function in an example_test.go", dir)
+		}
+	}
+}

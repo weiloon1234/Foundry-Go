@@ -164,5 +164,8 @@ func (p *Plan) validateSupporting() error {
 		}
 		s.Coordination = c
 	}
-	return nil
+	if err := p.validateProtection("rate_limits", s.RateLimits); err != nil {
+		return err
+	}
+	return p.validateProtection("lockouts", s.Lockouts)
 }

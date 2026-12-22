@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -198,7 +199,7 @@ func (b *Builder) add(provider Provider, replace bool) {
 		return
 	}
 	if !validName(string(entry.id)) {
-		b.err = safeerror.NewFault(fault.Invalid, "invalid provider ID")
+		b.err = safeerror.NewFault(fault.Invalid, "invalid provider ID "+strconv.Quote(string(entry.id)))
 		return
 	}
 	if strings.HasPrefix(string(entry.id), "plugin:") {

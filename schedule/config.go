@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/clock"
+	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
@@ -43,6 +44,10 @@ type Config struct {
 	// The caller owns the channel; closing it stops Run with an error. Leadership
 	// and overlap heartbeats still use real safety time independent of this clock.
 	Wake <-chan struct{}
+	// StatementDetector optionally opens one repeated-statement scope per run,
+	// including RunNow, and reports violations to the scheduler's logger. Without
+	// a logger nothing is reported. Install the same detector on the pools.
+	StatementDetector *database.StatementDetector
 }
 
 // DefaultConfig returns the default scheduler settings for group using the system clock.

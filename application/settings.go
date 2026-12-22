@@ -42,13 +42,16 @@ type Settings struct {
 	StartupTimeout time.Duration
 }
 
-// HTTPSettings configures the HTTP server, security headers, probes, and statement detector.
+// HTTPSettings configures the HTTP server, security headers, probes, statement
+// detector and local failure text.
 type HTTPSettings struct {
 	Uploads           http.UploadSettings
 	StatementDetector StatementDetectorSettings
-	Enabled           bool
-	Server            http.ServerConfig
-	SecurityHeaders   bool
+	// FailureText adds error text to local request failure logs; off by default.
+	FailureText     FailureTextSettings
+	Enabled         bool
+	Server          http.ServerConfig
+	SecurityHeaders bool
 	// CSPAllowlist supplies opt-in hosts for http.ApplyCSPAllowlist. It does not
 	// install a policy; applications retain their explicit CSP middleware.
 	CSPAllowlist http.CSPAllowlist

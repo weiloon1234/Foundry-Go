@@ -1240,6 +1240,27 @@ export function validateRequest<K extends keyof Operations>(operation: K, input:
   return createHTTPInvoker(runtimeDocument(), async () => { throw new Error("Validation cannot send requests"); }, options).validate(operation, input);
 }
 
+const accessRequirements: { readonly [operation in keyof Operations]?: readonly { readonly scopes: readonly ("consumer.approve")[]; readonly permissions: readonly ("consumer.manage")[] }[] } = {
+  "accountShow": [{ scopes: ["consumer.approve"], permissions: ["consumer.manage"] }, { scopes: [], permissions: ["consumer.manage"] }],
+};
+/**
+ * The alternatives that admit a caller to an operation: any one suffices, and
+ * each needs all of its scopes and permissions. An operation naming none has a
+ * single empty alternative; this says nothing about whether it needs sign-in.
+ * This only decides what a UI shows; the server still authorizes every request.
+ */
+export function operationRequirements(operation: keyof Operations): readonly { readonly scopes: readonly ("consumer.approve")[]; readonly permissions: readonly ("consumer.manage")[] }[] {
+  return (Object.hasOwn(accessRequirements, operation) ? accessRequirements[operation] : undefined) ?? [{ scopes: [], permissions: [] }];
+}
+/**
+ * Reports whether the held scopes and permissions satisfy one alternative. Each
+ * callback answers whether one name is held; an omitted callback holds none.
+ * This only decides what a UI shows; the server still authorizes every request.
+ */
+export function meetsRequirements(requirements: readonly { readonly scopes: readonly ("consumer.approve")[]; readonly permissions: readonly ("consumer.manage")[] }[], held: { readonly scope?: (name: "consumer.approve") => boolean; readonly permission?: (name: "consumer.manage") => boolean }): boolean {
+  return requirements.some((one) => one.scopes.every((name) => held.scope?.(name) === true) && one.permissions.every((name) => held.permission?.(name) === true));
+}
+
 /** Every label and help key a request field of this entry declares. */
 export type FieldMessageKey = never;
 /**

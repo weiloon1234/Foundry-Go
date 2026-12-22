@@ -97,8 +97,16 @@ func Run(parent context.Context, opts Options, streams cli.Streams) error {
 		watcher: newWatcher(opts.Root, opts.Watched),
 		opts:    opts,
 	}
+	for _, command := range opts.Commands {
+		server.commands = append(server.commands, newPrefixWriter(&mu, streams.Err, "["+command.Name+"] "))
+	}
 
 	if ctx.Err() == nil {
+		for _, command := range opts.Commands {
+			if command.Banner != "" {
+				fmt.Fprintln(status, command.Banner)
+			}
+		}
 		for _, helper := range opts.Helpers {
 			if helper.Banner != "" {
 				fmt.Fprintln(status, helper.Banner)
@@ -132,12 +140,16 @@ type devServer struct {
 	output  io.Writer
 	watcher *watcher
 	opts    Options
-	current *runningServer
+	// commands holds the output of each opts.Commands entry.
+	commands []io.Writer
+	current  *runningServer
 }
 
 type runningServer struct {
 	cancel context.CancelFunc
 	done   chan struct{}
+	// commands closes one channel for each command process that started.
+	commands []chan struct{}
 }
 
 func (d *devServer) run(ctx context.Context) error {
@@ -200,8 +212,8 @@ func (d *devServer) rebuild(ctx context.Context) {
 		return
 	}
 	d.stop()
-	serverCtx, cancel := context.WithCancel(ctx)
-	wait, err := startChild(serverCtx, d.root, d.binary, d.args, d.env, cli.Streams{Out: d.output, Err: d.output})
+	children, cancel := context.WithCancel(ctx)
+	done, err := d.start(children, "server", d.args, d.output)
 	if err != nil {
 		cancel()
 		if ctx.Err() == nil {
@@ -209,16 +221,36 @@ func (d *devServer) rebuild(ctx context.Context) {
 		}
 		return
 	}
+	d.current = &runningServer{cancel: cancel, done: done}
+	for i, output := range d.commands {
+		command := d.opts.Commands[i]
+		done, err := d.start(children, command.Name, command.Args, output)
+		if err != nil {
+			if ctx.Err() == nil {
+				fmt.Fprintf(d.status, "cannot start %s: %s\n", command.Name, devFailure(err))
+			}
+			continue
+		}
+		d.current.commands = append(d.current.commands, done)
+	}
+	fmt.Fprintln(d.status, "server started")
+}
+
+// start runs the built binary until ctx ends and reports a stop of its own.
+func (d *devServer) start(ctx context.Context, name string, args []string, output io.Writer) (chan struct{}, error) {
+	wait, err := startChild(ctx, d.root, d.binary, args, d.env, cli.Streams{Out: output, Err: output})
+	if err != nil {
+		return nil, err
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		_ = wait()
-		if serverCtx.Err() == nil {
-			fmt.Fprintln(d.status, "server stopped; fix the error above and save a watched file to restart")
+		if ctx.Err() == nil {
+			fmt.Fprintf(d.status, "%s stopped; fix the error above and save a watched file to restart\n", name)
 		}
 	}()
-	d.current = &runningServer{cancel: cancel, done: done}
-	fmt.Fprintln(d.status, "server started")
+	return done, nil
 }
 
 func (d *devServer) buildArgs(goFlags string) []string {
@@ -256,6 +288,9 @@ func (d *devServer) stop() {
 	}
 	d.current.cancel()
 	<-d.current.done
+	for _, done := range d.current.commands {
+		<-done
+	}
 	d.current = nil
 }
 

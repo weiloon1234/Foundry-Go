@@ -7,20 +7,30 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
+// refuseAssignment names the column. Only declaration names enter the message,
+// never an assigned value.
+func (q QueryCore) refuseAssignment(reason string, a MutationAssignment) error {
+	return safeerror.NewFault(fault.Invalid, reason+q.Table+"."+a.Field.Column)
+}
+
 func (q QueryCore) ValidateMutationShape(kind MutationKind, assignments []MutationAssignment, c *Compiler) (map[string]MutationAssignment, error) {
 	kind = kind.SqlKind()
-	if len(assignments) > len(c.Columns) {
-		return nil, safeerror.NewFault(fault.Invalid, "mutation has more assignments than declared model fields")
-	}
-	assigned := make(map[string]MutationAssignment, len(assignments))
+	// The loop stops at the first undeclared or repeated column, so it is bounded by the declaration.
+	assigned := make(map[string]MutationAssignment, min(len(assignments), len(c.Columns)))
 	for _, a := range assignments {
 		if err := a.Field.Validate(q.Table); err != nil {
 			return nil, err
 		}
 		_, declared := c.Columns[a.Field.Column]
 		_, repeated := assigned[a.Field.Column]
-		if !declared || repeated || a.Bind == nil {
-			return nil, safeerror.NewFault(fault.Invalid, "mutation has an undeclared, repeated or invalid assignment")
+		if !declared {
+			return nil, q.refuseAssignment("mutation assigns an undeclared column: ", a)
+		}
+		if repeated {
+			return nil, q.refuseAssignment("mutation assigns a column more than once: ", a)
+		}
+		if a.Bind == nil {
+			return nil, q.refuseAssignment("mutation has an invalid assignment: ", a)
 		}
 		if kind != InsertModel && a.Field.Column == q.Model.Primary {
 			return nil, safeerror.NewFault(fault.Invalid, "model primary keys cannot be patched")
@@ -59,8 +69,17 @@ func (q QueryCore) ValidateAdjustment(a *Adjustment, c *Compiler, assigned map[s
 		return err
 	}
 	_, declared := c.Columns[a.Field.Column]
-	if _, repeated := assigned[a.Field.Column]; !declared || repeated || a.Field.Column == q.Model.Primary || a.Bind == nil {
-		return safeerror.NewFault(fault.Invalid, "numeric adjustment requires a declared, unassigned non-key field")
+	refuse := func(reason string) error {
+		return safeerror.NewFault(fault.Invalid, reason+q.Table+"."+a.Field.Column)
+	}
+	if !declared {
+		return refuse("numeric adjustment targets an undeclared column: ")
+	}
+	if _, repeated := assigned[a.Field.Column]; repeated {
+		return refuse("mutation assigns a column more than once: ")
+	}
+	if a.Field.Column == q.Model.Primary || a.Bind == nil {
+		return refuse("numeric adjustment requires a non-key field: ")
 	}
 	return nil
 }

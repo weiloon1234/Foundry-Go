@@ -21,6 +21,8 @@ var typedDiagnosticOwners = map[string]int{
 	// the original database commit outcome.
 	"attachments/variants.go#finishVariants#VariantPublicationUnknown": 1,
 	// Check findings are captured by Err and Caused before their typed value escapes.
+	// Constant text and a child exit code; the console maps it to its own exit code.
+	"console/process.go#runChild#childFailure":                1,
 	"datatable/request_filter.go#FilterRefused#FilterRefusal": 1,
 	"internal/diagnostic/diagnostic.go#At#Diagnostic":         1,
 	"internal/diagnostic/diagnostic.go#Caused#caused":         1,

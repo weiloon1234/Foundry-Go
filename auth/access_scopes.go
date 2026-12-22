@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
-	"github.com/weiloon1234/Foundry-Go/internal/identifier"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/model"
 )
@@ -16,31 +15,46 @@ type AccessScopeName string
 // MaxAccessScopes bounds both declarations and restored credential grants.
 const MaxAccessScopes = 128
 
+// ScopeEffect states what a route that names a scope may do. It classifies a
+// declaration for review and tests; it changes no wire, stored grant or runtime
+// decision. The zero value is unclassified.
+type ScopeEffect uint8
+
+const (
+	// ScopeReads marks a scope that only reads application data.
+	ScopeReads ScopeEffect = iota + 1
+	// ScopeExports marks a scope that reads application data in bulk.
+	ScopeExports
+	// ScopeWrites marks a scope that may change application data.
+	ScopeWrites
+)
+
 // AccessScope declares a credential capability owned by one subject model.
 // Scope checks restrict credentials; policies still authorize current resources.
 type AccessScope[M any] struct {
-	_    [0]*M
-	name AccessScopeName
+	_        [0]*M
+	declared accessScope
 }
 
 // DefineAccessScope declares a credential capability for model M; Validate checks its
 // name.
 func DefineAccessScope[M any](name AccessScopeName) AccessScope[M] {
-	return AccessScope[M]{name: name}
+	return AccessScope[M]{declared: accessScope{name: name}}
 }
 
 // Name returns the declared capability name.
-func (s AccessScope[M]) Name() AccessScopeName { return s.name }
+func (s AccessScope[M]) Name() AccessScopeName { return s.declared.name }
 
-// Validate requires a semantic capability name without wildcards.
-func (s AccessScope[M]) Validate() error {
-	if !identifier.Semantic(string(s.name)) {
-		return safeerror.NewFault(fault.Invalid, "access scope requires a semantic name without wildcards")
-	}
-	return nil
+// WithEffect returns a copy of the declaration classified as effect.
+//
+// Example: auth.DefineAccessScope[models.User]("orders.read").WithEffect(auth.ScopeReads)
+func (s AccessScope[M]) WithEffect(effect ScopeEffect) AccessScope[M] {
+	s.declared.effect = effect
+	return s
 }
 
-type accessGrant struct{ names []AccessScopeName }
+// Validate requires a semantic capability name without wildcards and a known effect.
+func (s AccessScope[M]) Validate() error { return s.declared.validate() }
 
 // AccessScopes is an immutable set owned by one subject model. Zero grants
 // nothing. Names returns a copy; caller mutations cannot change a verified proof.
@@ -50,31 +64,26 @@ type AccessScopes[M any] struct {
 }
 
 // NewAccessScopes builds an immutable sorted set, rejecting invalid names, duplicates
-// and more than MaxAccessScopes entries.
+// (including one name declared with two different effects) and more than
+// MaxAccessScopes entries.
 func NewAccessScopes[M any](scopes ...AccessScope[M]) (AccessScopes[M], error) {
-	if len(scopes) > MaxAccessScopes {
-		return AccessScopes[M]{}, safeerror.NewFault(fault.Invalid, "access scope capacity exceeded")
-	}
-	names := make([]AccessScopeName, len(scopes))
+	declared := make([]accessScope, len(scopes))
 	for i, scope := range scopes {
-		if err := scope.Validate(); err != nil {
-			return AccessScopes[M]{}, err
-		}
-		names[i] = scope.Name()
+		declared[i] = scope.declared
 	}
-	slices.Sort(names)
-	for i := 1; i < len(names); i++ {
-		if names[i] == names[i-1] {
-			return AccessScopes[M]{}, safeerror.NewFault(fault.Duplicate, "access scope is repeated")
-		}
-	}
-	return AccessScopes[M]{grant: &accessGrant{names: names}}, nil
+	grant, err := newAccessGrant(declared)
+	return AccessScopes[M]{grant: grant}, err
+}
+
+// ScopeEffectOf reports whether scopes grants name, and the effect it was
+// declared with. A set restored from a credential store is unclassified.
+//
+// Example: effect, granted := auth.ScopeEffectOf(scopes, "orders.read")
+func ScopeEffectOf[M any](scopes AccessScopes[M], name AccessScopeName) (ScopeEffect, bool) {
+	return scopes.grant.effectOf(name)
 }
 func (s AccessScopes[M]) names() []AccessScopeName {
-	if s.grant == nil {
-		return nil
-	}
-	return s.grant.names
+	return s.grant.scopeNames()
 }
 
 // Names returns a copy of the sorted capability names.
@@ -106,15 +115,10 @@ func (s AccessScopes[M]) ContainsAll(required AccessScopes[M]) bool {
 // Intersect returns the scopes present in both sets. Credential adapters use
 // it to apply a binding's current ceiling to stored grants: removing a scope
 // from the ceiling withdraws it from existing credentials without making them
-// unreadable. The result is never larger than either input.
+// unreadable. The result is never larger than either input. A scope keeps the
+// effect either input declares for it, and is unclassified when the two disagree.
 func (s AccessScopes[M]) Intersect(other AccessScopes[M]) AccessScopes[M] {
-	names := make([]AccessScopeName, 0, min(s.Len(), other.Len()))
-	for _, name := range s.names() {
-		if _, found := slices.BinarySearch(other.names(), name); found {
-			names = append(names, name)
-		}
-	}
-	return AccessScopes[M]{grant: &accessGrant{names: names}}
+	return AccessScopes[M]{grant: s.grant.intersect(other.grant)}
 }
 
 // NewScopedProof is a trusted strategy boundary after credential verification.

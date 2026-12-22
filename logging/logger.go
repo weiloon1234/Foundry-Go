@@ -3,6 +3,8 @@
 package logging
 
 import (
+	"bytes"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"strings"
@@ -23,16 +25,19 @@ type Options struct {
 // and respecting typed slog.LogValuer values such as secret.String. Unknown
 // nested application objects must still use explicit safe logging contracts.
 func JSON(writer io.Writer, options Options) *slog.Logger {
-	return slog.New(Correlate(newJSONHandler(writer, options)))
+	return slog.New(Correlate(newHandler(writer, options, JSONFormat)))
 }
 
-// newJSONHandler is the shared redacting JSON encoder without correlation.
-func newJSONHandler(writer io.Writer, options Options) slog.Handler {
+// newHandler is the shared redacting encoder without correlation. Both formats
+// run the same level, time and redaction rules; JSONFormat and the empty format
+// select the JSON handler.
+func newHandler(writer io.Writer, options Options, format SinkFormat) slog.Handler {
 	location := *time.UTC
 	if options.Location != nil {
 		location = *options.Location
 	}
-	return slog.NewJSONHandler(writer, &slog.HandlerOptions{
+	text := format == TextFormat
+	handlerOptions := &slog.HandlerOptions{
 		Level: options.Level, AddSource: options.AddSource,
 		ReplaceAttr: func(groups []string, attribute slog.Attr) slog.Attr {
 			if len(groups) == 0 && attribute.Key == slog.TimeKey && attribute.Value.Kind() == slog.KindTime {
@@ -46,9 +51,49 @@ func newJSONHandler(writer io.Writer, options Options) slog.Handler {
 					return slog.String(attribute.Key, secret.Redacted)
 				}
 			}
+			if text && attribute.Value.Kind() == slog.KindAny {
+				attribute.Value = textValue(attribute.Value)
+			}
 			return attribute
 		},
-	})
+	}
+	if text {
+		return slog.NewTextHandler(writer, handlerOptions)
+	}
+	return slog.NewJSONHandler(writer, handlerOptions)
+}
+
+// textValue encodes an arbitrary value the way the JSON handler does. The text
+// handler would print unexported and `json:"-"` fields of a struct, which the
+// JSON path never writes.
+func textValue(value slog.Value) (result slog.Value) {
+	object := value.Any()
+	if _, source := object.(*slog.Source); source {
+		return value
+	}
+	// The handler's own panic guard does not cover attribute replacement.
+	defer func() {
+		if recover() != nil {
+			result = slog.StringValue("!PANIC")
+		}
+	}()
+	if failure, ok := object.(error); ok {
+		if _, marshals := object.(json.Marshaler); !marshals {
+			return slog.StringValue(failure.Error())
+		}
+	}
+	var output bytes.Buffer
+	encoder := json.NewEncoder(&output)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(object); err != nil {
+		return slog.StringValue("!ERROR:" + err.Error())
+	}
+	encoded := bytes.TrimSuffix(output.Bytes(), []byte("\n"))
+	var decoded string
+	if len(encoded) > 0 && encoded[0] == '"' && json.Unmarshal(encoded, &decoded) == nil {
+		return slog.StringValue(decoded)
+	}
+	return slog.StringValue(string(encoded))
 }
 
 func sensitiveKey(key string) bool {

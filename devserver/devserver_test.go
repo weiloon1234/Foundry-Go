@@ -1,10 +1,12 @@
 package devserver
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"debug/buildinfo"
 	"errors"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -491,4 +493,60 @@ func TestOptionsValidationAndSnapshots(t *testing.T) {
 			t.Fatalf("got %v, want fault.Invalid", err)
 		}
 	})
+}
+
+func TestRebuildRestartsCommandsWithTheServer(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "cmd", "server"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"go.mod":             "module test-app\n\ngo 1.24\n",
+		"cmd/server/main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"time\"\n)\n\nfunc main() {\n\tfmt.Println(os.Args[1], os.Getenv(\"DEV_VALUE\"))\n\ttime.Sleep(time.Hour)\n}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(name)), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reader, writer := io.Pipe()
+	lines := make(chan string, 16)
+	go func() {
+		for scanner := bufio.NewScanner(reader); scanner.Scan(); {
+			lines <- scanner.Text()
+		}
+	}()
+	server := devServer{
+		root: root, binary: filepath.Join(root, "bin", "dev-server"), target: "./cmd/server", args: []string{"serve"}, env: []string{"DEV_VALUE=shared"},
+		status: io.Discard, output: writer, watcher: newWatcher(root, nil),
+		opts:     Options{Root: root, Commands: []Command{{Name: "worker", Args: []string{"work"}}}},
+		commands: []io.Writer{writer},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	defer writer.Close()
+	defer server.stop()
+	for range 2 {
+		server.rebuild(ctx)
+		var started []string
+		for range 2 {
+			select {
+			case line := <-lines:
+				started = append(started, line)
+			case <-ctx.Done():
+				t.Fatal("processes did not start", started)
+			}
+		}
+		slices.Sort(started)
+		if !slices.Equal(started, []string{"serve shared", "work shared"}) {
+			t.Fatal(started)
+		}
+	}
+}
+
+func TestCommandsRequireANameAndArguments(t *testing.T) {
+	for _, command := range []Command{{Name: "worker"}, {Args: []string{"work"}}} {
+		if _, err := (Options{Root: t.TempDir(), Commands: []Command{command}}).Validate(); err == nil {
+			t.Error("accepted", command)
+		}
+	}
 }

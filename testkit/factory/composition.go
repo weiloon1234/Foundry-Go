@@ -64,8 +64,9 @@ func (f *Factory[M, D]) DraftWith(ctx context.Context, overrides ...State[D]) (D
 	return derived.Draft(ctx)
 }
 
-// CreateWith creates one model with per-call attribute overrides, for example
-// `func(_ context.Context, d UserDraft) (UserDraft, error) { return d.SetName("Ada"), nil }`.
+// CreateWith creates one model with per-call states applied after the factory's
+// own. An ORM factory replaces a column it already sets with Override:
+// `users.CreateWith(ctx, db, factory.Override(orm.Set(models.Users.Email, "ada@example.test")))`.
 // The overrides are not retained by the factory.
 func (f *Factory[M, D]) CreateWith(ctx context.Context, writer database.Transactor, overrides ...State[D]) (M, error) {
 	derived, err := f.WithStates(overrides...)
@@ -76,8 +77,9 @@ func (f *Factory[M, D]) CreateWith(ctx context.Context, writer database.Transact
 }
 
 // CreateFor creates one parent through its own factory, then one model that
-// belongs to it. assign copies the parent's key into the child's draft, for
-// example `func(d PostDraft, u User) PostDraft { return d.SetAuthorID(u.ID) }`.
+// belongs to it. assign copies the parent's key into the child's draft. For an
+// ORM factory whose own draft leaves that column unset it appends it:
+// `func(d []orm.Assignment[Post], u User) []orm.Assignment[Post] { return append(d, orm.Set(Posts.AuthorID, u.ID)) }`.
 // Both inserts use writer and their ordinary model lifecycle.
 func CreateFor[M, D, P, PD any](ctx context.Context, writer database.Transactor, child *Factory[M, D], parent *Factory[P, PD], assign func(D, P) D) (M, P, error) {
 	if assign == nil {

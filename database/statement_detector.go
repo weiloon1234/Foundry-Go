@@ -30,13 +30,43 @@ func DefaultStatementDetectorConfig() StatementDetectorConfig {
 type StatementDetector struct {
 	config StatementDetectorConfig
 	key    [32]byte
+	// installed is the detector a WithLimits view records its scopes for.
+	installed *StatementDetector
+}
+
+func (c StatementDetectorConfig) validate() error {
+	if c.Threshold < 1 || c.Threshold > 1000000 || c.MaxShapes < 1 || c.MaxShapes > 1024 {
+		return safeerror.NewFault(fault.Invalid, "invalid statement detector limits")
+	}
+	return nil
+}
+
+// WithLimits returns a detector whose scopes use c and are observed by the pools
+// that installed d, so one pool can serve scopes with different limits. Its
+// scopes and d's replace each other on one context.
+// Example: jobs, err := detector.WithLimits(database.StatementDetectorConfig{Threshold: 100, MaxShapes: 256}).
+func (d *StatementDetector) WithLimits(c StatementDetectorConfig) (*StatementDetector, error) {
+	if d == nil || d.config.Threshold < 1 {
+		return nil, safeerror.NewFault(fault.Invalid, "statement detector is uninitialized")
+	}
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	return &StatementDetector{config: c, key: d.key, installed: d.scopeKey()}, nil
+}
+
+func (d *StatementDetector) scopeKey() *StatementDetector {
+	if d.installed != nil {
+		return d.installed
+	}
+	return d
 }
 
 // NewStatementDetector validates bounds and creates a private fingerprint key.
 // Example: detector, err := database.NewStatementDetector(limits).
 func NewStatementDetector(c StatementDetectorConfig) (*StatementDetector, error) {
-	if c.Threshold < 1 || c.Threshold > 1000000 || c.MaxShapes < 1 || c.MaxShapes > 1024 {
-		return nil, safeerror.NewFault(fault.Invalid, "invalid statement detector limits")
+	if err := c.validate(); err != nil {
+		return nil, err
 	}
 	d := &StatementDetector{config: c}
 	if _, err := rand.Read(d.key[:]); err != nil {
@@ -90,10 +120,10 @@ type StatementReport struct {
 // detector. Example: ctx, scope := detector.Begin(t.Context()).
 func (d *StatementDetector) Begin(ctx context.Context) (context.Context, *StatementScope) {
 	s := &StatementScope{config: d.config, counts: make(map[statementKey]*statementCount)}
-	return context.WithValue(statementmeta.Enable(ctx), d, s), s
+	return context.WithValue(statementmeta.Enable(ctx), d.scopeKey(), s), s
 }
 func (d *StatementDetector) active(ctx context.Context) bool {
-	s, _ := ctx.Value(d).(*StatementScope)
+	s, _ := ctx.Value(d.scopeKey()).(*StatementScope)
 	return s != nil
 }
 
@@ -116,7 +146,7 @@ func AllowRepeatedStatements(ctx context.Context, limit int) context.Context {
 // metadata, statement text can only become an opaque keyed fingerprint.
 func (d *StatementDetector) Observe(ctx context.Context, event QueryEvent) { d.observe(ctx, event, "") }
 func (d *StatementDetector) observe(ctx context.Context, event QueryEvent, site string) {
-	s, _ := ctx.Value(d).(*StatementScope)
+	s, _ := ctx.Value(d.scopeKey()).(*StatementScope)
 	if s == nil || statementmeta.IsControl(ctx, event.Statement) {
 		return
 	}

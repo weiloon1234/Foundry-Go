@@ -73,6 +73,11 @@ type requestBudget struct {
 	routeResult error
 }
 
+// closingKey carries, for an upgrade request only, the channel closed when a
+// graceful shutdown starts. requestScope is allocated for every request, so it
+// does not hold it.
+type closingKey struct{}
+
 // contextErr retains the route deadline result and subsequent transport cancellation.
 func (b *requestBudget) contextErr(kernel context.Context) error {
 	if b != nil && b.routed {
@@ -82,6 +87,33 @@ func (b *requestBudget) contextErr(kernel context.Context) error {
 		return b.parent.Err()
 	}
 	return kernel.Err()
+}
+
+// upgradeContext returns ctx without its deadline. It still ends with the client,
+// a forced shutdown and any other cancellation of the chain, and already when a
+// graceful shutdown starts, which would otherwise wait for the connection.
+func (b *requestBudget) upgradeContext(ctx context.Context) (context.Context, func()) {
+	upgraded, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stopParent := context.AfterFunc(b.parent, cancel)
+	stopChain := context.AfterFunc(ctx, func() {
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			cancel()
+		}
+	})
+	closing, _ := b.parent.Value(closingKey{}).(chan struct{})
+	go func() {
+		select {
+		case <-closing:
+			cancel()
+		case <-upgraded.Done():
+		}
+	}()
+	return upgraded, func() {
+		stopChain()
+		stopParent()
+		b.routed, b.routeResult = true, nil
+		cancel()
+	}
 }
 
 // routeContext applies a declared route timeout. Without the kernel, a route

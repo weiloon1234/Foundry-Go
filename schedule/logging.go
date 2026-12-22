@@ -4,9 +4,11 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
+	"github.com/weiloon1234/Foundry-Go/internal/statementlog"
 )
 
 // reportSkipped logs occurrences the scheduler decided not to run. It runs
@@ -45,6 +47,18 @@ func (s *Scheduler) reportFinished(ctx context.Context, invocation Invocation, s
 		attrs = append(attrs, slog.Any("diagnostic", diagnostic))
 	}
 	s.log(ctx, level, message, attrs...)
+}
+
+// reportStatements logs one run's statement scope with the identity of its schedule.
+func (s *Scheduler) reportStatements(ctx context.Context, scope *database.StatementScope, invocation Invocation) {
+	s.mu.Lock()
+	logger := s.logger
+	s.mu.Unlock()
+	if logger == nil {
+		return
+	}
+	statementlog.Report(ctx, logger, scope, slog.String("schedule", string(invocation.Schedule)),
+		slog.String("occurrence_id", invocation.Occurrence.String()))
 }
 
 func (s *Scheduler) logFailure(ctx context.Context, id ID, message string, err error) {

@@ -10,9 +10,10 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/statementlog"
 )
 
-// RepeatedStatements returns a log handler that fails t when the HTTP statement
-// detector reports a repeated shape, or more shapes than it can count. Enable the
-// detector in the application settings and use this handler for its logger. Records
+// RepeatedStatements returns a log handler that fails t when a statement detector
+// (HTTP, worker or scheduler) reports a repeated shape, or more shapes than it can
+// count. Enable the detectors in the application settings and use this handler for
+// the application logger. Records
 // are forwarded to next; nil discards them. After test cleanup, records only forward.
 // Example: logger := slog.New(dbassert.RepeatedStatements(t, nil)).
 func RepeatedStatements(t testing.TB, next slog.Handler) slog.Handler {

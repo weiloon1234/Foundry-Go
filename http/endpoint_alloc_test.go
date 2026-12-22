@@ -7,10 +7,12 @@ import (
 	stdhttp "net/http"
 	"net/http/httptest"
 	"reflect"
-	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 
 	h "github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/internal/allocbudget"
 )
 
 func TestOrdinaryTypedEndpointAllocations(t *testing.T) {
@@ -63,22 +65,8 @@ func TestOrdinaryTypedEndpointAllocations(t *testing.T) {
 	}
 }
 
-// Measure bytes between the warmed request and the last measured request,
-// inside AllocsPerRun's single-P interval, with the same work for both metrics.
 func requestAllocations(runs int, request func()) (allocs, bytes float64) {
-	var before, after runtime.MemStats
-	i := 0
-	allocs = testing.AllocsPerRun(runs, func() {
-		request()
-		switch i {
-		case 0:
-			runtime.ReadMemStats(&before)
-		case runs:
-			runtime.ReadMemStats(&after)
-		}
-		i++
-	})
-	return allocs, float64(after.TotalAlloc-before.TotalAlloc) / float64(runs)
+	return allocbudget.Measure(runs, request)
 }
 
 // The darwin/arm64 reference is Go 1.27.4 at 42d1f22b. Apply the footprint
@@ -86,7 +74,7 @@ func requestAllocations(runs int, request func()) (allocs, bytes float64) {
 // have independent hard ceilings.
 func checkRequestBytes(t *testing.T, measured float64, baseline int) {
 	t.Helper()
-	if measured > float64((baseline*115+99)/100) {
+	if measured > allocbudget.ByteCeiling(baseline) {
 		t.Fatalf("%.1f bytes per request exceeds the main baseline %d plus 15%% tolerance", measured, baseline)
 	}
 }
@@ -200,4 +188,31 @@ func TestOrdinaryMiddlewareStartupAllocations(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Ceilings for typed JSON traffic, taken on the reference platform above.
+var jsonEndpointAllocationBudgets = map[string]allocbudget.Budget{
+	"post_with_100_item_response": {Allocs: 108, Bytes: 45389},
+}
+
+func TestJSONTypedEndpointAllocations(t *testing.T) {
+	items := make([]h.BenchmarkListItem, 100)
+	for i := range items {
+		items[i] = h.BenchmarkListItem{ID: "item-" + strconv.Itoa(i), Name: "Example item " + strconv.Itoa(i), Count: int64(i * 17), Active: i%2 == 0}
+	}
+	router, err := h.NewJSONBenchmarkRouter(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const body = `{"name":"widget","tags":["a","b","c"],"count":100}`
+	allocs, bytes := requestAllocations(200, func() {
+		request := httptest.NewRequest("POST", "/items", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != 200 || !strings.Contains(response.Body.String(), `"item-99"`) {
+			t.Fatal(response.Code, response.Body.String())
+		}
+	})
+	allocbudget.Check(t, jsonEndpointAllocationBudgets["post_with_100_item_response"], allocs, bytes)
 }

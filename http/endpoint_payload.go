@@ -119,6 +119,8 @@ type Response[R any] struct {
 	validateJSON func() error
 	encodeJSON   func(context.Context, R, contract.JSONLimits) ([]byte, error)
 	decodeJSON   func(context.Context, []byte, contract.JSONLimits) (R, error)
+	// decodeStatus replaces decodeJSON when the result carries its status.
+	decodeStatus func(context.Context, int, []byte, contract.JSONLimits) (R, error)
 	credentials  bool
 	file         *fileResponse
 	prepareFile  func(context.Context, R, FileResponseLimits) (*preparedFile, error)

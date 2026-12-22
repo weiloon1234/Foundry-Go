@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"fmt"
 	stdhttp "net/http"
 
 	"github.com/weiloon1234/Foundry-Go/contract"
@@ -43,6 +44,7 @@ type endpointCore struct {
 	hasTableOperation bool
 	limits            EndpointLimits
 	errors            []errorDeclaration
+	translations      []ErrorTranslation
 	idempotency       *IdempotencyInfo
 	examples          endpointExamples
 }
@@ -116,6 +118,9 @@ func ValidateEndpoint[P, Q, B, R any](e Endpoint[P, Q, B, R]) error {
 		if err := validation.ValidateRule(*e.validation); err != nil {
 			return err
 		}
+	}
+	if err := validateErrorTranslations(e.translations); err != nil {
+		return safeerror.Prefix(fmt.Sprintf("endpoint %q", e.route.spec.ID), err)
 	}
 	if _, err := endpointErrorDefinitions(e); err != nil {
 		return err
@@ -203,7 +208,7 @@ func endpointComplete[P, Q, B, R any](e Endpoint[P, Q, B, R], handler Handler[P,
 	return func(ctx context.Context, input Input[P, Q, B], strict *strictResponse) (preparedResponse, error) {
 		result, err := handler(ctx, input)
 		if err != nil {
-			return preparedResponse{}, err
+			return preparedResponse{}, translateError(e.translations, err)
 		}
 		// Headers are derived before encoding, so a failure opens no source.
 		headers, err := endpointResponseHeaders(e, ctx, result)
@@ -265,7 +270,7 @@ func endpointRegister[P, Q, B, R any](e Endpoint[P, Q, B, R], stage preparedStag
 	registration.contract = endpointContributionContract(e)
 	info := registration.info.clone()
 	registration.endpoint = func() EndpointInfo { return endpointSnapshot(e, info) }
-	registration.attachErrors(e.errors, e.route.spec.Method, e.limits.Response)
+	registration.attachErrors(declaredErrors(e.errors, e.translations), e.route.spec.Method, e.limits.Response)
 	if e.idempotency != nil {
 		registration.handler = idempotentHTTPHandler{registration.handler}
 	}
@@ -346,7 +351,7 @@ func endpointServe[P, Q, B any](e requestEndpoint[P, Q, B], w stdhttp.ResponseWr
 			preparedQuery, preparedBody, returned = (*e.preparation)(ctx, input)
 			return returned
 		}); err != nil {
-			writeRoutingError(w, r, err)
+			writeRoutingError(w, r, translateError(e.translations, err))
 			return
 		}
 		input.Query, input.Body = preparedQuery, preparedBody

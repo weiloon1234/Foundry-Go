@@ -37,11 +37,16 @@ type PasswordModel[M model.Identifiable, I any] struct {
 	// a required second factor produces only a PendingMFA proof. Link enrolled
 	// factors with PasswordLogin.WithSecondFactor so enrollment always applies.
 	RequiresMFA func(context.Context, M) (bool, error)
+	// refusal is an adapter's declaration error, reported by Validate.
+	refusal error
 }
 
 // Validate requires lookup, transactional locking, hash access, conditional rehash and
 // MFA-policy callbacks.
 func (m PasswordModel[M, I]) Validate() error {
+	if m.refusal != nil {
+		return m.refusal
+	}
 	if m.Lookup == nil || m.Lock == nil || m.Hash == nil || m.Rehash == nil || m.RequiresMFA == nil {
 		return safeerror.NewFault(fault.Invalid, "password model requires lookup, transactional lock, stored hash, conditional rehash and MFA policy")
 	}

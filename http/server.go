@@ -30,6 +30,8 @@ type Server struct {
 	proxy     *proxyPolicy
 	capture   *capturePolicy
 	plain     *plainBindings
+	// failureText adds error text to request failure logs (WithFailureText).
+	failureText bool
 
 	mu        sync.Mutex
 	attempted bool
@@ -81,7 +83,7 @@ func prepare(handler stdhttp.Handler, config ServerConfig, options ...ServerOpti
 	if err != nil {
 		return nil, err
 	}
-	return &Server{plain: plain, capture: settings.capture, observers: settings.observers, proxy: settings.proxy, handler: handler, config: config.Snapshot(), ready: make(chan struct{}), done: make(chan struct{})}, nil
+	return &Server{failureText: settings.failureText, plain: plain, capture: settings.capture, observers: settings.observers, proxy: settings.proxy, handler: handler, config: config.Snapshot(), ready: make(chan struct{}), done: make(chan struct{})}, nil
 }
 
 // Ready waits for the one startup attempt and returns the actual bound TCP
@@ -177,6 +179,9 @@ func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool, shu
 	defer cancel()
 	if s.plain != nil {
 		requests = context.WithValue(requests, plainBindingsKey{}, s.plain)
+	}
+	if s.failureText {
+		requests = context.WithValue(requests, failureTextKey{}, true)
 	}
 	owners := newHandlerLifetime()
 	owners.plain = s.plain

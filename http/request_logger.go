@@ -69,6 +69,8 @@ func logRouteFailure(r *stdhttp.Request, message string, err error) {
 // the request log and on the request's observation for error reporters. The
 // diagnostic holds type names, framework fault notes/attributes (for example a
 // SQLSTATE) and panic frames; it never formats the error or request payloads.
+// The one exception is the log record of a server built WithFailureText, which
+// only a development or testing application can request.
 // A request whose client already went away is not reported as a server failure.
 // Neither is an admission rejection (see admissionRejection): it is counted as a
 // rejected request outcome, and describing and logging each one would amplify
@@ -107,7 +109,13 @@ func reportServerFailure(r *stdhttp.Request, payload ErrorResponse, err error, d
 		return
 	}
 	info, _ := MatchedRoute(ctx)
-	logger.ErrorContext(ctx, "HTTP request failed", slog.String("route_id", string(info.ID)), slog.Int("status", payload.Status), slog.String("error_code", string(payload.Code)), slog.Any("diagnostic", diagnostic))
+	attributes := []slog.Attr{slog.String("route_id", string(info.ID)), slog.Int("status", payload.Status), slog.String("error_code", string(payload.Code)), slog.Any("diagnostic", diagnostic)}
+	// Local diagnosis only (see WithFailureText): the text joins this log record
+	// and nothing retained by the observation above.
+	if failureTextEnabled(ctx) {
+		attributes = append(attributes, slog.String("error_text", failureText(err)))
+	}
+	logger.LogAttrs(ctx, slog.LevelError, "HTTP request failed", attributes...)
 }
 
 // Preparation happens before admission. Only read the concrete owner's fault

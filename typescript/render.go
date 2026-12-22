@@ -1146,6 +1146,7 @@ export function isOperationError<K extends keyof Operations>(operation: K, error
   return createHTTPInvoker(runtimeDocument(), async () => { throw new Error("Validation cannot send requests"); }, options).validate(operation, input);
 }
 `)
+	r.requirements()
 	return nil
 }
 

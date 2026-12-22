@@ -163,7 +163,7 @@ func AfterValidation[P, Q, B, R any](transport HandlerTransport[P, Q, B, R]) Bin
 			return transport.Handle(func(ctx context.Context, input Input[P, Q, B]) (R, error) {
 				next, err := bind(ctx, input)
 				if err != nil {
-					return *new(R), err
+					return *new(R), untranslated(err)
 				}
 				if next == nil {
 					return *new(R), InternalError.WithCause(safeerror.NewFault(fault.Internal, "endpoint binding returned no handler"))
@@ -185,7 +185,7 @@ func AfterAuthenticatedValidation[P, Q, B, S, R any](transport AuthenticatedHand
 			return transport.Handle(func(ctx context.Context, actor S, input Input[P, Q, B]) (R, error) {
 				next, err := bind(ctx, actor, input)
 				if err != nil {
-					return *new(R), err
+					return *new(R), untranslated(err)
 				}
 				if next == nil {
 					return *new(R), InternalError.WithCause(safeerror.NewFault(fault.Internal, "authenticated binding returned no handler"))

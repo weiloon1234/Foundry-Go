@@ -1,6 +1,8 @@
 package application
 
 import (
+	"strconv"
+
 	"github.com/weiloon1234/Foundry-Go/attachments"
 	"github.com/weiloon1234/Foundry-Go/datatable"
 	"github.com/weiloon1234/Foundry-Go/extensions"
@@ -119,23 +121,31 @@ func mergeFeatures(r foundation.Resolver, s FeatureSettings, constructors []Feat
 			}
 			for key, template := range messages {
 				if _, exists := result.Catalog[locale][key]; exists {
-					return result, safeerror.NewFault(fault.Duplicate, "locale message was declared twice")
+					return result, safeerror.NewFault(fault.Duplicate, "locale "+strconv.Quote(string(locale))+" declares message "+strconv.Quote(string(key))+" twice")
 				}
 				result.Catalog[locale][key] = template
 			}
 		}
 	}
-	for _, condition := range []bool{
-		!s.Extensions.Enabled && (len(result.Owners)+len(result.Settings)+len(result.Metadata)+len(result.Translations) > 0),
-		!s.Locales.Enabled && (len(result.Messages)+len(result.Catalog)+len(result.Translations) > 0),
-		!s.Attachments.Enabled && len(result.Attachments) > 0,
-		!s.Notifications.Enabled && len(result.Notifications) > 0,
-		!s.Reports.Enabled && len(result.Reports) > 0,
-		!s.Outbox.Enabled && len(result.Outbox) > 0,
-		!s.Health.Enabled && len(result.Readiness) > 0,
+	for _, requirement := range []struct {
+		declared, enabled bool
+		kind, key         string
+	}{
+		{len(result.Owners) > 0, s.Extensions.Enabled, "model extension owner", "features.extensions.enabled"},
+		{len(result.Settings) > 0, s.Extensions.Enabled, "settings", "features.extensions.enabled"},
+		{len(result.Metadata) > 0, s.Extensions.Enabled, "metadata", "features.extensions.enabled"},
+		{len(result.Translations) > 0, s.Extensions.Enabled, "translation", "features.extensions.enabled"},
+		{len(result.Translations) > 0, s.Locales.Enabled, "translation", "features.locales.enabled"},
+		{len(result.Messages) > 0, s.Locales.Enabled, "message", "features.locales.enabled"},
+		{len(result.Catalog) > 0, s.Locales.Enabled, "message catalog", "features.locales.enabled"},
+		{len(result.Attachments) > 0, s.Attachments.Enabled, "attachment", "features.attachments.enabled"},
+		{len(result.Notifications) > 0, s.Notifications.Enabled, "notification", "features.notifications.enabled"},
+		{len(result.Reports) > 0, s.Reports.Enabled, "report", "features.reports.enabled"},
+		{len(result.Outbox) > 0, s.Outbox.Enabled, "outbox route", "features.outbox.enabled"},
+		{len(result.Readiness) > 0, s.Health.Enabled, "readiness probe", "features.health.enabled"},
 	} {
-		if condition {
-			return result, safeerror.NewFault(fault.Invalid, "feature declarations require the corresponding feature to be enabled")
+		if requirement.declared && !requirement.enabled {
+			return result, safeerror.NewFault(fault.Invalid, requirement.kind+" declarations require "+requirement.key)
 		}
 	}
 	return result, nil

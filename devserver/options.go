@@ -41,6 +41,19 @@ type Helper struct {
 	Banner string
 }
 
+// Command is one more process of the server binary, such as a queue worker. It
+// gets the server's Env and is stopped, rebuilt and started together with it.
+type Command struct {
+	// Name prefixes the output lines of the process, for example "worker".
+	Name string
+
+	// Args contains the arguments passed to the server binary.
+	Args []string
+
+	// Banner is an optional announcement printed when the children are ready.
+	Banner string
+}
+
 // Options configures the development server supervision loop.
 type Options struct {
 	// Root is the project root directory. Required.
@@ -79,6 +92,10 @@ type Options struct {
 	// A blocked output writer delays cleanup of the helper's process group.
 	// Pass writers that do not block.
 	Helpers []Helper
+
+	// Commands defines further processes of the server binary to keep running
+	// beside the server. Unlike a Helper, one that stops does not end the loop.
+	Commands []Command
 
 	// OnChange is an optional validation callback executed after a file change settles,
 	// before rebuilding the server binary. If it returns an error or panics, the loop
@@ -128,6 +145,13 @@ func (o Options) Validate() (Options, error) {
 	res.Env = slices.Clone(o.Env)
 	res.Watched = slices.Clone(o.Watched)
 
+	res.Commands = slices.Clone(o.Commands)
+	for i, command := range o.Commands {
+		if command.Name == "" || len(command.Args) == 0 {
+			return Options{}, safeerror.NewFault(fault.Invalid, "command requires name and arguments")
+		}
+		res.Commands[i].Args = slices.Clone(command.Args)
+	}
 	if len(o.Helpers) > 0 {
 		res.Helpers = make([]Helper, len(o.Helpers))
 		for i, h := range o.Helpers {

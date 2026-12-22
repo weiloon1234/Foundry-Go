@@ -695,10 +695,12 @@ func (g *packageGraph) prepare(ctx context.Context) ([]packageWrite, error) {
 				continue
 			}
 			owner := path + "." + declaration.name
-			if previous, exists := messageKeys[declaration.message.key]; exists {
-				return nil, fmt.Errorf("%s: duplicate message key in %s and %s", declaration.position, previous, owner)
+			for _, key := range declaration.message.keys() {
+				if previous, exists := messageKeys[key]; exists {
+					return nil, fmt.Errorf("%s: duplicate message key in %s and %s", declaration.position, previous, owner)
+				}
+				messageKeys[key] = owner
 			}
-			messageKeys[declaration.message.key] = owner
 		}
 		writes = append(writes, packageWrite{result.input, result.plan})
 	}

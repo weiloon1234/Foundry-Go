@@ -213,6 +213,9 @@ func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *s
 			admitted = true
 		}
 		parent := r.Context()
+		if len(r.Header["Upgrade"]) != 0 {
+			parent = context.WithValue(parent, closingKey{}, o.closing)
+		}
 		scope.kernel = requestBudget{
 			parent: parent, started: time.Now(), timeout: config.RequestTimeout,
 			bodyBytes: config.MaxBodyBytes, ceiling: ceiling,

@@ -102,7 +102,7 @@ func (e *declaredResponseError) Unwrap() error { return e.cause }
 func (e *declaredResponseError) Is(target error) bool { return target == e.ErrorDeclaration }
 
 func endpointErrorDefinitions[P, Q, B, R any](e Endpoint[P, Q, B, R]) ([]ErrorDefinition, error) {
-	return declaredErrorDefinitions(e.errors, e.route.spec.Method, e.limits.Response)
+	return declaredErrorDefinitions(declaredErrors(e.errors, e.translations), e.route.spec.Method, e.limits.Response)
 }
 
 func declaredErrorDefinitions(declarations []errorDeclaration, method Method, limits contract.JSONLimits) ([]ErrorDefinition, error) {

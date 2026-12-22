@@ -50,7 +50,9 @@ func (e *emitter) emitDTO(declaration dtoDeclaration) {
 	} else if declaration.role != dtoResponseRole {
 		e.emitDTOValidation(declaration)
 	}
-	if declaration.message != nil {
+	if declaration.message != nil && declaration.message.family != nil {
+		e.emitMessageFamily(declaration)
+	} else if declaration.message != nil {
 		message := e.use(framework + "/i18n/message")
 		e.line("// %sMessage retains this declaration's exact argument type and shared JSON contract.", declaration.name)
 		e.line("func %sMessage()%s.Message[%s]{return foundry%sMessage()}", declaration.name, message, declaration.name, declaration.name)

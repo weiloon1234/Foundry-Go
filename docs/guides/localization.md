@@ -20,6 +20,8 @@ selected message fallback.
 ## Agent entry
 
 - [Declare typed messages](#recipe-declare-messages)
+- [Declare a family of keys](#recipe-message-family)
+- [Check that every locale is complete](#recipe-catalog-completeness)
 - [Load JSON catalogs](#recipe-load-catalogs)
 - [Format browser messages](client-contracts.md#recipe-browser-messages)
 - [Read the selected request locale](#recipe-request-locale)
@@ -72,6 +74,51 @@ quoting. For repeated rendering of the same arguments, `Bind` once and call
 `PreparedMessage.Format`: it checks the catalog signature without copying and
 renders already validated arguments. Plural rules use language tags parsed once
 per catalog locale.
+
+<a id="recipe-message-family"></a>
+### A family of keys
+
+Framework imports from `github.com/weiloon1234/Foundry-Go`: `i18n`, `i18n/message`.
+
+Messages that take the same arguments share one struct. `keys=` replaces `key=`
+and lists them, separated by commas without spaces:
+
+<!-- compiled-source: tests/fixtures/consumer/localization/message_family.go#message-family -->
+```go
+//foundry:message keys=section.heading,section.summary
+type SectionArgs struct {
+	Place string `json:"place"`
+}
+```
+
+`foundry generate` emits the key type `SectionArgsKey`, one constant for each key
+(`section.heading` becomes `SectionArgsKeySectionHeading`),
+`SectionArgsMessage(key)` and `SectionArgsRegistrations()`. `plural` and `kind`
+apply to every key. Declare no separate key list: the registrations follow the
+directive.
+
+<!-- compiled-source: tests/fixtures/consumer/localization/message_family.go#message-family-use -->
+```go
+// SectionCatalog registers every declared section key at once.
+func SectionCatalog(ctx context.Context, files fs.FS, locales i18n.LocaleCatalog) (*i18n.Catalog, error) {
+	return message.Load(ctx, files, locales, i18n.CatalogOptions{}, SectionArgsRegistrations()...)
+}
+
+// SectionText takes the closed key type, so a string variable does not compile.
+func SectionText(ctx context.Context, catalog *i18n.Catalog, locale i18n.LocaleID, key SectionArgsKey, place string) (i18n.Result, error) {
+	return SectionArgsMessage(key).Format(ctx, catalog, locale, SectionArgs{Place: place})
+}
+```
+
+A `string` or `i18n.MessageKey` variable does not compile where the key type is
+expected. An untyped string literal does convert. A literal or an explicit
+conversion that names no declared key selects an invalid message: `Format`,
+`Bind`, `Definition` and catalog registration all return an error, so write the
+constants. Convert received text only after comparing it with the constants.
+
+Generation refuses `key=` together with `keys=`, a repeated or invalid key, two
+keys that derive the same constant name and a generated name that handwritten
+code already declares.
 
 <a id="recipe-load-catalogs"></a>
 ## Load catalogs
@@ -158,6 +205,44 @@ Compilation still rejects a placeholder the declaration lacks and plural forms o
 a key declared without a plural parameter, naming the locale and key. Templates
 from `ReadTemplates` carry no file names into those later errors.
 
+<a id="recipe-catalog-completeness"></a>
+### Check completeness
+
+Framework imports from `github.com/weiloon1234/Foundry-Go`: `i18n`.
+
+A catalog accepts a missing translation and falls back at run time.
+`i18n.CheckComplete` reports, for one application test, every declared key that a
+configured locale lacks, every template whose key is not declared and every
+template locale that is not configured:
+
+<!-- compiled-source: tests/fixtures/consumer/localization/message_family.go#catalog-completeness -->
+```go
+// CheckTranslations is called from a test. files is one catalogue's merged tree,
+// own are the application's definitions and builtIn are the framework's, from
+// application.MessageDefinitions().
+func CheckTranslations(ctx context.Context, locales i18n.LocaleCatalog, files fs.FS, own, builtIn []i18n.MessageDefinition) error {
+	templates, err := i18n.ReadTemplates(ctx, files, locales)
+	if err != nil {
+		return err
+	}
+	return i18n.CheckComplete(ctx, i18n.Completeness{Locales: locales, Messages: own, BuiltIn: builtIn, Templates: templates})
+}
+```
+
+Pass the templates of one catalog merged from all of its trees, as the
+application loads them, not one tree at a time. A regional locale inherits its
+supported parents. `BuiltIn` messages have English text in Go, so an English
+locale may omit them, unless the default locale is another language whose
+template English readers would then receive. Check the browser tree with the
+definitions `i18n.DiscoverDefinitions` returns for it as `Messages`. When a browser
+tree also translates framework messages, pass only those definitions as its
+`BuiltIn`: every other one would be reported as missing. The error
+lists at most 100 findings in key and locale order and counts the rest; it holds
+keys and locales, never template text.
+
+To require labels on validated request fields as well, see
+[contract label findings](client-contracts.md#recipe-required-labels).
+
 ## Browser catalogs
 
 See [generated browser message formatting](client-contracts.md#recipe-browser-messages).
@@ -195,7 +280,47 @@ func WelcomeRequest(ctx context.Context, catalog *i18n.Catalog, name string) (i1
 ```
 
 Use the request selection already installed by the HTTP locale middleware.
-Background work passes an explicit locale to the [typed message formatter](#recipe-declare-messages).
+`message.FormatRequest(ctx, catalog, message, args)` and
+`catalog.RequestLabel(ctx, key)` do that selection: they use the locale on the
+context, else the catalog default. Argument typing, escaping, template fallback
+and refusals are those of `Format` and `Label`, so a selected locale that
+this catalog does not support is refused. Use `WelcomeRequest` above only where a missing
+selection must be an error:
+
+<!-- compiled-source: tests/fixtures/consumer/localization/request_recipes.go#request-locale-format -->
+```go
+// Greet formats in the request's locale, or the catalog default without one.
+func Greet(ctx context.Context, catalog *i18n.Catalog, name string) (string, error) {
+	result, err := message.FormatRequest(ctx, catalog, WelcomeArgsMessage(), WelcomeArgs{Name: name})
+	return result.Text, err
+}
+
+// ReadyLabel resolves a parameter-free catalog label in the same locale.
+func ReadyLabel(ctx context.Context, catalog *i18n.Catalog) (string, error) {
+	return catalog.RequestLabel(ctx, "enum.localization.status.ready")
+}
+```
+
+Background work, such as a job or a mail, has no request. `Catalog.Resolve`
+matches a stored locale, or selects the default when the stored value is empty,
+unsupported or malformed; record the result on the context so later formatting
+uses it:
+
+<!-- compiled-source: tests/fixtures/consumer/localization/request_recipes.go#stored-locale -->
+```go
+// ForRecipient selects a stored locale for a job or mail: the supported locale
+// or its nearest parent, else the catalog default.
+func ForRecipient(ctx context.Context, catalog *i18n.Catalog, stored i18n.LocaleID) (context.Context, error) {
+	locale, err := catalog.Resolve(string(stored), "")
+	if err != nil {
+		return nil, err
+	}
+	return i18n.WithLocale(ctx, catalog, locale)
+}
+```
+
+Formatting with an explicit locale stays available through the
+[typed message formatter](#recipe-declare-messages).
 
 `Catalog.Resolve(preferred, acceptLanguage)` first considers an explicit locale,
 then quality-sorted language candidates, then the configured default. Supported

@@ -10,6 +10,8 @@ Access scopes place a typed ceiling on a credential and compose with current-mod
 
 - [Declare typed scope sets](#recipe-access-scopes)
 - [Require scopes on HTTP endpoints](#recipe-http-scopes)
+- [Declare a permission and its scope once](#recipe-capabilities)
+- [Classify scopes and test write routes](#recipe-scope-effects)
 - [Bind an HTTP guard](authentication.md#recipe-bind-guard)
 
 <a id="recipe-access-scopes"></a>
@@ -143,6 +145,79 @@ carry no scopes, so registration refuses `http.Scopes(...)` on its routes: name
 `http.Permissions(...)` or use `binding.AnyActor()`. Likewise, session issuance rejects a scoped
 proof so it cannot discard credential restrictions while converting the proof to an unscoped browser session.
 The trusted password/MFA login flow issues its own verified session proof.
+
+<a id="recipe-capabilities"></a>
+## Declare a permission and its scope once
+
+`auth.NewCapability(permission, effect)` pairs a permission with the access scope
+of the same name. `http.Holds` requires both:
+
+<!-- compiled-source: tests/fixtures/consumer/authenticating/capabilities.go#capability -->
+```go
+var ManageAccount = auth.NewCapability(auth.DefinePermission("account.manage", func(_ context.Context, user models.User) (bool, error) {
+	return user.Status == models.StatusActive, nil
+}), auth.ScopeWrites)
+
+// ManagedProfile requires the account.manage scope and permission.
+func ManagedProfile(endpoint ProfileDeclaration, binding foundryhttp.GuardBinding[models.User]) ProfileEndpoint {
+	return foundryhttp.Authenticated(endpoint, binding, foundryhttp.AllOf(foundryhttp.Holds(ManageAccount)))
+}
+```
+
+`Holds` expands to exactly `Scopes` of that scope and `Permissions` of that
+permission: the same names, client metadata, check order and refusals. Name several
+capabilities in one `Holds` when a route needs all of them, such as a table export
+that needs read and export. Register
+`capability.Permission()` like any permission, and add `capability.Scope()` to the
+scopes the guard issues. A capability of another model does not compile.
+
+Use `Holds` when a rule needs permissions and the scopes of the same names; use
+`Scopes` or `Permissions` when a rule needs only one of them. `Holds` uses the
+`Scopes` and the `Permissions` slot of its `AllOf`, so a second `Holds`, or a mix
+with either option in that `AllOf`, is a duplicate declaration error. Like
+`Scopes`, it is refused on a session guard.
+
+<a id="recipe-scope-effects"></a>
+## Classify scopes and test write routes
+
+A scope's effect says what a route naming it may do: `auth.ScopeReads`,
+`auth.ScopeExports` or `auth.ScopeWrites`. Declare it with
+`scope.WithEffect(auth.ScopeReads)`, or through `NewCapability`. It is metadata
+for tests and review: nothing on the wire, in stored grants or in authorization
+changes. Sets identify a scope by name, and `NewAccessScopes` refuses one name
+declared with two different effects.
+
+One application test then keeps a read-only token from changing state.
+`testkit/application` (imported here as `appstest`) reads the routes of the built
+application:
+
+<!-- compiled-source: tests/fixtures/consumer/authenticating/write_scope_recipes.go#assert-write-scopes -->
+```go
+func AssertAccountWriteScopes(t testing.TB, app *application.App, guard auth.GuardName, scopes auth.AccessScopes[models.User]) {
+	t.Helper()
+	appstest.AssertWriteScopes(t, app,
+		[]appstest.ScopeSet{appstest.GuardScopes(guard, scopes)},
+		appstest.SigningOut("accounts.logout", "ends only the caller's session"),
+		appstest.ReadOverPost("accounts.realtime-ticket", "mints a short-lived ticket and changes no data"),
+	)
+}
+```
+
+Every guarded route whose method is not GET or HEAD, and every `AnyOf`
+alternative of it, must name a write scope. A table query or export names a scope
+and no write scope. Every scope those routes name and every scope of the supplied sets
+must have an effect. The exceptions are typed and each needs a reason:
+
+| Exception | For |
+| --- | --- |
+| `ReadOverPost(route, reason)` | a method that changes no application data; names only read scopes |
+| `SigningOut(route, reason)` | a logout, with no scope or permission |
+| `TableWithoutCapability(table, reason)` | a table whose routes name no scope |
+| `SessionGuard(guard, reason)` | a guard whose sessions carry no scopes |
+
+An exception that matches nothing fails the test. Routes with optional
+authentication are not checked. Disabled features register no routes, so build
+the application with its guarded routes enabled.
 
 ## Delivery boundary
 

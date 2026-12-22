@@ -18,6 +18,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/cli"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
+	"github.com/weiloon1234/Foundry-Go/infrastructure"
 	"github.com/weiloon1234/Foundry-Go/internal/frameworkinfo"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/maintenance"
@@ -318,6 +319,11 @@ func describe(s Settings) About {
 	}
 	for name, channel := range s.Log.Channels {
 		add("log", string(name), string(channel.Sink.Driver))
+	}
+	for name, settings := range map[string]infrastructure.ProtectionSettings{"rate limits": s.Services.RateLimits, "login lockouts": s.Services.Lockouts} {
+		if settings.Driver != "" && settings.Driver != infrastructure.NoProtection {
+			about.Services[name] = string(settings.Driver)
+		}
 	}
 	return about
 }

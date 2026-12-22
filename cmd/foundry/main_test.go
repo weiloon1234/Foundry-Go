@@ -20,7 +20,7 @@ func TestCommandValidation(t *testing.T) {
 }
 
 func TestScaffoldCommandValidation(t *testing.T) {
-	for _, args := range [][]string{{"make", "dto", "SaveRequest", "--http", "invalid"}, {"make", "dto", "SaveRequest", "--http", "none"}, {"make", "dto", "PageResource", "--role", "request"}, {"make"}, {"make", "model"}, {"make", "migration"}, {"make", "seeder", "Unexpected"}, {"make", "seeder", "--origin", "app"}, {"make", "migration", "--force"}, {"make", "model", "Article", "--table", "articles", "--attachment", "Logo"}, {"make", "model", "Article", "--table", "articles", "--translated", "Title", "--disk", "public"}, {"make", "dto", "Article", "--translated", "Title"}} {
+	for _, args := range [][]string{{"make", "dto", "SaveRequest", "--http", "invalid"}, {"make", "dto", "SaveRequest", "--http", "none"}, {"make", "dto", "PageResource", "--role", "request"}, {"make"}, {"make", "model"}, {"make", "migration"}, {"make", "seeder", "Unexpected"}, {"make", "seeder", "--origin", "app"}, {"make", "migration", "--force"}, {"make", "model", "Article", "--table", "articles", "--attachment", "Logo"}, {"make", "model", "Article", "--table", "articles", "--translated", "Title", "--disk", "public"}, {"make", "dto", "Article", "--translated", "Title"}, {"make", "relation"}, {"make", "relation", "Order.Buyer", "--key", "BuyerID"}, {"make", "relation", "Order.Buyer", "--belongs-to", "User", "--has-many", "User", "--key", "BuyerID"}, {"make", "relation", "Buyer", "--belongs-to", "User", "--key", "BuyerID"}, {"make", "endpoint", "Create", "--id", "a.create", "--path", "/a", "--access", "guarded"}} {
 		if err := run(t.Context(), args, io.Discard, io.Discard); cli.Status(err) != cli.InvalidUsage {
 			t.Fatalf("invalid scaffold command lost usage status: %v: %v", args, err)
 		}
@@ -31,7 +31,7 @@ type closedHelpWriter struct{}
 
 func (closedHelpWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 func TestDevelopmentCommandHelpPreservesSuccessAndOutputFailure(t *testing.T) {
-	groups := [][]string{nil, {"routes"}, {"routes", "check"}, {"deploy"}, {"docs"}, {"docs", "check"}, {"generate"}, {"agent"}, {"agent", "complete"}, {"agent", "hover"}, {"agent", "definition"}, {"lint"}, {"doctor"}, {"contracts"}, {"make"}, {"make", "model"}, {"make", "dto"}, {"make", "job"}, {"make", "command"}, {"make", "migration"}, {"make", "seeder"}}
+	groups := [][]string{nil, {"routes"}, {"routes", "check"}, {"deploy"}, {"docs"}, {"docs", "check"}, {"generate"}, {"agent"}, {"agent", "complete"}, {"agent", "hover"}, {"agent", "definition"}, {"lint"}, {"doctor"}, {"contracts"}, {"make"}, {"make", "model"}, {"make", "dto"}, {"make", "job"}, {"make", "command"}, {"make", "migration"}, {"make", "seeder"}, {"make", "relation"}}
 	for _, group := range groups {
 		for _, flag := range []string{"--help", "-h"} {
 			args := append(append([]string(nil), group...), flag)

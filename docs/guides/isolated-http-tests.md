@@ -9,6 +9,10 @@ PostgreSQL transaction per write. Handlers contain no test schema argument.
 
 - [Isolate PostgreSQL applications](#recipe-isolate-application)
 - [Run HTTP or worker kernels](#recipe-run-kernels)
+- [See why a request failed](#recipe-failure-cause)
+- [Test credential routes over HTTPS](#recipe-https)
+- [Act as a user without logging in](#recipe-acting-as)
+- [Record mail and assert dispatched jobs](#recipe-side-effects)
 - [Fail every HTTP test on repeated statements](database-runtime.md#recipe-fail-on-repeated-statements)
 - [Retain failed test schemas](#recipe-schema-cleanup)
 - [Configure Redis tests](#recipe-redis-test-config)
@@ -166,6 +170,160 @@ If a test genuinely requires process-wide environment variable mutations or unsh
 Within one test binary, top-level parallel tests wait for top-level serial tests
 to finish. Parallel subtests wait for their parent to return. Serial tests also
 acquire a concurrency slot through `Environment.Start`.
+
+<a id="recipe-failure-cause"></a>
+## See why a request failed
+
+Give the application a logger that writes to the test. `testkit.LogHandler(t)`
+writes redacted JSON lines, info level and above, which Go shows for a failing
+test or under `go test -v`, and writes nothing after the test's cleanup. Inputs:
+`t testing.TB`; wrap it in the statement detector when you use that too.
+
+<!-- compiled-source: tests/fixtures/consumer/tooling/guide_diagnosis_test.go#log-to-test -->
+```go
+logger := application.WithLogger(slog.New(dbassert.RepeatedStatements(t, testkit.LogHandler(t))))
+```
+
+By default the server failure record holds types, framework fault notes and panic
+frames, never error text. For tests and local development, enable
+
+<!-- compiled-source: tests/fixtures/consumer/tooling/guide_diagnosis_test.go#local-failure-text -->
+```go
+settings.HTTP.FailureText.Enabled = true // http.failure_text.enabled
+```
+
+to add `error_text`, the distinct messages of the error chain bounded to 4 KiB, to
+that log record only. Responses, request observations, telemetry and error
+reporters stay redacted. `Build` refuses the setting unless
+`Services.Namespace.Environment` is exactly `development` or `testing`; there is
+no override. An isolated application that needs a unique namespace can set
+`Namespace.Application = scope.Schema()` and `Namespace.Environment = "testing"`.
+
+`testkit/http.AssertStatus` adds the public error envelope to its message: error
+code, request ID, and up to eight issue paths, codes and messages. For any other
+body it reports only the size and media type.
+
+<a id="recipe-https"></a>
+## Test credential routes over HTTPS
+
+Credential routes and `Secure` cookies refuse cleartext. `appstest.RunHTTPS(t, app)`
+runs the HTTP kernel behind a test TLS server and returns a `*testkit/http.Client`
+that trusts its certificate. That server forwards from loopback like a
+TLS-terminating proxy, so the application under test must trust loopback:
+
+<!-- compiled-source: tests/fixtures/consumer/tooling/guide_diagnosis_test.go#trust-https-test-server -->
+```go
+builder.Use(foundryhttp.TrustedProxy(foundryhttp.TrustedProxyConfig{
+	Proxies:       []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")},
+	Headers:       []foundryhttp.ProxyHeader{foundryhttp.XForwardedForHeader()},
+	OriginHeaders: []foundryhttp.ProxyOriginHeader{foundryhttp.XForwardedOriginHeaders()},
+}))
+```
+
+An application that already declares its own `TrustedProxy` adds those networks
+and headers to that declaration instead. A cookie or CSRF policy with an origin
+allow-list must allow `client.URL`, whose port changes on each run.
+`RunHTTP` is unchanged and still serves cleartext.
+
+For a browser-side client test, such as a generated TypeScript client, write
+`client.CertificateAuthority()` (PEM) to a file in `t.TempDir()` and give it to
+that process as an extra authority (Node.js: `NODE_EXTRA_CA_CERTS`), with
+`client.URL` as its base URL.
+
+<a id="recipe-acting-as"></a>
+## Act as a user without logging in
+
+Bearer requests work over cleartext, so `ActingAsToken` works against `RunHTTP`.
+It issues a real token through the application's token service, without a login
+request or password hashing. Inputs: `app`, the `tokens` service the application's
+guard uses, and `proof` from `auth.NewProof` for the user. Imports: `testkit/application`
+as `appstest`, `testkit/http` as `httptest`, `auth`, `auth/token`, `model`.
+
+<!-- compiled-source: tests/fixtures/consumer/tooling/guide_fakes_test.go#acting-on-application -->
+```go
+// actingClient runs app and returns a client holding a real access token, without
+// a login request. tokens is the token service the application's guard uses.
+func actingClient(t testing.TB, app *application.App, tokens *token.Tokens[models.User, model.ID[models.User]], proof auth.Proof[models.User, model.ID[models.User]]) *httptest.Client {
+	t.Helper()
+	client := httptest.Connect(t, appstest.RunHTTP(t, app))
+	return httptest.ActingAsToken(t, client, tokens, proof, token.IssueOptions[models.User]{Name: "test"})
+}
+```
+
+<a id="recipe-side-effects"></a>
+## Record mail and assert dispatched jobs
+
+A built application needs no separate fakes: name a custom mail driver and pass the
+recording one with `application.WithMailDriver`, and keep jobs on the process-local
+driver. Without a worker kernel, dispatched jobs stay queued for assertions.
+Imports include `testkit/email` as `emailtest` and `testkit/jobs` as `jobstest`;
+`background` and `mailing` stand for the application's own job and mail packages.
+
+<!-- compiled-source: tests/fixtures/consumer/tooling/guide_fakes_test.go#faked-application -->
+```go
+// fakedApplication assembles the application with a recording mail driver and
+// the process-local job queue, and runs its HTTP kernel.
+func fakedApplication(t testing.TB) (*application.App, *memory.Driver) {
+	t.Helper()
+	mail := emailtest.New(t, 16)
+	settings := application.DefaultSettings()
+	settings.HTTP.Server.Address = "127.0.0.1:0"
+	settings.Services.Namespace = keyspace.Namespace{Application: "tooling", Environment: "testing"}
+	mailer := infrastructure.DefaultMailerSettings()
+	mailer.Driver = "recorder"
+	sender, err := email.ParseAddress("app@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailer.Config.From = sender
+	settings.Services.Mail.Mailers = infrastructure.Mailers{"default": mailer}
+	settings.Services.Jobs.Connections = infrastructure.JobConnections{"default": infrastructure.DefaultJobConnectionSettings()}
+	app, err := application.New(settings, application.WithMailDriver("recorder", mail)).
+		Jobs(application.Job(background.WelcomeJob, func(application.Services) (jobs.Handler[background.Welcome], error) {
+			return func(context.Context, background.Welcome) error { return nil }, nil
+		})).
+		Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	appstest.RunHTTP(t, app)
+	return app, mail
+}
+```
+
+The test then asserts on the application's own dispatcher and mailer. Inputs:
+`app`, `mail` from `fakedApplication(t)`, a `user` ID, and `from`/`recipient` addresses.
+
+<!-- compiled-source: tests/fixtures/consumer/tooling/guide_fakes_test.go#faked-assertions -->
+```go
+connection, err := app.Resources().Jobs.Default()
+if err != nil {
+	t.Fatal(err)
+}
+// A request to the application would dispatch this.
+if _, err := background.DispatchWelcome(t.Context(), connection, user); err != nil {
+	t.Fatal(err)
+}
+jobstest.AssertPushed(t, connection.Dispatcher(), background.WelcomeJob, connection.DefaultQueue(), func(job background.Welcome) bool {
+	return job.UserID == user
+})
+
+mailer, err := app.Resources().Mailer()
+if err != nil {
+	t.Fatal(err)
+}
+sender, err := mailing.NewSender(mailer, from)
+if err != nil {
+	t.Fatal(err)
+}
+if _, err := sender.Send(t.Context(), mailing.Welcome{Recipient: recipient, Name: "Ada"}); err != nil {
+	t.Fatal(err)
+}
+emailtest.AssertRecipientCount(t, mail, recipient, 1)
+```
+
+To run the queued jobs, start the worker with
+`appstest.RunKernel(t, app, foundation.Worker)` and wait for their effect.
 
 <a id="recipe-schema-cleanup"></a>
 ## Pool scope and retained data

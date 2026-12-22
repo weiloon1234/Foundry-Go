@@ -24,6 +24,8 @@ type JobDeclaration struct {
 	policy     jobs.Policy
 	err        error
 	install    func(*foundation.Registrar, jobs.ConnectionName) error
+	// internal marks a framework job whose producer owns its queue routing.
+	internal bool
 }
 
 // Job declares a typed job with a handler constructor and default handler options.

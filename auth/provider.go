@@ -23,6 +23,8 @@ type providerDefinition[M model.Identifiable, K any] struct {
 	reference model.Reference[M, K]
 	lookup    func(context.Context, K) (value.Optional[M], error)
 	eligible  func(context.Context, M) (bool, error)
+	// refusal is an adapter's declaration error, reported by Validate.
+	refusal error
 }
 
 // DefineProvider uses generated reference metadata, avoiding repeated table/key
@@ -38,6 +40,9 @@ func DefineProvider[M model.Identifiable, K any](name ProviderName, reference mo
 // Validate checks the name, concrete struct model, lookup, eligibility callback and
 // model reference.
 func (p Provider[M, K]) Validate() error {
+	if p.definition != nil && p.definition.refusal != nil {
+		return p.definition.refusal
+	}
 	if p.definition == nil || !identifier.Semantic(string(p.definition.name)) || p.definition.lookup == nil || p.definition.eligible == nil || reflect.TypeFor[M]().Kind() != reflect.Struct {
 		return safeerror.NewFault(fault.Invalid, "authentication provider requires a name, concrete model struct, lookup and eligibility check")
 	}

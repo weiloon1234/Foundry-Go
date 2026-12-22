@@ -32,11 +32,23 @@ const (
 	Syslog SinkDriver = "syslog"
 )
 
+// SinkFormat selects how a sink encodes each record. Both formats apply the same
+// levels, attributes, correlation, redaction and bounds.
+type SinkFormat string
+
+const (
+	// JSONFormat writes one JSON object per record. The empty format means JSONFormat.
+	JSONFormat SinkFormat = "json"
+	// TextFormat writes one key=value line per record with slog's text handler,
+	// for reading a local terminal.
+	TextFormat SinkFormat = "text"
+)
+
 // MaxFallbackBytes bounds one record rewritten to stderr after its configured
 // destination failed. Larger records are counted as dropped instead.
 const MaxFallbackBytes = 256 << 10
 
-// SinkConfig selects an application-owned JSON destination. File sinks append
+// SinkConfig selects an application-owned log destination. File sinks append
 // with automatic rotation/retention unless Rotation.Disabled is explicit.
 type SinkConfig struct {
 	// Driver selects the destination. Stderr is the default of DefaultSinkConfig; the zero value is
@@ -53,6 +65,8 @@ type SinkConfig struct {
 	Async AsyncConfig
 	// Syslog selects the daemon used by the syslog driver.
 	Syslog SyslogConfig
+	// Format is "json" or "text"; empty means "json".
+	Format SinkFormat
 }
 
 // AsyncConfig enables one owned writer per sink. Records are copied into a
@@ -104,6 +118,9 @@ func (c SinkConfig) Validate() error {
 	if err := c.Async.Validate(); err != nil {
 		return err
 	}
+	if !c.Format.valid() {
+		return safeerror.NewFault(fault.Invalid, `log sink.format must be "json" or "text"`)
+	}
 	if c.Driver != Syslog && c.Syslog != (SyslogConfig{}) {
 		return safeerror.NewFault(fault.Invalid, "syslog options require the syslog driver")
 	}
@@ -130,6 +147,8 @@ func (c SinkConfig) Validate() error {
 	}
 	return nil
 }
+
+func (f SinkFormat) valid() bool { return f == "" || f == JSONFormat || f == TextFormat }
 
 func (c SinkConfig) location() (*time.Location, error) {
 	zone := c.TimeZone
@@ -218,9 +237,9 @@ func (s *Sink) Logger() *slog.Logger {
 	}
 	options := Options{Level: s.state.config.Level, AddSource: s.state.config.AddSource, Location: s.state.location}
 	if s.state.config.Driver == Syslog {
-		return slog.New(Correlate(newSeverityHandler(s, options)))
+		return slog.New(Correlate(newSeverityHandler(s, options, s.state.config.Format)))
 	}
-	return JSON(s, options)
+	return slog.New(Correlate(newHandler(s, options, s.state.config.Format)))
 }
 
 // Start opens the sink and starts asynchronous processing when configured. A closed sink cannot

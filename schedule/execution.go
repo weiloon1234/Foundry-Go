@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/attribution"
+	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/contextlink"
@@ -115,6 +116,11 @@ func (s *Scheduler) invoke(parent context.Context, d Declaration, invocation Inv
 	frame.active.Store(true)
 	defer frame.active.Store(false)
 	ctx = context.WithValue(ctx, invocationKey{}, frame)
+	if detector := s.config.StatementDetector; detector != nil {
+		var scope *database.StatementScope
+		ctx, scope = detector.Begin(ctx)
+		defer s.reportStatements(parent, scope, invocation)
+	}
 	reason := NoReason
 	call := func(label string, handler Handler) error {
 		if err := ctx.Err(); err != nil {

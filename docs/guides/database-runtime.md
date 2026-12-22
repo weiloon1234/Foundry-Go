@@ -125,6 +125,23 @@ Adapters classify server-side cancellation (`QueryCanceled`, including `statemen
 
 Standard-library driver protocol fixtures cover ownership, exhaustion, cancellation, row errors, callback rollback, after-commit failures, savepoint order/cleanup, commit ambiguity, session disposal, and application lifecycle integration. `make verify` and `make race` include them. `make test-postgres` additionally requires real PostgreSQL acceptance in the framework, consumer and Go-way fixture modules. See the [adapter guide](postgresql.md) for concrete coverage and limits. There is no database reset command.
 
+## Development statement log
+
+`settings.Log.Statements.Enabled = true` (`log.statements.enabled`) logs every
+statement of every configured database pool at INFO with the message
+`database statement`: `sql`, `duration`, `rows`, `outcome` (`ok` or the database
+code), `operation`, `role`, `sqlstate` on failure, the logger's `correlation`
+group, and `job`/`job_id`/`attempt` or `schedule`/`occurrence_id` inside a job or
+scheduled run. It is off by default, and Build refuses it unless the namespace
+environment is exactly `development` or `testing`; there is no override.
+
+Argument values are never logged. The SQL text is logged as sent, so a literal an
+application writes into raw SQL is visible: pass private values as parameters.
+Text is cut at 4 KiB and then marked `sql_truncated`. Every statement is included,
+also framework ones such as session settings and background polling. The log
+composes with `application.WithQueryObserver`; `RunDatabaseCommand` migration and
+seed statements are not logged.
+
 ## Query-plan inspection
 
 [Typed plans](query-plans.md) add separate `Explain` and `ExplainAnalyze`
@@ -145,6 +162,19 @@ shape and retain at most 128 shapes per request; configure
 (1–1,024). Outside
 `Services.Namespace.Environment == "development"`, also set
 `AllowNonDevelopment` explicitly. Disabled installs no middleware or observer.
+
+Job attempts and scheduled runs have their own settings with the same limits and
+environment rule: `settings.Worker.StatementDetector`
+(`worker.statement_detector.*`) and `settings.Scheduler.StatementDetector`
+(`scheduler.statement_detector.*`). Each requires its worker or scheduler to be
+enabled. One scope covers one job attempt, or one scheduled run including its
+hooks and, once the scheduler has started, `RunNow`. The warnings have the request record's shape plus
+`job`, `job_id`, `queue` and `attempt`, or `schedule` and `occurrence_id`, so
+`dbassert.RepeatedStatements` fails a test on them too. Jobs of the worker
+connection are covered; jobs of other inline connections are not. Outside
+configured assembly use `jobs.WithStatementDetector` and
+`schedule.Config.StatementDetector`, and `detector.WithLimits` for different
+limits on the same pools.
 
 The application shares one detector across its named database pools; each request
 has isolated counters. Existing query observers and the slow-query fingerprint

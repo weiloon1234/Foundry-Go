@@ -263,6 +263,12 @@ func discover(p *packageInput) (metadata, error) {
 				return result, err
 			}
 			suffixes = append(suffixes, "Message")
+			for _, symbol := range declaration.message.keySymbols(declaration.name) {
+				if names[symbol] {
+					return result, fmt.Errorf("%s: duplicate generated symbol %s", declaration.position, symbol)
+				}
+				names[symbol] = true
+			}
 		}
 		for _, suffix := range suffixes {
 			symbol := declaration.name + suffix

@@ -33,6 +33,8 @@ const MaxPayloadBytes = MaxEnvelopeBytes - (64 << 10)
 // normally leave it zero and dispatches set it with Options.RetryUntil.
 type Policy struct {
 	// Queue is the default queue of the job; it must be a semantic name, and Options.Queue overrides it per dispatch.
+	// It applies to Definition.Dispatch and Capture. A dispatch through Definition.On ignores it and uses the
+	// connection's default queue unless Options.Queue is set.
 	Queue Queue `json:"queue"`
 	// Attempts is the most executions a job may start, from 1 to MaxAttempts.
 	Attempts uint32 `json:"attempts"`

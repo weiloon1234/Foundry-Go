@@ -17,6 +17,12 @@ observers with `orm.RegisterRetrievalObserver` for the same typed pool key.
 
 The [read fixture](../../tests/fixtures/goway/models/reads/models.go) contains the complete declaration. Provider constructors resolve services once during application construction. Each nonempty complete fetch or closed batch constructs local factories first, then observer factories in registration order. Empty results and hydration/closure failures construct none. Dispatch follows row order, with local callbacks before observers.
 
+## Loading by key and bounded reads
+
+`orm.FindMany(ctx, executor, table, keys)` returns a `map[K]M` of the visible models for the requested primary keys. Visibility is that of `orm.Find`: global scopes and soft deletion apply, and an absent or hidden key is left out of the map. Repeated keys are read once, an empty slice runs no statement, and keys are read in batches of `orm.DefaultRelationLimits().BatchSize`, one statement each; read inside a transaction when the batches must agree on one snapshot. A failure returns no map. The caller bounds the number of keys.
+
+`orm.AllWithin(ctx, executor, query, maxRows)` is `orm.All` for a result that must not exceed a ceiling. It reads at most `maxRows+1` rows and, when more match, returns no models and an error matching `orm.ErrRowLimit`, before any eager relation loads. `maxRows` below one is refused. A smaller `Limit` already on the query is kept. `Limit` alone truncates; `AllWithin` refuses. Retrieval callbacks run for the rows read, also when the call is then refused.
+
 ## Lifetime and failures
 
 Rows close before callbacks, so callback I/O can reuse the supplied executor. The executor retains wrappers and transaction/session ownership. The context carries request values and cancellation, and expires after callback completion. Propagate it to nested work. Recursive retrieval and write callbacks share the bounded lifecycle depth.

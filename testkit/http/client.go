@@ -34,6 +34,8 @@ type Option func(*options) error
 type options struct {
 	timeout time.Duration
 	headers stdhttp.Header
+	// authority holds the PEM certificate authorities of an HTTPS test server.
+	authority string
 }
 
 // WithTimeout replaces DefaultTimeout for slow handlers, such as streaming or
@@ -62,6 +64,30 @@ func WithHeaders(headers stdhttp.Header) Option {
 		}
 		return nil
 	}
+}
+
+// WithCertificateAuthority trusts exactly these PEM certificates for an HTTPS
+// test server, instead of the system roots. Derived clients keep them.
+// Example: httptest.WithCertificateAuthority(certificatePEM).
+func WithCertificateAuthority(certificates []byte) Option {
+	authority := string(certificates)
+	return func(o *options) error {
+		if authority == "" {
+			return fault.New(fault.Invalid, "HTTP test certificate authority is empty")
+		}
+		o.authority = authority
+		return nil
+	}
+}
+
+// CertificateAuthority returns the PEM certificates this client trusts, or nil.
+// Hand them to another client under test, such as a browser-side client's extra
+// certificate file.
+func (c *Client) CertificateAuthority() []byte {
+	if c.options.authority == "" {
+		return nil
+	}
+	return []byte(c.options.authority)
 }
 
 // withCookie replaces the named pair in the client's single Cookie header and
@@ -128,6 +154,7 @@ func connect(t testing.TB, url string, settings options) *Client {
 	config.AttemptTimeout = config.Timeout
 	config.Retry = httpclient.NoRetries()
 	config.Headers = settings.headers.Clone()
+	config.TLS.CertificateAuthorities = settings.authority
 	client, err := httpclient.New(config, nil)
 	if err != nil {
 		t.Fatalf("create HTTP test client: %v", err)
@@ -139,14 +166,14 @@ func connect(t testing.TB, url string, settings options) *Client {
 			t.Errorf("close HTTP test client: %v", err)
 		}
 	})
-	return &Client{Client: client, URL: url, options: options{timeout: settings.timeout, headers: settings.headers.Clone()}}
+	return &Client{Client: client, URL: url, options: options{timeout: settings.timeout, headers: settings.headers.Clone(), authority: settings.authority}}
 }
 
 // With returns an independent client for the same server with additional
 // options, such as credential headers. This client remains unchanged.
 func (c *Client) With(t testing.TB, configure ...Option) *Client {
 	t.Helper()
-	settings := options{timeout: c.options.timeout, headers: c.options.headers.Clone()}
+	settings := options{timeout: c.options.timeout, headers: c.options.headers.Clone(), authority: c.options.authority}
 	if settings.headers == nil {
 		settings.headers = make(stdhttp.Header)
 	}
@@ -177,9 +204,12 @@ func DecodeJSON[T any](ctx context.Context, response httpclient.Response, descri
 }
 
 // AssertStatus reports a test error when the response status differs from want.
+// The message adds the public error envelope (error code, request ID, issue
+// paths and messages, bounded). Another body is described only by its size and
+// media type, so its content is never printed.
 func AssertStatus(t testing.TB, response httpclient.Response, want int) {
 	t.Helper()
 	if response.Status() != want {
-		t.Errorf("HTTP status: got %d, want %d", response.Status(), want)
+		t.Errorf("HTTP status: got %d, want %d (%s)", response.Status(), want, describeResponse(response))
 	}
 }

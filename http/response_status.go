@@ -32,6 +32,10 @@ func JSONResponses[R any](descriptor contract.JSON[R], status int, alternatives 
 		kind: payloadJSON, status: status, validateJSON: descriptor.Validate, schema: descriptor.Description, describe: schemaPayloadInfo("application/json", descriptor.Description), encodeJSON: func(ctx context.Context, result Statused[R], limits contract.JSONLimits) ([]byte, error) {
 			return descriptor.Encode(ctx, result.Value, limits)
 		},
+		decodeStatus: func(ctx context.Context, received int, data []byte, limits contract.JSONLimits) (Statused[R], error) {
+			result, err := descriptor.Decode(ctx, data, limits)
+			return Statused[R]{Status: received, Value: result}, err
+		},
 		statuses: append([]int{status}, alternatives...), selectStatus: func(result Statused[R]) int { return result.Status },
 	}
 }

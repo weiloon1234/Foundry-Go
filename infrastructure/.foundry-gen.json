@@ -10,6 +10,6 @@
     "mailer_settings_foundry.gen.go": "d3d6d3b1613a62c0db697065e0feb48e000f7d5f3473ba087d3ccde6cbdae093",
     "realtime_connection_settings_foundry.gen.go": "165d0230f1d77bf9b3e16c3f9708ede0fb9ecfc88f13f93f023726498c721391",
     "redis_connection_settings_foundry.gen.go": "f2e6445b5e7d3c07e6dff0979067c5980a6e3b2778f9c74d0ca119707dfe5146",
-    "settings_foundry.gen.go": "7ed95ecf4959e316a66d8e8d35f71fb79711717071f0ce77f4907d2786782f3f"
+    "settings_foundry.gen.go": "64b2040b6fcfdfd5fe15291a94b2a2bf22190da283e72931cca90fbce29fefd6"
   }
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/attribution"
+	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
@@ -120,6 +121,13 @@ func (w *Worker) process(run workerRun, key Key, reservation Reservation, reserv
 	}
 	work, cancel := context.WithCancelCause(parent)
 	defer cancel(context.Canceled)
+	if w.statements != nil {
+		var scope *database.StatementScope
+		work, scope = w.statements.Begin(work)
+		// Deferred before the attempt runs, so it reports after finalization and
+		// preparation release, with the number the attempt reached.
+		defer func() { w.reportStatements(parent, scope, envelope, state.number) }()
+	}
 	beat := &heartbeat{stop: make(chan struct{}), done: make(chan struct{}), renewed: reservedAt}
 	go w.heartbeat(parent, key, reservation.Ownership, cancel, beat)
 	// Finalization begins only after all preparation, handler and middleware

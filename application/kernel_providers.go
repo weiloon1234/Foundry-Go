@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/weiloon1234/Foundry-Go/clock"
+	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/events"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
@@ -36,7 +37,7 @@ var RealtimeKey = foundation.NewKey[*websocket.Hub](string(RealtimeProvider))
 var RealtimePublisherKey = foundation.NewKey[*websocket.Publisher](string(RealtimePublisherProvider))
 var realtimeDeclarationsKey = foundation.NewKey[RealtimeDeclarations](string(RealtimeProvider) + ".declarations")
 
-func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructure.Plan, s Settings, source clock.Clock, jobDeclarations []JobDeclaration, eventDeclarations []EventDeclaration, schedules []Schedules, realtime Realtime) error {
+func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructure.Plan, s Settings, source clock.Clock, jobDeclarations []JobDeclaration, eventDeclarations []EventDeclaration, schedules []Schedules, realtime Realtime, detectors kernelDetectors) error {
 	if len(jobDeclarations) > 4096 || len(eventDeclarations) > 4096 || len(schedules) > 128 {
 		return safeerror.NewFault(fault.Invalid, "too many application declarations")
 	}
@@ -104,6 +105,9 @@ func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructur
 			return err
 		}
 		builder.Register(worker)
+		if detectors.worker != nil {
+			registerWorkerStatementDetector(builder, s, detectors.worker)
+		}
 	}
 	if len(schedules) > 0 && !s.Scheduler.Enabled {
 		return safeerror.NewFault(fault.Invalid, "schedule declarations require scheduler to be enabled")
@@ -122,6 +126,9 @@ func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructur
 			return safeerror.NewFault(fault.Missing, "scheduler requires configured coordination")
 		}
 		config := s.Scheduler.runtime(source)
+		if detectors.scheduler != nil {
+			config.StatementDetector = detectors.scheduler
+		}
 		if err := config.Validate(); err != nil {
 			return err
 		}
@@ -246,6 +253,19 @@ func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructur
 		}
 	}
 	return nil
+}
+
+const workerStatementDetectorProvider foundation.ProviderID = "foundry.application.worker.statements"
+
+// registerWorkerStatementDetector scopes each job attempt of the worker connection.
+func registerWorkerStatementDetector(builder *foundation.Builder, s Settings, detector *database.StatementDetector) {
+	connection := s.Worker.Connection
+	if connection == "" {
+		connection = s.Services.Jobs.Default
+	}
+	builder.Register(foundation.Module{Name: workerStatementDetectorProvider, Requires: []foundation.ProviderID{infrastructure.JobProvider(connection)}, OnRegister: func(r *foundation.Registrar) error {
+		return jobs.RegisterStatementDetector(r, infrastructure.JobDispatcherKey(connection), detector)
+	}})
 }
 
 // Events resolves the application's event bus.

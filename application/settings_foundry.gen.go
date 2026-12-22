@@ -91,6 +91,14 @@ type SettingsServicesConfigKeySet struct {
 	Coordination SettingsServicesCoordinationConfigKeySet
 	// Credentials selects services.credentials. Set accepts infrastructure.CredentialSources.
 	Credentials config.Key[Settings, infrastructure.CredentialSources]
+	//
+	// RateLimits configures the store behind Services.RateLimits; off by default.
+	//
+	RateLimits SettingsServicesRateLimitsConfigKeySet
+	//
+	// Lockouts configures the store behind Services.Lockouts; off by default.
+	//
+	Lockouts SettingsServicesLockoutsConfigKeySet
 }
 
 // SettingsServicesNamespaceConfigKeySet exposes compiler-checked configuration overrides.
@@ -227,10 +235,58 @@ type SettingsServicesCoordinationConfigNamespaceConfigKeySet struct {
 	Environment config.Key[Settings, string]
 }
 
+// SettingsServicesRateLimitsConfigKeySet exposes compiler-checked configuration overrides.
+type SettingsServicesRateLimitsConfigKeySet struct {
+	// Driver selects services.rate_limits.driver. Set accepts infrastructure.ProtectionDriver.
+	//
+	// Driver selects the authority; none builds no store.
+	//
+	Driver config.Key[Settings, infrastructure.ProtectionDriver]
+	// Connection selects services.rate_limits.connection. Set accepts redis.ConnectionName.
+	//
+	// Connection names the Redis connection of the redis driver; empty selects
+	// the default. Other drivers refuse it.
+	//
+	Connection config.Key[Settings, redis.ConnectionName]
+	// Capacity selects services.rate_limits.capacity. Set accepts int.
+	//
+	// Capacity bounds the live entries of the memory driver, which needs a
+	// positive value. Other drivers ignore it, so a deployment can switch a
+	// memory default to redis by the driver alone.
+	//
+	Capacity config.Key[Settings, int]
+}
+
+// SettingsServicesLockoutsConfigKeySet exposes compiler-checked configuration overrides.
+type SettingsServicesLockoutsConfigKeySet struct {
+	// Driver selects services.lockouts.driver. Set accepts infrastructure.ProtectionDriver.
+	//
+	// Driver selects the authority; none builds no store.
+	//
+	Driver config.Key[Settings, infrastructure.ProtectionDriver]
+	// Connection selects services.lockouts.connection. Set accepts redis.ConnectionName.
+	//
+	// Connection names the Redis connection of the redis driver; empty selects
+	// the default. Other drivers refuse it.
+	//
+	Connection config.Key[Settings, redis.ConnectionName]
+	// Capacity selects services.lockouts.capacity. Set accepts int.
+	//
+	// Capacity bounds the live entries of the memory driver, which needs a
+	// positive value. Other drivers ignore it, so a deployment can switch a
+	// memory default to redis by the driver alone.
+	//
+	Capacity config.Key[Settings, int]
+}
+
 // SettingsHTTPConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsHTTPConfigKeySet struct {
 	Uploads           SettingsHTTPUploadsConfigKeySet
 	StatementDetector SettingsHTTPStatementDetectorConfigKeySet
+	//
+	// FailureText adds error text to local request failure logs; off by default.
+	//
+	FailureText SettingsHTTPFailureTextConfigKeySet
 	// Enabled selects http.enabled. Set accepts bool.
 	Enabled config.Key[Settings, bool]
 	Server  SettingsHTTPServerConfigKeySet
@@ -310,6 +366,15 @@ type SettingsHTTPStatementDetectorLimitsConfigKeySet struct {
 	Threshold config.Key[Settings, int]
 	// MaxShapes selects http.statement_detector.limits.max_shapes. Set accepts int.
 	MaxShapes config.Key[Settings, int]
+}
+
+// SettingsHTTPFailureTextConfigKeySet exposes compiler-checked configuration overrides.
+type SettingsHTTPFailureTextConfigKeySet struct {
+	// Enabled selects http.failure_text.enabled. Set accepts bool.
+	//
+	// Enabled adds the bounded error text to server failure logs; only a development or testing environment accepts it.
+	//
+	Enabled config.Key[Settings, bool]
 }
 
 // SettingsHTTPServerConfigKeySet exposes compiler-checked configuration overrides.
@@ -447,6 +512,10 @@ type SettingsWorkerConfigKeySet struct {
 	Connection config.Key[Settings, jobs.ConnectionName]
 	Config     SettingsWorkerConfigConfigKeySet
 	Archive    SettingsWorkerArchiveConfigKeySet
+	//
+	// StatementDetector warns about repeated statements in one job attempt; off by default.
+	//
+	StatementDetector SettingsWorkerStatementDetectorConfigKeySet
 }
 
 // SettingsWorkerConfigConfigKeySet exposes compiler-checked configuration overrides.
@@ -500,6 +569,23 @@ type SettingsWorkerArchiveConfigKeySet struct {
 	Schema config.Key[Settings, string]
 }
 
+// SettingsWorkerStatementDetectorConfigKeySet exposes compiler-checked configuration overrides.
+type SettingsWorkerStatementDetectorConfigKeySet struct {
+	// Enabled selects worker.statement_detector.enabled. Set accepts bool.
+	Enabled config.Key[Settings, bool]
+	// AllowNonDevelopment selects worker.statement_detector.allow_non_development. Set accepts bool.
+	AllowNonDevelopment config.Key[Settings, bool]
+	Limits              SettingsWorkerStatementDetectorLimitsConfigKeySet
+}
+
+// SettingsWorkerStatementDetectorLimitsConfigKeySet exposes compiler-checked configuration overrides.
+type SettingsWorkerStatementDetectorLimitsConfigKeySet struct {
+	// Threshold selects worker.statement_detector.limits.threshold. Set accepts int.
+	Threshold config.Key[Settings, int]
+	// MaxShapes selects worker.statement_detector.limits.max_shapes. Set accepts int.
+	MaxShapes config.Key[Settings, int]
+}
+
 // SettingsSchedulerConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsSchedulerConfigKeySet struct {
 	// Enabled selects scheduler.enabled. Set accepts bool.
@@ -522,6 +608,27 @@ type SettingsSchedulerConfigKeySet struct {
 	CapacityWait config.Key[Settings, time.Duration]
 	// DrainTimeout selects scheduler.drain_timeout. Set accepts time.Duration.
 	DrainTimeout config.Key[Settings, time.Duration]
+	//
+	// StatementDetector warns about repeated statements in one scheduled run; off by default.
+	//
+	StatementDetector SettingsSchedulerStatementDetectorConfigKeySet
+}
+
+// SettingsSchedulerStatementDetectorConfigKeySet exposes compiler-checked configuration overrides.
+type SettingsSchedulerStatementDetectorConfigKeySet struct {
+	// Enabled selects scheduler.statement_detector.enabled. Set accepts bool.
+	Enabled config.Key[Settings, bool]
+	// AllowNonDevelopment selects scheduler.statement_detector.allow_non_development. Set accepts bool.
+	AllowNonDevelopment config.Key[Settings, bool]
+	Limits              SettingsSchedulerStatementDetectorLimitsConfigKeySet
+}
+
+// SettingsSchedulerStatementDetectorLimitsConfigKeySet exposes compiler-checked configuration overrides.
+type SettingsSchedulerStatementDetectorLimitsConfigKeySet struct {
+	// Threshold selects scheduler.statement_detector.limits.threshold. Set accepts int.
+	Threshold config.Key[Settings, int]
+	// MaxShapes selects scheduler.statement_detector.limits.max_shapes. Set accepts int.
+	MaxShapes config.Key[Settings, int]
 }
 
 // SettingsRealtimeConfigKeySet exposes compiler-checked configuration overrides.
@@ -2335,6 +2442,19 @@ type SettingsLogConfigKeySet struct {
 	Default config.Key[Settings, logging.ChannelName]
 	// Channels selects log.channels. Set accepts LogChannels.
 	Channels config.Key[Settings, LogChannels]
+	//
+	// Statements logs every database statement for local diagnosis; off by default.
+	//
+	Statements SettingsLogStatementsConfigKeySet
+}
+
+// SettingsLogStatementsConfigKeySet exposes compiler-checked configuration overrides.
+type SettingsLogStatementsConfigKeySet struct {
+	// Enabled selects log.statements.enabled. Set accepts bool.
+	//
+	// Enabled logs every statement's SQL text; only a development or testing environment accepts it.
+	//
+	Enabled config.Key[Settings, bool]
 }
 
 // SettingsMaintenanceConfigKeySet exposes compiler-checked configuration overrides.
@@ -2437,6 +2557,16 @@ var foundrySettingsConfigKeys = sync.OnceValue(func() SettingsConfigKeySet {
 				MaxEntries: config.Scalar[Settings, int]("services.coordination.max_entries", func(settings *Settings) *int { return &settings.Services.Coordination.MaxEntries }),
 			},
 			Credentials: config.Text[Settings, infrastructure.CredentialSources, *infrastructure.CredentialSources]("services.credentials", func(settings *Settings) *infrastructure.CredentialSources { return &settings.Services.Credentials }).Sensitive(),
+			RateLimits: SettingsServicesRateLimitsConfigKeySet{
+				Driver:     config.Scalar[Settings, infrastructure.ProtectionDriver]("services.rate_limits.driver", func(settings *Settings) *infrastructure.ProtectionDriver { return &settings.Services.RateLimits.Driver }),
+				Connection: config.Scalar[Settings, redis.ConnectionName]("services.rate_limits.connection", func(settings *Settings) *redis.ConnectionName { return &settings.Services.RateLimits.Connection }),
+				Capacity:   config.Scalar[Settings, int]("services.rate_limits.capacity", func(settings *Settings) *int { return &settings.Services.RateLimits.Capacity }),
+			},
+			Lockouts: SettingsServicesLockoutsConfigKeySet{
+				Driver:     config.Scalar[Settings, infrastructure.ProtectionDriver]("services.lockouts.driver", func(settings *Settings) *infrastructure.ProtectionDriver { return &settings.Services.Lockouts.Driver }),
+				Connection: config.Scalar[Settings, redis.ConnectionName]("services.lockouts.connection", func(settings *Settings) *redis.ConnectionName { return &settings.Services.Lockouts.Connection }),
+				Capacity:   config.Scalar[Settings, int]("services.lockouts.capacity", func(settings *Settings) *int { return &settings.Services.Lockouts.Capacity }),
+			},
 		},
 		HTTP: SettingsHTTPConfigKeySet{
 			Uploads: SettingsHTTPUploadsConfigKeySet{
@@ -2465,6 +2595,9 @@ var foundrySettingsConfigKeys = sync.OnceValue(func() SettingsConfigKeySet {
 					Threshold: config.Scalar[Settings, int]("http.statement_detector.limits.threshold", func(settings *Settings) *int { return &settings.HTTP.StatementDetector.Limits.Threshold }),
 					MaxShapes: config.Scalar[Settings, int]("http.statement_detector.limits.max_shapes", func(settings *Settings) *int { return &settings.HTTP.StatementDetector.Limits.MaxShapes }),
 				},
+			},
+			FailureText: SettingsHTTPFailureTextConfigKeySet{
+				Enabled: config.Scalar[Settings, bool]("http.failure_text.enabled", func(settings *Settings) *bool { return &settings.HTTP.FailureText.Enabled }),
 			},
 			Enabled: config.Scalar[Settings, bool]("http.enabled", func(settings *Settings) *bool { return &settings.HTTP.Enabled }),
 			Server: SettingsHTTPServerConfigKeySet{
@@ -2524,6 +2657,14 @@ var foundrySettingsConfigKeys = sync.OnceValue(func() SettingsConfigKeySet {
 				Database: config.Scalar[Settings, database.ConnectionName]("worker.archive.database", func(settings *Settings) *database.ConnectionName { return &settings.Worker.Archive.Database }),
 				Schema:   config.Scalar[Settings, string]("worker.archive.schema", func(settings *Settings) *string { return &settings.Worker.Archive.Schema }),
 			},
+			StatementDetector: SettingsWorkerStatementDetectorConfigKeySet{
+				Enabled:             config.Scalar[Settings, bool]("worker.statement_detector.enabled", func(settings *Settings) *bool { return &settings.Worker.StatementDetector.Enabled }),
+				AllowNonDevelopment: config.Scalar[Settings, bool]("worker.statement_detector.allow_non_development", func(settings *Settings) *bool { return &settings.Worker.StatementDetector.AllowNonDevelopment }),
+				Limits: SettingsWorkerStatementDetectorLimitsConfigKeySet{
+					Threshold: config.Scalar[Settings, int]("worker.statement_detector.limits.threshold", func(settings *Settings) *int { return &settings.Worker.StatementDetector.Limits.Threshold }),
+					MaxShapes: config.Scalar[Settings, int]("worker.statement_detector.limits.max_shapes", func(settings *Settings) *int { return &settings.Worker.StatementDetector.Limits.MaxShapes }),
+				},
+			},
 		},
 		Scheduler: SettingsSchedulerConfigKeySet{
 			Enabled:       config.Scalar[Settings, bool]("scheduler.enabled", func(settings *Settings) *bool { return &settings.Scheduler.Enabled }),
@@ -2536,6 +2677,14 @@ var foundrySettingsConfigKeys = sync.OnceValue(func() SettingsConfigKeySet {
 			Grace:         config.Duration[Settings]("scheduler.grace", func(settings *Settings) *time.Duration { return &settings.Scheduler.Grace }),
 			CapacityWait:  config.Duration[Settings]("scheduler.capacity_wait", func(settings *Settings) *time.Duration { return &settings.Scheduler.CapacityWait }),
 			DrainTimeout:  config.Duration[Settings]("scheduler.drain_timeout", func(settings *Settings) *time.Duration { return &settings.Scheduler.DrainTimeout }),
+			StatementDetector: SettingsSchedulerStatementDetectorConfigKeySet{
+				Enabled:             config.Scalar[Settings, bool]("scheduler.statement_detector.enabled", func(settings *Settings) *bool { return &settings.Scheduler.StatementDetector.Enabled }),
+				AllowNonDevelopment: config.Scalar[Settings, bool]("scheduler.statement_detector.allow_non_development", func(settings *Settings) *bool { return &settings.Scheduler.StatementDetector.AllowNonDevelopment }),
+				Limits: SettingsSchedulerStatementDetectorLimitsConfigKeySet{
+					Threshold: config.Scalar[Settings, int]("scheduler.statement_detector.limits.threshold", func(settings *Settings) *int { return &settings.Scheduler.StatementDetector.Limits.Threshold }),
+					MaxShapes: config.Scalar[Settings, int]("scheduler.statement_detector.limits.max_shapes", func(settings *Settings) *int { return &settings.Scheduler.StatementDetector.Limits.MaxShapes }),
+				},
+			},
 		},
 		Realtime: SettingsRealtimeConfigKeySet{
 			Enabled:    config.Scalar[Settings, bool]("realtime.enabled", func(settings *Settings) *bool { return &settings.Realtime.Enabled }),
@@ -3099,6 +3248,9 @@ var foundrySettingsConfigKeys = sync.OnceValue(func() SettingsConfigKeySet {
 		Log: SettingsLogConfigKeySet{
 			Default:  config.Scalar[Settings, logging.ChannelName]("log.default", func(settings *Settings) *logging.ChannelName { return &settings.Log.Default }),
 			Channels: config.Text[Settings, LogChannels, *LogChannels]("log.channels", func(settings *Settings) *LogChannels { return &settings.Log.Channels }),
+			Statements: SettingsLogStatementsConfigKeySet{
+				Enabled: config.Scalar[Settings, bool]("log.statements.enabled", func(settings *Settings) *bool { return &settings.Log.Statements.Enabled }),
+			},
 		},
 		Maintenance: SettingsMaintenanceConfigKeySet{
 			Store:        config.Scalar[Settings, cache.StoreName]("maintenance.store", func(settings *Settings) *cache.StoreName { return &settings.Maintenance.Store }),
@@ -3158,6 +3310,12 @@ func SettingsConfigSchema() (*config.Schema[Settings], error) {
 		keys.Services.Coordination.Config.PollInterval,
 		keys.Services.Coordination.MaxEntries,
 		keys.Services.Credentials,
+		keys.Services.RateLimits.Driver,
+		keys.Services.RateLimits.Connection,
+		keys.Services.RateLimits.Capacity,
+		keys.Services.Lockouts.Driver,
+		keys.Services.Lockouts.Connection,
+		keys.Services.Lockouts.Capacity,
 		keys.HTTP.Uploads.Enabled,
 		keys.HTTP.Uploads.SmallDirectory,
 		keys.HTTP.Uploads.Request.Directory,
@@ -3175,6 +3333,7 @@ func SettingsConfigSchema() (*config.Schema[Settings], error) {
 		keys.HTTP.StatementDetector.AllowNonDevelopment,
 		keys.HTTP.StatementDetector.Limits.Threshold,
 		keys.HTTP.StatementDetector.Limits.MaxShapes,
+		keys.HTTP.FailureText.Enabled,
 		keys.HTTP.Enabled,
 		keys.HTTP.Server.Address,
 		keys.HTTP.Server.ReadHeaderTimeout,
@@ -3219,6 +3378,10 @@ func SettingsConfigSchema() (*config.Schema[Settings], error) {
 		keys.Worker.Archive.Enabled,
 		keys.Worker.Archive.Database,
 		keys.Worker.Archive.Schema,
+		keys.Worker.StatementDetector.Enabled,
+		keys.Worker.StatementDetector.AllowNonDevelopment,
+		keys.Worker.StatementDetector.Limits.Threshold,
+		keys.Worker.StatementDetector.Limits.MaxShapes,
 		keys.Scheduler.Enabled,
 		keys.Scheduler.Group,
 		keys.Scheduler.Concurrency,
@@ -3229,6 +3392,10 @@ func SettingsConfigSchema() (*config.Schema[Settings], error) {
 		keys.Scheduler.Grace,
 		keys.Scheduler.CapacityWait,
 		keys.Scheduler.DrainTimeout,
+		keys.Scheduler.StatementDetector.Enabled,
+		keys.Scheduler.StatementDetector.AllowNonDevelopment,
+		keys.Scheduler.StatementDetector.Limits.Threshold,
+		keys.Scheduler.StatementDetector.Limits.MaxShapes,
 		keys.Realtime.Enabled,
 		keys.Realtime.Shared,
 		keys.Realtime.Publisher,
@@ -3596,6 +3763,7 @@ func SettingsConfigSchema() (*config.Schema[Settings], error) {
 		keys.Image.Config.Timeout,
 		keys.Log.Default,
 		keys.Log.Channels,
+		keys.Log.Statements.Enabled,
 		keys.Maintenance.Store,
 		keys.Maintenance.PollInterval,
 		keys.Maintenance.Exempt,

@@ -44,6 +44,10 @@ type Sources struct {
 	Schemas []contract.Schema
 	// PublicConfig lists the browser-visible settings; each needs a unique name and env key, and an empty kind means PublicString.
 	PublicConfig []PublicSetting
+	// RequireFieldLabels makes Build, and so contract export and its check mode,
+	// refuse a validated request field that has no label key. It is off by
+	// default and does not change the manifest.
+	RequireFieldLabels bool
 }
 
 // Document is the serialized inspection boundary. All payload references point

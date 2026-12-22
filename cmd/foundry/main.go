@@ -40,7 +40,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}{
 		{"generate", "Generate or check typed consumer declarations", runGenerate},
 		{"agent", "Inspect completion, hover and definition with gopls", runAgent},
-		{"make", "Scaffold a model, DTO, job, command, migration or seeder", runMake},
+		{"make", "Scaffold a declaration or add a model relation", runMake},
 		{"contracts", "Generate client contracts from an exported manifest", runContracts},
 		{"lint", "Check project raw SQL policy", runLint},
 		{"doctor", "Inspect local framework/tool prerequisites without starting services", runDoctor},

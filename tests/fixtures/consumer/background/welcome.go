@@ -36,8 +36,12 @@ func WelcomeDeclaration(sender WelcomeSender) (jobs.Declaration, error) {
 }
 
 // doc-example:begin dispatch-job
-func DispatchWelcome(ctx context.Context, dispatcher *jobs.Dispatcher, id model.ID[models.User]) (jobs.Receipt[Welcome], error) {
-	return WelcomeJob.Dispatch(ctx, dispatcher, Welcome{UserID: id}, jobs.Options[Welcome]{})
+func DispatchWelcome(ctx context.Context, connection *jobs.Connection, id model.ID[models.User]) (jobs.Receipt[Welcome], error) {
+	welcome, err := WelcomeJob.On(connection)
+	if err != nil {
+		return jobs.Receipt[Welcome]{}, err
+	}
+	return welcome.Dispatch(ctx, Welcome{UserID: id}, jobs.Options[Welcome]{})
 }
 
 // doc-example:end dispatch-job

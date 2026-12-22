@@ -58,6 +58,8 @@ type Bound[P any] struct {
 }
 
 // On binds the definition to a connection whose default queue supplies omitted routing.
+// A dispatch through the binding ignores the definition's Policy.Queue: it uses
+// Options.Queue when set and otherwise the connection's default queue.
 func (d Definition[P]) On(connection *Connection) (Bound[P], error) {
 	if err := d.Validate(); err != nil {
 		return Bound[P]{}, err

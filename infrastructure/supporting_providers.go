@@ -93,7 +93,7 @@ func resolveSupporting(r foundation.Resolver, s Settings, services *Services) er
 			return err
 		}
 	}
-	return nil
+	return resolveProtection(r, s, services)
 }
 func (p *Plan) supporting() {
 	for _, name := range keys(p.settings.Mail.Mailers) {
@@ -114,4 +114,5 @@ func (p *Plan) supporting() {
 	if p.settings.Coordination.Enabled {
 		p.coordination(p.settings.Coordination)
 	}
+	p.memoryProtection()
 }

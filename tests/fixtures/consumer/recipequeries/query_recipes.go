@@ -84,23 +84,11 @@ func projectedCounts(ctx context.Context, db database.Executor) ([]officeCount, 
 func batchLookup(ctx context.Context, db database.Executor, employees []office.Employee) (map[model.ID[office.Office]]office.Office, error) {
 	// doc-example:begin recipe-batch-lookup
 	ids := make([]model.ID[office.Office], 0, len(employees))
-	seen := make(map[model.ID[office.Office]]bool)
 	for _, employee := range employees {
-		if !seen[employee.OfficeID] {
-			ids = append(ids, employee.OfficeID)
-			seen[employee.OfficeID] = true
-		}
+		ids = append(ids, employee.OfficeID)
 	}
-	parents, err := orm.All(ctx, db, office.Offices.Query().Where(orm.In(office.Offices.ID, ids...)))
-	if err != nil {
-		return nil, err
-	}
-	byID := make(map[model.ID[office.Office]]office.Office, len(parents))
-	for _, parent := range parents {
-		byID[parent.ID] = parent
-	}
-	// The caller checks parent, ok := byID[employee.OfficeID] and decides how to handle absence.
-	return byID, nil
+	// The caller checks parent, ok := offices[employee.OfficeID] and decides how to handle absence.
+	return orm.FindMany(ctx, db, office.Offices.Table, ids)
 	// doc-example:end recipe-batch-lookup
 }
 

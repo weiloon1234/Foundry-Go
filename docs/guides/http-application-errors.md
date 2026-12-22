@@ -4,6 +4,7 @@
 ## Agent entry
 
 - Configure: [Scope error presentation](#recipe-strict-error-policy)
+- Translate: [Domain causes to public errors](#recipe-translate-errors)
 - Declare: [Public structured failures](#recipe-error-details)
 - Handle: [Client error narrowing](#recipe-client-narrowing)
 
@@ -196,6 +197,8 @@ var Reserve = func() foundryhttp.Endpoint[foundryhttp.NoPath, foundryhttp.NoQuer
 
 A thin handler calls a service. At the HTTP boundary, return `SeatUnavailable`
 directly, or `SeatUnavailable.WithCause(err)` to retain an internal cause.
+To answer a service's domain error without handler code, use
+[translation](#recipe-translate-errors).
 `errors.Is(err, SeatUnavailable)` checks the declaration and ordinary
 `errors.As`/`errors.Is` can inspect wrapped causes. A cause's text never supplies
 the public response message. Declarations and their wrapping errors format only
@@ -247,6 +250,50 @@ headers, safe cache defaults, and ownership of custom error methods. Error
 classification contains panic and `runtime.Goexit` before committing a response.
 It waits for the custom method to finish and never formats an application cause.
 
+<a id="recipe-translate-errors"></a>
+## Translate domain causes
+
+Services return domain errors, and an endpoint answers 500 for any error it does
+not recognise, including `database.NotFound`. `http.TranslateErrors` is one
+endpoint option that declares and maps those failures together, so a handler
+needs no mapping code of its own. Each `http.AnswerWith(answer, causes...)` takes
+a built-in `http.ErrorCode` or an `ErrorDeclaration` and one or more causes, for
+example `http.AnswerWith(http.NotFound, database.NotFound)`. Declare the value
+once and pass it to every endpoint that shares it.
+
+Here `registrationClosed` is the application's domain error:
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/member_create.go#translate-domain-errors -->
+```go
+// MemberCreateErrors maps the domain failures that need no payload. The answering
+// declaration is published with the endpoint, so Errors does not repeat it.
+var MemberCreateErrors = foundryhttp.TranslateErrors(
+	foundryhttp.AnswerWith(RegistrationClosed, registrationClosed),
+)
+```
+
+- Translation applies to an error returned by the handler or by a preparation
+  callback. Request authorization callbacks and binding callbacks are never
+  translated.
+- Errors that already classify win: declared HTTP errors, validation,
+  authentication, authorization, cancellation and overload.
+- Causes are matched as `errors.Is` does, in declaration order, within the
+  bounded inspection. An incomplete inspection stays a 500.
+- The answer keeps the original error as its cause for logs and `errors.Is`.
+- An error carrying `database.CommitUnknown` or `database.AfterCommitFailed` stays
+  a 500, unless the matched cause is that code itself: the write may be, or is,
+  committed.
+- Answering `ErrorDeclaration` values are published with the endpoint. Listing
+  the same definition in `http.Errors` as well is accepted once.
+- Validation or registration refuses a missing answer, no causes, a nil cause,
+  a cause translated twice and an answer with status 500 or above.
+- A `DetailedErrorDeclaration` needs a payload and does not compile as an answer.
+  Map that failure in the handler, as below.
+
+The option belongs to endpoints, including authenticated, idempotent and signed
+ones. Scopes and raw routes do not accept it, and an endpoint without it is
+unchanged.
+
 <a id="recipe-error-details"></a>
 ## Typed details
 
@@ -289,12 +336,12 @@ var MemberCreate = func() foundryhttp.Endpoint[foundryhttp.NoPath, foundryhttp.N
 	return foundryhttp.DefineEndpoint(
 		membersCreateRoute,
 		foundryhttp.EmptyQuery(), CreateMemberBody(), MemberCreatedResponse(201),
-		foundryhttp.Errors(MemberExists, RegistrationClosed),
+		foundryhttp.Errors(MemberExists), MemberCreateErrors,
 	)
 }()
 ```
 
-Map service errors at the HTTP boundary. `createMember(name)` is the application's service call: it returns `*existingMember` (with `ID`, `Name` and `State` fields) when the name exists and `registrationClosed` when registration is closed, both domain errors that know nothing of HTTP. The entries in this example are public; applications check current resource authorization before disclosing details.
+A failure with public details needs a payload, so map it in the handler; `MemberCreateErrors` from [translation](#recipe-translate-errors) answers the others. `createMember(name)` is the application's service call: it returns `*existingMember` (with `ID`, `Name` and `State` fields) when the name exists and `registrationClosed` when registration is closed, both domain errors that know nothing of HTTP. The entries in this example are public; applications check current resource authorization before disclosing details.
 
 <!-- compiled-source: tests/fixtures/consumer/clientcontracts/member_create.go#map-domain-errors -->
 ```go
@@ -305,9 +352,6 @@ func HandleMemberCreate(_ context.Context, in foundryhttp.Input[foundryhttp.NoPa
 		// These entries are public. Real handlers check current resource
 		// authorization before exposing an existing member's identity or state.
 		return MemberCreated{}, MemberExists.New(MemberExistsDetails{ExistingMemberID: existing.ID, Existing: MemberConflictState{Name: existing.Name, State: existing.State}}).WithCause(err)
-	}
-	if errors.Is(err, registrationClosed) {
-		return MemberCreated{}, RegistrationClosed.WithCause(err)
 	}
 	return MemberCreated{ID: id}, err
 }
@@ -323,7 +367,8 @@ the response contains only declared public text and successfully encoded details
 `Validate`, `Description` and `MessageDefinition` work as for plain declarations.
 
 Services should return domain errors. Map them to these declarations at the HTTP
-boundary, as `HandleMemberCreate` does with `errors.As`. This keeps a service usable
+boundary: with `TranslateErrors`, or as `HandleMemberCreate` does with `errors.As`
+when the answer needs a payload. This keeps a service usable
 from commands, jobs or MCP without depending on HTTP status codes or requiring a
 transport payload extraction API. A model-owned identifier prevents mixing Go
 owners; it does **not** authorize disclosure. Check current resource and tenant

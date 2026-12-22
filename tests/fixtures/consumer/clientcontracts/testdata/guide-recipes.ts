@@ -21,6 +21,14 @@ export function localeFields() {
 }
 // doc-example:end locale-fields
 
+// doc-example:begin operation-requirements
+export function canListMembers(actor: { readonly full_access: boolean; readonly permissions: readonly string[] }): boolean {
+  return sdk.meetsRequirements(sdk.operationRequirements("membersSecure"), {
+    permission: (name) => actor.full_access || actor.permissions.includes(name),
+  });
+}
+// doc-example:end operation-requirements
+
 // doc-example:begin portal-lifecycle
 export async function portalLifecycle(transport: HTTPTransport, baseURL: string, login: string, password: string) {
   const portal = createPortalSession(transport, { clientOptions: { baseURL } });

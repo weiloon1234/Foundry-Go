@@ -189,9 +189,9 @@ func PrepareIdempotent[P, Q, B, R any](e IdempotentEndpoint[P, Q, B, R], prepare
 				if err == nil {
 					return preparedResponse{}, InternalError.WithCause(nil)
 				}
-				return preparedResponse{}, err
+				return preparedResponse{}, translateError(endpoint.translations, err)
 			}
-			return preparedResponse{}, idempotencyHTTPError(err, e.store.Config().DuplicateWait)
+			return preparedResponse{}, translateError(endpoint.translations, idempotencyHTTPError(err, e.store.Config().DuplicateWait))
 		}
 		stored, decodeErr := decodeStoredResponse(result.Encoded(), e.endpoint.response.status, e.headers != nil)
 		if decodeErr != nil {

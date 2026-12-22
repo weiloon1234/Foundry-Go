@@ -125,6 +125,7 @@ application	field	EventsSettings.ListenerConnection	github.com/weiloon1234/Found
 application	field	EventsSettings.ListenerQueue	github.com/weiloon1234/Foundry-Go/jobs.Queue
 application	field	EventsSettings.QueuedListeners	bool
 application	field	ExtensionCleanupSettings.Jobs	github.com/weiloon1234/Foundry-Go/jobs.ConnectionName
+application	field	FailureTextSettings.Enabled	bool
 application	field	FeatureDeclarations.Attachments	[]github.com/weiloon1234/Foundry-Go/attachments.Registration
 application	field	FeatureDeclarations.Catalog	map[github.com/weiloon1234/Foundry-Go/i18n.LocaleID]map[github.com/weiloon1234/Foundry-Go/i18n.MessageKey]github.com/weiloon1234/Foundry-Go/i18n.Template
 application	field	FeatureDeclarations.Messages	[]github.com/weiloon1234/Foundry-Go/i18n.MessageDefinition
@@ -156,6 +157,7 @@ application	field	FeatureSettings.Telemetry	github.com/weiloon1234/Foundry-Go/ap
 application	field	FeatureSettings.WebhookCapture	github.com/weiloon1234/Foundry-Go/application.WebhookCaptureSettings
 application	field	HTTPSettings.CSPAllowlist	github.com/weiloon1234/Foundry-Go/http.CSPAllowlist
 application	field	HTTPSettings.Enabled	bool
+application	field	HTTPSettings.FailureText	github.com/weiloon1234/Foundry-Go/application.FailureTextSettings
 application	field	HTTPSettings.Probes	github.com/weiloon1234/Foundry-Go/application.ProbeSettings
 application	field	HTTPSettings.SecurityHeaders	bool
 application	field	HTTPSettings.Server	github.com/weiloon1234/Foundry-Go/http.ServerConfig
@@ -179,6 +181,7 @@ application	field	LocaleSettings.Enabled	bool
 application	field	LocaleSettings.Locales	[]github.com/weiloon1234/Foundry-Go/i18n.LocaleID "config:\",json\""
 application	field	LogSettings.Channels	github.com/weiloon1234/Foundry-Go/application.LogChannels
 application	field	LogSettings.Default	github.com/weiloon1234/Foundry-Go/logging.ChannelName
+application	field	LogSettings.Statements	github.com/weiloon1234/Foundry-Go/application.StatementLogSettings
 application	field	MFASettings.Config	github.com/weiloon1234/Foundry-Go/auth/mfa.Config
 application	field	MFASettings.Database	github.com/weiloon1234/Foundry-Go/database.ConnectionName
 application	field	MFASettings.Enabled	bool
@@ -268,6 +271,7 @@ application	field	SchedulerSettings.LeadershipTTL	time.Duration
 application	field	SchedulerSettings.MaxHistory	int
 application	field	SchedulerSettings.MaxPerTick	int
 application	field	SchedulerSettings.PollInterval	time.Duration
+application	field	SchedulerSettings.StatementDetector	github.com/weiloon1234/Foundry-Go/application.StatementDetectorSettings
 application	field	Services.LogFiles	*github.com/weiloon1234/Foundry-Go/logging.ChannelSet
 application	field	Services.Logger	*log/slog.Logger
 application	field	Services.Logs	*github.com/weiloon1234/Foundry-Go/logging.Channels
@@ -679,11 +683,13 @@ application	field	SettingsHTTPCSPAllowlistConfigKeySet.Presets	github.com/weiloo
 application	field	SettingsHTTPCSPAllowlistConfigKeySet.ScriptOrigins	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, []github.com/weiloon1234/Foundry-Go/http.Origin]
 application	field	SettingsHTTPConfigKeySet.CSPAllowlist	github.com/weiloon1234/Foundry-Go/application.SettingsHTTPCSPAllowlistConfigKeySet
 application	field	SettingsHTTPConfigKeySet.Enabled	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, bool]
+application	field	SettingsHTTPConfigKeySet.FailureText	github.com/weiloon1234/Foundry-Go/application.SettingsHTTPFailureTextConfigKeySet
 application	field	SettingsHTTPConfigKeySet.Probes	github.com/weiloon1234/Foundry-Go/application.SettingsHTTPProbesConfigKeySet
 application	field	SettingsHTTPConfigKeySet.SecurityHeaders	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, bool]
 application	field	SettingsHTTPConfigKeySet.Server	github.com/weiloon1234/Foundry-Go/application.SettingsHTTPServerConfigKeySet
 application	field	SettingsHTTPConfigKeySet.StatementDetector	github.com/weiloon1234/Foundry-Go/application.SettingsHTTPStatementDetectorConfigKeySet
 application	field	SettingsHTTPConfigKeySet.Uploads	github.com/weiloon1234/Foundry-Go/application.SettingsHTTPUploadsConfigKeySet
+application	field	SettingsHTTPFailureTextConfigKeySet.Enabled	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, bool]
 application	field	SettingsHTTPProbesConfigKeySet.Liveness	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, bool]
 application	field	SettingsHTTPProbesConfigKeySet.LivenessPath	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, string]
 application	field	SettingsHTTPProbesConfigKeySet.Readiness	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, bool]
@@ -738,6 +744,8 @@ application	field	SettingsImageConfigLimitsConfigKeySet.Width	github.com/weiloon
 application	field	SettingsImageConfigLimitsConfigKeySet.WorkingBytes	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, int64]
 application	field	SettingsLogConfigKeySet.Channels	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/application.LogChannels]
 application	field	SettingsLogConfigKeySet.Default	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/logging.ChannelName]
+application	field	SettingsLogConfigKeySet.Statements	github.com/weiloon1234/Foundry-Go/application.SettingsLogStatementsConfigKeySet
+application	field	SettingsLogStatementsConfigKeySet.Enabled	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, bool]
 application	field	SettingsMaintenanceConfigKeySet.Allow	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, []net/netip.Prefix]
 application	field	SettingsMaintenanceConfigKeySet.BypassTTL	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, time.Duration]
 application	field	SettingsMaintenanceConfigKeySet.Exempt	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, []github.com/weiloon1234/Foundry-Go/maintenance.Rule]
@@ -807,6 +815,12 @@ application	field	SettingsSchedulerConfigKeySet.LeadershipTTL	github.com/weiloon
 application	field	SettingsSchedulerConfigKeySet.MaxHistory	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, int]
 application	field	SettingsSchedulerConfigKeySet.MaxPerTick	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, int]
 application	field	SettingsSchedulerConfigKeySet.PollInterval	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, time.Duration]
+application	field	SettingsSchedulerConfigKeySet.StatementDetector	github.com/weiloon1234/Foundry-Go/application.SettingsSchedulerStatementDetectorConfigKeySet
+application	field	SettingsSchedulerStatementDetectorConfigKeySet.AllowNonDevelopment	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, bool]
+application	field	SettingsSchedulerStatementDetectorConfigKeySet.Enabled	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, bool]
+application	field	SettingsSchedulerStatementDetectorConfigKeySet.Limits	github.com/weiloon1234/Foundry-Go/application.SettingsSchedulerStatementDetectorLimitsConfigKeySet
+application	field	SettingsSchedulerStatementDetectorLimitsConfigKeySet.MaxShapes	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, int]
+application	field	SettingsSchedulerStatementDetectorLimitsConfigKeySet.Threshold	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, int]
 application	field	SettingsServicesCacheConfigKeySet.Default	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/cache.StoreName]
 application	field	SettingsServicesCacheConfigKeySet.Stores	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/infrastructure.CacheStores]
 application	field	SettingsServicesConfigKeySet.Cache	github.com/weiloon1234/Foundry-Go/application.SettingsServicesCacheConfigKeySet
@@ -815,9 +829,11 @@ application	field	SettingsServicesConfigKeySet.Credentials	github.com/weiloon123
 application	field	SettingsServicesConfigKeySet.Database	github.com/weiloon1234/Foundry-Go/application.SettingsServicesDatabaseConfigKeySet
 application	field	SettingsServicesConfigKeySet.HTTPClients	github.com/weiloon1234/Foundry-Go/application.SettingsServicesHTTPClientsConfigKeySet
 application	field	SettingsServicesConfigKeySet.Jobs	github.com/weiloon1234/Foundry-Go/application.SettingsServicesJobsConfigKeySet
+application	field	SettingsServicesConfigKeySet.Lockouts	github.com/weiloon1234/Foundry-Go/application.SettingsServicesLockoutsConfigKeySet
 application	field	SettingsServicesConfigKeySet.Mail	github.com/weiloon1234/Foundry-Go/application.SettingsServicesMailConfigKeySet
 application	field	SettingsServicesConfigKeySet.Namespace	github.com/weiloon1234/Foundry-Go/application.SettingsServicesNamespaceConfigKeySet
 application	field	SettingsServicesConfigKeySet.PubSub	github.com/weiloon1234/Foundry-Go/application.SettingsServicesPubSubConfigKeySet
+application	field	SettingsServicesConfigKeySet.RateLimits	github.com/weiloon1234/Foundry-Go/application.SettingsServicesRateLimitsConfigKeySet
 application	field	SettingsServicesConfigKeySet.Realtime	github.com/weiloon1234/Foundry-Go/application.SettingsServicesRealtimeConfigKeySet
 application	field	SettingsServicesConfigKeySet.Redis	github.com/weiloon1234/Foundry-Go/application.SettingsServicesRedisConfigKeySet
 application	field	SettingsServicesConfigKeySet.Storage	github.com/weiloon1234/Foundry-Go/application.SettingsServicesStorageConfigKeySet
@@ -842,12 +858,18 @@ application	field	SettingsServicesHTTPClientsConfigKeySet.Clients	github.com/wei
 application	field	SettingsServicesHTTPClientsConfigKeySet.Default	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/httpclient.Name]
 application	field	SettingsServicesJobsConfigKeySet.Connections	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/infrastructure.JobConnections]
 application	field	SettingsServicesJobsConfigKeySet.Default	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/jobs.ConnectionName]
+application	field	SettingsServicesLockoutsConfigKeySet.Capacity	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, int]
+application	field	SettingsServicesLockoutsConfigKeySet.Connection	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/redis.ConnectionName]
+application	field	SettingsServicesLockoutsConfigKeySet.Driver	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/infrastructure.ProtectionDriver]
 application	field	SettingsServicesMailConfigKeySet.Default	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/email.MailerName]
 application	field	SettingsServicesMailConfigKeySet.Mailers	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/infrastructure.Mailers]
 application	field	SettingsServicesNamespaceConfigKeySet.Application	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, string]
 application	field	SettingsServicesNamespaceConfigKeySet.Environment	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, string]
 application	field	SettingsServicesPubSubConfigKeySet.Connections	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/infrastructure.Brokers]
 application	field	SettingsServicesPubSubConfigKeySet.Default	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/pubsub.ConnectionName]
+application	field	SettingsServicesRateLimitsConfigKeySet.Capacity	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, int]
+application	field	SettingsServicesRateLimitsConfigKeySet.Connection	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/redis.ConnectionName]
+application	field	SettingsServicesRateLimitsConfigKeySet.Driver	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/infrastructure.ProtectionDriver]
 application	field	SettingsServicesRealtimeConfigKeySet.Connections	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/infrastructure.RealtimeConnections]
 application	field	SettingsServicesRealtimeConfigKeySet.Default	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/websocket.ConnectionName]
 application	field	SettingsServicesRedisConfigKeySet.Connections	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/infrastructure.RedisConnections]
@@ -874,11 +896,18 @@ application	field	SettingsWorkerConfigKeySet.Archive	github.com/weiloon1234/Foun
 application	field	SettingsWorkerConfigKeySet.Config	github.com/weiloon1234/Foundry-Go/application.SettingsWorkerConfigConfigKeySet
 application	field	SettingsWorkerConfigKeySet.Connection	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, github.com/weiloon1234/Foundry-Go/jobs.ConnectionName]
 application	field	SettingsWorkerConfigKeySet.Enabled	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, bool]
+application	field	SettingsWorkerConfigKeySet.StatementDetector	github.com/weiloon1234/Foundry-Go/application.SettingsWorkerStatementDetectorConfigKeySet
 application	field	SettingsWorkerConfigNamespaceConfigKeySet.Application	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, string]
 application	field	SettingsWorkerConfigNamespaceConfigKeySet.Environment	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, string]
+application	field	SettingsWorkerStatementDetectorConfigKeySet.AllowNonDevelopment	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, bool]
+application	field	SettingsWorkerStatementDetectorConfigKeySet.Enabled	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, bool]
+application	field	SettingsWorkerStatementDetectorConfigKeySet.Limits	github.com/weiloon1234/Foundry-Go/application.SettingsWorkerStatementDetectorLimitsConfigKeySet
+application	field	SettingsWorkerStatementDetectorLimitsConfigKeySet.MaxShapes	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, int]
+application	field	SettingsWorkerStatementDetectorLimitsConfigKeySet.Threshold	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/application.Settings, int]
 application	field	StatementDetectorSettings.AllowNonDevelopment	bool
 application	field	StatementDetectorSettings.Enabled	bool
 application	field	StatementDetectorSettings.Limits	github.com/weiloon1234/Foundry-Go/database.StatementDetectorConfig
+application	field	StatementLogSettings.Enabled	bool
 application	field	StoreSettings.Database	github.com/weiloon1234/Foundry-Go/database.ConnectionName
 application	field	StoreSettings.Enabled	bool
 application	field	StoreSettings.MaxActive	int
@@ -905,6 +934,7 @@ application	field	WorkerSettings.Archive	github.com/weiloon1234/Foundry-Go/appli
 application	field	WorkerSettings.Config	github.com/weiloon1234/Foundry-Go/jobs.WorkerConfig
 application	field	WorkerSettings.Connection	github.com/weiloon1234/Foundry-Go/jobs.ConnectionName
 application	field	WorkerSettings.Enabled	bool
+application	field	WorkerSettings.StatementDetector	github.com/weiloon1234/Foundry-Go/application.StatementDetectorSettings
 application	func	AboutCommand	(github.com/weiloon1234/Foundry-Go/cli.Name, github.com/weiloon1234/Foundry-Go/application.Settings) (github.com/weiloon1234/Foundry-Go/cli.Declaration, error)
 application	func	AuditCommand	() (github.com/weiloon1234/Foundry-Go/cli.Declaration, error)
 application	func	Authorization	(github.com/weiloon1234/Foundry-Go/foundation.ProviderID, ...github.com/weiloon1234/Foundry-Go/application.AuthorizationDeclaration) github.com/weiloon1234/Foundry-Go/foundation.Provider
@@ -953,6 +983,7 @@ application	func	PruneTokens	[$0 github.com/weiloon1234/Foundry-Go/model.Identif
 application	func	PruneWith	(string, int, func(context.Context, int) (int64, error)) github.com/weiloon1234/Foundry-Go/application.Pruning
 application	func	RedisKeysCommand	(github.com/weiloon1234/Foundry-Go/cli.Name, *github.com/weiloon1234/Foundry-Go/application.Builder) (github.com/weiloon1234/Foundry-Go/cli.Declaration, error)
 application	func	Resolve	[$0 interface{}](github.com/weiloon1234/Foundry-Go/application.Services, github.com/weiloon1234/Foundry-Go/foundation.Key[$0]) ($0, error)
+application	func	Service	[$0 interface{}](github.com/weiloon1234/Foundry-Go/foundation.Key[$0], func(github.com/weiloon1234/Foundry-Go/application.Services) ($0, error), ...github.com/weiloon1234/Foundry-Go/foundation.ProviderID) github.com/weiloon1234/Foundry-Go/foundation.Module
 application	func	SettingsConfigKeys	() github.com/weiloon1234/Foundry-Go/application.SettingsConfigKeySet
 application	func	SettingsConfigSchema	() (*github.com/weiloon1234/Foundry-Go/config.Schema[github.com/weiloon1234/Foundry-Go/application.Settings], error)
 application	func	Subscribe	(string, func(github.com/weiloon1234/Foundry-Go/application.Services) (github.com/weiloon1234/Foundry-Go/events.Subscriber, error)) github.com/weiloon1234/Foundry-Go/application.EventDeclaration
@@ -1063,6 +1094,7 @@ application	type	ErrorLogSettings	struct
 application	type	EventDeclaration	struct
 application	type	EventsSettings	struct
 application	type	ExtensionCleanupSettings	struct
+application	type	FailureTextSettings	struct
 application	type	FallbackRoutes	func(github.com/weiloon1234/Foundry-Go/application.Services) ([]github.com/weiloon1234/Foundry-Go/http.Fallback, error)
 application	type	FeatureDeclarations	struct
 application	type	FeatureSettings	struct
@@ -1162,6 +1194,7 @@ application	type	SettingsFeaturesWebhookCaptureConfigConfigKeySet	struct
 application	type	SettingsFeaturesWebhookCaptureConfigKeySet	struct
 application	type	SettingsHTTPCSPAllowlistConfigKeySet	struct
 application	type	SettingsHTTPConfigKeySet	struct
+application	type	SettingsHTTPFailureTextConfigKeySet	struct
 application	type	SettingsHTTPProbesConfigKeySet	struct
 application	type	SettingsHTTPServerConfigKeySet	struct
 application	type	SettingsHTTPStatementDetectorConfigKeySet	struct
@@ -1173,6 +1206,7 @@ application	type	SettingsImageConfigConfigKeySet	struct
 application	type	SettingsImageConfigKeySet	struct
 application	type	SettingsImageConfigLimitsConfigKeySet	struct
 application	type	SettingsLogConfigKeySet	struct
+application	type	SettingsLogStatementsConfigKeySet	struct
 application	type	SettingsMaintenanceConfigKeySet	struct
 application	type	SettingsRealtimeConfigConfigKeySet	struct
 application	type	SettingsRealtimeConfigKeySet	struct
@@ -1180,6 +1214,8 @@ application	type	SettingsRealtimeConfigMessageRateConfigKeySet	struct
 application	type	SettingsRealtimeConfigPayloadConfigKeySet	struct
 application	type	SettingsRealtimeHTTPConfigKeySet	struct
 application	type	SettingsSchedulerConfigKeySet	struct
+application	type	SettingsSchedulerStatementDetectorConfigKeySet	struct
+application	type	SettingsSchedulerStatementDetectorLimitsConfigKeySet	struct
 application	type	SettingsServicesCacheConfigKeySet	struct
 application	type	SettingsServicesConfigKeySet	struct
 application	type	SettingsServicesCoordinationConfigConfigKeySet	struct
@@ -1188,9 +1224,11 @@ application	type	SettingsServicesCoordinationConfigNamespaceConfigKeySet	struct
 application	type	SettingsServicesDatabaseConfigKeySet	struct
 application	type	SettingsServicesHTTPClientsConfigKeySet	struct
 application	type	SettingsServicesJobsConfigKeySet	struct
+application	type	SettingsServicesLockoutsConfigKeySet	struct
 application	type	SettingsServicesMailConfigKeySet	struct
 application	type	SettingsServicesNamespaceConfigKeySet	struct
 application	type	SettingsServicesPubSubConfigKeySet	struct
+application	type	SettingsServicesRateLimitsConfigKeySet	struct
 application	type	SettingsServicesRealtimeConfigKeySet	struct
 application	type	SettingsServicesRedisConfigKeySet	struct
 application	type	SettingsServicesStorageConfigKeySet	struct
@@ -1198,7 +1236,10 @@ application	type	SettingsWorkerArchiveConfigKeySet	struct
 application	type	SettingsWorkerConfigConfigKeySet	struct
 application	type	SettingsWorkerConfigKeySet	struct
 application	type	SettingsWorkerConfigNamespaceConfigKeySet	struct
+application	type	SettingsWorkerStatementDetectorConfigKeySet	struct
+application	type	SettingsWorkerStatementDetectorLimitsConfigKeySet	struct
 application	type	StatementDetectorSettings	struct
+application	type	StatementLogSettings	struct
 application	type	StoreSettings	struct
 application	type	TelemetrySettings	struct
 application	type	TokenGuard	[$0 github.com/weiloon1234/Foundry-Go/model.Identifiable, $1 interface{}]struct
@@ -1906,6 +1947,9 @@ auth	const	MaxRegistrations	untyped int
 auth	const	MaxRevocationTargets	untyped int
 auth	const	PendingMFA	github.com/weiloon1234/Foundry-Go/auth.Assurance
 auth	const	RejectNew	github.com/weiloon1234/Foundry-Go/auth.LimitPolicy
+auth	const	ScopeExports	github.com/weiloon1234/Foundry-Go/auth.ScopeEffect
+auth	const	ScopeReads	github.com/weiloon1234/Foundry-Go/auth.ScopeEffect
+auth	const	ScopeWrites	github.com/weiloon1234/Foundry-Go/auth.ScopeEffect
 auth	const	Unauthenticated	github.com/weiloon1234/Foundry-Go/auth.Code
 auth	field	Config.MaxConcurrent	int
 auth	field	Config.Timeout	time.Duration
@@ -1948,7 +1992,10 @@ auth	func	DefineRevocation	[$0 github.com/weiloon1234/Foundry-Go/model.Identifia
 auth	func	DefineSecondFactor	[$0 github.com/weiloon1234/Foundry-Go/model.Identifiable, $1 interface{}](github.com/weiloon1234/Foundry-Go/auth.Provider[$0, $1], func(context.Context, *github.com/weiloon1234/Foundry-Go/database.Tx, github.com/weiloon1234/Foundry-Go/model.Reference[$0, $1], func(context.Context, *github.com/weiloon1234/Foundry-Go/database.Tx) error) error) github.com/weiloon1234/Foundry-Go/auth.SecondFactor[$0, $1]
 auth	func	DefineStrategy	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/auth.CredentialName, func(context.Context, github.com/weiloon1234/Foundry-Go/secret.String) (github.com/weiloon1234/Foundry-Go/value.Optional[github.com/weiloon1234/Foundry-Go/auth.Proof[$0, $1]], error)) github.com/weiloon1234/Foundry-Go/auth.Strategy[$0, $1]
 auth	func	DeviceFrom	(context.Context) github.com/weiloon1234/Foundry-Go/auth.Device
+auth	func	FoundryRefusedPasswordModel	[$0 github.com/weiloon1234/Foundry-Go/model.Identifiable, $1 interface{}](error, github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) github.com/weiloon1234/Foundry-Go/auth.PasswordModel[$0, $1]
+auth	func	FoundryRefusedProvider	[$0 github.com/weiloon1234/Foundry-Go/model.Identifiable, $1 interface{}](github.com/weiloon1234/Foundry-Go/auth.ProviderName, string, github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) github.com/weiloon1234/Foundry-Go/auth.Provider[$0, $1]
 auth	func	NewAccessScopes	[$0 interface{}](...github.com/weiloon1234/Foundry-Go/auth.AccessScope[$0]) (github.com/weiloon1234/Foundry-Go/auth.AccessScopes[$0], error)
+auth	func	NewCapability	[$0 interface{}](github.com/weiloon1234/Foundry-Go/auth.Permission[$0], github.com/weiloon1234/Foundry-Go/auth.ScopeEffect) github.com/weiloon1234/Foundry-Go/auth.Capability[$0]
 auth	func	NewCredentialSlot	[$0 interface{}]() github.com/weiloon1234/Foundry-Go/auth.CredentialSlot[$0]
 auth	func	NewCredentials	(...github.com/weiloon1234/Foundry-Go/auth.Credential) (github.com/weiloon1234/Foundry-Go/auth.Credentials, error)
 auth	func	NewDenial	(github.com/weiloon1234/Foundry-Go/auth.DenialCode, string) error
@@ -1960,8 +2007,10 @@ auth	func	NewScopedProof	[$0 interface{}, $1 interface{}](github.com/weiloon1234
 auth	func	Notify	(context.Context, github.com/weiloon1234/Foundry-Go/auth.Observer, github.com/weiloon1234/Foundry-Go/auth.Event)
 auth	func	RegisterAuthorization	[$0 github.com/weiloon1234/Foundry-Go/auth.authorizationDeclaration](*github.com/weiloon1234/Foundry-Go/foundation.Registrar, github.com/weiloon1234/Foundry-Go/foundation.Key[*github.com/weiloon1234/Foundry-Go/auth.Registry], $0) error
 auth	func	RegisterRegistry	(*github.com/weiloon1234/Foundry-Go/foundation.Registrar, github.com/weiloon1234/Foundry-Go/foundation.Key[*github.com/weiloon1234/Foundry-Go/auth.Registry], github.com/weiloon1234/Foundry-Go/auth.Config) error
+auth	func	ScopeEffectOf	[$0 interface{}](github.com/weiloon1234/Foundry-Go/auth.AccessScopes[$0], github.com/weiloon1234/Foundry-Go/auth.AccessScopeName) (github.com/weiloon1234/Foundry-Go/auth.ScopeEffect, bool)
 auth	method	AccessScope.Name	() github.com/weiloon1234/Foundry-Go/auth.AccessScopeName
 auth	method	AccessScope.Validate	() error
+auth	method	AccessScope.WithEffect	(github.com/weiloon1234/Foundry-Go/auth.ScopeEffect) github.com/weiloon1234/Foundry-Go/auth.AccessScope[$0]
 auth	method	AccessScopes.Contains	(github.com/weiloon1234/Foundry-Go/auth.AccessScope[$0]) bool
 auth	method	AccessScopes.ContainsAll	(github.com/weiloon1234/Foundry-Go/auth.AccessScopes[$0]) bool
 auth	method	AccessScopes.Intersect	(github.com/weiloon1234/Foundry-Go/auth.AccessScopes[$0]) github.com/weiloon1234/Foundry-Go/auth.AccessScopes[$0]
@@ -1977,6 +2026,8 @@ auth	method	Before.Validate	() error
 auth	method	Binder.Bind	($0) (github.com/weiloon1234/Foundry-Go/auth.BoundCredential, error)
 auth	method	BoundCredential.Format	(fmt.State, int32)
 auth	method	BoundCredential.IsZero	() bool
+auth	method	Capability.Permission	() github.com/weiloon1234/Foundry-Go/auth.Permission[$0]
+auth	method	Capability.Scope	() github.com/weiloon1234/Foundry-Go/auth.AccessScope[$0]
 auth	method	Code.Error	() string
 auth	method	Code.WithCause	(error) error
 auth	method	Config.Validate	() error
@@ -2085,6 +2136,7 @@ auth	type	Assurance	uint8
 auth	type	Before	[$0 interface{}]struct
 auth	type	Binder	[$0 interface{}]struct
 auth	type	BoundCredential	struct
+auth	type	Capability	[$0 interface{}]struct
 auth	type	Code	string
 auth	type	Config	struct
 auth	type	ConfirmationKey	string
@@ -2121,6 +2173,7 @@ auth	type	Revocation	[$0 github.com/weiloon1234/Foundry-Go/model.Identifiable, $
 auth	type	RevocationName	string
 auth	type	Revocations	[$0 github.com/weiloon1234/Foundry-Go/model.Identifiable, $1 interface{}]struct
 auth	type	Scope	struct
+auth	type	ScopeEffect	uint8
 auth	type	SecondFactor	[$0 github.com/weiloon1234/Foundry-Go/model.Identifiable, $1 interface{}]struct
 auth	type	Strategy	[$0 interface{}, $1 interface{}]struct
 auth	type	TicketRedeemer	interface{RedeemTicket(context.Context, github.com/weiloon1234/Foundry-Go/secret.String) (github.com/weiloon1234/Foundry-Go/value.Optional[github.com/weiloon1234/Foundry-Go/auth.BoundCredential], error); TicketSource() github.com/weiloon1234/Foundry-Go/auth.CredentialName}
@@ -2642,6 +2695,8 @@ auth/oauth	type	Provider	struct
 auth/oauth	type	ProviderName	string
 auth/oauth	type	Token	struct
 auth/oauth	type	failureCode	string
+auth/ormauth	func	PasswordModel	[$0 github.com/weiloon1234/Foundry-Go/model.Identifiable, $1 comparable, $2 interface{}, $3 interface{}, $4 interface{}, $5 github.com/weiloon1234/Foundry-Go/database/orm.ColumnKind, $6 github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole, $7 interface{}, $8 github.com/weiloon1234/Foundry-Go/database/orm.RequiredColumnKind, $9 github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole](*github.com/weiloon1234/Foundry-Go/database.DB, github.com/weiloon1234/Foundry-Go/database/orm.Table[$0, $1], github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$0, $2, $3, $4, $5, $6], github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$0, github.com/weiloon1234/Foundry-Go/auth/password.Hash, github.com/weiloon1234/Foundry-Go/auth/password.Hash, $7, $8, $9]) github.com/weiloon1234/Foundry-Go/auth.PasswordModel[$0, $2]
+auth/ormauth	func	Provider	[$0 github.com/weiloon1234/Foundry-Go/model.Identifiable, $1 comparable](github.com/weiloon1234/Foundry-Go/auth.ProviderName, *github.com/weiloon1234/Foundry-Go/database.DB, github.com/weiloon1234/Foundry-Go/database/orm.Table[$0, $1], func(context.Context, $0) (bool, error)) github.com/weiloon1234/Foundry-Go/auth.Provider[$0, $1]
 auth/password	const	KeyBytes	untyped int
 auth/password	const	MaxEncodedBytes	untyped int
 auth/password	const	MaxIterations	uint32
@@ -3718,6 +3773,69 @@ config/toml	field	Options.Name	string
 config/toml	func	Decode	[$0 interface{}](io.Reader, *github.com/weiloon1234/Foundry-Go/config.Schema[$0], github.com/weiloon1234/Foundry-Go/config/toml.Options) (github.com/weiloon1234/Foundry-Go/config.Values, error)
 config/toml	func	LoadFile	[$0 interface{}](string, *github.com/weiloon1234/Foundry-Go/config.Schema[$0], $0, github.com/weiloon1234/Foundry-Go/config.Inputs[$0], github.com/weiloon1234/Foundry-Go/config/toml.Options) ($0, github.com/weiloon1234/Foundry-Go/config.Report, error)
 config/toml	type	Options	struct
+console	field	Application.Background	func(bool) []github.com/weiloon1234/Foundry-Go/config.Override[$0]
+console	field	Application.Compose	func($0, ...github.com/weiloon1234/Foundry-Go/application.Option) (*github.com/weiloon1234/Foundry-Go/application.Builder, error)
+console	field	Application.Contracts	func(context.Context, *github.com/weiloon1234/Foundry-Go/application.App, $0) (github.com/weiloon1234/Foundry-Go/console.Contracts, error)
+console	field	Application.Defaults	func() $0
+console	field	Application.Development	func($0) (github.com/weiloon1234/Foundry-Go/console.Development, error)
+console	field	Application.Framework	func(*$0) *github.com/weiloon1234/Foundry-Go/application.Settings
+console	field	Application.Headless	func($0) $0
+console	field	Application.Kernel	func($0, github.com/weiloon1234/Foundry-Go/foundation.KernelKind) ($0, error)
+console	field	Application.Load	func(github.com/weiloon1234/Foundry-Go/console.Load[$0]) ($0, []github.com/weiloon1234/Foundry-Go/config.Entry, error)
+console	field	Application.Name	github.com/weiloon1234/Foundry-Go/foundation.ProviderID
+console	field	Application.Seeders	func(context.Context, $0, *github.com/weiloon1234/Foundry-Go/database.DB) (*github.com/weiloon1234/Foundry-Go/database/seed.Registry, error)
+console	field	Application.Setup	github.com/weiloon1234/Foundry-Go/console.Setup
+console	field	Arguments.Flags	func(*flag.FlagSet, *$0)
+console	field	Arguments.Positional	func(*$0, []string) error
+console	field	Arguments.Validate	func($0) error
+console	field	Contracts.Manifest	*github.com/weiloon1234/Foundry-Go/contract/manifest.Manifest
+console	field	Contracts.Surfaces	[]github.com/weiloon1234/Foundry-Go/typescript.Surface
+console	field	Contracts.Title	string
+console	field	DatabaseOptions.Builder	func(*github.com/weiloon1234/Foundry-Go/application.Builder, $0) error
+console	field	DatabaseOptions.Identity	bool
+console	field	DatabaseOptions.Profile	func($0, *$0) ([]github.com/weiloon1234/Foundry-Go/foundation.ProviderID, error)
+console	field	Development.Check	func(string) error
+console	field	Development.Commands	[]github.com/weiloon1234/Foundry-Go/devserver.Command
+console	field	Development.Environment	[]string
+console	field	Development.Helpers	[]github.com/weiloon1234/Foundry-Go/devserver.Helper
+console	field	Development.PortBase	uint16
+console	field	Development.PortVariable	string
+console	field	Development.Toolchain	[]github.com/weiloon1234/Foundry-Go/console.DevelopmentTool
+console	field	Development.Watched	[]string
+console	field	DevelopmentTool.Directory	string
+console	field	DevelopmentTool.Missing	string
+console	field	Load.EnvFile	string
+console	field	Load.Environment	github.com/weiloon1234/Foundry-Go/config.Lookup
+console	field	Load.Overrides	[]github.com/weiloon1234/Foundry-Go/config.Override[$0]
+console	field	Load.TOMLFile	string
+console	field	Selected.Connection	github.com/weiloon1234/Foundry-Go/database.ConnectionName
+console	field	Selected.Database	*github.com/weiloon1234/Foundry-Go/database.DB
+console	field	Selected.Resolver	github.com/weiloon1234/Foundry-Go/foundation.Resolver
+console	field	Selected.Settings	$0
+console	field	Setup.Directories	[]string
+console	field	Setup.Files	[]github.com/weiloon1234/Foundry-Go/console.SetupFile
+console	field	SetupFile.Example	string
+console	field	SetupFile.Local	string
+console	func	Configured	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/cli.Name, string, github.com/weiloon1234/Foundry-Go/console.Arguments[$1], func(context.Context, $0, $1, github.com/weiloon1234/Foundry-Go/cli.Streams) error) github.com/weiloon1234/Foundry-Go/console.Command[$0]
+console	func	Database	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/cli.Name, string, github.com/weiloon1234/Foundry-Go/console.Arguments[$1], func(github.com/weiloon1234/Foundry-Go/console.Selected[$0]) (github.com/weiloon1234/Foundry-Go/cli.Handler[$1], error), github.com/weiloon1234/Foundry-Go/console.DatabaseOptions[$0]) github.com/weiloon1234/Foundry-Go/console.Command[$0]
+console	func	Main	[$0 interface{}](github.com/weiloon1234/Foundry-Go/console.Application[$0], ...github.com/weiloon1234/Foundry-Go/console.Command[$0]) github.com/weiloon1234/Foundry-Go/cli.ExitCode
+console	func	New	[$0 interface{}](string, github.com/weiloon1234/Foundry-Go/console.Application[$0], ...github.com/weiloon1234/Foundry-Go/console.Command[$0]) (*github.com/weiloon1234/Foundry-Go/console.Console[$0], error)
+console	func	ReadPassword	(context.Context, io.Reader) (github.com/weiloon1234/Foundry-Go/auth/password.Plaintext, error)
+console	func	Report	(io.Writer, error) github.com/weiloon1234/Foundry-Go/cli.ExitCode
+console	func	Standalone	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/cli.Name, string, github.com/weiloon1234/Foundry-Go/cli.Decoder[$1], github.com/weiloon1234/Foundry-Go/cli.Handler[$1]) github.com/weiloon1234/Foundry-Go/console.Command[$0]
+console	method*	Console.Run	(context.Context, []string, github.com/weiloon1234/Foundry-Go/cli.Streams) error
+console	type	Application	[$0 interface{}]struct
+console	type	Arguments	[$0 interface{}]struct
+console	type	Command	[$0 interface{}]struct
+console	type	Console	[$0 interface{}]struct
+console	type	Contracts	struct
+console	type	DatabaseOptions	[$0 interface{}]struct
+console	type	Development	struct
+console	type	DevelopmentTool	struct
+console	type	Load	[$0 interface{}]struct
+console	type	Selected	[$0 interface{}]struct
+console	type	Setup	struct
+console	type	SetupFile	struct
 contract	const	AliasKind	github.com/weiloon1234/Foundry-Go/contract.Kind
 contract	const	ArrayKind	github.com/weiloon1234/Foundry-Go/contract.Kind
 contract	const	Base64Format	github.com/weiloon1234/Foundry-Go/contract.Format
@@ -4020,6 +4138,7 @@ contract/manifest	field	Sources.Notifications	*github.com/weiloon1234/Foundry-Go
 contract/manifest	field	Sources.Permissions	[]github.com/weiloon1234/Foundry-Go/auth.PermissionDescription
 contract/manifest	field	Sources.PublicConfig	[]github.com/weiloon1234/Foundry-Go/config.PublicSetting
 contract/manifest	field	Sources.Realtime	*github.com/weiloon1234/Foundry-Go/websocket.ClientDescription
+contract/manifest	field	Sources.RequireFieldLabels	bool
 contract/manifest	field	Sources.Schemas	[]github.com/weiloon1234/Foundry-Go/contract.Schema
 contract/manifest	field	Sources.Tables	*github.com/weiloon1234/Foundry-Go/datatable.Registry
 contract/manifest	field	Table.Columns	[]github.com/weiloon1234/Foundry-Go/datatable.ColumnInfo "json:\"columns\""
@@ -4385,6 +4504,7 @@ database	method*	StatementDetector.Begin	(context.Context) (context.Context, *gi
 database	method*	StatementDetector.GoString	() string
 database	method*	StatementDetector.Observe	(context.Context, github.com/weiloon1234/Foundry-Go/database.QueryEvent)
 database	method*	StatementDetector.String	() string
+database	method*	StatementDetector.WithLimits	(github.com/weiloon1234/Foundry-Go/database.StatementDetectorConfig) (*github.com/weiloon1234/Foundry-Go/database.StatementDetector, error)
 database	method*	StatementScope.Report	() github.com/weiloon1234/Foundry-Go/database.StatementReport
 database	method*	Tx.AfterCommit	(func(context.Context) error) error
 database	method*	Tx.BelongsTo	(*github.com/weiloon1234/Foundry-Go/database.DB) bool
@@ -4838,6 +4958,7 @@ database/orm	field	SimplePage.Number	int
 database/orm	field	SimplePage.Size	int
 database/orm	func	All	[$0 interface{}](context.Context, github.com/weiloon1234/Foundry-Go/database.Executor, github.com/weiloon1234/Foundry-Go/database/orm.Query[$0]) ([]$0, error)
 database/orm	func	AllLocked	[$0 interface{}](context.Context, *github.com/weiloon1234/Foundry-Go/database.Tx, github.com/weiloon1234/Foundry-Go/database/orm.LockedQuery[$0]) ([]$0, error)
+database/orm	func	AllWithin	[$0 interface{}](context.Context, github.com/weiloon1234/Foundry-Go/database.Executor, github.com/weiloon1234/Foundry-Go/database/orm.Query[$0], int) ([]$0, error)
 database/orm	func	And	[$0 interface{}](...github.com/weiloon1234/Foundry-Go/database/orm.Predicate[$0]) github.com/weiloon1234/Foundry-Go/database/orm.Predicate[$0]
 database/orm	func	Asc	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}, $4 github.com/weiloon1234/Foundry-Go/database/orm.ColumnKind, $5 github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole](github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$0, $1, $2, $3, $4, $5]) github.com/weiloon1234/Foundry-Go/database/orm.Order[$0]
 database/orm	func	AtLeast	[$0 github.com/weiloon1234/Foundry-Go/database/orm.NumberValue]($0) github.com/weiloon1234/Foundry-Go/database/orm.Bound[$0]
@@ -4900,6 +5021,7 @@ database/orm	func	ExplainAnalyze	[$0 interface{}](context.Context, github.com/we
 database/orm	func	ExplainAnalyzeLocked	[$0 interface{}](context.Context, *github.com/weiloon1234/Foundry-Go/database.Tx, github.com/weiloon1234/Foundry-Go/database/orm.LockedQuery[$0]) (github.com/weiloon1234/Foundry-Go/internal/querycore.Plan, error)
 database/orm	func	ExplainLocked	[$0 interface{}](context.Context, *github.com/weiloon1234/Foundry-Go/database.Tx, github.com/weiloon1234/Foundry-Go/database/orm.LockedQuery[$0]) (github.com/weiloon1234/Foundry-Go/internal/querycore.Plan, error)
 database/orm	func	Find	[$0 interface{}, $1 comparable](context.Context, github.com/weiloon1234/Foundry-Go/database.Executor, github.com/weiloon1234/Foundry-Go/database/orm.Table[$0, $1], $1) (github.com/weiloon1234/Foundry-Go/value.Optional[$0], error)
+database/orm	func	FindMany	[$0 interface{}, $1 comparable](context.Context, github.com/weiloon1234/Foundry-Go/database.Executor, github.com/weiloon1234/Foundry-Go/database/orm.Table[$0, $1], []$1) (map[$1]$0, error)
 database/orm	func	First	[$0 interface{}](context.Context, github.com/weiloon1234/Foundry-Go/database.Executor, github.com/weiloon1234/Foundry-Go/database/orm.Query[$0]) (github.com/weiloon1234/Foundry-Go/value.Optional[$0], error)
 database/orm	func	FirstLocked	[$0 interface{}](context.Context, *github.com/weiloon1234/Foundry-Go/database.Tx, github.com/weiloon1234/Foundry-Go/database/orm.LockedQuery[$0]) (github.com/weiloon1234/Foundry-Go/value.Optional[$0], error)
 database/orm	func	FirstOrCreate	[$0 interface{}](context.Context, github.com/weiloon1234/Foundry-Go/database.Transactor, github.com/weiloon1234/Foundry-Go/database/orm.Query[$0], ...github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0]) ($0, error)
@@ -4926,6 +5048,7 @@ database/orm	func	FoundryModel	[$0 interface{}](github.com/weiloon1234/Foundry-G
 database/orm	func	FoundryModelRead	[$0 interface{}](github.com/weiloon1234/Foundry-Go/database/orm.Query[$0], github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) github.com/weiloon1234/Foundry-Go/internal/ormcore.RecordSource
 database/orm	func	FoundryNullableHandle	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}, $4 github.com/weiloon1234/Foundry-Go/database/orm.NullableComparableKind, $5 github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole](github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$0, $1, $2, $3, $4, $5], github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) (github.com/weiloon1234/Foundry-Go/internal/ormcore.Column[$1], github.com/weiloon1234/Foundry-Go/internal/ormcore.Column[github.com/weiloon1234/Foundry-Go/value.Nullable[$1]])
 database/orm	func	FoundryOrderBy	[$0 interface{}](github.com/weiloon1234/Foundry-Go/database/orm.Query[$0], github.com/weiloon1234/Foundry-Go/internal/ormcore.Order, github.com/weiloon1234/Foundry-Go/internal/sqlowner.QuerySeal) github.com/weiloon1234/Foundry-Go/database/orm.Query[$0]
+database/orm	func	FoundryOverrideAssignments	[$0 interface{}]([]github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0], []github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0], github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) []github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0]
 database/orm	func	FoundryPredicate	[$0 interface{}](github.com/weiloon1234/Foundry-Go/database/orm.Predicate[$0], github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) github.com/weiloon1234/Foundry-Go/internal/ormcore.Predicate
 database/orm	func	FoundryRecord	[$0 interface{}](github.com/weiloon1234/Foundry-Go/internal/ormcore.Scope, github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) github.com/weiloon1234/Foundry-Go/internal/ormcore.Record
 database/orm	func	FoundryRelated	[$0 interface{}, $1 interface{}, $2 interface{}](github.com/weiloon1234/Foundry-Go/database/orm.AggregateSource[$0, $1], github.com/weiloon1234/Foundry-Go/internal/ormcore.Expression, github.com/weiloon1234/Foundry-Go/internal/ormcore.Column[$2], github.com/weiloon1234/Foundry-Go/internal/sqlowner.ExpressionSeal) github.com/weiloon1234/Foundry-Go/database/orm.AggregateRelation[$0, $2]
@@ -4934,10 +5057,12 @@ database/orm	func	FoundryRelationFilter	[$0 interface{}, $1 interface{}](github.
 database/orm	func	FoundryRelationOrder	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/database/orm.ExistenceRelation[$0, $1], github.com/weiloon1234/Foundry-Go/internal/ormcore.Order, github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) github.com/weiloon1234/Foundry-Go/database/orm.Order[$1]
 database/orm	func	FoundryRelationPivotOrder	[$0 interface{}, $1 interface{}, $2 interface{}](github.com/weiloon1234/Foundry-Go/database/orm.ThroughRelation[$0, $1, $2], github.com/weiloon1234/Foundry-Go/internal/ormcore.Order, github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) github.com/weiloon1234/Foundry-Go/database/orm.Order[$2]
 database/orm	func	FoundryRelationPredicate	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/database/orm.ExistenceRelation[$0, $1], []github.com/weiloon1234/Foundry-Go/internal/ormcore.Predicate, github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) github.com/weiloon1234/Foundry-Go/database/orm.Predicate[$0]
+database/orm	func	FoundrySchemaModels	(github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal, ...github.com/weiloon1234/Foundry-Go/database/orm.CheckedTable) ([]github.com/weiloon1234/Foundry-Go/internal/schemacheck.Model, error)
 database/orm	func	FoundrySlot	[$0 interface{}, $1 comparable, $2 interface{}](github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$0, $1, $1, $1, github.com/weiloon1234/Foundry-Go/database/orm.KeyKind, github.com/weiloon1234/Foundry-Go/database/orm.LookupKeyRole], github.com/weiloon1234/Foundry-Go/database/orm.Slot[$0, $2], github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) (string, func($0) github.com/weiloon1234/Foundry-Go/model.Reference[$0, $1], func($0) $2, func($0, $2) $0, error)
 database/orm	func	FoundrySource	[$0 interface{}](github.com/weiloon1234/Foundry-Go/database/orm.Query[$0], github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) github.com/weiloon1234/Foundry-Go/internal/ormcore.Source
 database/orm	func	FoundrySourceKey	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/internal/ormcore.ModelMapping, github.com/weiloon1234/Foundry-Go/internal/sqlowner.ExpressionSeal) github.com/weiloon1234/Foundry-Go/database/orm.SourceKey[$0, $1]
 database/orm	func	FoundryStatement	(github.com/weiloon1234/Foundry-Go/internal/querycore.Statement, github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) (github.com/weiloon1234/Foundry-Go/database/orm.Statement, error)
+database/orm	func	FoundryStoredReader	[$0 interface{}, $1 comparable, $2 interface{}, $3 interface{}, $4 interface{}, $5 github.com/weiloon1234/Foundry-Go/database/orm.RequiredColumnKind, $6 github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole](github.com/weiloon1234/Foundry-Go/database/orm.Table[$0, $1], github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$0, $2, $3, $4, $5, $6], github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) (func($0) $2, error)
 database/orm	func	FoundryUpdateFrom	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/database/orm.Query[$1], github.com/weiloon1234/Foundry-Go/internal/ormcore.Source, github.com/weiloon1234/Foundry-Go/internal/sqlowner.QuerySeal) github.com/weiloon1234/Foundry-Go/database/orm.UpdateSource[$0, $1]
 database/orm	func	FoundryUpdateMapping	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/internal/ormcore.ModelMapping, github.com/weiloon1234/Foundry-Go/internal/sqlowner.ExpressionSeal) github.com/weiloon1234/Foundry-Go/database/orm.UpdateMapping[$0, $1]
 database/orm	func	FoundryWhere	[$0 interface{}](github.com/weiloon1234/Foundry-Go/database/orm.Query[$0], github.com/weiloon1234/Foundry-Go/internal/ormcore.Predicate, github.com/weiloon1234/Foundry-Go/internal/sqlowner.QuerySeal) github.com/weiloon1234/Foundry-Go/database/orm.Query[$0]
@@ -5045,6 +5170,8 @@ database/orm	func	Scope	[$0 interface{}, $1 comparable](github.com/weiloon1234/F
 database/orm	func	Set	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}, $4 github.com/weiloon1234/Foundry-Go/database/orm.AnyColumnKind, $5 github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole](github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$0, $1, $2, $3, $4, $5], $2) github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0]
 database/orm	func	SetIfPresent	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}, $4 github.com/weiloon1234/Foundry-Go/database/orm.AnyColumnKind, $5 github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole]([]github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0], github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$0, $1, $2, $3, $4, $5], github.com/weiloon1234/Foundry-Go/value.Optional[$2]) []github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0]
 database/orm	func	SetNull	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}, $4 github.com/weiloon1234/Foundry-Go/database/orm.NullableColumnKind, $5 github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole](github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$0, $1, $2, $3, $4, $5]) github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0]
+database/orm	func	SetNullable	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}, $4 github.com/weiloon1234/Foundry-Go/database/orm.NullableColumnKind, $5 github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole](github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$0, $1, $2, $3, $4, $5], github.com/weiloon1234/Foundry-Go/value.Nullable[$2]) github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0]
+database/orm	func	SetNullableIfPresent	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}, $4 github.com/weiloon1234/Foundry-Go/database/orm.NullableColumnKind, $5 github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole]([]github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0], github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$0, $1, $2, $3, $4, $5], github.com/weiloon1234/Foundry-Go/value.Optional[github.com/weiloon1234/Foundry-Go/value.Nullable[$2]]) []github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0]
 database/orm	func	SimplePaginate	[$0 interface{}](context.Context, github.com/weiloon1234/Foundry-Go/database.Executor, github.com/weiloon1234/Foundry-Go/database/orm.Query[$0], github.com/weiloon1234/Foundry-Go/internal/querycore.PageRequest) (github.com/weiloon1234/Foundry-Go/internal/querycore.SimplePage[$0], error)
 database/orm	func	SlotOf	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/database/orm.Builder[$0], *$1) github.com/weiloon1234/Foundry-Go/database/orm.Slot[$0, $1]
 database/orm	func	SoftDeleteOf	[$0 interface{}, $1 github.com/weiloon1234/Foundry-Go/database/orm.InstantValue](github.com/weiloon1234/Foundry-Go/database/orm.Builder[$0], *github.com/weiloon1234/Foundry-Go/value.Nullable[$1]) github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$0, $1, $1, github.com/weiloon1234/Foundry-Go/value.Nullable[$1], github.com/weiloon1234/Foundry-Go/database/orm.NullableTimeKind, github.com/weiloon1234/Foundry-Go/database/orm.DeletedRole]
@@ -5375,6 +5502,7 @@ database/orm	type	aggregateInput	struct
 database/orm	type	relationPlan	struct
 database/orm	type	scopeRelation	[$0 interface{}, $1 interface{}, $2 interface{}]interface{github.com/weiloon1234/Foundry-Go/database/orm.relationPlan(*$0) *github.com/weiloon1234/Foundry-Go/database/orm.relationPlan; github.com/weiloon1234/Foundry-Go/database/orm.relationTarget(*$1); github.com/weiloon1234/Foundry-Go/database/orm.withScopePlan(*github.com/weiloon1234/Foundry-Go/database/orm.relationPlan) $2}
 database/orm	var	ErrBoundExceeded	error
+database/orm	var	ErrRowLimit	error
 database/orm/expr	alias	Aggregate	[$0 interface{}, $1 interface{}]github.com/weiloon1234/Foundry-Go/database/orm/expr.aggregate[*$0, $1]
 database/orm/expr	alias	Expression	[$0 interface{}, $1 interface{}, $2 interface{}]github.com/weiloon1234/Foundry-Go/database/orm/expr.expression[*$0, $1, $2]
 database/orm/expr	alias	HavingPredicate	[$0 interface{}]github.com/weiloon1234/Foundry-Go/database/orm/expr.havingPredicate[*$0]
@@ -7371,6 +7499,9 @@ deployment	type	Unit	struct
 devserver	const	DefaultPollInterval	time.Duration
 devserver	const	DefaultSettleInterval	time.Duration
 devserver	const	DefaultWaitDelay	time.Duration
+devserver	field	Command.Args	[]string
+devserver	field	Command.Banner	string
+devserver	field	Command.Name	string
 devserver	field	Helper.Args	[]string
 devserver	field	Helper.Banner	string
 devserver	field	Helper.Dir	string
@@ -7379,6 +7510,7 @@ devserver	field	Helper.Executable	string
 devserver	field	Helper.Name	string
 devserver	field	Options.Args	[]string
 devserver	field	Options.Binary	string
+devserver	field	Options.Commands	[]github.com/weiloon1234/Foundry-Go/devserver.Command
 devserver	field	Options.Env	[]string
 devserver	field	Options.Helpers	[]github.com/weiloon1234/Foundry-Go/devserver.Helper
 devserver	field	Options.OnChange	func() error
@@ -7390,6 +7522,7 @@ devserver	field	Options.Target	string
 devserver	field	Options.Watched	[]string
 devserver	func	Run	(context.Context, github.com/weiloon1234/Foundry-Go/devserver.Options, github.com/weiloon1234/Foundry-Go/cli.Streams) error
 devserver	method	Options.Validate	() (github.com/weiloon1234/Foundry-Go/devserver.Options, error)
+devserver	type	Command	struct
 devserver	type	Helper	struct
 devserver	type	Options	struct
 diagnostics	const	DefaultProfileSeconds	untyped int
@@ -8721,6 +8854,7 @@ http	func	ActorMiddleware	[$0 interface{}](...github.com/weiloon1234/Foundry-Go/
 http	func	AfterAuthenticatedValidation	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}, $4 interface{}](github.com/weiloon1234/Foundry-Go/http.AuthenticatedHandlerTransport[$0, $1, $2, $3, $4]) github.com/weiloon1234/Foundry-Go/http.AuthenticatedBindingTransport[$0, $1, $2, $3, $4]
 http	func	AfterValidation	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}](github.com/weiloon1234/Foundry-Go/http.HandlerTransport[$0, $1, $2, $3]) github.com/weiloon1234/Foundry-Go/http.BindingTransport[$0, $1, $2, $3]
 http	func	AllOf	[$0 interface{}](...github.com/weiloon1234/Foundry-Go/http.RequirementOption[$0]) github.com/weiloon1234/Foundry-Go/http.GuardAlternative[$0]
+http	func	AnswerWith	(github.com/weiloon1234/Foundry-Go/http.ErrorAnswer, ...error) github.com/weiloon1234/Foundry-Go/http.ErrorTranslation
 http	func	AnyOf	[$0 interface{}](...github.com/weiloon1234/Foundry-Go/http.GuardAlternative[$0]) github.com/weiloon1234/Foundry-Go/http.AccessRule[$0]
 http	func	ApplyCSPAllowlist	(github.com/weiloon1234/Foundry-Go/http.CSPPolicy, github.com/weiloon1234/Foundry-Go/http.CSPAllowlist) (github.com/weiloon1234/Foundry-Go/http.CSPPolicy, error)
 http	func	ApplyMiddleware	(net/http.Handler, ...github.com/weiloon1234/Foundry-Go/http.Middleware) (net/http.Handler, error)
@@ -8810,6 +8944,7 @@ http	func	DefineSPARuntime	[$0 interface{}](github.com/weiloon1234/Foundry-Go/co
 http	func	DefineScope	(string, github.com/weiloon1234/Foundry-Go/http.RouteID) github.com/weiloon1234/Foundry-Go/http.Scope
 http	func	DescribePathCodec	[$0 interface{}](github.com/weiloon1234/Foundry-Go/http.PathCodec[$0]) (github.com/weiloon1234/Foundry-Go/http.URLScalarInfo, error)
 http	func	DescribeURL	[$0 interface{}](github.com/weiloon1234/Foundry-Go/http.PathCodec[$0], github.com/weiloon1234/Foundry-Go/contract.Scalar[$0]) github.com/weiloon1234/Foundry-Go/http.PathCodec[$0]
+http	func	DevProxyFallback	(github.com/weiloon1234/Foundry-Go/http.RouteID, github.com/weiloon1234/Foundry-Go/http.PathPrefix, uint16, github.com/weiloon1234/Foundry-Go/http.SPARuntime, func(*net/http.Request) bool, github.com/weiloon1234/Foundry-Go/http.FallbackConfig) (github.com/weiloon1234/Foundry-Go/http.Fallback, error)
 http	func	DirectoryAssets	(string) github.com/weiloon1234/Foundry-Go/http.AssetSource
 http	func	Documentation	(github.com/weiloon1234/Foundry-Go/http.RouteDocumentation) github.com/weiloon1234/Foundry-Go/http.RouteOption
 http	func	DownloadFrom	(github.com/weiloon1234/Foundry-Go/http.DownloadSource) github.com/weiloon1234/Foundry-Go/http.Download
@@ -8847,6 +8982,7 @@ http	func	ForSignedOptionalBinding	[$0 interface{}, $1 interface{}, $2 interface
 http	func	FormBody	[$0 interface{}](github.com/weiloon1234/Foundry-Go/http.Query[$0]) github.com/weiloon1234/Foundry-Go/http.Body[$0]
 http	func	ForwardedHeader	() github.com/weiloon1234/Foundry-Go/http.ProxyHeader
 http	func	ForwardedOriginHeader	() github.com/weiloon1234/Foundry-Go/http.ProxyOriginHeader
+http	func	FoundryClientCall	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}](github.com/weiloon1234/Foundry-Go/internal/testcall.Seal, github.com/weiloon1234/Foundry-Go/http.Endpoint[$0, $1, $2, $3]) (github.com/weiloon1234/Foundry-Go/internal/testcall.Plan[$0, $1, $2, $3], error)
 http	func	FullCaptureBody	() github.com/weiloon1234/Foundry-Go/http.CaptureOption
 http	func	GzipCompression	(github.com/weiloon1234/Foundry-Go/http.GzipLevel) github.com/weiloon1234/Foundry-Go/http.CompressionEncoder
 http	func	HandleAuthenticatedBound	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}, $4 interface{}](github.com/weiloon1234/Foundry-Go/http.AuthenticatedEndpoint[$0, $1, $2, $3, $4], github.com/weiloon1234/Foundry-Go/http.AuthenticatedBinding[$0, $1, $2, $3, $4]) github.com/weiloon1234/Foundry-Go/http.RouteRegistration
@@ -8861,6 +8997,7 @@ http	func	HandleSignedAuthenticatedRaw	[$0 interface{}, $1 interface{}](github.c
 http	func	HandleSignedBound	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}](github.com/weiloon1234/Foundry-Go/http.SignedEndpoint[$0, $1, $2, $3], github.com/weiloon1234/Foundry-Go/http.Binding[$0, $1, $2, $3]) github.com/weiloon1234/Foundry-Go/http.RouteRegistration
 http	func	HandleSignedRaw	[$0 interface{}](github.com/weiloon1234/Foundry-Go/http.SignedRoute[$0], github.com/weiloon1234/Foundry-Go/http.RawHandler[$0]) github.com/weiloon1234/Foundry-Go/http.RouteRegistration
 http	func	HeaderParam	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/http.HeaderName, github.com/weiloon1234/Foundry-Go/http.PathCodec[$1], func(*$0) *$1) github.com/weiloon1234/Foundry-Go/http.QueryParameter[$0]
+http	func	Holds	[$0 interface{}](...github.com/weiloon1234/Foundry-Go/auth.Capability[$0]) github.com/weiloon1234/Foundry-Go/http.RequirementOption[$0]
 http	func	IdempotencySource	(github.com/weiloon1234/Foundry-Go/idempotency.Code) github.com/weiloon1234/Foundry-Go/http.IdempotencyFailure
 http	func	Idempotent	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}](github.com/weiloon1234/Foundry-Go/http.Endpoint[$0, $1, $2, $3], *github.com/weiloon1234/Foundry-Go/idempotency.Store, github.com/weiloon1234/Foundry-Go/idempotency.Definition) github.com/weiloon1234/Foundry-Go/http.IdempotentEndpoint[$0, $1, $2, $3]
 http	func	IdempotentAuthenticated	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}, $4 interface{}](github.com/weiloon1234/Foundry-Go/http.AuthenticatedEndpoint[$0, $1, $2, $3, $4], *github.com/weiloon1234/Foundry-Go/idempotency.Store, github.com/weiloon1234/Foundry-Go/idempotency.Definition) github.com/weiloon1234/Foundry-Go/http.AuthenticatedIdempotentEndpoint[$0, $1, $2, $3, $4]
@@ -9040,6 +9177,7 @@ http	func	TicketResponse	[$0 interface{}, $1 interface{}](int, github.com/weiloo
 http	func	Timeout	(time.Duration) github.com/weiloon1234/Foundry-Go/http.RouteOption
 http	func	TokenCookieResponse	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/http.RefreshCookie, int, github.com/weiloon1234/Foundry-Go/clock.Clock) github.com/weiloon1234/Foundry-Go/http.Response[github.com/weiloon1234/Foundry-Go/auth/token.Issued[$0, $1]]
 http	func	TokenResponse	[$0 interface{}, $1 interface{}](int, github.com/weiloon1234/Foundry-Go/clock.Clock) github.com/weiloon1234/Foundry-Go/http.Response[github.com/weiloon1234/Foundry-Go/auth/token.Issued[$0, $1]]
+http	func	TranslateErrors	(...github.com/weiloon1234/Foundry-Go/http.ErrorTranslation) github.com/weiloon1234/Foundry-Go/http.EndpointOption
 http	func	TrustedProxy	(github.com/weiloon1234/Foundry-Go/http.TrustedProxyConfig) github.com/weiloon1234/Foundry-Go/http.Middleware
 http	func	URLType	[$0 interface{}](github.com/weiloon1234/Foundry-Go/contract.TypeID, github.com/weiloon1234/Foundry-Go/http.PathCodec[$0]) github.com/weiloon1234/Foundry-Go/http.PathCodec[$0]
 http	func	Use	(...github.com/weiloon1234/Foundry-Go/http.Middleware) github.com/weiloon1234/Foundry-Go/http.RouteOption
@@ -9068,6 +9206,7 @@ http	func	ValidateSignedRoute	[$0 interface{}](github.com/weiloon1234/Foundry-Go
 http	func	ValidateTicketAuthenticated	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}, $4 interface{}](github.com/weiloon1234/Foundry-Go/http.TicketEndpoint[$0, $1, $2, $3, $4]) error
 http	func	VerifyWebhook	[$0 interface{}](*github.com/weiloon1234/Foundry-Go/webhook.Verifier[$0]) github.com/weiloon1234/Foundry-Go/http.Middleware
 http	func	WithAdmissionProxy	(github.com/weiloon1234/Foundry-Go/http.Middleware) github.com/weiloon1234/Foundry-Go/http.ServerOption
+http	func	WithFailureText	(github.com/weiloon1234/Foundry-Go/internal/failuretext.Grant) github.com/weiloon1234/Foundry-Go/http.ServerOption
 http	func	WithRequestObserver	(github.com/weiloon1234/Foundry-Go/http.RequestObserver) github.com/weiloon1234/Foundry-Go/http.ServerOption
 http	func	WithWebhookCapture	(*github.com/weiloon1234/Foundry-Go/internal/httpcapture.Recorder[github.com/weiloon1234/Foundry-Go/internal/httpcapture.Snapshot], ...github.com/weiloon1234/Foundry-Go/http.CaptureDeclaration) github.com/weiloon1234/Foundry-Go/http.ServerOption
 http	func	Within	(github.com/weiloon1234/Foundry-Go/http.Scope) github.com/weiloon1234/Foundry-Go/http.RouteOption
@@ -9085,6 +9224,7 @@ http	method	AssetsConfig.Validate	() error
 http	method	AuthenticatedBindingTransport.Description	() (github.com/weiloon1234/Foundry-Go/http.EndpointInfo, error)
 http	method	AuthenticatedBindingTransport.HandleBound	(github.com/weiloon1234/Foundry-Go/http.AuthenticatedBinding[$0, $1, $2, $3, $4]) github.com/weiloon1234/Foundry-Go/http.RouteRegistration
 http	method	AuthenticatedBindingTransport.Validate	() error
+http	method	AuthenticatedEndpoint.ClientEndpoint	(github.com/weiloon1234/Foundry-Go/internal/testcall.Seal) github.com/weiloon1234/Foundry-Go/http.Endpoint[$0, $1, $2, $4]
 http	method	AuthenticatedEndpoint.Handle	(func(context.Context, $3, github.com/weiloon1234/Foundry-Go/http.Input[$0, $1, $2]) ($4, error)) github.com/weiloon1234/Foundry-Go/http.RouteRegistration
 http	method	AuthenticatedEndpoint.URL	(context.Context, $0, $1) (string, error)
 http	method	AuthenticatedHandlerTransport.Description	() (github.com/weiloon1234/Foundry-Go/http.EndpointInfo, error)
@@ -9160,6 +9300,7 @@ http	method	EncryptedCookie.Read	(*net/http.Request) (github.com/weiloon1234/Fou
 http	method	EncryptedCookie.Set	(context.Context, net/http.ResponseWriter, $0) error
 http	method	EncryptedCookie.String	() string
 http	method	EncryptedCookie.Validate	() error
+http	method	Endpoint.ClientEndpoint	(github.com/weiloon1234/Foundry-Go/internal/testcall.Seal) github.com/weiloon1234/Foundry-Go/http.Endpoint[$0, $1, $2, $3]
 http	method	Endpoint.Handle	(github.com/weiloon1234/Foundry-Go/http.Handler[$0, $1, $2, $3]) github.com/weiloon1234/Foundry-Go/http.RouteRegistration
 http	method	Endpoint.URL	(context.Context, $0, $1) (string, error)
 http	method	EndpointLimits.Validate	() error
@@ -9436,6 +9577,7 @@ http	type	EndpointInfo	struct
 http	type	EndpointLimits	struct
 http	type	EndpointOption	interface{github.com/weiloon1234/Foundry-Go/http.endpointOption() github.com/weiloon1234/Foundry-Go/http.endpointOptionValue}
 http	type	EntityTag	string
+http	type	ErrorAnswer	interface{github.com/weiloon1234/Foundry-Go/http.errorAnswer() github.com/weiloon1234/Foundry-Go/http.answeredError}
 http	type	ErrorCode	string
 http	type	ErrorDeclaration	struct
 http	type	ErrorDeclarationOption	interface{github.com/weiloon1234/Foundry-Go/http.errorDeclarationOption() github.com/weiloon1234/Foundry-Go/http.errorDeclaration}
@@ -9445,6 +9587,7 @@ http	type	ErrorPresentationInfo	struct
 http	type	ErrorProducer	struct
 http	type	ErrorResponse	struct
 http	type	ErrorShape	[$0 interface{}]struct
+http	type	ErrorTranslation	struct
 http	type	ErrorVariant	struct
 http	type	Event	[$0 interface{}]struct
 http	type	EventSink	[$0 interface{}]struct
@@ -9579,6 +9722,7 @@ http	type	URLSyntax	string
 http	type	UploadPool	struct
 http	type	UploadPoolConfig	struct
 http	type	UploadSettings	struct
+http	type	answeredError	struct
 http	type	authenticationBinding	[$0 interface{}]struct
 http	type	cookieEncryptionError	string
 http	type	cookieSignatureError	string
@@ -10231,6 +10375,10 @@ i18n	const	TextParameter	github.com/weiloon1234/Foundry-Go/i18n.ParameterKind
 i18n	const	Two	github.com/weiloon1234/Foundry-Go/i18n.PluralForm
 i18n	const	Zero	github.com/weiloon1234/Foundry-Go/i18n.PluralForm
 i18n	field	CatalogOptions.Fallback	github.com/weiloon1234/Foundry-Go/i18n.LocaleID
+i18n	field	Completeness.BuiltIn	[]github.com/weiloon1234/Foundry-Go/i18n.MessageDefinition
+i18n	field	Completeness.Locales	github.com/weiloon1234/Foundry-Go/i18n.LocaleCatalog
+i18n	field	Completeness.Messages	[]github.com/weiloon1234/Foundry-Go/i18n.MessageDefinition
+i18n	field	Completeness.Templates	map[github.com/weiloon1234/Foundry-Go/i18n.LocaleID]map[github.com/weiloon1234/Foundry-Go/i18n.MessageKey]github.com/weiloon1234/Foundry-Go/i18n.Template
 i18n	field	MessageArgument.Kind	github.com/weiloon1234/Foundry-Go/i18n.ParameterKind "json:\"kind\""
 i18n	field	MessageArgument.Name	string "json:\"name\""
 i18n	field	MessageArgument.Value	string "json:\"value\""
@@ -10255,6 +10403,7 @@ i18n	field	Template.Forms	map[github.com/weiloon1234/Foundry-Go/i18n.PluralForm]
 i18n	field	Template.Text	string
 i18n	func	AcceptLanguage	[$0 interface{}](func($0) string) github.com/weiloon1234/Foundry-Go/i18n.Preference[$0]
 i18n	func	Boolean	(bool) github.com/weiloon1234/Foundry-Go/i18n.Argument
+i18n	func	CheckComplete	(context.Context, github.com/weiloon1234/Foundry-Go/i18n.Completeness) error
 i18n	func	ContextLocale	[$0 interface{}]() github.com/weiloon1234/Foundry-Go/i18n.Preference[$0]
 i18n	func	DiscoverDefinitions	(context.Context, io/fs.FS, github.com/weiloon1234/Foundry-Go/i18n.LocaleCatalog) ([]github.com/weiloon1234/Foundry-Go/i18n.MessageDefinition, error)
 i18n	func	Load	(context.Context, io/fs.FS, github.com/weiloon1234/Foundry-Go/i18n.LocaleCatalog, github.com/weiloon1234/Foundry-Go/i18n.CatalogOptions, ...github.com/weiloon1234/Foundry-Go/i18n.MessageDefinition) (*github.com/weiloon1234/Foundry-Go/i18n.Catalog, error)
@@ -10301,6 +10450,7 @@ i18n	method*	Catalog.Definitions	() []github.com/weiloon1234/Foundry-Go/i18n.Mes
 i18n	method*	Catalog.FormatDynamic	(context.Context, github.com/weiloon1234/Foundry-Go/i18n.LocaleID, github.com/weiloon1234/Foundry-Go/i18n.MessageKey, map[string]github.com/weiloon1234/Foundry-Go/i18n.Argument) (github.com/weiloon1234/Foundry-Go/i18n.Result, error)
 i18n	method*	Catalog.Label	(context.Context, github.com/weiloon1234/Foundry-Go/i18n.LocaleID, github.com/weiloon1234/Foundry-Go/i18n.MessageKey) (string, error)
 i18n	method*	Catalog.LabelStateOf	(github.com/weiloon1234/Foundry-Go/i18n.LocaleID, github.com/weiloon1234/Foundry-Go/i18n.MessageKey) github.com/weiloon1234/Foundry-Go/i18n.LabelState
+i18n	method*	Catalog.RequestLabel	(context.Context, github.com/weiloon1234/Foundry-Go/i18n.MessageKey) (string, error)
 i18n	method*	Catalog.Resolve	(string, string) (github.com/weiloon1234/Foundry-Go/i18n.LocaleID, error)
 i18n	method*	Catalog.Snapshot	(context.Context) (github.com/weiloon1234/Foundry-Go/i18n.LocaleSet, error)
 i18n	method*	Catalog.Validate	() error
@@ -10309,6 +10459,7 @@ i18n	method*	LocaleResolver.WithResolvedLocale	(context.Context, $0) (context.Co
 i18n	type	Argument	struct
 i18n	type	Catalog	struct
 i18n	type	CatalogOptions	struct
+i18n	type	Completeness	struct
 i18n	type	LabelState	uint8
 i18n	type	LocaleCatalog	interface{Snapshot(context.Context) (github.com/weiloon1234/Foundry-Go/i18n.LocaleSet, error)}
 i18n	type	LocaleID	string
@@ -10336,6 +10487,7 @@ i18n/message	field	Options.Plural	string
 i18n/message	func	Define	[$0 interface{}](github.com/weiloon1234/Foundry-Go/i18n.MessageKey, github.com/weiloon1234/Foundry-Go/contract.JSON[$0], github.com/weiloon1234/Foundry-Go/i18n/message.Options) github.com/weiloon1234/Foundry-Go/i18n/message.Message[$0]
 i18n/message	func	Definitions	(...github.com/weiloon1234/Foundry-Go/i18n/message.Registration) ([]github.com/weiloon1234/Foundry-Go/i18n.MessageDefinition, error)
 i18n/message	func	Describe	(github.com/weiloon1234/Foundry-Go/i18n.MessageKey, github.com/weiloon1234/Foundry-Go/contract.Schema, github.com/weiloon1234/Foundry-Go/i18n/message.Options) (github.com/weiloon1234/Foundry-Go/i18n.MessageDefinition, error)
+i18n/message	func	FormatRequest	[$0 interface{}](context.Context, *github.com/weiloon1234/Foundry-Go/i18n.Catalog, github.com/weiloon1234/Foundry-Go/i18n/message.Message[$0], $0) (github.com/weiloon1234/Foundry-Go/i18n.Result, error)
 i18n/message	func	Load	(context.Context, io/fs.FS, github.com/weiloon1234/Foundry-Go/i18n.LocaleCatalog, github.com/weiloon1234/Foundry-Go/i18n.CatalogOptions, ...github.com/weiloon1234/Foundry-Go/i18n/message.Registration) (*github.com/weiloon1234/Foundry-Go/i18n.Catalog, error)
 i18n/message	method	Message.Bind	(context.Context, $0, github.com/weiloon1234/Foundry-Go/i18n.Template) (github.com/weiloon1234/Foundry-Go/i18n.PreparedMessage, error)
 i18n/message	method	Message.BindLiteral	(context.Context, $0, string) (github.com/weiloon1234/Foundry-Go/i18n.PreparedMessage, error)
@@ -10736,6 +10888,7 @@ infrastructure	const	FailoverMail	github.com/weiloon1234/Foundry-Go/infrastructu
 infrastructure	const	FileCache	github.com/weiloon1234/Foundry-Go/infrastructure.CacheDriver
 infrastructure	const	LocalDisk	github.com/weiloon1234/Foundry-Go/infrastructure.DiskDriver
 infrastructure	const	LocalRealtime	github.com/weiloon1234/Foundry-Go/infrastructure.RealtimeDriver
+infrastructure	const	LockoutProvider	github.com/weiloon1234/Foundry-Go/foundation.ProviderID
 infrastructure	const	LogMail	github.com/weiloon1234/Foundry-Go/infrastructure.MailDriver
 infrastructure	const	MailgunMail	github.com/weiloon1234/Foundry-Go/infrastructure.MailDriver
 infrastructure	const	MemoryBroker	github.com/weiloon1234/Foundry-Go/infrastructure.BrokerDriver
@@ -10743,16 +10896,20 @@ infrastructure	const	MemoryCache	github.com/weiloon1234/Foundry-Go/infrastructur
 infrastructure	const	MemoryCoordination	github.com/weiloon1234/Foundry-Go/infrastructure.CoordinationDriver
 infrastructure	const	MemoryJobs	github.com/weiloon1234/Foundry-Go/infrastructure.JobDriver
 infrastructure	const	MemoryMail	github.com/weiloon1234/Foundry-Go/infrastructure.MailDriver
+infrastructure	const	MemoryProtection	github.com/weiloon1234/Foundry-Go/infrastructure.ProtectionDriver
+infrastructure	const	NoProtection	github.com/weiloon1234/Foundry-Go/infrastructure.ProtectionDriver
 infrastructure	const	NullCache	github.com/weiloon1234/Foundry-Go/infrastructure.CacheDriver
 infrastructure	const	PostgresCache	github.com/weiloon1234/Foundry-Go/infrastructure.CacheDriver
 infrastructure	const	PostmarkMail	github.com/weiloon1234/Foundry-Go/infrastructure.MailDriver
 infrastructure	const	PreviewMail	github.com/weiloon1234/Foundry-Go/infrastructure.MailDriver
 infrastructure	const	Provider	github.com/weiloon1234/Foundry-Go/foundation.ProviderID
 infrastructure	const	R2Disk	github.com/weiloon1234/Foundry-Go/infrastructure.DiskDriver
+infrastructure	const	RateLimitProvider	github.com/weiloon1234/Foundry-Go/foundation.ProviderID
 infrastructure	const	RedisBroker	github.com/weiloon1234/Foundry-Go/infrastructure.BrokerDriver
 infrastructure	const	RedisCache	github.com/weiloon1234/Foundry-Go/infrastructure.CacheDriver
 infrastructure	const	RedisCoordination	github.com/weiloon1234/Foundry-Go/infrastructure.CoordinationDriver
 infrastructure	const	RedisJobs	github.com/weiloon1234/Foundry-Go/infrastructure.JobDriver
+infrastructure	const	RedisProtection	github.com/weiloon1234/Foundry-Go/infrastructure.ProtectionDriver
 infrastructure	const	RedisRealtime	github.com/weiloon1234/Foundry-Go/infrastructure.RealtimeDriver
 infrastructure	const	ResendMail	github.com/weiloon1234/Foundry-Go/infrastructure.MailDriver
 infrastructure	const	RoundRobinMail	github.com/weiloon1234/Foundry-Go/infrastructure.MailDriver
@@ -11103,6 +11260,9 @@ infrastructure	field	PostgresCacheSettings.MaxBytes	int64
 infrastructure	field	PostgresCacheSettings.MaxEntries	int
 infrastructure	field	PostgresCacheSettings.PruneInterval	time.Duration
 infrastructure	field	PostgresCacheSettings.Schema	string
+infrastructure	field	ProtectionSettings.Capacity	int
+infrastructure	field	ProtectionSettings.Connection	github.com/weiloon1234/Foundry-Go/redis.ConnectionName
+infrastructure	field	ProtectionSettings.Driver	github.com/weiloon1234/Foundry-Go/infrastructure.ProtectionDriver
 infrastructure	field	PubSubSettings.Connections	github.com/weiloon1234/Foundry-Go/infrastructure.Brokers
 infrastructure	field	PubSubSettings.Default	github.com/weiloon1234/Foundry-Go/pubsub.ConnectionName
 infrastructure	field	RealtimeConnectionSettings.Cluster	github.com/weiloon1234/Foundry-Go/websocket.ClusterConfig
@@ -11193,9 +11353,11 @@ infrastructure	field	Settings.Credentials	github.com/weiloon1234/Foundry-Go/infr
 infrastructure	field	Settings.Database	github.com/weiloon1234/Foundry-Go/infrastructure.DatabaseSettings
 infrastructure	field	Settings.HTTPClients	github.com/weiloon1234/Foundry-Go/infrastructure.HTTPClientsSettings
 infrastructure	field	Settings.Jobs	github.com/weiloon1234/Foundry-Go/infrastructure.JobsSettings
+infrastructure	field	Settings.Lockouts	github.com/weiloon1234/Foundry-Go/infrastructure.ProtectionSettings
 infrastructure	field	Settings.Mail	github.com/weiloon1234/Foundry-Go/infrastructure.MailSettings
 infrastructure	field	Settings.Namespace	github.com/weiloon1234/Foundry-Go/keyspace.Namespace
 infrastructure	field	Settings.PubSub	github.com/weiloon1234/Foundry-Go/infrastructure.PubSubSettings
+infrastructure	field	Settings.RateLimits	github.com/weiloon1234/Foundry-Go/infrastructure.ProtectionSettings
 infrastructure	field	Settings.Realtime	github.com/weiloon1234/Foundry-Go/infrastructure.RealtimeSettings
 infrastructure	field	Settings.Redis	github.com/weiloon1234/Foundry-Go/infrastructure.RedisSettings
 infrastructure	field	Settings.Storage	github.com/weiloon1234/Foundry-Go/infrastructure.StorageSettings
@@ -11207,9 +11369,11 @@ infrastructure	field	SettingsConfigKeySet.Credentials	github.com/weiloon1234/Fou
 infrastructure	field	SettingsConfigKeySet.Database	github.com/weiloon1234/Foundry-Go/infrastructure.SettingsDatabaseConfigKeySet
 infrastructure	field	SettingsConfigKeySet.HTTPClients	github.com/weiloon1234/Foundry-Go/infrastructure.SettingsHTTPClientsConfigKeySet
 infrastructure	field	SettingsConfigKeySet.Jobs	github.com/weiloon1234/Foundry-Go/infrastructure.SettingsJobsConfigKeySet
+infrastructure	field	SettingsConfigKeySet.Lockouts	github.com/weiloon1234/Foundry-Go/infrastructure.SettingsLockoutsConfigKeySet
 infrastructure	field	SettingsConfigKeySet.Mail	github.com/weiloon1234/Foundry-Go/infrastructure.SettingsMailConfigKeySet
 infrastructure	field	SettingsConfigKeySet.Namespace	github.com/weiloon1234/Foundry-Go/infrastructure.SettingsNamespaceConfigKeySet
 infrastructure	field	SettingsConfigKeySet.PubSub	github.com/weiloon1234/Foundry-Go/infrastructure.SettingsPubSubConfigKeySet
+infrastructure	field	SettingsConfigKeySet.RateLimits	github.com/weiloon1234/Foundry-Go/infrastructure.SettingsRateLimitsConfigKeySet
 infrastructure	field	SettingsConfigKeySet.Realtime	github.com/weiloon1234/Foundry-Go/infrastructure.SettingsRealtimeConfigKeySet
 infrastructure	field	SettingsConfigKeySet.Redis	github.com/weiloon1234/Foundry-Go/infrastructure.SettingsRedisConfigKeySet
 infrastructure	field	SettingsConfigKeySet.Storage	github.com/weiloon1234/Foundry-Go/infrastructure.SettingsStorageConfigKeySet
@@ -11234,12 +11398,18 @@ infrastructure	field	SettingsHTTPClientsConfigKeySet.Clients	github.com/weiloon1
 infrastructure	field	SettingsHTTPClientsConfigKeySet.Default	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, github.com/weiloon1234/Foundry-Go/httpclient.Name]
 infrastructure	field	SettingsJobsConfigKeySet.Connections	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, github.com/weiloon1234/Foundry-Go/infrastructure.JobConnections]
 infrastructure	field	SettingsJobsConfigKeySet.Default	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, github.com/weiloon1234/Foundry-Go/jobs.ConnectionName]
+infrastructure	field	SettingsLockoutsConfigKeySet.Capacity	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, int]
+infrastructure	field	SettingsLockoutsConfigKeySet.Connection	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, github.com/weiloon1234/Foundry-Go/redis.ConnectionName]
+infrastructure	field	SettingsLockoutsConfigKeySet.Driver	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, github.com/weiloon1234/Foundry-Go/infrastructure.ProtectionDriver]
 infrastructure	field	SettingsMailConfigKeySet.Default	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, github.com/weiloon1234/Foundry-Go/email.MailerName]
 infrastructure	field	SettingsMailConfigKeySet.Mailers	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, github.com/weiloon1234/Foundry-Go/infrastructure.Mailers]
 infrastructure	field	SettingsNamespaceConfigKeySet.Application	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, string]
 infrastructure	field	SettingsNamespaceConfigKeySet.Environment	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, string]
 infrastructure	field	SettingsPubSubConfigKeySet.Connections	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, github.com/weiloon1234/Foundry-Go/infrastructure.Brokers]
 infrastructure	field	SettingsPubSubConfigKeySet.Default	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, github.com/weiloon1234/Foundry-Go/pubsub.ConnectionName]
+infrastructure	field	SettingsRateLimitsConfigKeySet.Capacity	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, int]
+infrastructure	field	SettingsRateLimitsConfigKeySet.Connection	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, github.com/weiloon1234/Foundry-Go/redis.ConnectionName]
+infrastructure	field	SettingsRateLimitsConfigKeySet.Driver	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, github.com/weiloon1234/Foundry-Go/infrastructure.ProtectionDriver]
 infrastructure	field	SettingsRealtimeConfigKeySet.Connections	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, github.com/weiloon1234/Foundry-Go/infrastructure.RealtimeConnections]
 infrastructure	field	SettingsRealtimeConfigKeySet.Default	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, github.com/weiloon1234/Foundry-Go/websocket.ConnectionName]
 infrastructure	field	SettingsRedisConfigKeySet.Connections	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/infrastructure.Settings, github.com/weiloon1234/Foundry-Go/infrastructure.RedisConnections]
@@ -11278,6 +11448,7 @@ infrastructure	func	DefaultJobConnectionSettings	() github.com/weiloon1234/Found
 infrastructure	func	DefaultJobsSettings	() github.com/weiloon1234/Foundry-Go/infrastructure.JobsSettings
 infrastructure	func	DefaultMailSettings	() github.com/weiloon1234/Foundry-Go/infrastructure.MailSettings
 infrastructure	func	DefaultMailerSettings	() github.com/weiloon1234/Foundry-Go/infrastructure.MailerSettings
+infrastructure	func	DefaultProtectionSettings	() github.com/weiloon1234/Foundry-Go/infrastructure.ProtectionSettings
 infrastructure	func	DefaultPubSubSettings	() github.com/weiloon1234/Foundry-Go/infrastructure.PubSubSettings
 infrastructure	func	DefaultRealtimeConnectionSettings	() github.com/weiloon1234/Foundry-Go/infrastructure.RealtimeConnectionSettings
 infrastructure	func	DefaultRealtimeSettings	() github.com/weiloon1234/Foundry-Go/infrastructure.RealtimeSettings
@@ -11359,7 +11530,9 @@ infrastructure	method*	Services.Disk	() (*github.com/weiloon1234/Foundry-Go/stor
 infrastructure	method*	Services.HTTPClient	() (*github.com/weiloon1234/Foundry-Go/httpclient.Client, error)
 infrastructure	method*	Services.JobConnection	() (*github.com/weiloon1234/Foundry-Go/jobs.Connection, error)
 infrastructure	method*	Services.Leases	() (*github.com/weiloon1234/Foundry-Go/lease.Manager, error)
+infrastructure	method*	Services.Lockouts	() (*github.com/weiloon1234/Foundry-Go/auth/lockout.Store, error)
 infrastructure	method*	Services.Mailer	() (*github.com/weiloon1234/Foundry-Go/email.Mailer, error)
+infrastructure	method*	Services.RateLimits	() (*github.com/weiloon1234/Foundry-Go/ratelimit.Store, error)
 infrastructure	method*	Services.RealtimeConnection	() (*github.com/weiloon1234/Foundry-Go/websocket.BackendConnection, error)
 infrastructure	method*	Services.RedisConnection	() (*github.com/weiloon1234/Foundry-Go/redis.Client, error)
 infrastructure	type	BrokerDriver	string
@@ -11437,6 +11610,8 @@ infrastructure	type	Option	func(*github.com/weiloon1234/Foundry-Go/infrastructur
 infrastructure	type	Plan	struct
 infrastructure	type	PostgreSQLSettings	struct
 infrastructure	type	PostgresCacheSettings	struct
+infrastructure	type	ProtectionDriver	string
+infrastructure	type	ProtectionSettings	struct
 infrastructure	type	PubSubSettings	struct
 infrastructure	type	RealtimeConnectionSettings	struct
 infrastructure	type	RealtimeConnectionSettingsClusterBufferConfigKeySet	struct
@@ -11464,9 +11639,11 @@ infrastructure	type	SettingsCoordinationConfigNamespaceConfigKeySet	struct
 infrastructure	type	SettingsDatabaseConfigKeySet	struct
 infrastructure	type	SettingsHTTPClientsConfigKeySet	struct
 infrastructure	type	SettingsJobsConfigKeySet	struct
+infrastructure	type	SettingsLockoutsConfigKeySet	struct
 infrastructure	type	SettingsMailConfigKeySet	struct
 infrastructure	type	SettingsNamespaceConfigKeySet	struct
 infrastructure	type	SettingsPubSubConfigKeySet	struct
+infrastructure	type	SettingsRateLimitsConfigKeySet	struct
 infrastructure	type	SettingsRealtimeConfigKeySet	struct
 infrastructure	type	SettingsRedisConfigKeySet	struct
 infrastructure	type	SettingsStorageConfigKeySet	struct
@@ -11474,6 +11651,8 @@ infrastructure	type	StorageSettings	struct
 infrastructure	type	options	struct
 infrastructure	type	resolvedRedisStore	struct
 infrastructure	var	CoordinationKey	github.com/weiloon1234/Foundry-Go/foundation.Key[*github.com/weiloon1234/Foundry-Go/lease.Manager]
+infrastructure	var	LockoutKey	github.com/weiloon1234/Foundry-Go/foundation.Key[*github.com/weiloon1234/Foundry-Go/auth/lockout.Store]
+infrastructure	var	RateLimitKey	github.com/weiloon1234/Foundry-Go/foundation.Key[*github.com/weiloon1234/Foundry-Go/ratelimit.Store]
 infrastructure	var	ServicesKey	github.com/weiloon1234/Foundry-Go/foundation.Key[*github.com/weiloon1234/Foundry-Go/infrastructure.Services]
 inspection	const	All	github.com/weiloon1234/Foundry-Go/inspection.Section
 inspection	const	Commands	github.com/weiloon1234/Foundry-Go/inspection.Section
@@ -11587,6 +11766,8 @@ internal/extensionmaintenance	type	Undeclared	struct
 internal/extensionslot	method	Slot.Load	(context.Context, github.com/weiloon1234/Foundry-Go/database.Executor, []$0, github.com/weiloon1234/Foundry-Go/internal/querycore.RelationLimits, *int, *int, bool) ([]$0, error)
 internal/extensionslot	method	Slot.Metadata	() (string, string, reflect.Type, error)
 internal/extensionslot	type	Slot	[$0 interface{}]struct
+internal/failuretext	method	Grant.Granted	() bool
+internal/failuretext	type	Grant	struct
 internal/frameworkadapter	type	Seal	struct
 internal/generate	field	Recovery.Found	bool
 internal/generate	field	Recovery.Kept	bool
@@ -12344,6 +12525,18 @@ internal/querycore	type	literalState	struct
 internal/querycore	type	offsetState	struct
 internal/querycore	type	rowValuesState	struct
 internal/routecontract	type	PresentationMiddleware	struct
+internal/schemacheck	field	Field.Column	string
+internal/schemacheck	field	Field.Inner	string
+internal/schemacheck	field	Field.Kind	github.com/weiloon1234/Foundry-Go/database/codec.ParameterType
+internal/schemacheck	field	Field.Name	string
+internal/schemacheck	field	Field.Nullable	bool
+internal/schemacheck	field	Field.Type	string
+internal/schemacheck	field	Model.Fields	[]github.com/weiloon1234/Foundry-Go/internal/schemacheck.Field
+internal/schemacheck	field	Model.Name	string
+internal/schemacheck	field	Model.Primary	string
+internal/schemacheck	field	Model.Table	string
+internal/schemacheck	type	Field	struct
+internal/schemacheck	type	Model	struct
 internal/sqlowner	method	AutocommitSeal.Valid	() bool
 internal/sqlowner	method	CollectionSeal.Valid	() bool
 internal/sqlowner	method	ExpressionSeal.Valid	() bool
@@ -12360,6 +12553,18 @@ internal/sqlowner	type	OutcomeSeal	struct
 internal/sqlowner	type	QuerySeal	struct
 internal/telemetrytest	method	Token.Valid	() bool
 internal/telemetrytest	type	Token	struct
+internal/testcall	field	Plan.Decode	func(context.Context, int, []uint8) ($3, error)
+internal/testcall	field	Plan.Encode	func(context.Context, $0, $1, $2) (github.com/weiloon1234/Foundry-Go/internal/testcall.Request, error)
+internal/testcall	field	Plan.Statuses	[]int
+internal/testcall	field	Plan.Undecodable	string
+internal/testcall	field	Request.Body	[]uint8
+internal/testcall	field	Request.Headers	net/http.Header
+internal/testcall	field	Request.Location	string
+internal/testcall	field	Request.Method	string
+internal/testcall	method	Seal.Valid	() bool
+internal/testcall	type	Plan	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}]struct
+internal/testcall	type	Request	struct
+internal/testcall	type	Seal	struct
 internal/upload	method	File.ClientContentType	() string
 internal/upload	method	File.ContentType	() string
 internal/upload	method	File.Extension	() string
@@ -12621,10 +12826,12 @@ jobs	func	PreventRetry	(context.Context) bool
 jobs	func	RateLimit	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/ratelimit.Limiter[$1], func($0) $1) github.com/weiloon1234/Foundry-Go/jobs.Admission[$0]
 jobs	func	RegisterFailureSink	(*github.com/weiloon1234/Foundry-Go/foundation.Registrar, github.com/weiloon1234/Foundry-Go/foundation.Key[*github.com/weiloon1234/Foundry-Go/jobs.Dispatcher], string, func(github.com/weiloon1234/Foundry-Go/foundation.Resolver) (github.com/weiloon1234/Foundry-Go/jobs.FailureSink, error)) error
 jobs	func	RegisterJob	[$0 interface{}](*github.com/weiloon1234/Foundry-Go/foundation.Registrar, github.com/weiloon1234/Foundry-Go/foundation.Key[*github.com/weiloon1234/Foundry-Go/jobs.Dispatcher], github.com/weiloon1234/Foundry-Go/jobs.Definition[$0], func(github.com/weiloon1234/Foundry-Go/foundation.Resolver) (github.com/weiloon1234/Foundry-Go/jobs.Declaration, error)) error
+jobs	func	RegisterStatementDetector	(*github.com/weiloon1234/Foundry-Go/foundation.Registrar, github.com/weiloon1234/Foundry-Go/foundation.Key[*github.com/weiloon1234/Foundry-Go/jobs.Dispatcher], *github.com/weiloon1234/Foundry-Go/database.StatementDetector) error
 jobs	func	ThrottleExceptions	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/ratelimit.Limiter[$1], func($0) $1, time.Duration) github.com/weiloon1234/Foundry-Go/jobs.Throttle[$0]
 jobs	func	ValidateEnqueue	(context.Context, github.com/weiloon1234/Foundry-Go/jobs.Key, github.com/weiloon1234/Foundry-Go/jobs.Envelope) error
 jobs	func	ValidateOperation	(context.Context, github.com/weiloon1234/Foundry-Go/jobs.Key) error
 jobs	func	WithFailureSink	(github.com/weiloon1234/Foundry-Go/jobs.FailureSink) github.com/weiloon1234/Foundry-Go/jobs.WorkerOption
+jobs	func	WithStatementDetector	(*github.com/weiloon1234/Foundry-Go/database.StatementDetector) github.com/weiloon1234/Foundry-Go/jobs.WorkerOption
 jobs	func	WithWorkerLogger	(*log/slog.Logger) github.com/weiloon1234/Foundry-Go/jobs.WorkerOption
 jobs	func	WithoutOverlapping	[$0 interface{}, $1 interface{}](github.com/weiloon1234/Foundry-Go/lease.Leases[$1], func($0) $1, github.com/weiloon1234/Foundry-Go/jobs.OverlapOptions) github.com/weiloon1234/Foundry-Go/jobs.Overlap[$0]
 jobs	func	WorkerModule	(github.com/weiloon1234/Foundry-Go/foundation.ProviderID, github.com/weiloon1234/Foundry-Go/foundation.Key[*github.com/weiloon1234/Foundry-Go/jobs.Dispatcher], github.com/weiloon1234/Foundry-Go/jobs.WorkerConfig, []github.com/weiloon1234/Foundry-Go/foundation.ProviderID) github.com/weiloon1234/Foundry-Go/foundation.Module
@@ -13114,6 +13321,7 @@ logging	const	FacilityLocal6	github.com/weiloon1234/Foundry-Go/logging.SyslogFac
 logging	const	FacilityLocal7	github.com/weiloon1234/Foundry-Go/logging.SyslogFacility
 logging	const	FacilityUser	github.com/weiloon1234/Foundry-Go/logging.SyslogFacility
 logging	const	File	github.com/weiloon1234/Foundry-Go/logging.SinkDriver
+logging	const	JSONFormat	github.com/weiloon1234/Foundry-Go/logging.SinkFormat
 logging	const	MaxContextFields	untyped int
 logging	const	MaxContextGroupItems	untyped int
 logging	const	MaxContextKeyBytes	untyped int
@@ -13124,6 +13332,7 @@ logging	const	Stack	github.com/weiloon1234/Foundry-Go/logging.SinkDriver
 logging	const	Stderr	github.com/weiloon1234/Foundry-Go/logging.SinkDriver
 logging	const	Stdout	github.com/weiloon1234/Foundry-Go/logging.SinkDriver
 logging	const	Syslog	github.com/weiloon1234/Foundry-Go/logging.SinkDriver
+logging	const	TextFormat	github.com/weiloon1234/Foundry-Go/logging.SinkFormat
 logging	field	AsyncConfig.Enabled	bool
 logging	field	AsyncConfig.MaxBytes	int64
 logging	field	AsyncConfig.Queue	int
@@ -13137,6 +13346,7 @@ logging	field	ChannelSettingsSinkAsyncConfigKeySet.Queue	github.com/weiloon1234/
 logging	field	ChannelSettingsSinkConfigKeySet.AddSource	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/logging.ChannelSettings, bool]
 logging	field	ChannelSettingsSinkConfigKeySet.Async	github.com/weiloon1234/Foundry-Go/logging.ChannelSettingsSinkAsyncConfigKeySet
 logging	field	ChannelSettingsSinkConfigKeySet.Driver	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/logging.ChannelSettings, github.com/weiloon1234/Foundry-Go/logging.SinkDriver]
+logging	field	ChannelSettingsSinkConfigKeySet.Format	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/logging.ChannelSettings, github.com/weiloon1234/Foundry-Go/logging.SinkFormat]
 logging	field	ChannelSettingsSinkConfigKeySet.Level	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/logging.ChannelSettings, log/slog.Level]
 logging	field	ChannelSettingsSinkConfigKeySet.Path	github.com/weiloon1234/Foundry-Go/config.Key[github.com/weiloon1234/Foundry-Go/logging.ChannelSettings, string]
 logging	field	ChannelSettingsSinkConfigKeySet.Rotation	github.com/weiloon1234/Foundry-Go/logging.ChannelSettingsSinkRotationConfigKeySet
@@ -13177,6 +13387,7 @@ logging	field	RotationConfig.MaxFiles	int
 logging	field	SinkConfig.AddSource	bool
 logging	field	SinkConfig.Async	github.com/weiloon1234/Foundry-Go/logging.AsyncConfig
 logging	field	SinkConfig.Driver	github.com/weiloon1234/Foundry-Go/logging.SinkDriver
+logging	field	SinkConfig.Format	github.com/weiloon1234/Foundry-Go/logging.SinkFormat
 logging	field	SinkConfig.Level	log/slog.Level
 logging	field	SinkConfig.Path	string
 logging	field	SinkConfig.Rotation	github.com/weiloon1234/Foundry-Go/logging.RotationConfig
@@ -13263,6 +13474,7 @@ logging	type	RotationConfig	struct
 logging	type	Sink	struct
 logging	type	SinkConfig	struct
 logging	type	SinkDriver	string
+logging	type	SinkFormat	string
 logging	type	SinkStats	struct
 logging	type	SyslogConfig	struct
 logging	type	SyslogFacility	string
@@ -14722,6 +14934,7 @@ schedule	field	Config.Logger	*log/slog.Logger
 schedule	field	Config.MaxHistory	int
 schedule	field	Config.MaxPerTick	int
 schedule	field	Config.PollInterval	time.Duration
+schedule	field	Config.StatementDetector	*github.com/weiloon1234/Foundry-Go/database.StatementDetector
 schedule	field	Config.Wake	<-chan struct{}
 schedule	field	Description.Anchor	time.Time "json:\"anchor,omitzero\""
 schedule	field	Description.CatchUp	github.com/weiloon1234/Foundry-Go/schedule.CatchUp "json:\"catch_up\""
@@ -15863,6 +16076,7 @@ temporal	type	LocalDateTime	struct
 temporal	type	Service	struct
 temporal	type	Time	struct
 temporal	type	ZoneName	string
+testkit	func	LogHandler	(testing.TB) log/slog.Handler
 testkit	func	Namespace	(testing.TB) github.com/weiloon1234/Foundry-Go/keyspace.Namespace
 testkit	func	NewClock	(time.Time) *github.com/weiloon1234/Foundry-Go/testkit.Clock
 testkit	func	Plugins	(testing.TB, ...github.com/weiloon1234/Foundry-Go/foundation.Plugin) *github.com/weiloon1234/Foundry-Go/foundation.App
@@ -15872,8 +16086,17 @@ testkit	method*	Clock.Advance	(time.Duration)
 testkit	method*	Clock.Now	() time.Time
 testkit	method*	Clock.Set	(time.Time)
 testkit	type	Clock	struct
+testkit/application	func	AssertWriteScopes	(testing.TB, *github.com/weiloon1234/Foundry-Go/application.App, []github.com/weiloon1234/Foundry-Go/testkit/application.ScopeSet, ...github.com/weiloon1234/Foundry-Go/testkit/application.AccessException)
+testkit/application	func	GuardScopes	[$0 interface{}](github.com/weiloon1234/Foundry-Go/auth.GuardName, ...github.com/weiloon1234/Foundry-Go/auth.AccessScopes[$0]) github.com/weiloon1234/Foundry-Go/testkit/application.ScopeSet
+testkit/application	func	ReadOverPost	(github.com/weiloon1234/Foundry-Go/http.RouteID, string) github.com/weiloon1234/Foundry-Go/testkit/application.AccessException
 testkit/application	func	RunHTTP	(testing.TB, *github.com/weiloon1234/Foundry-Go/application.App) string
+testkit/application	func	RunHTTPS	(testing.TB, *github.com/weiloon1234/Foundry-Go/application.App) *github.com/weiloon1234/Foundry-Go/testkit/http.Client
 testkit/application	func	RunKernel	(testing.TB, *github.com/weiloon1234/Foundry-Go/application.App, github.com/weiloon1234/Foundry-Go/foundation.KernelKind) func()
+testkit/application	func	SessionGuard	(github.com/weiloon1234/Foundry-Go/auth.GuardName, string) github.com/weiloon1234/Foundry-Go/testkit/application.AccessException
+testkit/application	func	SigningOut	(github.com/weiloon1234/Foundry-Go/http.RouteID, string) github.com/weiloon1234/Foundry-Go/testkit/application.AccessException
+testkit/application	func	TableWithoutCapability	(github.com/weiloon1234/Foundry-Go/contract.TableID, string) github.com/weiloon1234/Foundry-Go/testkit/application.AccessException
+testkit/application	type	AccessException	struct
+testkit/application	type	ScopeSet	struct
 testkit/attachments	func	RemoveBackingObject	[$0 interface{}](testing.TB, *github.com/weiloon1234/Foundry-Go/attachments.Manager, github.com/weiloon1234/Foundry-Go/attachments.File[$0])
 testkit/auth	func	Require	[$0 interface{}](testing.TB, *github.com/weiloon1234/Foundry-Go/auth.Scope, github.com/weiloon1234/Foundry-Go/auth.Guard[$0]) $0
 testkit/auth	func	Scope	(testing.TB, *github.com/weiloon1234/Foundry-Go/auth.Registry, ...github.com/weiloon1234/Foundry-Go/auth.Credential) *github.com/weiloon1234/Foundry-Go/auth.Scope
@@ -15883,6 +16106,7 @@ testkit/dbassert	func	AssertMissing	(testing.TB, context.Context, github.com/wei
 testkit/dbassert	func	AssertSoftDeleted	(testing.TB, context.Context, github.com/weiloon1234/Foundry-Go/database.Executor, func(context.Context, github.com/weiloon1234/Foundry-Go/database.Executor) (int64, error), func(context.Context, github.com/weiloon1234/Foundry-Go/database.Executor) (bool, error))
 testkit/dbassert	func	AssertStatementShapes	(testing.TB, *github.com/weiloon1234/Foundry-Go/database.StatementScope)
 testkit/dbassert	func	RepeatedStatements	(testing.TB, log/slog.Handler) log/slog.Handler
+testkit/dbassert	func	SchemaMatches	(testing.TB, context.Context, github.com/weiloon1234/Foundry-Go/database.Executor, ...github.com/weiloon1234/Foundry-Go/database/orm.CheckedTable)
 testkit/email	func	AssertCount	(github.com/weiloon1234/Foundry-Go/testkit/email.TestingT, *github.com/weiloon1234/Foundry-Go/email/memory.Driver, int)
 testkit/email	func	AssertNotSent	(github.com/weiloon1234/Foundry-Go/testkit/email.TestingT, *github.com/weiloon1234/Foundry-Go/email/memory.Driver, func(github.com/weiloon1234/Foundry-Go/email.Message) bool)
 testkit/email	func	AssertRecipientCount	(github.com/weiloon1234/Foundry-Go/testkit/email.TestingT, *github.com/weiloon1234/Foundry-Go/email/memory.Driver, github.com/weiloon1234/Foundry-Go/email.Address, int)
@@ -15915,6 +16139,7 @@ testkit/factory	func	CreateFor	[$0 interface{}, $1 interface{}, $2 interface{}, 
 testkit/factory	func	CreateHas	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}](context.Context, github.com/weiloon1234/Foundry-Go/database.Transactor, *github.com/weiloon1234/Foundry-Go/testkit/factory.Factory[$0, $1], *github.com/weiloon1234/Foundry-Go/testkit/factory.Factory[$2, $3], int, func($3, $0) $3) ($0, []$2, error)
 testkit/factory	func	Define	[$0 interface{}, $1 comparable](github.com/weiloon1234/Foundry-Go/database/orm.Table[$0, $1], github.com/weiloon1234/Foundry-Go/testkit/factory.Build[[]github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0]]) (*github.com/weiloon1234/Foundry-Go/testkit/factory.Factory[$0, []github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0]], error)
 testkit/factory	func	NewFaker	(uint64) *github.com/weiloon1234/Foundry-Go/testkit/factory.Faker
+testkit/factory	func	Override	[$0 interface{}](...github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0]) github.com/weiloon1234/Foundry-Go/testkit/factory.State[[]github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0]]
 testkit/factory	func	Pick	[$0 interface{}](*github.com/weiloon1234/Foundry-Go/testkit/factory.Faker, ...$0) $0
 testkit/factory	method*	Factory.AfterCreating	(...github.com/weiloon1234/Foundry-Go/testkit/factory.AfterCreate[$0]) (*github.com/weiloon1234/Foundry-Go/testkit/factory.Factory[$0, $1], error)
 testkit/factory	method*	Factory.Create	(context.Context, github.com/weiloon1234/Foundry-Go/database.Transactor) ($0, error)
@@ -15952,14 +16177,20 @@ testkit/http	func	AssertNoContent	(testing.TB, github.com/weiloon1234/Foundry-Go
 testkit/http	func	AssertRedirect	(testing.TB, github.com/weiloon1234/Foundry-Go/httpclient.Response, string)
 testkit/http	func	AssertStatus	(testing.TB, github.com/weiloon1234/Foundry-Go/httpclient.Response, int)
 testkit/http	func	AssertValidationErrors	(testing.TB, github.com/weiloon1234/Foundry-Go/httpclient.Response, ...string)
+testkit/http	func	Call	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}](testing.TB, *github.com/weiloon1234/Foundry-Go/testkit/http.Client, github.com/weiloon1234/Foundry-Go/testkit/http.Endpoint[$0, $1, $2, $3], github.com/weiloon1234/Foundry-Go/http.Input[$0, $1, $2]) ($3, github.com/weiloon1234/Foundry-Go/httpclient.Response)
+testkit/http	func	CallError	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}, $4 github.com/weiloon1234/Foundry-Go/http.ErrorCode|github.com/weiloon1234/Foundry-Go/http.ErrorDeclaration](testing.TB, *github.com/weiloon1234/Foundry-Go/testkit/http.Client, github.com/weiloon1234/Foundry-Go/testkit/http.Endpoint[$0, $1, $2, $3], github.com/weiloon1234/Foundry-Go/http.Input[$0, $1, $2], $4) (github.com/weiloon1234/Foundry-Go/http.ErrorResponse, github.com/weiloon1234/Foundry-Go/httpclient.Response)
 testkit/http	func	Connect	(testing.TB, string, ...github.com/weiloon1234/Foundry-Go/testkit/http.Option) *github.com/weiloon1234/Foundry-Go/testkit/http.Client
 testkit/http	func	DecodeJSON	[$0 interface{}](context.Context, github.com/weiloon1234/Foundry-Go/httpclient.Response, github.com/weiloon1234/Foundry-Go/contract.JSON[$0]) ($0, error)
 testkit/http	func	JSON	[$0 interface{}](context.Context, github.com/weiloon1234/Foundry-Go/httpclient.Request, github.com/weiloon1234/Foundry-Go/contract.JSON[$0], $0) (github.com/weiloon1234/Foundry-Go/httpclient.Request, error)
 testkit/http	func	New	(testing.TB, net/http.Handler, ...github.com/weiloon1234/Foundry-Go/testkit/http.Option) *github.com/weiloon1234/Foundry-Go/testkit/http.Client
+testkit/http	func	WithCertificateAuthority	([]uint8) github.com/weiloon1234/Foundry-Go/testkit/http.Option
 testkit/http	func	WithHeaders	(net/http.Header) github.com/weiloon1234/Foundry-Go/testkit/http.Option
 testkit/http	func	WithTimeout	(time.Duration) github.com/weiloon1234/Foundry-Go/testkit/http.Option
+testkit/http	method	Endpoint.ClientEndpoint	(github.com/weiloon1234/Foundry-Go/internal/testcall.Seal) github.com/weiloon1234/Foundry-Go/http.Endpoint[$0, $1, $2, $3]
+testkit/http	method*	Client.CertificateAuthority	() []uint8
 testkit/http	method*	Client.With	(testing.TB, ...github.com/weiloon1234/Foundry-Go/testkit/http.Option) *github.com/weiloon1234/Foundry-Go/testkit/http.Client
 testkit/http	type	Client	struct
+testkit/http	type	Endpoint	[$0 interface{}, $1 interface{}, $2 interface{}, $3 interface{}]interface{ClientEndpoint(github.com/weiloon1234/Foundry-Go/internal/testcall.Seal) github.com/weiloon1234/Foundry-Go/http.Endpoint[$0, $1, $2, $3]}
 testkit/http	type	Option	func(*github.com/weiloon1234/Foundry-Go/testkit/http.options) error
 testkit/http	type	options	struct
 testkit/httpclient	const	MaxRecordedBodyBytes	untyped int

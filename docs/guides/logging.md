@@ -1,6 +1,6 @@
 # Configured logging
 
-Application logging uses structured JSON through Go's `slog`. The default is
+Application logging is structured through Go's `slog`. The default is JSON on
 stderr at INFO level. Select a file destination to get automatic rotation and
 retention; selecting a file gives automatic rotation and retention without a separate rotation service.
 
@@ -8,6 +8,26 @@ retention; selecting a file gives automatic rotation and retention without a sep
 ## Agent entry
 
 - [Inspect and maintain owned log files](#recipe-log-file-controls)
+
+## Record format
+
+Each sink selects its encoding with `format`: `json` (the default, also when
+empty) writes one JSON object per record; `text` writes one `key=value` line with
+`slog`'s text handler, for reading a local terminal. Levels, attributes,
+correlation and context fields, credential redaction and size bounds are the same.
+Values that are not scalars are encoded as in the JSON format, so a text record
+never shows a field the JSON record would omit.
+
+```toml
+[log.channels.default.sink]
+format = 'text'
+```
+
+Set it on each leaf; stack and custom channels refuse it. Any other value fails
+startup naming `log.channels.<name>.sink.format`.
+
+To read the SQL a local application sends, see the
+[development statement log](database-runtime.md#development-statement-log).
 
 ## File defaults
 
