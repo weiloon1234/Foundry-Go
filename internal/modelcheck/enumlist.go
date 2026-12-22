@@ -380,7 +380,7 @@ func compareField(f enumField, h *history) (findings []diagnostic.Diagnostic, co
 	}
 	if why := table.valueTypes[f.column]; why != "" {
 		dynamic = append(dynamic, unreadableReason{text: why, literal: true})
-	} else if where := table.dynamic[f.column]; where != "" {
+	} else if where := table.unread(f.column); where != "" {
 		dynamic = append(dynamic, unreadableReason{text: where + ", so the rule cannot tell which constraints the column has"})
 	}
 	if n, ok := table.padded[f.column]; ok {

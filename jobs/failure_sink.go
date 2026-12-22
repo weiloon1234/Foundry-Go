@@ -8,6 +8,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/queuefault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/model"
 )
@@ -105,9 +106,10 @@ func (w *Worker) recordFailure(ctx context.Context, key Key, failed FailedJob) {
 // immediate availability, no uniqueness window and no retry deadline, keeping
 // its payload, remaining policy and attribution. It is the explicit operator path for archived failures; the
 // name/version must be registered with this dispatcher.
-// The returned ID is zero when the copy is refused before submission. An error
-// beside a nonzero ID comes from the queue, which may still have accepted the
-// job: inspect that ID before submitting another copy.
+// The returned ID is zero when the copy is refused before submission or by the
+// queue, for example with ErrQueueFull. After any other error the queue may
+// have accepted the job, and its ID is returned beside the error: inspect that
+// ID before submitting another copy.
 func (d *Dispatcher) Redispatch(ctx context.Context, envelope Envelope) (ExecutionID, error) {
 	id, err := model.NewIDAt[Execution](time.Now())
 	if err != nil {
@@ -137,8 +139,10 @@ func (d *Dispatcher) Redispatch(ctx context.Context, envelope Envelope) (Executi
 		if err != nil {
 			return Key{}, false, err
 		}
-		submitted = id
 		inserted, err := d.backend.JobEnqueue(ctx, key, copied)
+		if !refusedByQueue(err) {
+			submitted = id
+		}
 		return key, inserted, err
 	}()
 	if err != nil {
@@ -148,4 +152,9 @@ func (d *Dispatcher) Redispatch(ctx context.Context, envelope Envelope) (Executi
 		d.runInline(ctx, key)
 	}
 	return id, nil
+}
+
+// refusedByQueue reports an enqueue error that proves the queue took no job.
+func refusedByQueue(err error) bool {
+	return callback.ErrorIs(err, ErrQueueFull) || callback.ErrorIs(err, ErrQueuePolicy) || callback.ErrorIs(err, queuefault.ErrRefused)
 }

@@ -379,7 +379,8 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 	if err := registerFeatures(ctx, builder, s, configured.clock, features, models, keys); err != nil {
 		return nil, err
 	}
-	if err := registerKernelDeclarations(builder, plan, s, configured.clock, jobDeclarations, eventDeclarations, schedules, realtime, detectors); err != nil {
+	queuedListeners := false
+	if err := registerKernelDeclarations(builder, plan, s, configured.clock, jobDeclarations, eventDeclarations, schedules, realtime, detectors, &queuedListeners); err != nil {
 		return nil, err
 	}
 	registerEventOutboxes(builder, eventOutboxes)
@@ -402,6 +403,11 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 	app, err := builder.Build(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if queuedListeners && !s.Features.Events.QueuedListeners {
+		if err := checkListenerQueue(app.Services()); err != nil {
+			return nil, err
+		}
 	}
 	if err := checkOutboundCapture(ctx, outboundRecorder, fullOutbound, s.Features.OutboundCapture.Config.Exclude, app.Logger()); err != nil {
 		return nil, err

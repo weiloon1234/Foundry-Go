@@ -89,9 +89,9 @@ func (b *Builder) Jobs(declarations ...JobDeclaration) *Builder {
 type EventDeclaration struct {
 	queued bool
 	err    error
-	// install registers the declaration. A non-nil unqueued is the refusal of a
-	// queued listener in an application that delivers none.
-	install func(r *foundation.Registrar, unqueued error) error
+	// install registers the declaration. It calls found for a queued listener that
+	// only the constructed subscriber reveals.
+	install func(r *foundation.Registrar, found func()) error
 	outbox  *eventOutboxDeclaration
 }
 
@@ -101,7 +101,7 @@ func Listen[E any](topic events.Topic[E], name events.ListenerID, construct func
 	if err == nil && construct == nil {
 		err = safeerror.NewFault(fault.Invalid, "event listener requires a typed handler constructor")
 	}
-	return EventDeclaration{err: err, install: func(r *foundation.Registrar, _ error) error {
+	return EventDeclaration{err: err, install: func(r *foundation.Registrar, _ func()) error {
 		if construct == nil {
 			return safeerror.NewFault(fault.Invalid, "event listener requires a typed handler constructor")
 		}
@@ -116,13 +116,14 @@ func Listen[E any](topic events.Topic[E], name events.ListenerID, construct func
 }
 
 // ListenQueued registers a listener that runs as a job instead of inline.
-// It requires features.events.queued_listeners; Build refuses it otherwise.
+// It requires features.events.queued_listeners, or an events.ListenerQueue that a
+// provider of the application constructs for the bus; Build refuses it otherwise.
 func ListenQueued[E any](topic events.Topic[E], name events.ListenerID, construct func(Services) (events.Handler[E], error)) EventDeclaration {
 	_, err := topic.Declare(events.Listen(name, func(context.Context, E) error { return nil }).Queued())
 	if err == nil && construct == nil {
 		err = safeerror.NewFault(fault.Invalid, "event listener requires a typed handler constructor")
 	}
-	return EventDeclaration{queued: true, err: err, install: func(r *foundation.Registrar, _ error) error {
+	return EventDeclaration{queued: true, err: err, install: func(r *foundation.Registrar, _ func()) error {
 		if construct == nil {
 			return safeerror.NewFault(fault.Invalid, "event listener requires a typed handler constructor")
 		}
@@ -137,15 +138,14 @@ func ListenQueued[E any](topic events.Topic[E], name events.ListenerID, construc
 }
 
 // Subscribe registers every listener of one subscriber type constructed from
-// the application's services. id names the subscriber uniquely. A subscriber
-// with a queued listener requires features.events.queued_listeners; Build
-// refuses it otherwise.
+// the application's services. id names the subscriber uniquely. A queued
+// listener of the subscriber needs what ListenQueued needs.
 func Subscribe(id string, construct func(Services) (events.Subscriber, error)) EventDeclaration {
 	var err error
 	if construct == nil {
 		err = safeerror.NewFault(fault.Invalid, "event subscriber requires a constructor")
 	}
-	return EventDeclaration{err: err, install: func(r *foundation.Registrar, unqueued error) error {
+	return EventDeclaration{err: err, install: func(r *foundation.Registrar, found func()) error {
 		if construct == nil {
 			return safeerror.NewFault(fault.Invalid, "event subscriber requires a constructor")
 		}
@@ -155,17 +155,17 @@ func Subscribe(id string, construct func(Services) (events.Subscriber, error)) E
 				return nil, err
 			}
 			subscriber, err := construct(services)
-			if err != nil || subscriber == nil || unqueued == nil {
+			if err != nil || subscriber == nil {
 				return subscriber, err
 			}
-			return eventseam.InlineSubscriber[events.Declaration]{Source: subscriber, Refusal: unqueued}, nil
+			return eventseam.ObservedSubscriber[events.Declaration]{Source: subscriber, Queued: found}, nil
 		})
 	}}
 }
 
 // Topic declares an event topic for registration.
 func Topic[E any](topic events.Topic[E]) EventDeclaration {
-	return EventDeclaration{err: topic.Validate(), install: func(r *foundation.Registrar, _ error) error { return events.RegisterTopic(r, EventKey, topic) }}
+	return EventDeclaration{err: topic.Validate(), install: func(r *foundation.Registrar, _ func()) error { return events.RegisterTopic(r, EventKey, topic) }}
 }
 
 // Events adds event declarations to the builder.

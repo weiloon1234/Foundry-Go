@@ -147,19 +147,22 @@ func TestCreateTableScaffoldQuotesTheTableName(t *testing.T) {
 	}
 }
 
-func TestContractScaffoldRefusesAMismatchedToolBeforeWriting(t *testing.T) {
-	t.Parallel()
-	dir := fixture(t, "package sample\n")
-	// The consumer selects a release that differs from the running tool's.
-	list := func(g *packageGraph, ctx context.Context, arguments []string, receive func(listedPackage)) error {
+// selectingRelease lists the fixture packages of a consumer that selects version.
+func selectingRelease(version string) exportLister {
+	return func(g *packageGraph, ctx context.Context, arguments []string, receive func(listedPackage)) error {
 		return fixtureExports.list(g, ctx, arguments, func(pkg listedPackage) {
 			if pkg.ImportPath == framework+"/value" {
-				pkg.Module = &listedModule{Path: framework, Version: "v0.2.0"}
+				pkg.Module = &listedModule{Path: framework, Version: version}
 			}
 			receive(pkg)
 		})
 	}
-	_, err := Scaffold(t.Context(), ScaffoldOptions{Dir: dir, Kind: EndpointScaffold, Name: "CreateNote", ID: "notes.create", Method: "POST", Path: "/notes", Framework: frameworkinfo.Build{Version: "v0.3.0"}, listExports: list})
+}
+
+func TestContractScaffoldRefusesAMismatchedToolBeforeWriting(t *testing.T) {
+	t.Parallel()
+	dir := fixture(t, "package sample\n")
+	_, err := Scaffold(t.Context(), ScaffoldOptions{Dir: dir, Kind: EndpointScaffold, Name: "CreateNote", ID: "notes.create", Method: "POST", Path: "/notes", Framework: frameworkinfo.Build{Version: "v0.3.0"}, listExports: selectingRelease("v0.2.0")})
 	if err == nil || !strings.Contains(err.Error(), "go tool foundry") {
 		t.Fatalf("mismatched tool accepted: %v", err)
 	}

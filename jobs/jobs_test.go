@@ -107,7 +107,9 @@ func TestDispatcherRejectsConflictingDefinitions(t *testing.T) {
 }
 
 func TestRedispatchReturnsTheNewIdentityWhenAcceptanceIsUnconfirmed(t *testing.T) {
-	backend, err := memory.New(memory.DefaultConfig())
+	config := memory.DefaultConfig()
+	config.MaxEntries = 1
+	backend, err := memory.New(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +139,11 @@ func TestRedispatchReturnsTheNewIdentityWhenAcceptanceIsUnconfirmed(t *testing.T
 	}
 	if found, err := dispatcher.Inspect(t.Context(), "default", id); err != nil || !found.IsSet() {
 		t.Fatal("returned identity does not name the accepted job", err)
+	}
+	// The accepted job fills the queue, which queued nothing for the next copy.
+	peer.loseReply.Store(false)
+	if id, err := dispatcher.Redispatch(t.Context(), pending.Envelope()); !errors.Is(err, jobs.ErrQueueFull) || !id.IsZero() {
+		t.Fatal("refusal by the queue returned an identity", err)
 	}
 	unregistered, err := jobs.Define[payload]("redispatch.unregistered", 1, jobs.DefaultPolicy("default")).Capture(t.Context(), payload{Labels: map[string]string{}}, jobs.Options[payload]{})
 	if err != nil {

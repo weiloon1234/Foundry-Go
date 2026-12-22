@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/weiloon1234/Foundry-Go/internal/frameworkinfo"
 )
 
 const relationPackage = framework + "/database/relation"
@@ -29,7 +31,10 @@ type RelationOptions struct {
 	HasMany   string
 	// Key is the foreign-key field: on the model for belongs-to, on the related
 	// model for has-many. The other side is that model's primary key.
-	Key         string
+	Key string
+	// Framework identifies the running tool's release. A known version that
+	// differs from the consumer's selected framework fails before the models change.
+	Framework   frameworkinfo.Build
 	listExports exportLister
 }
 
@@ -81,6 +86,10 @@ func AddRelation(ctx context.Context, options RelationOptions) ([]string, error)
 	}
 	graph, err := loadGraph(ctx, options.Dir, false, tree, []string{relationPackage, ormPackage}, options.listExports)
 	if err != nil {
+		return nil, err
+	}
+	// Refused before the stale check, which a mismatched tool can also fail.
+	if err := graph.checkFramework(options.Framework); err != nil {
 		return nil, err
 	}
 	writes, err := graph.prepare(ctx)

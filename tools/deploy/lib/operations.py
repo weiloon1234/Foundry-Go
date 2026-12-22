@@ -393,12 +393,19 @@ def launch(host, request, owner):
                 "Use ACTION=status to see the current state and recent attempts.")
     if "error" in receipt:
         detail = receipt["error"]["detail"]
-        if store.cleanup_records().get(operation_id, {}).get("status", "complete") != "complete":
+        cleanup_status = store.cleanup_records().get(operation_id, {}).get("status", "complete")
+        if cleanup_status != "complete":
             attempt = store._operations().get(operation_id, {})
-            detail += (" The instance refuses other operations until ACTION=reconcile proves that the services of this operation are "
-                       "stopped. Inspect ACTION=status and ACTION=logs first." if reconcilable(attempt) else
-                       " Cleanup stopped the services of this operation, and the instance refuses others. ACTION=reconcile releases only a "
-                       f"failed start, not a failure in phase {attempt.get('phase', 'unknown')}. Inspect ACTION=status and ACTION=report.")
+            if reconcilable(attempt):
+                detail += (" The instance refuses other operations until ACTION=reconcile proves that the services of this operation are "
+                           "stopped. Inspect ACTION=status and ACTION=logs first.")
+            else:
+                detail += (" Cleanup stopped the services of this operation, and the instance refuses others." if cleanup_status == "closed" else
+                           " The instance refuses other operations, and cleanup did not prove that the services of this operation are stopped "
+                           "and closed to the network.")
+                detail += (" ACTION=reconcile releases only a failed start of an ordinary deploy, rollback or restart, not of down, up or a host "
+                           f"recovery; this operation failed in phase {attempt.get('phase', 'unknown')}. "
+                           "Inspect ACTION=status, ACTION=logs and ACTION=report.")
         raise DeployError(receipt["error"]["code"], detail)
     store.require_cleanup_clear()
     require(result.returncode == 0, "feature_operation_failed", "Operation exit differs from its receipt; inspect the journal.")

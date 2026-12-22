@@ -275,6 +275,13 @@ class FeatureCleanupTests(FeatureWiringFixture):
         return cannot
 
     def test_a_failure_before_the_start_says_that_reconcile_cannot_release_it(self):
+        self.failed_migration("Cleanup stopped the services of this operation")
+
+    def test_an_unproven_closure_is_not_reported_as_stopped_services(self):
+        with patch.object(feature_network, "close", side_effect=self.unproven(feature_network.close)):
+            self.failed_migration("cleanup did not prove that the services of this operation are stopped and closed")
+
+    def failed_migration(self, services_state):
         self.prepared()
         run = self.host.run
         def migration(args, **kwargs):
@@ -284,7 +291,8 @@ class FeatureCleanupTests(FeatureWiringFixture):
                 patch.object(self.host, "run", side_effect=migration), self.assertRaises(c.DeployError) as failed:
             self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
         self.assertEqual(failed.exception.code, "command_failed")
-        self.assertIn("not a failure in phase migration", failed.exception.detail)
+        self.assertIn(services_state, failed.exception.detail)
+        self.assertIn("this operation failed in phase migration", failed.exception.detail)
         with self.assertRaises(c.DeployError) as refused:
             self.request("reconcile", confirm=True)
         self.assertEqual(refused.exception.code, "operation_reconcile_unavailable")

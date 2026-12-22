@@ -93,7 +93,8 @@ bound queue fails with `fault.Invalid`. Configured applications enable this with
 `listener_connection` (default: the default job connection) and
 `listener_queue` (default `default`); a worker must consume that queue. While the
 flag is off, `Build` refuses an `application.ListenQueued` declaration and an
-`application.Subscribe` subscriber with a queued listener.
+`application.Subscribe` subscriber with a queued listener, unless one of the
+application's own providers constructs a listener queue for the configured bus.
 
 A subscriber groups related listeners in one type: implement
 `events.Subscriber` (`Declarations() ([]events.Declaration, error)`, typically

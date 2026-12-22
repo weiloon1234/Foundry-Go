@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/weiloon1234/Foundry-Go/clock"
@@ -63,7 +64,9 @@ var RealtimeKey = foundation.NewKey[*websocket.Hub](string(RealtimeProvider))
 var RealtimePublisherKey = foundation.NewKey[*websocket.Publisher](string(RealtimePublisherProvider))
 var realtimeDeclarationsKey = foundation.NewKey[RealtimeDeclarations](string(RealtimeProvider) + ".declarations")
 
-func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructure.Plan, s Settings, source clock.Clock, jobDeclarations []JobDeclaration, eventDeclarations []EventDeclaration, schedules []Schedules, realtime Realtime, detectors kernelDetectors) error {
+// registerKernelDeclarations sets queued when a declared event listener runs as a
+// job; a subscriber's listeners are known only once the providers are constructed.
+func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructure.Plan, s Settings, source clock.Clock, jobDeclarations []JobDeclaration, eventDeclarations []EventDeclaration, schedules []Schedules, realtime Realtime, detectors kernelDetectors, queued *bool) error {
 	if len(jobDeclarations) > 4096 || len(eventDeclarations) > 4096 || len(schedules) > 128 {
 		return safeerror.NewFault(fault.Invalid, "too many application declarations")
 	}
@@ -91,15 +94,7 @@ func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructur
 		return safeerror.NewFault(fault.Invalid, "event declarations require events to be enabled")
 	}
 	if s.Features.Events.Enabled {
-		// Without a listener queue a queued listener fails every dispatch of its
-		// topic, so its declaration is refused.
-		var unqueued error
-		if !s.Features.Events.QueuedListeners {
-			unqueued = safeerror.NewFault(fault.Invalid, "queued event listeners require features.events.queued_listeners")
-			if slices.ContainsFunc(eventDeclarations, func(d EventDeclaration) bool { return d.queued }) {
-				return unqueued
-			}
-		}
+		*queued = slices.ContainsFunc(eventDeclarations, func(d EventDeclaration) bool { return d.queued })
 		module := events.Module(EventProvider, EventKey, s.Features.Events.Config)
 		module.Requires = []foundation.ProviderID{Provider}
 		builder.Register(module)
@@ -113,7 +108,7 @@ func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructur
 				if d.install == nil {
 					return safeerror.NewFault(fault.Invalid, "invalid event declaration")
 				}
-				if err := d.install(r, unqueued); err != nil {
+				if err := d.install(r, func() { *queued = true }); err != nil {
 					return err
 				}
 			}
@@ -389,6 +384,22 @@ func resolveListenerDestination(settings EventsSettings, connections infrastruct
 		return "", jobs.Policy{}, err
 	}
 	return connection, policy, nil
+}
+
+// checkListenerQueue refuses queued listeners that no queue delivers: every
+// dispatch of their topics would fail. It runs once the providers are
+// constructed, because one of them can attach its own queue to the bus.
+func checkListenerQueue(services *foundation.Services) error {
+	bus, err := foundation.Resolve(services, EventKey)
+	if err != nil {
+		return err
+	}
+	// A bus accepts one queue. When it accepts this one, it had none, and the
+	// application is refused with it.
+	if _, err := events.NewListenerQueue(bus, jobs.DefaultPolicy("default")); errors.Is(err, fault.Duplicate) {
+		return nil
+	}
+	return safeerror.NewFault(fault.Invalid, "queued event listeners require features.events.queued_listeners")
 }
 
 // registerListenerQueue delivers queued event listeners as jobs on the

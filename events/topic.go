@@ -158,6 +158,11 @@ type Declaration struct {
 // Format writes a fixed description without exposing registered handlers.
 func (Declaration) Format(state fmt.State, _ rune) { _, _ = state.Write([]byte("event declaration")) }
 
+// queued reports whether a listener of the declaration runs as a job.
+func (d Declaration) queued() bool {
+	return slices.ContainsFunc(d.listeners, func(item listener) bool { return item.queued })
+}
+
 func validateListener(name ListenerID, present bool) error {
 	if !identifier.Semantic(string(name)) || !present {
 		return safeerror.NewFault(fault.Invalid, "event listener requires a semantic name and handler")

@@ -1,22 +1,22 @@
 // Package eventseam holds the module-internal seams of the event bus. It gates
 // interception to framework test helpers (testkit/events): code outside this
 // module cannot import it, so it cannot obtain a valid Token and silently
-// suppress production listeners. It also carries application assembly's refusal
-// of queued listeners to events.RegisterSubscriber.
+// suppress production listeners. It also tells application assembly about the
+// queued listeners that events.RegisterSubscriber finds.
 package eventseam
 
-// InlineSubscriber wraps a subscriber of an application that delivers no queued
-// listeners. events.RegisterSubscriber answers a queued listener of it with
-// Refusal. D is events.Declaration, which this package cannot import.
-type InlineSubscriber[D any] struct {
+// ObservedSubscriber wraps a subscriber whose queued listeners application
+// assembly must know about. D is events.Declaration, which this package cannot
+// import.
+type ObservedSubscriber[D any] struct {
 	// Source is the application's subscriber.
 	Source interface{ Declarations() ([]D, error) }
-	// Refusal is the error for a queued listener.
-	Refusal error
+	// Queued is called when a declaration of Source has a queued listener.
+	Queued func()
 }
 
 // Declarations returns the wrapped subscriber's declarations.
-func (s InlineSubscriber[D]) Declarations() ([]D, error) { return s.Source.Declarations() }
+func (s ObservedSubscriber[D]) Declarations() ([]D, error) { return s.Source.Declarations() }
 
 // Token authorizes one events.Bus.Intercept call. The zero Token is invalid.
 type Token struct{ granted bool }

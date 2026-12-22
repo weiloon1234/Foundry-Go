@@ -26,7 +26,7 @@ type eventOutboxDeclaration struct {
 func EventOutbox(key foundation.Key[*events.Outbox], destination outbox.Destination) EventDeclaration {
 	return EventDeclaration{
 		outbox: &eventOutboxDeclaration{key: key, destination: destination},
-		install: func(r *foundation.Registrar, _ error) error {
+		install: func(r *foundation.Registrar, _ func()) error {
 			return events.RegisterOutbox(r, key, EventKey, destination)
 		},
 	}

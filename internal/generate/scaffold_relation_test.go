@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/weiloon1234/Foundry-Go/internal/frameworkinfo"
 )
 
 const relationModels = `package sample
@@ -116,6 +118,21 @@ func TestRelationRefusalsWriteNothing(t *testing.T) {
 		if err != nil || string(after) != string(before) {
 			t.Fatal("refusal changed the source", test.options.Name, err)
 		}
+	}
+}
+
+func TestRelationRefusesAMismatchedToolBeforeWriting(t *testing.T) {
+	t.Parallel()
+	dir := fixture(t, relationModels)
+	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := AddRelation(t.Context(), RelationOptions{Dir: dir, Name: "Answer.Run", BelongsTo: "Run", Key: "RunID", Framework: frameworkinfo.Build{Version: "v0.3.0"}, listExports: selectingRelease("v0.2.0")})
+	if err == nil || !strings.Contains(err.Error(), "go tool foundry") {
+		t.Fatalf("mismatched tool accepted: %v", err)
+	}
+	if source, err := os.ReadFile(filepath.Join(dir, "models.go")); err != nil || string(source) != relationModels {
+		t.Fatal("refusal changed the source", err)
 	}
 }
 

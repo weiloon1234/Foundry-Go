@@ -369,11 +369,12 @@ position. The cursor still works if that entry was pruned. Pass it as
 `Store.Retry` re-dispatches an entry as a new job through
 `Dispatcher.Redispatch` (fresh execution ID, immediate availability, no
 uniqueness window or retry deadline) and records `RetriedAt`, and `Store.Prune` deletes entries
-older than a cutoff in bounded batches. Once the queue has been asked to take
-the new job, `Redispatch` and `Store.Retry` return its ID beside any error: it
-may have been queued. `failed-jobs retry` then writes it with
-`acceptance=unknown`; inspect that job before retrying again. `failed-jobs list`
-shows a recorded `RetriedAt` as `retried_at`. Register
+older than a cutoff in bounded batches. When the queue may have taken the new job
+although an error is returned, `Redispatch` and `Store.Retry` return its ID beside
+the error; the ID is zero after a refusal such as `jobs.ErrQueueFull`.
+`failed-jobs retry` writes such an ID with `acceptance=unknown`; inspect that job
+before retrying again. `failed-jobs list` shows a recorded `RetriedAt` as
+`retried_at`. Register
 `jobs/archive/command.Declaration` for the `failed-jobs list|retry|prune`
 commands; configured applications resolve the store with
 `services.JobArchive()`, include `archive.Migrations()` in `app.Migrations()`, and

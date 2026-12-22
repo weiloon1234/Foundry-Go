@@ -184,14 +184,9 @@ func RegisterSubscriber(r *foundation.Registrar, busKey foundation.Key[*Bus], id
 		if err != nil {
 			return eventContribution{}, err
 		}
-		// A subscriber's listeners are first known here, so an application that
-		// delivers no queued listeners refuses them at this point.
-		if inline, ok := subscriber.(eventseam.InlineSubscriber[Declaration]); ok {
-			for _, declaration := range declarations {
-				if slices.ContainsFunc(declaration.listeners, func(item listener) bool { return item.queued }) {
-					return eventContribution{}, inline.Refusal
-				}
-			}
+		// A subscriber's listeners are first known here.
+		if observed, ok := subscriber.(eventseam.ObservedSubscriber[Declaration]); ok && slices.ContainsFunc(declarations, Declaration.queued) {
+			observed.Queued()
 		}
 		return eventContribution{bus: bus, declarations: declarations}, nil
 	})

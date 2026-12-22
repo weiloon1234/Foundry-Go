@@ -53,6 +53,10 @@ type tableState struct {
 	// written its constraints. A later enforced constraint that compares the column
 	// with literals, and holds no unreadable test of it, clears it.
 	dynamic map[string]string
+	// opaque says why the rule knows neither all columns nor all constraints of the
+	// table. It holds for each column without an entry in dynamic, watched or not,
+	// so a rename to a model's table keeps it. A cleared column has an empty entry.
+	opaque string
 	// valueTypes maps a column to why its permitted values live in its type, a
 	// domain or a database enum type. The constraint that clears dynamic clears it,
 	// and so does a change to another type.
@@ -276,12 +280,7 @@ func (h *history) create(src *sqlSource, tokens []sqlToken) {
 }
 
 // opaqueTable marks a table whose constraints and columns the rule cannot follow.
-func (h *history) opaqueTable(key tableKey, why string) {
-	state := h.table(key)
-	for column := range h.watch[key] {
-		state.markDynamic(column, why)
-	}
-}
+func (h *history) opaqueTable(key tableKey, why string) { h.table(key).opaque = why }
 
 // createType remembers a domain or database enum type.
 func (h *history) createType(src *sqlSource, tokens []sqlToken, i int) {
@@ -436,11 +435,10 @@ func (h *history) element(src *sqlSource, key tableKey, element []sqlToken) {
 		}
 		c.notEnforced = notEnforced(element[closeAt+1:])
 		state.checks = append(state.checks, c)
-		for _, unread := range []map[string]string{state.dynamic, state.valueTypes} {
-			for column := range unread {
-				if !c.notEnforced && c.decides(column) {
-					delete(unread, column)
-				}
+		for column := range c.idents {
+			if !c.notEnforced && c.decides(column) {
+				state.clearDynamic(column)
+				delete(state.valueTypes, column)
 			}
 		}
 		k = closeAt
@@ -664,7 +662,7 @@ func (h *history) dropAction(key tableKey, action []sqlToken) {
 	}
 	column := action[j].text
 	delete(state.columns, column)
-	delete(state.dynamic, column)
+	state.clearDynamic(column)
 	state.forgetType(column)
 	kept := state.checks[:0]
 	for _, c := range state.checks {
@@ -798,27 +796,33 @@ func (h *history) do(src *sqlSource, tokens []sqlToken) {
 		if !tables[foldASCII(key.name)] {
 			continue
 		}
-		columns := h.watch[key]
-		state := h.table(key)
-		for _, c := range state.checks {
+		for _, c := range h.table(key).checks {
 			if c.namedIn(words) || len(needles) != 0 && c.containsAll(needles) {
 				c.taint = where
 			}
 		}
-		if len(needles) != 0 {
-			continue
+		if len(needles) == 0 {
+			h.markColumns(key, where, func(column string) bool { return words[column] })
 		}
+	}
+}
+
+// markColumns marks the columns of the table that a statement the rule cannot read
+// concerns: those a model declares as an enum, and each other known one, because a
+// rename can give it such a name.
+func (h *history) markColumns(key tableKey, where string, concerns func(column string) bool) {
+	state := h.table(key)
+	for _, columns := range []map[string]bool{h.watch[key], state.columns} {
 		for column := range columns {
-			if words[column] {
+			if concerns(column) {
 				state.markDynamic(column, where)
 			}
 		}
-		// A named column no model watches is marked too: a rename can give it a
-		// watched name.
-		for column := range state.columns {
-			if words[column] {
-				state.markDynamic(column, where)
-			}
+	}
+	// On an opaque table neither may list a column that a constraint has cleared.
+	for column, mark := range state.dynamic {
+		if mark == "" && concerns(column) {
+			state.markDynamic(column, where)
 		}
 	}
 }
@@ -850,6 +854,24 @@ func (s *tableState) markDynamic(column, where string) {
 	s.dynamic[column] = where
 }
 
+// clearDynamic forgets what a statement the rule cannot read may have done to
+// the column.
+func (s *tableState) clearDynamic(column string) {
+	delete(s.dynamic, column)
+	if s.opaque != "" {
+		s.markDynamic(column, "")
+	}
+}
+
+// unread says where a statement the rule cannot read may have written the
+// column's constraints. It is empty when there is none.
+func (s *tableState) unread(column string) string {
+	if where, ok := s.dynamic[column]; ok {
+		return where
+	}
+	return s.opaque
+}
+
 // namedIn reports whether a word of the block is the constraint's name, or for an
 // unnamed constraint the default name PostgreSQL gives it.
 func (c *checkConstraint) namedIn(words map[string]bool) bool {
@@ -870,18 +892,11 @@ func (c *checkConstraint) containsAll(needles []string) bool {
 	return true
 }
 
-// touch marks every constraint of the table, and every enum column it has, as
-// changed by a statement the rule cannot follow. A declared column no model
-// watches is marked too: a rename can give it a watched name.
+// touch marks every constraint and every known column of the table as changed by a
+// statement the rule cannot follow.
 func (h *history) touch(key tableKey, where string) {
-	state := h.table(key)
-	for column := range h.watch[key] {
-		state.markDynamic(column, where)
-	}
-	for column := range state.columns {
-		state.markDynamic(column, where)
-	}
-	for _, c := range state.checks {
+	h.markColumns(key, where, func(string) bool { return true })
+	for _, c := range h.table(key).checks {
 		c.taint = where
 	}
 }

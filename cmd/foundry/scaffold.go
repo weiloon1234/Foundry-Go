@@ -148,7 +148,7 @@ func runMakeRelation(ctx context.Context, args []string, stdout, stderr io.Write
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		positional, args = args[0], args[1:]
 	}
-	var options generate.RelationOptions
+	options := generate.RelationOptions{Framework: frameworkinfo.CurrentBuild()}
 	flags := flag.NewFlagSet("make relation", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&options.Dir, "dir", ".", "existing consumer model package directory")

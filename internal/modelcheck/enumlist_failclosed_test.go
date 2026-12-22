@@ -1,6 +1,7 @@
 package modelcheck
 
 import (
+	"fmt"
 	"go/token"
 	"slices"
 	"strings"
@@ -319,8 +320,47 @@ func TestTypesAndCopiedTablesAreUnreadable(t *testing.T) {
 	} {
 		t.Run(tc.name+" copies constraints the rule cannot see", func(t *testing.T) {
 			h, _ := replay(watch, []string{`CREATE TABLE t (status text CHECK (status IN ('a')))`, tc.create})
-			if tableOf(h, "u").dynamic["status"] == "" {
-				t.Fatalf("%v", tableOf(h, "u").dynamic)
+			if tableOf(h, "u").unread("status") == "" {
+				t.Fatalf("%+v", tableOf(h, "u"))
+			}
+		})
+	}
+	for _, tc := range []struct{ name, create string }{
+		{"LIKE", `CREATE TABLE draft (LIKE source INCLUDING ALL)`},
+		{"INHERITS", `CREATE TABLE draft (id int) INHERITS (source)`},
+		{"CREATE TABLE AS", `CREATE TABLE draft AS SELECT * FROM source`},
+	} {
+		const rename, bound = `ALTER TABLE draft RENAME TO t`, `ALTER TABLE %s ADD CONSTRAINT s CHECK (status IN ('a'))`
+		t.Run(tc.name+" stays unreadable when the table takes the model's name", func(t *testing.T) {
+			h, _ := replay(watch, []string{tc.create}, []string{rename})
+			findings, compared := compareField(field, h)
+			if compared || len(findings) != 1 || !strings.Contains(findings[0].Problem, "cannot be read statically") {
+				t.Fatalf("%v compared=%v", findings, compared)
+			}
+		})
+		t.Run(tc.name+" is readable once a literal list bounds the column", func(t *testing.T) {
+			for name, migrations := range map[string][][]string{
+				"before the rename": {{tc.create, fmt.Sprintf(bound, "draft")}, {rename}},
+				"after the rename":  {{tc.create}, {rename, fmt.Sprintf(bound, "t")}},
+			} {
+				h, _ := replay(watch, migrations...)
+				if findings, compared := compareField(field, h); !compared || len(findings) != 0 {
+					t.Fatalf("%s: %v compared=%v", name, findings, compared)
+				}
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name  string
+		later []string
+	}{
+		{"a dropped column's name is taken by a copied one", []string{`ALTER TABLE draft DROP COLUMN status`, `ALTER TABLE draft RENAME COLUMN legacy TO status`}},
+		{"a DO block follows the literal list", []string{`ALTER TABLE draft ADD CHECK (status IN ('a'))`, `DO $$ BEGIN ALTER TABLE draft ADD CONSTRAINT x CHECK (status <> 'a'); END $$`}},
+	} {
+		t.Run("a copied table stays unreadable when "+tc.name, func(t *testing.T) {
+			h, _ := replay(watch, []string{`CREATE TABLE draft (LIKE source INCLUDING ALL)`}, tc.later, []string{`ALTER TABLE draft RENAME TO t`})
+			if findings, compared := compareField(field, h); compared || len(findings) != 1 {
+				t.Fatalf("%v compared=%v", findings, compared)
 			}
 		})
 	}
